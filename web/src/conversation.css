@@ -145,6 +145,10 @@
 .conversation__skill-menu > button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .conversation__skill-menu > button small { font-size: 10px; color: var(--studio-text-muted); overflow-wrap: anywhere; text-align: left; }
 .conversation__skill-menu > button:disabled { opacity: .55; cursor: not-allowed; }
+.conversation__skill-menu [role="option"] { display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: 100%; min-width: 0; padding: 6px 9px; border: 0; border-radius: 6px; background: transparent; text-align: left; font: inherit; }
+.conversation__skill-menu [role="option"]:hover, .conversation__skill-menu [role="option"].is-focused { background: var(--studio-accent-tint); }
+.conversation__skill-menu [role="option"] > span, .conversation__skill-menu [role="option"] > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversation__skill-menu [role="option"] > small { color: var(--studio-text-muted); font-size: 11px; }
 .conversation__source-list { border-top: 1px solid var(--studio-border-subtle); margin-top: 12px; padding-top: 10px; }
 .conversation__source-entry { display: grid; gap: 5px; padding: 10px 5px; border-bottom: 1px solid var(--studio-border-subtle); min-width: 0; }
 .conversation__source-entry strong { font-size: 12px; }

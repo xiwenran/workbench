@@ -1370,7 +1370,13 @@ fn native_old_product_continues_with_bound_echo_and_product_tools() {
     fs::write(codex.join("config.toml"), format!(
         "model_provider=\"fixture\"\n[model_providers.fixture]\nname=\"Offline fixture\"\nbase_url=\"http://{address}/v1\"\nwire_api=\"responses\"\nrequires_openai_auth=false\nsupports_websockets=false\n"
     )).unwrap();
-    let engine = Engine { runtime, app_data, codex_home: codex, home, connection: Mutex::new(None) };
+    // Use the local fixture for newly created threads as well as explicitly resumed ones.
+    let echo_home = safe_subdir(&home, ".codex").unwrap();
+    fs::write(echo_home.join("config.toml"), "sandbox_mode = \"workspace-write\"\napproval_policy = \"on-request\"\napprovals_reviewer = \"auto_review\"\n[sandbox_workspace_write]\nnetwork_access = true\n").unwrap();
+    let mut command = runtime.command(&codex, &home).unwrap();
+    command.args(["app-server", "--listen", "stdio://"]);
+    let connection = Arc::new(AppServer::start(command).unwrap());
+    let engine = Engine { runtime, app_data, codex_home: codex, home, connection: Mutex::new(Some(connection)) };
     let status = echo_rules::import_source(&engine).unwrap();
     let rule = echo_rules::read_package(&engine, status["snapshot"]["sha256"].as_str().unwrap()).unwrap();
     assert!(rule["content"].as_str().unwrap().contains("允许对其他项目执行常规"));
@@ -1406,14 +1412,14 @@ fn native_old_product_continues_with_bound_echo_and_product_tools() {
     fs::write(&links, json!([{"threadId":id,"cwd":product["path"],"projectId":product["id"],"provider":"fixture","hostTaskTools":1,
         "echo":{"adapterVersion":3,"scope":"codex-rules","sha256":status["snapshot"]["sha256"]},"echoHooks":binding}]).to_string()).unwrap();
     fs::write(drafts, json!({id:{"draft":"","controls":{"model":"gpt-6-sol","effort":"medium",
-        "mode":"default","approvalMode":"request","permissions":":workspace"}}}).to_string()).unwrap();
+        "mode":"plan","approvalMode":"request","permissions":":workspace"}}}).to_string()).unwrap();
     let path = format!("/api/conversations/{id}");
     let history = empty_request("GET", &origin, &path, &session);
     let history: Value = serde_json::from_str(history.split_once("\r\n\r\n").unwrap().1).unwrap();
     assert_eq!(history["legacySendPolicy"]["productTools"], true, "{history}");
     let events = server.subscribe();
     let response = post(&origin,&format!("{path}/turns"),&session,&json!({"text":"legacy-product-fixture-read",
-        "legacyPolicy":history["legacySendPolicy"]["key"]}).to_string());
+        "workingMode":"plan","legacyPolicy":history["legacySendPolicy"]["key"]}).to_string());
     assert!(response.starts_with("HTTP/1.1 201"), "{response}");
     let response: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
     wait_turn(&time, events, response["turnId"].as_str().unwrap());
@@ -1421,7 +1427,7 @@ fn native_old_product_continues_with_bound_echo_and_product_tools() {
 
     let events = server.subscribe();
     let active = post(&origin, &format!("{path}/turns"), &session, &json!({"text":"fixture-hold-active",
-        "legacyPolicy":history["legacySendPolicy"]["key"]}).to_string());
+        "workingMode":"default","legacyPolicy":history["legacySendPolicy"]["key"]}).to_string());
     assert!(active.starts_with("HTTP/1.1 201"), "{active}");
     let active: Value = serde_json::from_str(active.split_once("\r\n\r\n").unwrap().1).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(6);
@@ -1435,6 +1441,14 @@ fn native_old_product_continues_with_bound_echo_and_product_tools() {
     wait_turn(&time, events, started["params"]["turnId"].as_str().unwrap());
     let latest = server.request("thread/turns/list", json!({"threadId":id,"limit":1,"sortDirection":"desc","itemsView":"full"})).unwrap();
     assert!(latest.to_string().contains("legacy-product-queued-message"));
+    let log = server.request("thread/read", json!({"threadId":id,"includeTurns":false})).unwrap();
+    let contexts = fs::read_to_string(log["thread"]["path"].as_str().unwrap()).unwrap().lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok()).filter(|line| line["type"] == "turn_context")
+        .map(|line| line["payload"].clone()).collect::<Vec<_>>();
+    assert!(contexts.iter().any(|entry| entry["collaboration_mode"]["mode"] == "plan"));
+    let executed = contexts.last().unwrap();
+    assert_eq!(executed["collaboration_mode"]["mode"], "default");
+    assert_eq!(executed["sandbox_policy"]["type"], "workspace-write");
 
     let historical = server.request("thread/start", json!({"cwd":project,"modelProvider":"fixture","model":"gpt-6-sol",
         "approvalPolicy":"on-request","sandbox":"read-only","historyMode":"legacy"})).unwrap();
@@ -1540,9 +1554,12 @@ fn serve_fixture(
                                     if latest.contains("legacy-product-fixture-read") && text.contains("商品工作区操作结果") {
                                         mention_seen.store(true, Ordering::SeqCst);
                                     }
-                                    if latest.contains("product-handoff-fixture-read") {
-                                        continuation_seen.store(text.contains("原目录商品摘录样本") && payload["tools"].as_array().is_some_and(|tools|
-                                            tools.iter().any(|tool| tool["name"] == "tuyan_product")), Ordering::SeqCst);
+                                    let handoff = text.contains("product-handoff-fixture-read");
+                                    if handoff {
+                                        eprintln!("handoff fixture: history={} result={}", text.contains("原目录商品摘录样本"), text.contains("outputDirectory"));
+                                        if text.contains("原目录商品摘录样本") && text.contains("outputDirectory") && text.contains("handoff-tool-call") {
+                                            continuation_seen.store(true, Ordering::SeqCst);
+                                        }
                                     }
                                     if latest.contains("验证固定 Echo 规则发送") {
                                         fixed_rules_received.store(echo_fixture_delivered(&payload, "SEND"), Ordering::SeqCst);
@@ -1577,6 +1594,9 @@ fn serve_fixture(
                                     let response = if latest.contains("legacy-product-fixture-read") && !text.contains("legacy-product-call-fixture") {
                                         assert!(text.contains("当前回合已接回原商品工具"));
                                         fixture_events(number, json!({"type":"function_call","id":"product-tool-fixture","call_id":"legacy-product-call-fixture",
+                                            "name":"tuyan_product","arguments":"{\"operation\":\"workspace\",\"arguments\":{}}"}))
+                                    } else if handoff && !text.contains("handoff-tool-call") {
+                                        fixture_events(number, json!({"type":"function_call","id":"handoff-tool-fixture","call_id":"handoff-tool-call",
                                             "name":"tuyan_product","arguments":"{\"operation\":\"workspace\",\"arguments\":{}}"}))
                                     } else { provider_response(number, approval, write) };
                                     Response::new(Full::new(Bytes::from(response)))

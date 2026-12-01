@@ -325,6 +325,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   useEffect(() => { if (active && productConversation) setActiveTauriThread(threadId); }, [active, productConversation?.task, threadId]);
   useEffect(() => { if (active && !threadId && !productConversation) setActiveTauriThread(""); }, [active, threadId, productConversation]);
   function persistDraft(key: string, value: Parameters<typeof conversationApi.saveClientState>[1]) {
+    if (isTauriRuntime() && value.controls?.mode === "plan") value = { ...value, controls: { ...value.controls, mode: "default" } };
     const native = productMaterials.current;
     if (native?.threadId !== key) return conversationApi.saveClientState(key, value);
     const { attachments } = nativeProductTurn({ text: value.draft, attachments: value.attachments }, native.files);
@@ -344,6 +345,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const savedControls = controlsByThread[draftKey];
   const defaultApproval = isTauriRuntime() ? undefined : readDefaultApproval();
   const controls: ConversationControls = { ...(savedControls ?? EMPTY_CONTROLS), provider: savedControls ? savedControls.provider ?? "openai" : threadId ? "openai" : defaultProvider,
+    ...(isTauriRuntime() && !controlledWorkflow && !preparation && !chatAnalysis && !controllerContinuation && !independentExecutor ? { mode: savedControls?.mode ?? "default" } : {}),
     ...(savedControls?.approvalMode || preparation ? {} : { approvalMode: defaultApproval, ...(defaultApproval === "full" && !savedControls?.permissions ? { permissions: ":danger-full-access" } : {}) }) };
   function matchesProductWorkspace(link: ConversationLink | null | undefined, directory: string) {
     return link?.cwd === directory && (!link.projectId || link.projectId === productConversation?.projectId);
@@ -569,7 +571,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     void conversationApi.clientState().then((state) => {
       if (!active) return;
       draftCache.current = {...state,...draftCache.current};
-      setControlsByThread(old=>({...Object.fromEntries(Object.entries(state).filter(([, value]) => value.controls).map(([id, value]) => [id, value.controls!])),...old}));
+      setControlsByThread(old=>({...Object.fromEntries(Object.entries(state).filter(([, value]) => value.controls).map(([id, value]) =>
+        [id, isTauriRuntime() && value.controls?.mode === "plan" ? { ...value.controls, mode: "default" } : value.controls!])),...old}));
       const initial = state[currentDraftKey.current];
       if (initial) { setDraft((current) => current || initial.draft); setAttachments(initial.attachments ?? []); }
       setClientStateLoaded(true);
@@ -1271,6 +1274,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       const accept = (turnId: string) => {
         if (accepted) return;
         accepted = true;
+        if (isTauriRuntime() && input.mode === "plan") setControlsByThread(old => ({ ...old,
+          [draftKey]: { ...old[draftKey], mode: "default" }, [sentThreadId]: { ...old[sentThreadId], mode: "default" } }));
         if (productSubmission.current?.submissionId === submissionId) productSubmission.current = null;
         if (productMaterials.current?.threadId === sentThreadId) productMaterials.current = null;
         if (!threadId) {
@@ -1364,6 +1369,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         }
       }
       accepted = true;
+      if (isTauriRuntime() && action !== "steer" && input.mode === "plan") setControlsByThread(old => ({ ...old, [id]: { ...old[id], mode: "default" } }));
       if (referenceSnapshot) onReferenceSent?.(referenceSnapshot.id);
       if (epoch !== threadEpoch.current) return;
       setAttachments(current => current === attachments ? [] : current.filter(file => !attachments.includes(file)));
@@ -1592,7 +1598,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       ? `${name} · ${directory.split("/").filter(Boolean).at(-2) ?? "/"}` : name;
   };
   const skillQuery = slashStart === null ? "" : draft.slice(slashStart + 1).toLocaleLowerCase();
-  const skillGroups = groupSkills(skills.filter((skill) => skill.path), skillQuery);
+  const skillGroups = groupSkills(skills.filter(skill => skill.path && skill.enabled !== false
+    && skill.name !== pinnedSkill?.name && (!skillQuery || (skill.name + " " + skill.description).toLocaleLowerCase().includes(skillQuery))), "");
+  skillGroups.sort((a, b) => Number(!!a.sources[0]?.pluginId) - Number(!!b.sources[0]?.pluginId));
   const skillChoices = skillGroups.flatMap((group) => group.sources);
   const selectableSkillChoices = skillChoices.filter((skill) => skill.enabled !== false);
   const commands = [
@@ -1600,8 +1608,17 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     {id:'compact',label:'压缩上下文',description:'整理后续任务所需的上下文',disabled:!threadId||running||working,run:()=>void compactContext()},
     {id:'project',label:'选择项目',description:'切换项目或选择新文件夹',disabled:!!preparation||embedded,run:()=>setDirectoryMenuOpen(true)},
     {id:'fork',label:'创建会话分支',description:'从当前会话开启另一条讨论',disabled:!threadId||running||working||!!preparation,run:()=>{setManageTarget(null);setManageAction('fork');setManageOpen(true);}}
-  ].filter(command=>!command.disabled&&(!skillQuery||`${command.id} ${command.label}`.toLowerCase().includes(skillQuery)));
+  ].filter(command=>!command.disabled && !(isTauriRuntime() && command.id === "fork") && (!skillQuery||`${command.id} ${command.label}`.toLowerCase().includes(skillQuery)));
   const commandCount=commands.length;
+  useEffect(() => {
+    if (!skillMenuOpen) return;
+    const menu = mainRef.current?.querySelector<HTMLElement>(".conversation__skill-menu");
+    const row = menu?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!menu || !row) return;
+    const box = menu.getBoundingClientRect(), item = row.getBoundingClientRect();
+    if (item.bottom > box.bottom) menu.scrollTop += item.bottom - box.bottom;
+    else if (item.top < box.top) menu.scrollTop -= box.top - item.top;
+  }, [skillFocus, skillMenuOpen, skillQuery, skillsLoading]);
   const composerAttachments = activeTurn?.threadId === threadId && !activeTurn.turnId && activeTurn.attachments?.length
     ? attachments.filter(file => !activeTurn.attachments?.includes(file)) : attachments;
   const hasComposerInput = Boolean(draft.trim() || selectedSkills.length || composerAttachments.length || productTemplate);
@@ -1800,6 +1817,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       }} />}
       {(error || session.state.failure) && <div className="conversation__error" role="alert">{error || session.state.failure}<button onClick={() => { setError(""); session.dispatch({ type: "dismissFailure", threadId }); }}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
+      {isTauriRuntime() && !preparation && !controlledWorkflow && !controllerContinuation && !chatAnalysis && !independentExecutor
+        && !running && !activeTurn && !draft.trim() && lastTurn?.status === "completed" && lastTurn.items?.some(item => item.type === "plan")
+        && <div className="conversation__notice"><button disabled={working || threadLoading} onClick={() => void send({text:"按刚才确认的计划执行。",mode:"default"})}>确认并执行计划</button></div>}
       {canContinueProduct && <div className="conversation__notice"><span>用商品工具接续时，新会话会带入原会话近期对话。</span><button onClick={() => void continueProduct()} disabled={working || running || !!activeTurn}>接续商品会话</button></div>}
       {syncAudit?.threadId === threadId && syncAudit.turnId === lastTurn?.id && !activeTurn && syncAudit.checks.some(check => check.id === "write-closeout" && check.state !== "passed") && <div className="conversation__notice" role="status" aria-label="保存结果核对">本次保存记录需要核对，请查看任务结果。<button onClick={() => setSyncAudit(null)}>关闭</button></div>}
       {preparation && <div className="conversation__notice" aria-label="只读准备"><span>此会话仅做只读准备。</span></div>}
@@ -1891,9 +1911,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           {skillsError && <p role="alert">技能读取失败：{skillsError}<button onClick={() => setSkillReloadKey((value) => value + 1)}>重试</button></p>}
           {skillReadErrors.map((entry, index) => <p role="alert" key={`${entry.path}:${index}`}>技能读取失败：{entry.path} — {entry.message}</p>)}
           {skillGroups.map((group) => <div role="group" aria-label={group.name} key={group.key}>
-            <p>{group.name}{group.note ? ` · ${group.note}` : ""}</p>
-            {group.conflictNames.length > 0 && <p>同名来源冲突：{group.conflictNames.join("、")}。每回合请选择一个来源；选择其他来源会替换当前选择。</p>}
-            {group.sources.map((skill, index) => <button key={`${skill.name}:${skill.path}:${index}`} role="option" disabled={skill.enabled === false || skillsPending || Boolean(skillsError)} aria-selected={selectableSkillChoices[skillFocus - commandCount] === skill} className={selectableSkillChoices[skillFocus - commandCount] === skill ? "is-focused" : ""} title={skill.path} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSkill(skill)}><span>{skill.name}{skill.enabled === false ? " · 已停用" : skill.enabled !== true ? " · 启用状态未知" : ""}</span><small>{skillSource(skill)} · {skill.path}</small></button>)}
+            {group.sources.map((skill, index) => <button type="button" key={`${skill.name}:${skill.path}:${index}`} role="option" disabled={skillsPending || Boolean(skillsError)} aria-selected={selectableSkillChoices[skillFocus - commandCount] === skill} className={selectableSkillChoices[skillFocus - commandCount] === skill ? "is-focused" : ""} title={`${skill.name}\n${skill.path}`} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSkill(skill)}><span>{skill.name.split(":").at(-1)}</span><small>{group.conflictNames.length || group.sources.length > 1 ? skillSource(skill) : skill.description}</small></button>)}
           </div>)}
           {!skillsLoading && !skillsError && !skillReadErrors.length && !skillChoices.length && <p>没有匹配的技能，仍可直接发送文字。</p>}
         </div>}

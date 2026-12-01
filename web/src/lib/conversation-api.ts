@@ -112,6 +112,7 @@ function toTauriTurnInput(
       ...(direct ? { composerText: input.text } : {}),
       ...(options.submissionId ? { submissionId: options.submissionId } : {}),
       ...(attachments.length ? { attachments } : {}),
+      workingMode: input.mode ?? "default",
       legacyPolicy: options.legacyPolicy
     };
   }
@@ -298,6 +299,7 @@ export const conversationApi = {
           ...(input.composerText ? { composerText: input.composerText } : {}),
           ...(submissionId ? { submissionId } : {}),
           ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+          workingMode: input.workingMode ?? "default",
           legacyPolicy
         }
       : (submissionId ? { ...input, submissionId } : input);

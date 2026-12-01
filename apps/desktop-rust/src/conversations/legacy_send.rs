@@ -150,6 +150,10 @@ pub(crate) fn offer(
 }
 
 impl Policy {
+    pub(super) fn use_turn_mode(&mut self, mode: &str) {
+        self.controls["mode"] = mode.into();
+    }
+
     pub(crate) fn summary(&self) -> Value {
         json!({"key":self.key,"permissions":self.permissions,"approvalMode":self.controls["approvalMode"],
             "productTools":self.product.is_some()})

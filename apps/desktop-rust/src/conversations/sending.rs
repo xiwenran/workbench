@@ -352,7 +352,6 @@ pub fn queued_turn(
     let legacy = legacy_key.map(|key| {
         let fields = input.as_object_mut().expect("validated queued message");
         fields.remove("execution");
-        fields.remove("workingMode");
         fields.insert("legacyPolicy".into(), key.into());
         LegacySend { workspace, closing, bind_product }
     });
@@ -397,6 +396,7 @@ fn send_turn(
                 "submissionId",
                 "attachments",
                 "legacyPolicy",
+                "workingMode",
             ]
         } else {
             &["text", "composerText", "submissionId", "attachments", "execution", "workingMode"]
@@ -469,7 +469,7 @@ fn send_turn(
         echo_permissions::native_config(&engine.home)?
     } else { None };
     let writable = if legacy.is_none() { writable_directory(link)? } else { None };
-    if mode.is_some() && !plain_managed(link) { return Err("此会话使用原有工作模式".into()); }
+    if mode.is_some() && !plain_managed(link) && legacy.is_none() { return Err("此会话使用原有工作模式".into()); }
     let access = stored_access(link, writable.is_some())?;
     let writable = writable.filter(|_| access != Access::ReadOnly && mode != Some("plan"));
     if inherited.is_none() { access.verify_available(engine)?; }
@@ -598,10 +598,11 @@ fn send_turn(
             legacy_turn_params = Some(super::collab_executor::prepare_controller_followup(
                 engine, workspace.ok_or("接续主控项目不可用")?, &server, id, link)?);
         } else if let Some(legacy) = legacy {
-            let policy = legacy_send::policy(legacy.workspace, link).map_err(|_| LEGACY_POLICY_CHANGED)?;
+            let mut policy = legacy_send::policy(legacy.workspace, link).map_err(|_| LEGACY_POLICY_CHANGED)?;
             if legacy_key != Some(policy.key()) {
                 return Err(LEGACY_POLICY_CHANGED.into());
             }
+            if let Some(mode) = mode { policy.use_turn_mode(mode); }
             legacy_turn_params = Some(policy.prepare(engine, &server, &thread, link, inherited.as_ref())?);
             let writable = inherited.as_ref().map(echo_permissions::allows_workspace_write);
             legacy_product = policy.product(writable).map(|(project, writable)| (project.to_owned(), writable));
@@ -634,6 +635,18 @@ fn send_turn(
         }
         server
     };
+    if expected.is_none() && (plain_managed(link) || legacy.is_some()) && link["rustMobileTool"] != true {
+        if let (Some(workspace), Some(project), Some(cwd)) = (workspace, link["projectId"].as_str(), link["cwd"].as_str()) {
+            let name = if workspace.registered_business_id("products").map_err(|e| e.to_string())?.as_deref() == Some(project) {
+                Some(if link["historySource"]["productWorkspace"]["task"] == "drive" { "baidu-netdisk" } else { "xiaohongshu-product-upload" })
+            } else if workspace.registered_business_id("research").map_err(|e| e.to_string())?.as_deref() == Some(project) {
+                Some("social-research")
+            } else { None };
+            if let Some(name) = name.filter(|name| !native_input.iter().any(|item| item["type"] == "skill" && item["name"] == *name)) {
+                if let Some(skill) = super::skills::managed_skill(engine, Path::new(cwd), name)? { native_input.push(skill); }
+            }
+        }
+    }
     super::skills::verify_selected(&server, link, &native_input)?;
     let is_deepseek_turn = link["provider"].as_str() == Some("deepseek")
         || execution
@@ -650,7 +663,7 @@ fn send_turn(
             crate::account::turn_execution(&server, &engine.app_data, execution.as_ref())?
         }
     } else { None };
-    let mode_configuration = if let Some(mode) = mode {
+    let mode_configuration = if let Some(mode) = mode.filter(|_| legacy.is_none()) {
         let (model, effort) = if let Some(choice) = &choice {
             (choice["model"].clone(), choice["effort"].clone())
         } else {
