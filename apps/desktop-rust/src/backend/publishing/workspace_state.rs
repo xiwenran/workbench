@@ -105,7 +105,7 @@ fn valid_window(value: &str) -> bool {
     matches!(value.as_bytes(), [a, b, b':', c, d] if [a,b,c,d].into_iter().all(u8::is_ascii_digit))
 }
 
-fn validate(state: &Value, sources: Option<&HashSet<String>>) -> Result<(), String> {
+pub(super) fn validate(state: &Value, sources: Option<&HashSet<String>>) -> Result<(), String> {
     if serde_json::to_vec(state)
         .map_err(|_| "工作草稿无法编码")?
         .len()

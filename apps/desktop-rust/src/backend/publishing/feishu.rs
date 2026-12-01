@@ -1224,7 +1224,7 @@ fn text(value: &Value) -> String {
         .unwrap_or_default()
 }
 
-fn tags(value: &Value) -> Vec<String> {
+pub(super) fn tags(value: &Value) -> Vec<String> {
     let data = value.get("value").unwrap_or(value);
     if let Some(parts) = data.as_array() {
         return parts

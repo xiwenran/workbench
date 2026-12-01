@@ -318,7 +318,7 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
     let command = request.command.as_str();
     let payload = request.input.unwrap_or_default();
     let allowed: &[&str] = match command {
-        "context" | "notes:context" | "status" | "workspace" | "accounts" => &[],
+        "context" | "notes:context" | "status" | "workspace" | "accounts" | "publication-status" => &[],
         "records" => &["platform", "cursor", "limit", "status"],
         "recover-records" => &["recordIds"],
         "product-cards" => &["accountName", "keyword", "cursor", "productId"],
@@ -472,6 +472,12 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
         }
         "context" | "notes:context" => {
             Ok(json!({"backend":"workbench","workspace":key,"project":owner,"protocolVersion":1}))
+        }
+        "publication-status" => {
+            let project = actual.to_owned();
+            tokio::task::spawn_blocking(move || publishing::legacy_publication_status(&backend, &project))
+                .await
+                .map_err(|_| "原发布任务状态读取失败")?
         }
         "workspace" | "status" => {
             let project = actual.to_owned();

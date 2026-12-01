@@ -1,6 +1,6 @@
 use super::{
     authorized_post, connection, ensure_success, import_destination, record, tenant_token, text,
-    transport, valid_id, Backend, Platform, Profile, PublicationScope, FEISHU,
+    transport, valid_id, Backend, Platform, Profile, PublicationScope, ScanSource, FEISHU,
 };
 use serde_json::{json, Value};
 use std::{
@@ -33,6 +33,20 @@ fn client_token(base: &str, table: &str, fingerprint: &str) -> uuid::Uuid {
 }
 
 impl Writer {
+    pub(in crate::backend::publishing) fn card_filename(&self, id: &str) -> Result<String, String> {
+        ScanSource {
+            platform: self.platform,
+            records: Vec::new(),
+            base: self.profile.app_token.clone(),
+            table: self.profile.table_id.clone(),
+        }
+        .approved_card_filename(id)
+    }
+
+    pub(in crate::backend::publishing) fn card_target(&self, fingerprint: &str) -> uuid::Uuid {
+        client_token(&self.profile.app_token, &self.profile.table_id, fingerprint)
+    }
+
     pub(in crate::backend::publishing) fn scope_hash(&self, id: &str) -> Result<String, String> {
         PublicationScope {
             base_token: self.profile.app_token.clone(),

@@ -2,6 +2,27 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { conversationApi, onConversationContinued } from "./conversation-api.js";
 
+test("原生会话读取原发布预览，确认只提交预览编号", async (context) => {
+  const requests: { url: string; init?: RequestInit }[] = [];
+  const originalWindow = globalThis.window;
+  globalThis.window = { __TAURI_INTERNALS__: { invoke() { throw new Error("应走已绑定的会话 HTTP 入口"); } } } as unknown as Window & typeof globalThis;
+  context.after(() => { globalThis.window = originalWindow; });
+  context.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    requests.push({ url, init });
+    return Response.json(init?.method === "GET"
+      ? { previewId: "original-preview", records: [{ productCard: { name: "应用文练习", skuId: "sku-12" } }] }
+      : { jobId: "original-job" });
+  });
+  const signal = new AbortController().signal;
+  const preview = await conversationApi.publishingImportPreview("original/thread", signal);
+  assert.equal(preview?.records[0]?.productCard?.skuId, "sku-12");
+  assert.equal(requests[0]?.url, "/api/conversations/original%2Fthread/publishing-preview");
+  assert.equal(requests[0]?.init?.signal, signal);
+  assert.deepEqual(await conversationApi.confirmPublishingImport("original/thread", preview!.previewId), { jobId: "original-job" });
+  assert.equal(requests[1]?.url, "/api/conversations/original%2Fthread/publishing-preview/confirm");
+  assert.deepEqual(JSON.parse(String(requests[1]?.init?.body)), { previewId: "original-preview", confirmed: true });
+});
+
 test('恢复忽略携带本次ID，发送和追加只在成功且有真实回合ID后通知',async()=>{
   const original=globalThis.fetch;const calls:Array<{url:string;body:unknown}>=[],notified:string[]=[];
   const stop=onConversationContinued(id=>notified.push(id));let failure=false,missingId=false;

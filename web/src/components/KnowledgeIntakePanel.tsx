@@ -114,7 +114,7 @@ export function KnowledgeIntakePanel({ projectId, cwd, onPreparation, handoff, o
       {loadError && <div><p role="alert">{loadError}</p><button className="ghost-button" disabled={busy} onClick={() => void action(async (id) => { await readInitialState(id); })}>重新读取</button></div>}
       {notice && <p role="status">{notice}</p>}
       <label className="field-label">资料正文<textarea aria-label="资料正文" rows={6} disabled={busy} value={sourceText} placeholder="粘贴需要整理的原文…" onChange={(event) => { changeInput(); setSourceText(event.target.value); }} /></label>
-      <label className="field-label">来源链接（可选）<input type="url" aria-label="资料来源链接" value={sourceUrl} disabled={busy} placeholder="填写公开链接，或为粘贴正文标注来源" onChange={(event) => { changeInput(); setSourceUrl(event.target.value); }} /></label>
+      <label className="field-label">来源链接（可选）<input type="url" aria-label="资料来源链接" value={sourceUrl} disabled={busy} placeholder="填写公开网页或飞书文档链接" onChange={(event) => { changeInput(); setSourceUrl(event.target.value); }} /></label>
       
       <label className="field-label">整理要求<textarea aria-label="资料整理要求" rows={2} value={intent} disabled={busy} placeholder="例如：判断是否值得留存，并提炼可复用的方法…" onChange={(event) => { changeInput(); setIntent(event.target.value); }} /></label>
       <label><input type="checkbox" aria-label="仅请求飞书收录建议" checked={requestFeishuSuggestion} disabled={busy} onChange={(event) => { changeInput(); setRequestFeishuSuggestion(event.target.checked); }} />另给飞书收录建议（不执行同步）</label>

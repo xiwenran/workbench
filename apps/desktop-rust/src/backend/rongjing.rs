@@ -28,6 +28,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tempfile::{NamedTempFile, TempDir};
 use uuid::Uuid;
@@ -50,6 +51,7 @@ mod cache;
 const MAX_INPUT: usize = 20 * 1024 * 1024;
 const MAX_PREVIEW: usize = 160 * 1024 * 1024;
 const MAX_TEMPLATE_PREVIEWS: usize = 8;
+const PREVIEW_LEASE_MS: u64 = 90_000;
 const MAX_TEMPLATE_RECORD: usize = 256 * 1024;
 
 #[derive(Default)]
@@ -68,6 +70,17 @@ struct PreviewFiles {
     results: VecDeque<PreviewFile>,
 }
 
+impl PreviewFiles {
+    fn media_job(&mut self, project: &str, id: &str) -> Result<&mut PreviewJob, String> {
+        self.results
+            .iter_mut()
+            .find(|entry| entry.id == id)
+            .and_then(|entry| entry.job.as_mut())
+            .filter(|job| job.project == project)
+            .ok_or_else(|| "预览已过期或不属于当前项目，请重新生成".into())
+    }
+}
+
 struct PreviewFile {
     id: String,
     file: fs::File,
@@ -77,8 +90,21 @@ struct PreviewFile {
 }
 
 struct PreviewJob {
-    project:String,
-    kind:PreviewKind,
+    project: String,
+    kind: PreviewKind,
+    expires_at: u64,
+}
+
+impl PreviewJob {
+    fn set_playing(&mut self, playing: bool) -> u64 {
+        let now = preview_now();
+        self.expires_at = if playing { now + PREVIEW_LEASE_MS } else { now };
+        self.expires_at
+    }
+}
+
+fn preview_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 
 enum PreviewKind {
@@ -144,11 +170,28 @@ fn keep_preview_assets(
         return Err("预览文件大小无效".into());
     }
     let size = size as usize;
-    let total_size = |entry:&PreviewFile| entry.size + entry.original.as_ref().map_or(0,|(_,size)|*size);
-    let mut used = files.iter().map(total_size).sum::<usize>();
-    while used + size + original_size as usize > budget || files.len() >= MAX_TEMPLATE_PREVIEWS {
-        let Some(oldest) = files.pop_front() else { break };
-        used -= total_size(&oldest);
+    let total_size = |entry: &PreviewFile| entry.size + entry.original.as_ref().map_or(0, |(_, size)| *size);
+    let mut bytes_needed = (files.iter().map(total_size).sum::<usize>() + size + original_size as usize)
+        .saturating_sub(budget);
+    let mut slots_needed = (files.len() + 1).saturating_sub(MAX_TEMPLATE_PREVIEWS);
+    let now = preview_now();
+    let mut evict = Vec::new();
+    for (index, entry) in files.iter().enumerate() {
+        if bytes_needed == 0 && slots_needed == 0 {
+            break;
+        }
+        if entry.job.as_ref().is_some_and(|job| job.expires_at > now) {
+            continue;
+        }
+        evict.push(index);
+        bytes_needed = bytes_needed.saturating_sub(total_size(entry));
+        slots_needed = slots_needed.saturating_sub(1);
+    }
+    if bytes_needed > 0 || slots_needed > 0 {
+        return Err("预览缓存正在使用，请关闭其他预览后重试".into());
+    }
+    for index in evict.into_iter().rev() {
+        files.remove(index);
     }
     let id = Uuid::new_v4().to_string();
     files.push_back(PreviewFile { id: id.clone(),file,size,
@@ -182,7 +225,7 @@ fn preview_variant(files:&mut VecDeque<PreviewFile>,id:&str,original:bool)->Resu
 }
 
 fn preview_record(id:&str,job:&PreviewJob)->Value {
-    let mut output=json!({"previewId":id,"projectId":job.project,"status":"completed",
+    let mut output=json!({"previewId":id,"projectId":job.project,"status":"completed","expiresAt":job.expires_at,
         "progress":{"done":1,"total":1},"previewUrl":format!("/api/rongjing/previews/{id}")});
     match &job.kind {
         PreviewKind::Clean(width,height)=>{
@@ -246,6 +289,8 @@ pub(super) enum Action {
     CollagePreview(String),
     StartMediaPreview(String),
     ReadMediaPreview(String,String),
+    LeaseMediaPreview(String, String),
+    CancelMediaPreview(String, String),
     Music,
     MusicTrack(String),
     UploadMusic(String),
@@ -356,6 +401,12 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
                 (&Method::POST, ["collage-preview"]) => Some(Action::CollagePreview(project)),
                 (&Method::POST, ["preview-jobs"]) => Some(Action::StartMediaPreview(project)),
                 (&Method::GET, ["preview-jobs", id]) if is_thread_id(id) => Some(Action::ReadMediaPreview(project, (*id).into())),
+                (&Method::POST, ["preview-jobs", id, "lease"]) if is_thread_id(id) => {
+                    Some(Action::LeaseMediaPreview(project, (*id).into()))
+                }
+                (&Method::POST, ["preview-jobs", id, "cancel"]) if is_thread_id(id) => {
+                    Some(Action::CancelMediaPreview(project, (*id).into()))
+                }
                 (&Method::GET, ["jobs"]) => Some(Action::History(project)),
                 (&Method::GET, ["jobs", job]) if is_thread_id(job) => {
                     Some(Action::Job(project, (*job).into()))
@@ -432,6 +483,7 @@ pub(super) async fn handle(
             | Action::CachePreview | Action::CommitCacheCleanup | Action::ComposeArtifact(..)
             | Action::CreateProjectTemplate(_) => Some(16 * 1024),
         Action::SaveCollageTexts => Some(32 * 1024),
+        Action::LeaseMediaPreview(..) => Some(1024),
         Action::Start(_) | Action::CollagePreview(_) => Some(2 * 1024 * 1024),
         _ => None,
     } {
@@ -745,17 +797,29 @@ pub(super) fn execute(
                 _=>return Err("请选择有效的预览类型".into())
             };
             let mut previews=backend.rongjing.previews.lock().map_err(|_|"预览暂不可用")?;
-            let id=keep_preview_assets(&mut previews.results,result,original,Some(PreviewJob{project,kind}),MAX_PREVIEW)?;
+            let job = PreviewJob { project, kind, expires_at: preview_now() + PREVIEW_LEASE_MS };
+            let id=keep_preview_assets(&mut previews.results,result,original,Some(job),MAX_PREVIEW)?;
             let job=previews.results.back().and_then(|entry|entry.job.as_ref()).ok_or("预览未登记")?;
             return Ok(json_response(StatusCode::CREATED,preview_record(&id,job)));
         }
-        Action::ReadMediaPreview(project,id) => {
-            project_root(backend,&project)?;
-            let previews=backend.rongjing.previews.lock().map_err(|_|"预览暂不可用")?;
-            let job=previews.results.iter().find(|entry|entry.id==id)
-                .and_then(|entry|entry.job.as_ref()).filter(|job|job.project==project)
-                .ok_or("预览已过期，请重新生成")?;
-            preview_record(&id,job)
+        Action::ReadMediaPreview(ref project, ref id)
+        | Action::LeaseMediaPreview(ref project, ref id)
+        | Action::CancelMediaPreview(ref project, ref id) => {
+            project_root(backend, project)?;
+            let mut previews = backend.rongjing.previews.lock().map_err(|_| "预览暂不可用")?;
+            let job = previews.media_job(project, id)?;
+            match action {
+                Action::LeaseMediaPreview(..) => {
+                    let input: Value = serde_json::from_slice(&body).map_err(|_| "预览占用状态无效")?;
+                    let playing = input["playing"].as_bool().ok_or("预览占用状态无效")?;
+                    json!({ "expiresAt": job.set_playing(playing) })
+                }
+                Action::CancelMediaPreview(..) => {
+                    job.set_playing(false);
+                    preview_record(id, job)
+                }
+                _ => preview_record(id, job),
+            }
         }
         Action::CollagePreview(project) => {
             let input: Value = serde_json::from_slice(&body).map_err(|_| "拼图预览参数无效")?;
@@ -1357,6 +1421,69 @@ fn media_preview_response(bytes: Vec<u8>, mime:&'static str, range: Option<&str>
         result.headers_mut().insert(header::CONTENT_RANGE, range.parse().expect("numeric range"));
     }
     result
+}
+
+#[cfg(test)]
+#[test]
+fn rongjing_preview_activity_routes_are_separate_from_formal_jobs() {
+    let project = Uuid::new_v4().to_string();
+    let preview = Uuid::new_v4().to_string();
+    let base = format!("/api/projects/{project}/rongjing/preview-jobs/{preview}");
+    assert!(matches!(
+        route(&Method::POST, &format!("{base}/lease")),
+        Some(Action::LeaseMediaPreview(owner, id)) if owner == project && id == preview
+    ));
+    assert!(matches!(
+        route(&Method::POST, &format!("{base}/cancel")),
+        Some(Action::CancelMediaPreview(owner, id)) if owner == project && id == preview
+    ));
+    assert!(route(&Method::GET, &format!("{base}/lease")).is_none());
+    let formal_job = format!("/api/projects/{project}/rongjing/jobs/{preview}/cancel");
+    assert!(matches!(route(&Method::POST, &formal_job), Some(Action::Cancel(..))));
+}
+
+#[cfg(test)]
+#[test]
+fn rongjing_active_preview_survives_eviction_until_released() {
+    let mut store = PreviewFiles::default();
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(b"video").unwrap();
+    let job = PreviewJob {
+        project: "owner".into(),
+        kind: PreviewKind::PageVideo(None, "fixture"),
+        expires_at: 0,
+    };
+    let id = keep_preview_assets(&mut store.results, file, None, Some(job), 8).unwrap();
+    let job = store.media_job("owner", &id).unwrap();
+    assert!(job.set_playing(true) > preview_now());
+    assert!(store.media_job("other", &id).is_err());
+
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(b"old").unwrap();
+    let old = keep_preview(&mut store.results, file, 8).unwrap();
+    assert!(store.media_job("owner", &old).is_err());
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(b"four").unwrap();
+    assert!(keep_preview(&mut store.results, file, 8).is_err());
+    assert_eq!(store.results.len(), 2);
+
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(b"new").unwrap();
+    keep_preview(&mut store.results, file, 8).unwrap();
+    assert!(preview_bytes(&mut store.results, &old).unwrap().is_none());
+    assert_eq!(preview_bytes(&mut store.results, &id).unwrap().unwrap(), b"video");
+
+    let job = store.media_job("owner", &id).unwrap();
+    assert!(job.set_playing(false) <= preview_now());
+    let closed = preview_record(&id, job);
+    assert_eq!(closed["status"], "completed");
+    assert!(closed["expiresAt"].is_u64());
+    assert!(preview_bytes(&mut store.results, &id).unwrap().is_some());
+
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(b"12345678").unwrap();
+    keep_preview(&mut store.results, file, 8).unwrap();
+    assert!(preview_bytes(&mut store.results, &id).unwrap().is_none());
 }
 
 #[cfg(test)]

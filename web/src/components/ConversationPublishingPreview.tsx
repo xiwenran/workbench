@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
-import type { ZhifaImportPreview } from '@core/zhifa-integration-types.js';
-import { conversationApi } from '../lib/conversation-api.js';
+import { conversationApi, type ConversationPublishingImportPreview } from '../lib/conversation-api.js';
 
 export function ConversationPublishingPreview({ threadId }: { threadId: string }) {
-  const [preview, setPreview] = useState<ZhifaImportPreview | null>(null);
+  const [preview, setPreview] = useState<ConversationPublishingImportPreview | null>(null);
   const [finding, setFinding] = useState(false);
   const [jobId, setJobId] = useState('');
   const [error, setError] = useState('');
@@ -35,7 +34,7 @@ export function ConversationPublishingPreview({ threadId }: { threadId: string }
         {Boolean(row.tags?.length) && <p>{row.tags?.join(' ')}</p>}
       </details>
     )}
-    {jobId ? <p role="status">飞书建档已开始，任务编号 {jobId}</p> :
+    {jobId || preview.jobId ? <p role="status">飞书建档已开始，任务编号 {jobId || preview.jobId}</p> :
       <button type="button" disabled={finding} onClick={() => void confirm(preview.previewId)}>{finding ? '正在确认' : '确认导入飞书'}</button>}
     {error && <p role="alert">{error}</p>}
   </section>;

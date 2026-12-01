@@ -147,6 +147,22 @@ pub(crate) fn reveal_file(
 }
 
 pub(crate) fn publishing_images(root: &Dir, artifact: &str) -> io::Result<Vec<PathBuf>> {
+    let paths = publishing_image_names(root, artifact, &[])?;
+    for image in &paths { open_file(root, image)?; }
+    Ok(paths)
+}
+
+/// Resolve the same ordered artifact inventory during a backup preview, before its files exist.
+pub(crate) fn publishing_image_names(root: &Dir, artifact: &str, incoming: &[&Path]) -> io::Result<Vec<PathBuf>> {
+    let names = |directory: &Path| -> io::Result<Vec<String>> {
+        let mut names = entries(root, directory, false)?;
+        names.extend(incoming.iter().filter(|file| file.parent() == Some(directory))
+            .filter_map(|file| file.file_name()?.to_str())
+            .filter(|name| visible_entry_name(name)).map(str::to_owned));
+        names.sort();
+        names.dedup();
+        Ok(names)
+    };
     let paths = if let Some(text) = artifact.strip_prefix("text-tool::") {
         let (tool, name) = text.split_once("::").ok_or_else(invalid_artifact)?;
         let segment = |value: &str| {
@@ -155,15 +171,16 @@ pub(crate) fn publishing_images(root: &Dir, artifact: &str) -> io::Result<Vec<Pa
                 && components.next().is_none()
                 && !value.contains(['/', '\\', ':'])
         };
-        if !segment(tool) || !segment(name) {
+        if !segment(tool) || !segment(name) || !visible_entry_name(tool) || !visible_entry_name(name) {
             return Err(invalid_artifact());
         }
         let tools = Path::new("text-tools");
-        if !entries(root, tools, true)?.iter().any(|entry| entry == tool) {
+        let directory = tools.join(tool);
+        if !entries(root, tools, true)?.iter().any(|entry| entry == tool)
+            && !incoming.iter().any(|file| file.parent() == Some(directory.as_path())) {
             return Err(invalid_artifact());
         }
-        let directory = tools.join(tool);
-        if !entries(root, &directory, false)?.iter().any(|entry| entry == name) {
+        if !names(&directory)?.iter().any(|entry| entry == name) {
             return Err(invalid_artifact());
         }
         vec![directory.join(name)]
@@ -173,16 +190,13 @@ pub(crate) fn publishing_images(root: &Dir, artifact: &str) -> io::Result<Vec<Pa
             .ok_or_else(invalid_artifact)?;
         let timestamp = parse_timestamp(timestamp).ok_or_else(invalid_artifact)?;
         let folder = Path::new("visuals");
-        entries(root, folder, false)?.into_iter()
+        names(folder)?.into_iter()
             .filter(|name| visual_key(name) == Some((tool, timestamp)))
             .map(|name| folder.join(name)).collect()
     };
     let images = paths.into_iter().filter(|path| image_mime(path).is_some()).collect::<Vec<_>>();
     if images.is_empty() {
         return Err(invalid_artifact());
-    }
-    for image in &images {
-        open_file(root, image)?;
     }
     Ok(images)
 }
@@ -581,6 +595,14 @@ pub(super) fn directory(root: &Dir, path: &Path) -> io::Result<Dir> {
     })
 }
 
+fn visible_entry_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    !name.starts_with('.') && !name.contains(['\\', ':'])
+        && !lower.contains("credentials") && !lower.contains("secrets")
+        && !matches!(lower.as_str(), "auth.json" | "token.json" | "tokens.json")
+        && !lower.ends_with(".key") && !lower.ends_with(".pem")
+}
+
 fn entries(root: &Dir, path: &Path, folders: bool) -> io::Result<Vec<String>> {
     let dir = match directory(root, path) {
         Ok(dir) => dir,
@@ -593,15 +615,7 @@ fn entries(root: &Dir, path: &Path, folders: bool) -> io::Result<Vec<String>> {
         let kind = entry.file_type()?;
         if (folders && kind.is_dir()) || (!folders && kind.is_file()) {
             if let Ok(name) = entry.file_name().into_string() {
-                let lower = name.to_ascii_lowercase();
-                if !name.starts_with('.')
-                    && !name.contains(['\\', ':'])
-                    && !lower.contains("credentials")
-                    && !lower.contains("secrets")
-                    && !matches!(lower.as_str(), "auth.json" | "token.json" | "tokens.json")
-                    && !lower.ends_with(".key")
-                    && !lower.ends_with(".pem")
-                {
+                if visible_entry_name(&name) {
                     names.push(name);
                 }
             }

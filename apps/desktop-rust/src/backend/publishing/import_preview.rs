@@ -1,11 +1,12 @@
 use super::{
     bitbrowser, cli_workspace,
     collation::Collator,
-    feishu::{self, Platform, ProjectAnchor},
-    import_schedule,
+    feishu::{self, ImportWriter, Platform, ProjectAnchor},
+    import_confirm, import_schedule,
     local::schedule::scheduled_time,
     sources::{import_material, ImportMaterial},
-    yixiaoer, Backend, Body,
+    yixiaoer::{self, ApprovedCard, CardSelection},
+    Backend, Body,
 };
 use crate::{
     backend::{error, json_response},
@@ -63,6 +64,12 @@ impl Previews {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Entry {
     channel: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "card_selection"
+    )]
+    product_card: Option<CardSelection>,
     bitbrowser: Option<BitBrowser>,
     source_id: String,
     scan_id: String,
@@ -77,6 +84,14 @@ struct Entry {
     tags: Vec<String>,
     topic: Option<String>,
 }
+
+fn card_selection<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<CardSelection>, D::Error> {
+    CardSelection::deserialize(input).map(Some)
+}
+
+pub(super) const PRODUCT_CARD_FIELD: &str = "小红书挂车规格ID";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -109,6 +124,7 @@ struct Ready {
     fields: Value,
     binding: Value,
     existing: Option<String>,
+    card: Option<ApprovedCard>,
 }
 
 struct AccountSnapshot {
@@ -217,6 +233,7 @@ pub(super) fn build(
         });
     let mut ready = Vec::new();
     let mut seen = HashSet::new();
+    let mut cards = HashMap::new();
     for (index, draft) in drafts {
         let note = draft.input.note_key.clone();
         let outcome = (|| -> Result<(Value, Option<Ready>), String> {
@@ -233,9 +250,29 @@ pub(super) fn build(
                 }
                 _ => None,
             };
-            schema(draft.platform, draft.input.channel.as_deref(), fields)?;
+            schema(
+                draft.platform,
+                draft.input.channel.as_deref(),
+                draft.input.product_card.is_some(),
+                fields,
+            )?;
             let binding = binding(backend, &owner, project, &draft, account)?;
             draft.material.verify(&owner, &current)?;
+            let product_card = if let Some(selection) = &draft.input.product_card {
+                let query = selection.query(&draft.topic)?;
+                let account_id = binding["id"].as_str().ok_or("商品卡发布账号无效")?;
+                let key = (
+                    draft.input.account_name.clone(),
+                    account_id.to_owned(),
+                    query,
+                );
+                let resolved = cards.entry(key.clone()).or_insert_with(|| {
+                    yixiaoer::preview_card(backend, &key.0, &key.1, &key.2, &current)
+                });
+                Some(resolved.clone()?)
+            } else {
+                None
+            };
             if !seen.insert((draft.platform.key(), draft.fingerprint.clone())) {
                 return Err("同一批次含有重复导入指纹".into());
             }
@@ -256,22 +293,16 @@ pub(super) fn build(
                 .transpose()?;
             let bit = draft.input.channel.as_deref() == Some("bitbrowser");
             let mut recovered = None;
-            if let Some(record) = &link {
-                if !bit {
-                    return Ok((
-                        json!({"noteKey":note,"status":"skipped","recordId":record,
-                        "fingerprint":draft.fingerprint}),
-                        None,
-                    ));
-                }
-                recovered = Some(verify_recovered(
-                    backend,
-                    &draft,
-                    duplicate.ok_or("原飞书记录已变化")?,
-                    &current,
-                )?);
-            }
             let mut payload = fields_for(&draft);
+            let mut visible = json!({"noteKey":note,"status":"preview","fingerprint":draft.fingerprint,
+                "title":draft.input.title,"description":draft.input.body,"tags":draft.input.tags,
+                "accountName":draft.input.account_name,"scheduledAt":draft.input.scheduled_at,
+                "topic":draft.topic,"platform":draft.input.platform,
+                "imageCount":draft.material.images.len(),"videoCount":draft.material.videos.len()});
+            if let Some(card) = &product_card {
+                payload[PRODUCT_CARD_FIELD] = json!(card.sku_id);
+                visible["productCard"] = json!(card);
+            }
             if draft.platform == Platform::Xiaohongshu && !fields.contains_key("小红书发布渠道")
             {
                 payload
@@ -279,11 +310,71 @@ pub(super) fn build(
                     .expect("fields_for returns an object")
                     .remove("小红书发布渠道");
             }
-            let mut visible = json!({"noteKey":note,"status":"preview","fingerprint":draft.fingerprint,
-                "title":draft.input.title,"description":draft.input.body,"tags":draft.input.tags,
-                "accountName":draft.input.account_name,"scheduledAt":draft.input.scheduled_at,
-                "topic":draft.topic,"platform":draft.input.platform,
-                "imageCount":draft.material.images.len(),"videoCount":draft.material.videos.len()});
+            if let Some(record) = &link {
+                let original = duplicate.ok_or("原飞书记录已变化")?;
+                if let Some(card) = &product_card {
+                    let mut writer =
+                        ImportWriter::open(backend, draft.platform, destination, &current)?;
+                    let saved = yixiaoer::read_approved_card(
+                        &backend.engine.app_data,
+                        &writer.card_filename(record)?,
+                    )?;
+                    if original.record["xiaohongshuCartSkuId"] != card.sku_id
+                        || original.record["xiaohongshuAccount"] != draft.input.account_name
+                        || original.record["xiaohongshuPublishChannel"] != "蚁小二"
+                        || saved.as_ref().is_some_and(|saved| saved != card)
+                    {
+                        return Err("同指纹原记录的商品卡与本次选择不一致，请核对原笔记".into());
+                    }
+                    if saved.is_none() {
+                        let record = writer
+                            .locate(&draft.fingerprint, &current)?
+                            .filter(|row| {
+                                row["recordId"] == *record
+                                    && row["recordFingerprint"]
+                                        == original.record["recordFingerprint"]
+                            })
+                            .ok_or("原飞书记录已变化，请核对原记录")?;
+                        let hashes = draft
+                            .material
+                            .images
+                            .iter()
+                            .map(|file| file.sha256())
+                            .collect::<Vec<_>>();
+                        import_confirm::verify_card_recovery(
+                            &owner,
+                            project,
+                            &writer,
+                            &draft.fingerprint,
+                            card,
+                            &payload,
+                            &hashes,
+                            &record,
+                        )?;
+                        recovered = Some(
+                            record["recordFingerprint"]
+                                .as_str()
+                                .ok_or("原飞书记录身份无效")?
+                                .to_owned(),
+                        );
+                    }
+                }
+                if !bit && recovered.is_none() {
+                    if product_card.is_some() {
+                        visible["status"] = json!("skipped");
+                        visible["recordId"] = json!(record);
+                        return Ok((visible, None));
+                    }
+                    return Ok((
+                        json!({"noteKey":note,"status":"skipped","recordId":record,
+                        "fingerprint":draft.fingerprint}),
+                        None,
+                    ));
+                }
+                if bit {
+                    recovered = Some(verify_recovered(backend, &draft, original, &current)?);
+                }
+            }
             if let Some(record) = &link {
                 visible["recordId"] = json!(record);
             }
@@ -294,6 +385,7 @@ pub(super) fn build(
                     fields: payload,
                     binding: json!({"account":binding,"destination":destination,"recoveredRecordFingerprint":recovered}),
                     existing: link,
+                    card: product_card,
                 }),
             ))
         })();
@@ -392,9 +484,11 @@ pub(super) fn build(
             "workspaceRevision":workspace["revision"],"entries":ready.iter().map(|(_,row)|json!({
                 "input":row.material.input,"topic":row.material.topic,"fingerprint":row.material.fingerprint,
                 "fields":row.fields,"source":row.material.material.proof(),"binding":row.binding,
-                "existingRecordId":row.existing,
+                "existingRecordId":row.existing,"productCard":row.card,
             })).collect::<Vec<_>>(),"approvals":approvals});
-        let approval = if approvals.as_array().is_some_and(|rows| !rows.is_empty()) {
+        let approval = if approvals.as_array().is_some_and(|rows| !rows.is_empty())
+            || ready.iter().any(|(_, entry)| entry.card.is_some())
+        {
             Some(sha(&proof.to_string()))
         } else {
             None
@@ -450,6 +544,14 @@ fn prepare(
         &input.note_key,
         input.image_indexes.as_deref(),
     )?;
+    if input.product_card.is_some()
+        && (platform != Platform::Xiaohongshu
+            || input.bitbrowser.is_some()
+            || material.images.is_empty()
+            || !material.videos.is_empty())
+    {
+        return Err("商品卡仅支持蚁小二渠道的小红书图文笔记".into());
+    }
     let original_topic = input
         .topic
         .as_deref()
@@ -541,6 +643,7 @@ fn legacy_fingerprint(
 fn schema(
     platform: Platform,
     channel: Option<&str>,
+    product_card: bool,
     known: &BTreeMap<String, u64>,
 ) -> Result<(), String> {
     let mut fields = vec![
@@ -557,6 +660,9 @@ fn schema(
             fields.extend([("小红书账号", 3), ("小红书发布状态", 3)]);
             if channel == Some("bitbrowser") || known.contains_key("小红书发布渠道") {
                 fields.push(("小红书发布渠道", 3));
+            }
+            if product_card {
+                fields.push((PRODUCT_CARD_FIELD, 1));
             }
         }
         Platform::Douyin => fields.extend([("抖音账号", 3), ("笔记主题", 1)]),
@@ -823,13 +929,18 @@ fn import_preview_matches_legacy_fingerprint_and_table_requirements() {
     .into_iter()
     .map(|(name, kind)| (name.to_owned(), kind))
     .collect::<BTreeMap<_, _>>();
-    assert!(schema(Platform::Xiaohongshu, Some("bitbrowser"), &fields).is_err());
-    assert!(schema(Platform::Xiaohongshu, None, &fields).is_ok());
+    assert!(schema(Platform::Xiaohongshu, Some("bitbrowser"), false, &fields).is_err());
+    assert!(schema(Platform::Xiaohongshu, None, false, &fields).is_ok());
+    assert!(schema(Platform::Xiaohongshu, None, true, &fields).is_err());
+    fields.insert(PRODUCT_CARD_FIELD.into(), 3);
+    assert!(schema(Platform::Xiaohongshu, None, true, &fields).is_err());
+    fields.insert(PRODUCT_CARD_FIELD.into(), 1);
+    assert!(schema(Platform::Xiaohongshu, None, true, &fields).is_ok());
     fields.insert("小红书发布渠道".into(), 3);
-    assert!(schema(Platform::Xiaohongshu, Some("bitbrowser"), &fields).is_ok());
+    assert!(schema(Platform::Xiaohongshu, Some("bitbrowser"), false, &fields).is_ok());
     fields.insert("素材".into(), 1);
-    assert!(schema(Platform::Xiaohongshu, Some("bitbrowser"), &fields).is_err());
-    assert!(schema(Platform::Douyin, None, &fields).is_err());
+    assert!(schema(Platform::Xiaohongshu, Some("bitbrowser"), false, &fields).is_err());
+    assert!(schema(Platform::Douyin, None, false, &fields).is_err());
     let accounts = json!([
         {"id":"old","platformName":"小红书","aliases":["已改名"]},
         {"id":"new","platformName":"小红书","aliases":["原名称"]},

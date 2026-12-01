@@ -1759,7 +1759,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
         }} />
         {followupSendingThread && followupSendingThread === threadId && <p className="conversation__process-waiting" role="status">发送中</p>}
-        {!isTauriRuntime() && !preparation && threadId && lastTurn?.status === "completed" && !running && !activeTurn &&
+        {(!isTauriRuntime() || (threadLink?.threadId === threadId && 'rustPublishingTool' in threadLink && threadLink.rustPublishingTool === true))
+          && !preparation && threadId && lastTurn?.status === "completed" && !running && !activeTurn &&
           <ConversationPublishingPreview key={`publishing:${threadId}:${lastTurn.id}`} threadId={threadId} />}
         {!preparation && threadId && !running && !activeTurn && <section aria-label="管线结果入口">{items.filter(({ item }) => item.id && (item.type === 'dynamicToolCall' && item.tool === 'echo_pipeline_preview' || item.type === 'commandExecution' && String(item.command ?? '').includes('bridge.py') && String(item.command ?? '').includes('--bound-context'))).map(entry => <button className="ghost-button" key={entry.key} onClick={() => { setPipelineNotice(''); setPipelineSource({ threadId, turnId: entry.turnId, itemId: String(entry.item.id) }); }}>审阅管线成品</button>)}</section>}
         {controlledWorkflow?.results}

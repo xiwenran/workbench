@@ -34,6 +34,28 @@ pub(in crate::backend::publishing) enum SubmissionReceipt {
     Unknown(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::backend::publishing) enum AccountPreflightFailure {
+    Frozen,
+    LoginExpired,
+}
+
+impl AccountPreflightFailure {
+    pub(in crate::backend::publishing) fn code(self) -> &'static str {
+        match self {
+            Self::Frozen => "ACCOUNT_FROZEN",
+            Self::LoginExpired => "ACCOUNT_LOGIN_EXPIRED",
+        }
+    }
+
+    pub(in crate::backend::publishing) fn reason(self) -> &'static str {
+        match self {
+            Self::Frozen => "蚁小二账号已冻结，请解除冻结后重新安排发布",
+            Self::LoginExpired => "蚁小二账号登录失效，请重新登录后重新安排发布",
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub(in crate::backend::publishing) struct Media {
     key: String,
@@ -50,7 +72,7 @@ impl Sender {
         account_id: &str,
         alias: &str,
         guard: &impl Fn() -> Result<(), String>,
-    ) -> Result<Self, String> {
+    ) -> Result<(Self, Option<AccountPreflightFailure>), String> {
         if !id(account_id) {
             return Err("原发布账号编号无效".into());
         }
@@ -61,8 +83,9 @@ impl Sender {
             author_id: String::new(),
             platform,
         };
-        sender.author_id = sender.read_author(backend, alias, guard)?;
-        Ok(sender)
+        let (author_id, failure) = sender.read_author(backend, alias, guard)?;
+        sender.author_id = author_id;
+        Ok((sender, failure))
     }
 
     pub(in crate::backend::publishing) fn approval_identity(&self) -> (&str, &str, Option<&str>) {
@@ -83,11 +106,12 @@ impl Sender {
         backend: &Backend,
         alias: &str,
         guard: &impl Fn() -> Result<(), String>,
-    ) -> Result<(), String> {
-        if self.read_author(backend, alias, guard)? != self.author_id {
+    ) -> Result<Option<AccountPreflightFailure>, String> {
+        let (author, failure) = self.read_author(backend, alias, guard)?;
+        if author != self.author_id {
             return Err("原平台账号身份已变化，请重新核对".into());
         }
-        Ok(())
+        Ok(failure)
     }
 
     pub(in crate::backend::publishing) fn resolve_product_card(
@@ -130,14 +154,14 @@ impl Sender {
         backend: &Backend,
         alias: &str,
         guard: &impl Fn() -> Result<(), String>,
-    ) -> Result<String, String> {
+    ) -> Result<(String, Option<AccountPreflightFailure>), String> {
         let request = |url: &Url, key: &str| {
             guard()?;
             self.current(backend)?;
             get_yixiaoer(url, key)
         };
         let rows = read_account_rows(&self.profile, request)?;
-        let account = validate_account(&rows, self.platform, &self.account_id, alias)?;
+        let (account, failure) = validate_account(&rows, self.platform, &self.account_id, alias)?;
         let author = if let Some(author) = super::json_id(&account["platformAuthorId"]) {
             author
         } else {
@@ -149,18 +173,24 @@ impl Sender {
                     let mut url = url.clone();
                     if url.path() == "/api/platform-accounts" {
                         url.query_pairs_mut()
-                            .append_pair("platform", self.platform.name())
-                            .append_pair("loginStatus", "1");
+                            .append_pair("platform", self.platform.name());
+                        if failure.is_none() {
+                            url.query_pairs_mut().append_pair("loginStatus", "1");
+                        }
                     }
                     request(&url, key)
                 },
             )?;
-            let account = validate_account(&legacy, self.platform, &self.account_id, alias)?;
+            let (account, legacy_failure) =
+                validate_account(&legacy, self.platform, &self.account_id, alias)?;
+            if legacy_failure != failure {
+                return Err("蚁小二原账号的两次查询状态不一致，请重新核对".into());
+            }
             super::json_id(&account["platformAuthorId"]).ok_or("蚁小二缺少原平台账号身份")?
         };
         guard()?;
         self.current(backend)?;
-        Ok(author)
+        Ok((author, failure))
     }
 
     pub(in crate::backend::publishing) fn upload(
@@ -247,7 +277,7 @@ fn validate_account<'a>(
     platform: Platform,
     account_id: &str,
     alias: &str,
-) -> Result<&'a Value, String> {
+) -> Result<(&'a Value, Option<AccountPreflightFailure>), String> {
     let original = rows
         .iter()
         .find(|row| super::json_id(&row["id"]).as_deref() == Some(account_id))
@@ -262,9 +292,17 @@ fn validate_account<'a>(
     {
         return Err("蚁小二平台账号与准备清单不一致".into());
     }
-    let login_ok = projected["loginStatus"] == 1 || projected["loginStatus"] == "1";
-    if !login_ok
-        || projected["frozen"] == true
+    if original["isFreeze"] == true || original["frozen"] == true {
+        return Ok((original, Some(AccountPreflightFailure::Frozen)));
+    }
+    let status = &projected["loginStatus"];
+    if status == 2 || status == "2" {
+        return Ok((original, Some(AccountPreflightFailure::LoginExpired)));
+    }
+    if status != 1 && status != "1" {
+        return Err("蚁小二未返回可识别的账号登录状态，待核验".into());
+    }
+    if projected["frozen"] == true
         || ["operable", "authenticated"]
             .iter()
             .any(|flag| projected[*flag] == false)
@@ -274,7 +312,7 @@ fn validate_account<'a>(
     {
         return Err("蚁小二原账号未登录或不可发布".into());
     }
-    Ok(original)
+    Ok((original, None))
 }
 
 fn response_ok(reply: &Reply) -> bool {
@@ -602,7 +640,46 @@ fn picture_submission_keeps_account_cover_topics_and_exact_provider_receipt() {
     )
     .is_ok());
     profile["isFreeze"] = Value::Bool(true);
-    assert!(validate_account(&[profile], Platform::Douyin, "exact-account", "原发布账号").is_err());
+    assert_eq!(
+        validate_account(&[profile], Platform::Douyin, "exact-account", "原发布账号")
+            .unwrap()
+            .1,
+        Some(AccountPreflightFailure::Frozen)
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn xiaohongshu_account_preflight_requires_explicit_provider_status_and_original_identity() {
+    let mut row = json!({"id":"exact-account","platformName":"小红书","status":"2",
+        "platformAccountName":"原发布账号","platformAuthorId":"author-1"});
+    let check = |row: &Value, alias| {
+        validate_account(
+            std::slice::from_ref(row),
+            Platform::Xiaohongshu,
+            "exact-account",
+            alias,
+        )
+        .map(|(_, failure)| failure)
+    };
+    assert_eq!(
+        check(&row, "原发布账号"),
+        Ok(Some(AccountPreflightFailure::LoginExpired))
+    );
+    assert!(check(&row, "另一个账号").is_err());
+    row["status"] = json!(3);
+    assert!(check(&row, "原发布账号").is_err());
+    row["frozen"] = Value::Bool(true);
+    assert_eq!(
+        check(&row, "原发布账号"),
+        Ok(Some(AccountPreflightFailure::Frozen))
+    );
+    row["frozen"] = json!("true");
+    assert!(check(&row, "原发布账号").is_err());
+    row["frozen"] = Value::Bool(false);
+    row["status"] = json!(1);
+    row["authenticated"] = Value::Bool(false);
+    assert!(check(&row, "原发布账号").is_err());
 }
 
 #[cfg(test)]

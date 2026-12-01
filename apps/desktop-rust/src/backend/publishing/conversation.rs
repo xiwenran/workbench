@@ -1,10 +1,12 @@
-use super::{feishu::ProjectAnchor, schedule_scan, Backend};
+use super::{feishu::ProjectAnchor, schedule_scan, yixiaoer, Backend};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
 mod approval;
+mod import;
 pub(in crate::backend) use approval::{handle as handle_approval, route as approval_route, Board};
+pub(in crate::backend) use import::{handle as handle_import, route as import_route};
 
 pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(), String> {
     let Some((project, cwd)) =
@@ -16,9 +18,13 @@ pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(
     if anchor.path() != cwd || !anchor.current(backend, &project) {
         return Err("发布会话与当前发布工作区不匹配".into());
     }
+    let server = backend.engine.server()?;
+    let anchor = Arc::new(anchor);
+    let imports = import::Session::new(Arc::downgrade(&server), Arc::clone(&anchor), &project);
+    backend.publishing_approvals.imports.clear(thread)?;
     let app = Arc::downgrade(backend);
     let thread_id = thread.to_owned();
-    backend.engine.server()?.bind_publishing_tool(
+    server.bind_publishing_tool(
         thread,
         Arc::new(move |arguments, active| {
             let backend = app.upgrade().ok_or("原工作台已关闭")?;
@@ -31,20 +37,26 @@ pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(
                 }
                 Ok(())
             };
-            run(&backend, &thread_id, &project, arguments, &alive)
+            run(&backend, &thread_id, &project, &imports, arguments, &alive)
         }),
     )
 }
 
 pub(crate) fn spec() -> Value {
     json!({"type":"function","name":crate::codex::PUBLISHING_TOOL,
-        "description":"查询当前发布项目、准备资料或生成确认卡。比特图文用 browserPreview 打开预览，预览就绪且到期后用 browserSubmit 生成发布确认，实际发布必须由用户点击确认卡。其他图文用 previewSchedule 生成排期确认。",
+        "description":"查询发布项目、准备资料或生成确认卡。新笔记用 accounts 查询账号，importSources 和 importScan 查看已登记素材，productCards 查看指定小红书账号可挂商品。本人要求建档时用 importPreview 逐篇生成飞书建档预览，由本人在本会话确认。importJob 查询原建档任务。对已有飞书记录，比特图文用 browserPreview 打开预览，预览就绪且到期后用 browserSubmit 生成发布确认，实际发布由本人确认。其他图文用 previewSchedule 生成排期确认。",
         "inputSchema":{"type":"object","additionalProperties":false,
-            "properties":{"action":{"type":"string","enum":["scan","preparations","jobs","prepare","download","previewSchedule","browserPreview","browserSubmit"]},
+            "properties":{"action":{"type":"string","enum":["scan","preparations","jobs","prepare","download","previewSchedule","browserPreview","browserSubmit","accounts","importSources","importScan","productCards","importPreview","importJob"]},
             "platform":{"type":"string","enum":["xiaohongshu","douyin","all"]},
             "records":{"type":"array","items":{"type":"object","additionalProperties":false,
                 "properties":{"recordId":{"type":"string"},"platform":{"type":"string","enum":["xiaohongshu","douyin"]}},
                 "required":["recordId","platform"]}},
+            "sourceIds":{"type":"array","items":{"type":"string"},"maxItems":50,"description":"importScan 使用已登记来源编号，省略时扫描排期草稿已选的来源。"},
+            "offset":{"type":"integer","minimum":0,"description":"importScan 用于查看后续笔记，沿用原 sourceIds 与上页 nextOffset。"},
+            "accountName":{"type":"string","description":"productCards 使用 accounts 返回的准确小红书账号名。"},
+            "keyword":{"type":"string"},"cursor":{"type":"string","description":"使用 productCards 返回的 nextPage。"},"productId":{"type":"string"},
+            "notes":{"type":"array","minItems":1,"maxItems":500,"description":"importPreview 仅使用本回合 importScan 返回的来源和笔记；仅在本人要求挂商品时传 productCard，普通图文省略。","items":import::note_schema()},
+            "jobId":{"type":"string"},
             "preparationId":{"type":"string"},"recordId":{"type":"string"}},"required":["action"]}})
 }
 
@@ -56,6 +68,25 @@ pub(crate) fn spec() -> Value {
     deny_unknown_fields
 )]
 enum Action {
+    Accounts,
+    ImportSources,
+    ImportScan {
+        source_ids: Option<Vec<String>>,
+        #[serde(default)]
+        offset: usize,
+    },
+    ProductCards {
+        account_name: String,
+        keyword: Option<String>,
+        cursor: Option<String>,
+        product_id: Option<String>,
+    },
+    ImportPreview {
+        notes: Vec<Value>,
+    },
+    ImportJob {
+        job_id: String,
+    },
     Scan {
         platform: Option<String>,
     },
@@ -86,6 +117,7 @@ fn run(
     backend: &Backend,
     thread: &str,
     project: &str,
+    imports: &import::Session,
     arguments: &Value,
     alive: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
@@ -93,6 +125,35 @@ fn run(
     let input: Action =
         serde_json::from_value(arguments.clone()).map_err(|_| "发布会话操作参数无效")?;
     let result = match input {
+        Action::Accounts => {
+            let data = yixiaoer::accounts(backend, project).map_err(|(_, message)| message)?;
+            import::account_view(&data)
+        }
+        Action::ImportSources => imports.sources(backend)?,
+        Action::ImportScan { source_ids, offset } => {
+            imports.scan(backend, source_ids, offset, alive)?
+        }
+        Action::ProductCards {
+            account_name,
+            keyword,
+            cursor,
+            product_id,
+        } => {
+            let mut fields = serde_json::Map::new();
+            fields.insert("accountName".into(), json!(account_name));
+            if let Some(keyword) = keyword {
+                fields.insert("keyword".into(), json!(keyword));
+            }
+            if let Some(cursor) = cursor {
+                fields.insert("cursor".into(), json!(cursor));
+            }
+            if let Some(product_id) = product_id {
+                fields.insert("productId".into(), json!(product_id));
+            }
+            yixiaoer::scoped_products(backend, project, fields, alive)?
+        }
+        Action::ImportPreview { notes } => imports.preview(backend, thread, notes, alive)?,
+        Action::ImportJob { job_id } => import::job(backend, project, &job_id)?,
         Action::Scan { platform } => {
             let platforms = match platform.as_deref().unwrap_or("all") {
                 "xiaohongshu" => vec!["xiaohongshu".to_owned()],

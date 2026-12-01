@@ -9,6 +9,7 @@ use std::{
 pub(crate) const PUBLISHING: &str = "workbench_publishing";
 pub(crate) const PRODUCT: &str = "tuyan_product";
 pub(crate) const MOBILE: &str = "tuyan_mobile_douyin";
+pub(crate) const BROWSER: &str = "tuyan_browser";
 pub(crate) type Handler =
     Arc<dyn Fn(&Value, &dyn Fn() -> bool) -> Result<Value, String> + Send + Sync>;
 
@@ -52,6 +53,12 @@ impl Registry {
 
     pub(super) fn discard_once(&mut self, thread: &str) {
         if self.bindings.get(thread).is_some_and(|bound| bound.once) {
+            self.bindings.remove(thread);
+        }
+    }
+
+    pub(super) fn discard_browser(&mut self, thread: &str) {
+        if self.bindings.get(thread).is_some_and(|bound| bound.tool == BROWSER) {
             self.bindings.remove(thread);
         }
     }
@@ -139,7 +146,15 @@ impl Dispatch {
                     } else {
                         Err("原会话已结束".into())
                     };
-                    reply(&sink, work.rpc_id, result);
+                    if work.tool == BROWSER {
+                        if let Ok(data) = result {
+                            reply_result(&sink, work.rpc_id, browser_result(data));
+                        } else {
+                            reply(&sink, work.rpc_id, result);
+                        }
+                    } else {
+                        reply(&sink, work.rpc_id, result);
+                    }
                 }
             })?;
         Ok(Self { work, writer })
@@ -152,11 +167,13 @@ impl Dispatch {
         let thread = params["threadId"].as_str().unwrap_or_default();
         let turn = params["turnId"].as_str().unwrap_or_default();
         let tool = params["tool"].as_str().unwrap_or_default();
-        if !matches!(tool, PUBLISHING | PRODUCT | MOBILE) {
+        if !matches!(tool, PUBLISHING | PRODUCT | MOBILE | BROWSER) {
             reply(&self.writer, id, Err("这个工作台工具尚未接入重写版，未执行请求。".into()));
             return;
         }
         if !params["namespace"].is_null() || state.host_tools.handler(thread, turn, tool).is_none()
+            || (tool == BROWSER && !params["callId"].as_str()
+                .is_some_and(|id| !id.trim().is_empty() && id.len() <= 200))
         {
             reply(
                 &self.writer,
@@ -186,10 +203,6 @@ impl Dispatch {
 }
 
 fn reply(writer: &Weak<Mutex<ChildStdin>>, id: Value, result: Result<Value, String>) {
-    let Some(writer) = writer.upgrade() else {
-        return;
-    };
-    let Ok(mut pipe) = writer.lock() else { return };
     let (mut success, mut text) = match result {
         Ok(data) => (true, data.to_string()),
         Err(message) => (false, message),
@@ -198,9 +211,46 @@ fn reply(writer: &Weak<Mutex<ChildStdin>>, id: Value, result: Result<Value, Stri
         success = false;
         text = "查询结果过大，请缩小范围后重试。".into();
     }
-    let response = json!({"id":id,"result":{"success":success,
-        "contentItems":[{"type":"inputText","text":text}]}});
+    reply_result(writer, id, json!({"success":success,"contentItems":[{"type":"inputText","text":text}]}));
+}
+
+fn reply_result(writer: &Weak<Mutex<ChildStdin>>, id: Value, result: Value) {
+    let Some(writer) = writer.upgrade() else { return };
+    let Ok(mut pipe) = writer.lock() else { return };
+    let response = json!({"id":id,"result":result});
     let _ = writeln!(pipe, "{response}");
+}
+
+fn browser_result(result: Value) -> Value {
+    let mut text_left = 128 * 1024;
+    let mut image_left = 4_000_000;
+    let mut items = Vec::new();
+    for part in result["content"].as_array().into_iter().flatten().take(22) {
+        match part["type"].as_str() {
+            Some("text") => {
+                if let Some(text) = part["text"].as_str().filter(|text| text.len() <= text_left) {
+                    text_left -= text.len();
+                    items.push(json!({"type":"inputText","text":text}));
+                }
+            }
+            Some("image") => {
+                if let (Some(mime @ ("image/png" | "image/jpeg" | "image/webp")), Some(data)) =
+                    (part["mimeType"].as_str(), part["data"].as_str().filter(|data| {
+                        !data.is_empty() && data.len() <= image_left && data.bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
+                    }))
+                {
+                    image_left -= data.len();
+                    items.push(json!({"type":"inputImage","imageUrl":format!("data:{mime};base64,{data}")}));
+                }
+            }
+            _ => {}
+        }
+    }
+    if items.is_empty() {
+        return json!({"success":false,"contentItems":[{"type":"inputText","text":"网页结果格式无效。"}]});
+    }
+    json!({"success":result["isError"] != true,"contentItems":items})
 }
 
 #[cfg(test)]

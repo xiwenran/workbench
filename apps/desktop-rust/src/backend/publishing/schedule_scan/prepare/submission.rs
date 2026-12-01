@@ -5,8 +5,8 @@ use super::{
 use crate::backend::{
     publishing::{
         schedule_scan::attempt::{
-            check_retry_basis, submit_receipted, FinalOutcome, RetryEvidence, RetryRound, Snapshot,
-            State, WireReceipt,
+            check_retry_basis, submit_checked, submit_receipted, FinalOutcome, RetryEvidence,
+            RetryRound, Snapshot, State, WireReceipt,
         },
         yixiaoer::{
             receipts::{lookup_recovery, Recovery},
@@ -131,7 +131,15 @@ pub(super) fn submit(
     send: bool,
     schedule_is_current: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
-    submit_inner(backend, request, send, schedule_is_current, None)
+    submit_inner(backend, request, send, false, schedule_is_current, None)
+}
+
+pub(super) fn submit_scheduled(
+    backend: &Backend,
+    request: Submit,
+    schedule_is_current: &impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    submit_inner(backend, request, true, true, schedule_is_current, None)
 }
 
 pub(super) fn retry_original(
@@ -147,6 +155,7 @@ pub(super) fn retry_original(
         backend,
         request,
         true,
+        false,
         schedule_is_current,
         Some(Box::new(before_new_post)),
     )
@@ -156,6 +165,7 @@ fn submit_inner(
     backend: &Backend,
     request: Submit,
     send: bool,
+    scheduled: bool,
     schedule_is_current: &impl Fn() -> Result<(), String>,
     mut before_new_post: Option<Box<dyn FnOnce() -> Result<(), String> + '_>>,
 ) -> Result<Value, String> {
@@ -451,9 +461,20 @@ fn submit_inner(
     } else if recovering && facts()?.record(&batch.source, &key.record_id)?.is_some() {
         return Err("已有其他发布事实，请核对原回执后再补发".into());
     }
-    let sender = Sender::authorize(backend, platform, &row.account_id, &row.account, &current)?;
+    let record_account_failure = scheduled && platform == Platform::Xiaohongshu;
+    let (sender, account_failure) =
+        Sender::authorize(backend, platform, &row.account_id, &row.account, &current)?;
+    if let Some(failure) = account_failure.filter(|_| !record_account_failure) {
+        return Err(failure.reason().into());
+    }
     let sku = original["xiaohongshuCartSkuId"].as_str();
     let read_product = || {
+        if platform == Platform::Xiaohongshu && sku.is_none() {
+            let name = batch.source.approved_card_filename(&key.record_id)?;
+            if crate::backend::publishing::yixiaoer::read_approved_card(&backend.engine.app_data, &name)?.is_some() {
+                return Err("飞书原记录的已确认商品规格被移除，请先核对商品卡".into());
+            }
+        }
         sku.map(|sku| {
             approved_card(
                 &backend.engine.app_data,
@@ -498,6 +519,33 @@ fn submit_inner(
     if approved != Some(approval.as_str()) {
         return Err("发布账号、配乐或准备清单已变化，请重新确认".into());
     }
+    if account_failure.is_some() {
+        let _prevent_cancel = store.lock()?;
+        let receipt = submit_checked(
+            &backend.engine.app_data,
+            &project,
+            &request.project_id,
+            &batch.source,
+            &key.record_id,
+            snapshot,
+            None,
+            &current,
+            || {
+                let failure = sender
+                    .verify_account(backend, &row.account, &current)?
+                    .ok_or("蚁小二原账号状态已恢复，请重新核对原排期")?;
+                verify_remote()?;
+                current()?;
+                sender.current(backend)?;
+                Ok(Some(failure))
+            },
+            || Err("账号预检分支禁止提交".into()),
+            || Err("账号预检分支禁止提交".into()),
+        )?;
+        return Ok(response(
+            serde_json::to_value(receipt).map_err(|_| "发布回执无法读取")?,
+        ));
+    }
     let account_lease = if platform == Platform::Xiaohongshu {
         let account = sender.approval_identity().0;
         let lease = crate::backend::publishing::account_safety::AccountLease::for_backend(
@@ -529,7 +577,14 @@ fn submit_inner(
     };
     let _prevent_cancel = store.lock()?;
     let verify_before_claim = || {
-        sender.verify_account(backend, &row.account, &current)?;
+        if let Some(failure) = sender.verify_account(backend, &row.account, &current)? {
+            if record_account_failure {
+                verify_remote()?;
+                through_commit()?;
+                return Ok(Some(failure));
+            }
+            return Err(failure.reason().into());
+        }
         if let Some(approved) = &approved_product {
             let product = sender.resolve_product_card(backend, &row.account, approved, &current)?;
             if read_product()?.as_ref() != Some(approved) {
@@ -538,7 +593,8 @@ fn submit_inner(
             sender.attach_product_card(&mut payload.borrow_mut(), product)?;
         }
         verify_remote()?;
-        through_commit()
+        through_commit()?;
+        Ok(None)
     };
     let post = || match sender.post_once(&payload.borrow()) {
         SubmissionReceipt::Accepted(id) => WireReceipt::Accepted(id),
@@ -563,12 +619,12 @@ fn submit_inner(
                 evidence,
                 snapshot,
             },
-            verify_before_claim,
+            || verify_before_claim().map(|_| ()),
             &through_commit,
             post,
         )?
     } else {
-        submit_receipted(
+        submit_checked(
             &backend.engine.app_data,
             &project,
             &request.project_id,

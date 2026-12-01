@@ -187,6 +187,7 @@ impl Facts {
                             events,
                             sync: json!({"state":"pending"}),
                             browser_origin: None,
+                            preflight_failure: None,
                         })
                         .map_err(|_| WRITE)?,
                     )

@@ -9,7 +9,7 @@ import type { LocalDraft } from "./zhifa-preparation.js";
 
 type Files = Record<string, string>;
 export interface ZhifaBackup { format: "tuyan.zhifa.backup"; version: 1; projectId: string; settings: ZhifaConfig; projectFiles: Files; publishFacts: Files }
-export interface ZhifaBackupPreview { previewId: string; expiresAt: number; files: number; media: number; facts: number; warnings: string[] }
+export interface ZhifaBackupPreview { previewId: string; expiresAt: number; files: number; media: number; facts: number; warnings: string[]; blockers?: string[] }
 export interface ZhifaBackupSettings { read(): Promise<ZhifaConfig>; apply(expected: string, value: ZhifaConfig): Promise<void> }
 interface Project { root: string; factsRoot: string; sources: ZhifaSource[]; validate(state: ZhifaWorkspaceState, sources: ZhifaSource[]): void }
 interface Options { project(id: string): Promise<Project>; settings: ZhifaBackupSettings; idle(): void; busy(value: boolean): void; invalidate(): void }

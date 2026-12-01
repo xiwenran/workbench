@@ -16,6 +16,7 @@ test("宿主同步route交接只从已保存source元数据预填，客户端声
   const original = { ...knowledgeApi }, originalList = projectContentApi.list;
   const route = { routeId: "fixed-host", sourceFile: "config/CLAUDE.md", section: "沟通原则", article: "规范/样本.md", zone: "communication" };
   let bound = true, previews = 0, writes = 0;
+  knowledgeApi.pipelineConstraint = async () => null;
   knowledgeApi.status = async () => ({ configured: true, connection: { root: "/fixture", allowedDirectories: ["规范"], enabled: true, readonly: true }, health: { ok: true } }); knowledgeApi.list = async () => ({ scanned: 0, truncated: false, entries: [] }); knowledgeApi.syncRoutes = async () => ({ routes: [route], reason: "授权映射", unauthorized: 0 });
   projectContentApi.list = async () => [{ id: "draft", title: "同步完整终稿", kind: "text", status: "draft", path: "/fixture/project/draft.md", tool: "创作会话", timestamp: Date.now(), ...(bound ? { source: { threadId: "host-thread", turnId: "host-turn", itemId: "host-final", hostSyncContext: { routeId: route.routeId, sourceFileSha256: "a".repeat(64), mapFingerprint: "b".repeat(64), targetZoneSha256: "c".repeat(64) } } } : {}) }];
   knowledgeApi.syncPreview = async () => { previews++; assert.fail("交接不能自动预览或声明语义一致"); }; knowledgeApi.syncConfirm = async () => { writes++; assert.fail("交接不能自动写入"); };
@@ -406,7 +407,7 @@ test("已有页组件选择、原文与新增完整预览、切换清空、确�
     await act(async () => (host.querySelector('button[aria-label="已有知识页"]') as HTMLButtonElement).click());
     const files = document.querySelector('[role="listbox"]')!;
     assert.match(files.textContent!, /已有知识.md/); assert.doesNotMatch(files.textContent!, /无关.txt/); assert.equal(button("预览这篇知识页").disabled, true);
-    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭选择"]')!.click());
+    await act(async () => (host.querySelector('button[aria-label="已有知识页"]') as HTMLButtonElement).click());
     await select("已有知识页", "项目/样本/已有知识.md"); await preview();
     assert.equal(host.querySelector('[aria-label="追加前原文"] code')!.textContent, old);
     assert.match(host.querySelector('[aria-label="本次新增内容"] code')!.textContent!, /APPEND_COMPONENT_END\n$/);

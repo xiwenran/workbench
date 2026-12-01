@@ -52,6 +52,62 @@ pub(super) fn load(input: &Value) -> Result<Value, String> {
     Ok(json!({"content":text,"sourceUrl":url.as_str()}))
 }
 
+/// Intake uses the public-only connection path, including independent DNS checks on redirects.
+pub(super) fn intake_source(original: &str) -> Result<Value, String> {
+    use crate::workspace::knowledge::ingest::digest;
+
+    let url = parse(original)?;
+    let page = Fetch::new().get(&url, &[], None)?;
+    if page.body.len() > 3 * 1024 * 1024 {
+        return Err("来源响应超过 3 MiB 限制".into());
+    }
+    if page.url.path_segments().into_iter().flatten().any(|part| {
+        matches!(
+            part.to_ascii_lowercase().as_str(),
+            "login" | "signin" | "sign-in" | "auth"
+        )
+    }) {
+        return Err("来源需要登录，请提供可公开访问的正文".into());
+    }
+    let kind = page
+        .content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let (title, body) = match kind.as_str() {
+        "text/html" | "application/xhtml+xml" => formats::intake_html(&page.body, &page.url)?,
+        "text/plain" | "text/markdown" => (None, page.body.trim().to_owned()),
+        _ => return Err("来源格式无法作为公开正文读取".into()),
+    };
+    if body
+        .chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .take(20)
+        .count()
+        < 20
+    {
+        return Err("来源没有可用正文，请粘贴完整资料".into());
+    }
+    if body.len() > 128 * 1024 {
+        return Err("来源正文超过 128 KiB 限制".into());
+    }
+    let retrieved = time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(|_| "无法记录资料取得时间")?;
+    let missing = if title.is_some() {
+        vec![]
+    } else {
+        vec!["title"]
+    };
+    Ok(
+        json!({"kind":"public_url","originalUrl":original,"finalUrl":page.url.as_str(),
+        "retrievedAt":retrieved,"title":title,"body":body,"sha256":digest(&body),
+        "responseSha256":digest(&page.body),"missingFields":missing}),
+    )
+}
+
 pub(super) fn account_redirect(start: &Url, allowed_hosts: &[&str]) -> Result<Url, String> {
     Fetch::new()
         .get_with(start, allowed_hosts, None, true)

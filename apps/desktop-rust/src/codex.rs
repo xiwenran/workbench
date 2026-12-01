@@ -19,6 +19,7 @@ pub(crate) use mcp_verification::Verification;
 pub(crate) use host_tools::PUBLISHING as PUBLISHING_TOOL;
 pub(crate) use host_tools::PRODUCT as PRODUCT_TOOL;
 pub(crate) use host_tools::MOBILE as MOBILE_TOOL;
+pub(crate) use host_tools::BROWSER as BROWSER_TOOL;
 #[cfg(test)]
 mod contract_tests;
 
@@ -298,6 +299,22 @@ impl AppServer {
     pub(crate) fn discard_legacy_product(&self, thread: &str) {
         if let Ok(mut state) = self.state.lock() {
             state.host_tools.discard_once(thread);
+        }
+    }
+
+    pub(crate) fn bind_browser_tool(&self, thread: &str, handler: host_tools::Handler) -> Result<(), String> {
+        let mut state = self.state.lock().map_err(|_| "内置引擎连接状态无效")?;
+        if state.closed || !crate::conversations::is_thread_id(thread)
+            || !state.host_tools.bind_once(thread, BROWSER_TOOL, handler)
+        {
+            return Err("浏览器工具仍有回合在执行或连接已变化".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn discard_browser_tool(&self, thread: &str) {
+        if let Ok(mut state) = self.state.lock() {
+            state.host_tools.discard_browser(thread);
         }
     }
 

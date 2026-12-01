@@ -17,6 +17,8 @@ export type KnowledgePreparationHandoff = {
   intent: string;
 };
 
+export type ConversationPublishingImportPreview = import('@core/zhifa-integration-types.js').ZhifaImportPreview & { jobId?: string };
+
 const base = "/api/conversations";
 type NativeProductTurn = ReturnType<typeof nativeProductTurn>;
 export type ConversationPreferences = {
@@ -82,7 +84,8 @@ function isLegacyPolicyChangedError(cause: unknown): boolean {
   return status === 409 && typeof message === "string" && message.includes("旧会话权限选择已变化");
 }
 
-function toTauriStartInput(input: ConversationStartInput): Record<string, unknown> {
+type DesktopStartInput = ConversationStartInput & { access?: "read-only" | "workspace"; approvalMode?: "request" | "auto" };
+function toTauriStartInput(input: DesktopStartInput): Record<string, unknown> {
   const result: Record<string, unknown> = { cwd: input.cwd };
   if (input.projectId) result.projectId = input.projectId;
   if (input.access) result.access = input.access;
@@ -121,7 +124,7 @@ function toTauriTurnInput(
 }
 
 export const conversationApi = {
-  publishingImportPreview: (id: string, signal?: AbortSignal) => isTauriRuntime() ? Promise.resolve(null) : request<import('@core/zhifa-integration-types.js').ZhifaImportPreview | null>(`${base}/${encodeURIComponent(id)}/publishing-preview`, 'GET', undefined, signal),
+  publishingImportPreview: (id: string, signal?: AbortSignal) => request<ConversationPublishingImportPreview | null>(`${base}/${encodeURIComponent(id)}/publishing-preview`, 'GET', undefined, signal),
   confirmPublishingImport: (id: string, previewId: string) => request<{ jobId: string }>(`${base}/${encodeURIComponent(id)}/publishing-preview/confirm`, 'POST', { previewId, confirmed: true }),
   recoveryCandidates: (signal?: AbortSignal) => request<RecoveryCandidate[]>(`${base}/recovery`, "GET", undefined, signal),
   resumeRecovery: (id: string) => request<{ turnId: string }>(`${base}/recovery/${encodeURIComponent(id)}`, "POST", { confirmed: true }),
@@ -199,7 +202,7 @@ export const conversationApi = {
     if (filter.archived !== undefined) query.set("archived", filter.archived ? "1" : "0");
     return request<ConversationListResult>(query.size ? `${base}?${query}` : base);
   },
-  async start(input: ConversationStartInput) {
+  async start(input: DesktopStartInput) {
     const payload = isTauriRuntime() ? toTauriStartInput(input) : input;
     const result = await request<{ thread: CodexThread; link?: ConversationLink }>(base, "POST", payload);
     if (result?.thread?.id) setActiveTauriThread(result.thread.id);
@@ -227,7 +230,6 @@ export const conversationApi = {
     return request<import("../components/KnowledgeSavePanel.js").KnowledgeSaveHandoff>(`${base}/${encodeURIComponent(id)}/capture-draft`, "POST", input);
   },
   usage(id: string, signal?: AbortSignal) {
-    if (isTauriRuntime()) return Promise.resolve({ threadId: id, usage: null, reason: undefined } as unknown as import("@core/conversation-usage.js").ConversationUsageSnapshot);
     return request<import("@core/conversation-usage.js").ConversationUsageSnapshot>(`${base}/${encodeURIComponent(id)}/usage`, "GET", undefined, signal);
   },
   syncAudit(id: string, signal?: AbortSignal) {

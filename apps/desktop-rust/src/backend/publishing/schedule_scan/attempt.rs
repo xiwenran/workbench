@@ -1,7 +1,10 @@
 use super::{child, optional_json, Facts, ScanSource};
 use crate::{
     backend::{
-        publishing::{feishu::PublicationScope, read_anchored_json, read_json},
+        publishing::{
+            feishu::PublicationScope, read_anchored_json, read_json,
+            yixiaoer::submission::AccountPreflightFailure,
+        },
         rongjing::export_directory_is_current,
     },
     file_identity::identify,
@@ -211,6 +214,8 @@ struct Attempt<'a> {
     sync: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     browser_origin: Option<&'a BrowserOrigin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preflight_failure: Option<Value>,
 }
 
 // Keep the JSON member order of the Electron store, including the nested scope.
@@ -223,6 +228,7 @@ fn encode(
     created_at: i64,
     events: &[Value],
     browser_origin: Option<&BrowserOrigin>,
+    preflight_failure: Option<AccountPreflightFailure>,
 ) -> Result<Vec<u8>, String> {
     use std::collections::BTreeMap;
     #[derive(Serialize)]
@@ -259,6 +265,8 @@ fn encode(
                 events,
                 sync: json!({"state":"pending"}),
                 browser_origin,
+                preflight_failure: preflight_failure
+                    .map(|failure| json!({"code": failure.code(), "reason": failure.reason()})),
             },
         )]),
     })
@@ -335,6 +343,34 @@ pub(super) fn submit_receipted(
     before_wire: impl FnOnce() -> Result<(), String>,
     post: impl FnOnce() -> Result<WireReceipt, String>,
 ) -> Result<Receipt, String> {
+    submit_checked(
+        app_data,
+        project,
+        project_id,
+        source,
+        record_id,
+        snapshot,
+        browser_origin,
+        preflight,
+        || before_claim().map(|_| None),
+        before_wire,
+        post,
+    )
+}
+
+pub(super) fn submit_checked(
+    app_data: &Path,
+    project: &Dir,
+    project_id: &str,
+    source: &ScanSource,
+    record_id: &str,
+    snapshot: Snapshot<'_>,
+    browser_origin: Option<&BrowserOrigin>,
+    preflight: impl Fn() -> Result<(), String>,
+    before_claim: impl FnOnce() -> Result<Option<AccountPreflightFailure>, String>,
+    before_wire: impl FnOnce() -> Result<(), String>,
+    post: impl FnOnce() -> Result<WireReceipt, String>,
+) -> Result<Receipt, String> {
     let now = now_ms();
     if snapshot.status != "待发布"
         || !(1..=now).contains(&snapshot.publish_time_ms)
@@ -361,17 +397,6 @@ pub(super) fn submit_receipted(
         task_id: None,
         reason: None,
     };
-    let mut events = vec![json!({"state": receipt.state, "at": now})];
-    let initial = encode(
-        &scope,
-        &permit_id,
-        &snapshot,
-        &receipt,
-        now,
-        &events,
-        browser_origin,
-    )?;
-
     let lock = acquire(&root, &retired, &scope)?;
     let available = (|| {
         let facts = Facts::open(app_data, project, project_id)?;
@@ -390,13 +415,39 @@ pub(super) fn submit_receipted(
         // The durable attempt is still saved before the provider call.
         before_claim()
     })();
-    if let Err(error) = available {
-        release(&root, &retired, &lock)?;
-        return Err(error);
+    let failure = match available {
+        Ok(failure) => failure,
+        Err(error) => {
+            release(&root, &retired, &lock)?;
+            return Err(error);
+        }
+    };
+    if let Some(failure) = failure {
+        receipt.state = State::FailedConfirmed;
+        receipt.reason = Some(failure.reason().into());
     }
+    let mut event = json!({"state": receipt.state, "at": now});
+    if let Some(reason) = &receipt.reason {
+        event["reason"] = json!(reason);
+    }
+    let mut events = vec![event];
+    let initial = encode(
+        &scope,
+        &permit_id,
+        &snapshot,
+        &receipt,
+        now,
+        &events,
+        browser_origin,
+        failure,
+    )?;
     save(&root, &retired, &key, &scope, &lock, None, &initial)?;
     if !root_is_current(app_data, &root)? {
         return Err(WRITE.into());
+    }
+    if failure.is_some() {
+        release(&root, &retired, &lock)?;
+        return Ok(receipt);
     }
     let outcome = before_wire().and_then(|_| preflight()).and_then(|_| post());
     events.push(wire_event(&root, &mut receipt, &outcome)?);
@@ -408,6 +459,7 @@ pub(super) fn submit_receipted(
         now,
         &events,
         browser_origin,
+        None,
     )?;
     save(
         &root,
@@ -767,6 +819,75 @@ pub(super) fn validated_attempts(state: &Value) -> Result<&serde_json::Map<Strin
         }
     }
     Ok(attempts)
+}
+
+#[cfg(test)]
+#[test]
+fn scheduled_account_preflight_saves_only_confirmed_failures_and_syncs_the_original_reason() {
+    let fixture = tempfile::tempdir().unwrap();
+    let data = dunce::canonicalize(fixture.path()).unwrap();
+    let project = Dir::open_ambient_dir(&data, cap_std::ambient_authority()).unwrap();
+    let source = ScanSource::fixture();
+    let scope = source.scope_hash("original").unwrap();
+    let content = digest(b"original note");
+    let submit = |observed: Result<Option<AccountPreflightFailure>, String>| {
+        submit_checked(
+            &data,
+            &project,
+            "fixture-project",
+            &source,
+            "original",
+            Snapshot {
+                status: "待发布",
+                publish_time_ms: now_ms() - 60_000,
+                account_id: "account",
+                account_name: "原账号",
+                content_hash: &content,
+                observed_version: Some(100),
+            },
+            None,
+            || Ok(()),
+            || observed,
+            || panic!("账号预检不能进入提交"),
+            || panic!("账号预检不能提交"),
+        )
+    };
+    let facts = || Facts::open(&data, &project, "fixture-project").unwrap();
+    let saved = || {
+        facts()
+            .saved_receipt(&scope, "xiaohongshu", "original", "account", "原账号")
+            .unwrap()
+    };
+    for error in ["蚁小二连接失败", "蚁小二账号登录状态待核验"] {
+        assert_eq!(submit(Err(error.into())).err().as_deref(), Some(error));
+        assert!(saved().is_none());
+    }
+
+    let failure = AccountPreflightFailure::LoginExpired;
+    let receipt = submit(Ok(Some(failure))).unwrap();
+    assert!(receipt.state == State::FailedConfirmed);
+    assert_eq!(receipt.task_id, None);
+    assert_eq!(receipt.reason.as_deref(), Some(failure.reason()));
+    let saved_attempt = saved().unwrap();
+    assert_eq!(saved_attempt.attempt_id, receipt.attempt_id);
+    assert_eq!(saved_attempt.reason.as_deref(), Some(failure.reason()));
+    assert!(submit(Ok(Some(AccountPreflightFailure::Frozen))).is_err());
+    assert_eq!(saved().unwrap().attempt_id, receipt.attempt_id);
+    facts()
+        .sync_final_outcome(&data, &scope, &saved_attempt, |basis, mark_write| {
+            assert_eq!(
+                (basis.status.as_str(), basis.target, basis.version),
+                ("待发布", "发布失败", 100)
+            );
+            assert_eq!(
+                basis.failure_note,
+                Some(format!("【原账号发布失败】{}", failure.reason()))
+            );
+            mark_write()?;
+            Ok(101)
+        })
+        .unwrap();
+    assert_eq!(saved().unwrap().sync["expectedStatus"], "发布失败");
 }
 
 #[cfg(test)]

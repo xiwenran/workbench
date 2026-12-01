@@ -333,6 +333,13 @@ fn local_connection(backend: &Backend, project: &str) -> Result<Connection, Stri
         .map_err(str::to_owned)
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn legacy_connection_status(backend: &Backend, project: &str) -> Result<Value, String> {
+    let connection = local_connection(backend, project)?;
+    Ok(json!({"address":connection.address().trim_end_matches('/'),
+        "apiKeyConfigured":connection.key_configured(),"sessionOnly":true}))
+}
+
 pub(in crate::backend::publishing) struct Preview<'a> {
     pub(in crate::backend::publishing) project: &'a str,
     pub(in crate::backend::publishing) scope: &'a str,

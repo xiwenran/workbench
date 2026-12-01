@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { KnowledgeApiError, knowledgeApi, type KnowledgeInitializationPlan, type KnowledgeInitializationResult } from "../lib/knowledge-api.js";
-import { workbenchApi } from "../lib/workbench-api.js";
 
 export function KnowledgeInitializePanel() {
-  const [parentDirectory, setParentDirectory] = useState("");
+  const [parent, setParent] = useState<{ path: string; selectionId?: string } | null>(null);
   const [name, setName] = useState("");
   const [preview, setPreview] = useState<KnowledgeInitializationPlan | null>(null);
   const [result, setResult] = useState<KnowledgeInitializationResult | null>(null);
@@ -28,19 +27,20 @@ export function KnowledgeInitializePanel() {
       }
     } finally { lock.current = false; if (mounted.current) setBusy(false); }
   }
+  const destination = parent && (parent.selectionId ? { selectionId: parent.selectionId, name } : { parentDirectory: parent.path, name });
   return <section className="knowledge-library-panel settings-service-card" aria-label="新建基础知识库">
     <h4>新建基础知识库</h4>
-    
+
     <div className="knowledge-library-panel__form">
-      <label className="field-label">父目录<input aria-label="新知识库父目录" value={parentDirectory} disabled={busy} placeholder="选择新知识库所在的文件夹" onChange={(event) => { clear(); setParentDirectory(event.target.value); }} /></label>
+      <label className="field-label">父目录<input aria-label="新知识库父目录" value={parent?.path ?? ""} readOnly placeholder="选择新知识库所在的文件夹" /></label>
       <button className="ghost-button" disabled={busy} onClick={() => void run(async (id) => {
-        const picked = await workbenchApi.pickProjectDirectory();
-        if (mounted.current && id === revision.current && picked) { clear(); setParentDirectory(picked.path); }
+        const picked = await knowledgeApi.pickInitializationParent();
+        if (mounted.current && id === revision.current && picked) { clear(); setParent(picked); }
       })}>选择父目录</button>
       <label className="field-label">知识库名称<input aria-label="新知识库名称" value={name} disabled={busy} placeholder="填写全新的目录名" onChange={(event) => { clear(); setName(event.target.value); }} /></label>
-      <button className="ghost-button" disabled={busy || !parentDirectory || !name} onClick={() => void run(async (id) => {
+      <button className="ghost-button" disabled={busy || !destination || !name} onClick={() => destination && void run(async (id) => {
         setPreview(null); setResult(null);
-        const value = await knowledgeApi.planInitialization({ parentDirectory, name });
+        const value = await knowledgeApi.planInitialization(destination);
         if (mounted.current && id === revision.current) setPreview(value);
       })}>预览新知识库</button>
     </div>
@@ -50,10 +50,11 @@ export function KnowledgeInitializePanel() {
     {!!partial.length && <div role="alert"><p>部分路径已创建，请核对以下清单后再决定后续处理：</p><ul>{partial.map((entry) => <li key={entry}>{entry}</li>)}</ul></div>}
     {preview && <section aria-label="新知识库创建预览">
       <p>目标：{preview.target}</p>
+      <p>来源摘要：<code>{preview.sourceHash}</code></p>
       <p>将创建的目录：</p><ul>{preview.directories.map((directory) => <li key={directory}>{directory}</li>)}</ul>
       {preview.files.map((file) => <details key={file.path}><summary>{file.path}</summary><pre><code>{file.content}</code></pre></details>)}
-      <button className="ghost-button" disabled={busy} onClick={() => void run(async (id) => {
-        const value = await knowledgeApi.createInitialization({ parentDirectory, name, expectedPreviewHash: preview.previewHash });
+      <button className="ghost-button" disabled={busy || !destination} onClick={() => destination && void run(async (id) => {
+        const value = await knowledgeApi.createInitialization({ ...destination, expectedPreviewHash: preview.previewHash });
         if (mounted.current && id === revision.current) { setResult(value); setPreview(null); }
       })}>确认创建新知识库</button>
     </section>}

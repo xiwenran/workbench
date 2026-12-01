@@ -19,10 +19,11 @@ export function EchoRulePanel() {
       if (!active) return;
       setSourceLabel(source ? source.sourcePath.startsWith("echo-workflow:") ? "随包默认规则" : "已连接来源" : "");
       setUpdateAvailable(source?.changed ?? false);
-      setHookUpdateAvailable(hookSource?.changed ?? false);
+      setHookUpdateAvailable(Boolean(hookSource?.changed || hooks.upgradePending));
       setSourceCheckError(source === null);
       setHookSourceCheckError(hookSource === null);
-      setMessage(rules.error || !rules.enabled || !rules.snapshot || !hooks.available || !hooks.enabled ? "任务规则状态需要核对，请联系维护人员。当前会话保留原有配置。" : "");
+      setMessage(rules.error || hooks.unavailableReason ||
+        (!rules.enabled || !rules.snapshot || !hooks.available || !hooks.enabled ? "任务规则状态需要核对，请联系维护人员。当前会话保留原有配置。" : ""));
     }).catch(() => { if (active) setMessage("任务规则状态无法确认，请重新打开工作台后重试。"); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };

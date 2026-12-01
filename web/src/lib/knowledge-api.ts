@@ -1,5 +1,5 @@
 import type { KnowledgeRadarConfig, KnowledgeRadarRun } from "@core/knowledge-radar-types.js";
-import { isTauriRuntime } from "./tauri-bridge.js";
+import { isTauriRuntime, tauriInvoke } from "./tauri-bridge.js";
 import { beforeKnowledgeConnectionChange } from "./knowledge-connection-guard.js";
 import type { KnowledgeConnection, KnowledgeEntry } from "@core/knowledge-library.js";
 import type { KnowledgeReaderState } from '@core/knowledge-reader-store.js';
@@ -20,6 +20,8 @@ import type { KnowledgeWorkflowRule, KnowledgeWorkflowDocument, KnowledgeWorkflo
 export type { KnowledgeWorkflowRule, KnowledgeWorkflowDocument, KnowledgeWorkflowId, KnowledgeRuleCompanion } from "@core/knowledge-workflow-rules.js";
 import type { KnowledgeInitializerInput, KnowledgeInitializerCreateInput, KnowledgeInitializationPlan, KnowledgeInitializationResult } from "@core/knowledge-initializer.js";
 export type { KnowledgeInitializationPlan, KnowledgeInitializationResult } from "@core/knowledge-initializer.js";
+type NativeKnowledgeInitializationInput = { selectionId: string; name: string };
+type KnowledgeInitializationParent = { path: string; selectionId?: string };
 export type { KnowledgeConnection } from "@core/knowledge-library.js";
 export interface KnowledgeStatus {
   configured: boolean;
@@ -88,18 +90,20 @@ function normalizeRustLibrary(item: RawRustLibrary): NormalizedLibrary {
       ? item.directories
       : ["."];
   const scope = typeof item.scope === "string" ? item.scope : undefined;
-  return {
+  const library = {
     id: item.id ?? root,
     root,
     name: item.name ?? (root.split(/[\\/]/).filter(Boolean).at(-1) || root),
     enabled: Boolean(item.enabled),
-    readonly: true,
+    readonly: true as const,
     allowedDirectories,
     activationNonce: item.activationNonce ?? scope,
     authorizationRevision: item.authorizationRevision ?? scope,
-    scope,
-    health: item.health ?? { ok: true }
+    scope
   };
+  return item.health?.ok === false
+    ? { ...library, health: { ok: false, code: item.health.code ?? "KNOWLEDGE_UNAVAILABLE", error: item.health.error ?? "知识库当前不可读取" } }
+    : { ...library, health: { ok: true } };
 }
 
 async function fetchNormalizedLibraries(signal?: AbortSignal): Promise<KnowledgeRegistryResult & { sortOrder?: "name" | "modified"; libraries: NormalizedLibrary[] }> {
@@ -251,8 +255,17 @@ export const knowledgeApi = {
   saveSections: (input: import("@core/knowledge-save-service.js").KnowledgeSectionInput) => request<{ targetPath: string; captureType: "pitfall" | "standard"; anchors: string[] }>("GET", `save/sections?targetPath=${encodeURIComponent(input.targetPath)}&captureType=${input.captureType}`),
   confirmSave: (input: KnowledgeSaveConfirmInput) => request<KnowledgeSaveResult>("POST", "save/confirm", input),
   lint: () => request<KnowledgeLintResult>("POST", "lint", {}),
-  planInitialization: (input: KnowledgeInitializerInput) => request<KnowledgeInitializationPlan>("POST", "initialize/plan", input),
-  createInitialization: (input: KnowledgeInitializerCreateInput) => request<KnowledgeInitializationResult>("POST", "initialize/create", input),
+  pickInitializationParent: async (): Promise<KnowledgeInitializationParent | null> => {
+    if (isTauriRuntime()) {
+      return tauriInvoke<{ path: string; selectionId: string } | null>("workbench_pick_knowledge_initialization_parent");
+    }
+    const { workbenchApi } = await import("./workbench-api.js");
+    return workbenchApi.pickProjectDirectory();
+  },
+  planInitialization: (input: KnowledgeInitializerInput | NativeKnowledgeInitializationInput) =>
+    request<KnowledgeInitializationPlan>("POST", "initialize/plan", input),
+  createInitialization: (input: KnowledgeInitializerCreateInput | (NativeKnowledgeInitializationInput & { expectedPreviewHash: string })) =>
+    request<KnowledgeInitializationResult>("POST", "initialize/create", input),
   workflowRules: () => request<{ rules: KnowledgeWorkflowRule[]; companion: KnowledgeRuleCompanion }>("GET", "workflow-rules"),
   workflowRule: (id: KnowledgeWorkflowId) => request<KnowledgeWorkflowDocument>("GET", `workflow-rules/${encodeURIComponent(id)}`),
   libraries: () => fetchNormalizedLibraries(),
@@ -318,7 +331,13 @@ export const knowledgeApi = {
     if (activationNonce !== undefined) query.set('activationNonce', activationNonce);
     return request<Awaited<ReturnType<import('@core/knowledge-library.js').KnowledgeLibrary['listPage']>>>('GET', `directory?${query}`, undefined, signal);
   },
-  list: (directory: string) => request<KnowledgeList>("GET", `list?directory=${encodeURIComponent(directory)}`),
+  list: async (directory: string): Promise<KnowledgeList> => {
+    if (useRustKnowledgeEndpoints()) {
+      const page = await knowledgeApi.listPage(directory, 'name');
+      return { entries: page.entries, truncated: Boolean(page.nextCursor), scanned: page.total };
+    }
+    return request<KnowledgeList>("GET", `list?directory=${encodeURIComponent(directory)}`);
+  },
   search: async (queryText: string) => {
     if (useRustKnowledgeEndpoints()) {
       const lib = await resolveActiveRustLibrary();

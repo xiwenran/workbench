@@ -781,6 +781,30 @@ pub async fn workbench_pick_directory(
 }
 
 #[tauri::command]
+pub async fn workbench_pick_knowledge_initialization_parent(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+) -> Result<Option<Value>, String> {
+    verify_origin(&window, &origin)?;
+    let Some(folder) = rfd::AsyncFileDialog::new()
+        .set_title("选择新知识库父目录")
+        .set_parent(&window)
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    verify_origin(&window, &origin)?;
+    host.lock()
+        .map_err(|_| "新知识库服务暂不可用")?
+        .as_ref()
+        .ok_or("工作台服务已停止")?
+        .select_knowledge_initialization_parent(folder.path().to_owned())
+        .map(Some)
+}
+
+#[tauri::command]
 pub async fn workbench_register_knowledge(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,

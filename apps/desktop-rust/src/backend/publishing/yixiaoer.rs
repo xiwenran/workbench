@@ -18,6 +18,10 @@ mod trend;
 mod products;
 pub(super) mod music_library;
 pub(in crate::backend) use products::handle as product_cards;
+pub(super) use products::scoped_products;
+pub(in crate::backend::publishing) use products::{
+    preview_card, read_approved_card, save_approved_card, ApprovedCard, CardQuery, CardSelection,
+};
 pub(in crate::backend) use trend::trend as feedback_trend;
 pub(in crate::backend) use feedback::{contents as feedback_contents, current_binding as feedback_connection_binding, FeedbackBatch};
 pub(in crate::backend) use feedback::contents_checked as feedback_contents_checked;

@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::{
     io::Write,
+    ops::Range,
     path::Path,
     time::{Duration, Instant},
 };
@@ -46,6 +47,32 @@ pub(super) struct Page<'a> {
 
 impl Editor {
     pub(crate) fn preview(&mut self, app_data: &Path, input: &Value) -> Result<Value, String> {
+        self.preview_contents(app_data, input, true, false)
+    }
+
+    pub(super) fn preview_exact(
+        &mut self,
+        app_data: &Path,
+        input: &Value,
+    ) -> Result<Value, String> {
+        self.preview_contents(app_data, input, false, false)
+    }
+
+    pub(super) fn preview_current(
+        &mut self,
+        app_data: &Path,
+        input: &Value,
+    ) -> Result<Value, String> {
+        self.preview_contents(app_data, input, false, true)
+    }
+
+    fn preview_contents(
+        &mut self,
+        app_data: &Path,
+        input: &Value,
+        normalize: bool,
+        current_only: bool,
+    ) -> Result<Value, String> {
         if !input.as_object().is_some_and(|fields| fields.len() == 5) {
             return Err("正文编辑参数无效".into());
         }
@@ -64,11 +91,19 @@ impl Editor {
         if expected != before {
             return Err("原文已修改，请重新打开并合并草稿".into());
         }
-        let contents = normalize_newlines(&page.text, text);
+        let contents = if normalize {
+            normalize_newlines(&page.text, text)
+        } else {
+            text.to_owned()
+        };
         if contents.len() as u64 > MAX_TEXT {
             return Err("正文超过 1 MiB".into());
         }
-        if blocks(&page.text)? != blocks(&contents)? {
+        if current_only {
+            if current_context(&page.text)? != current_context(&contents)? {
+                return Err("当前状态区更新必须保留区块标记和区外原文".into());
+            }
+        } else if blocks(&page.text)? != blocks(&contents)? {
             return Err("同步生成区须通过区块更新，正文编辑只保存区外内容".into());
         }
         if page.text == contents {
@@ -106,6 +141,16 @@ impl Editor {
         app_data: &Path,
         input: &Value,
         guard: &dyn Fn() -> Result<(), String>,
+    ) -> Result<Value, String> {
+        self.confirm_transition(app_data, input, guard, guard)
+    }
+
+    pub(super) fn confirm_transition(
+        &mut self,
+        app_data: &Path,
+        input: &Value,
+        guard: &dyn Fn() -> Result<(), String>,
+        after_swap: &dyn Fn() -> Result<(), String>,
     ) -> Result<Value, String> {
         if !input.as_object().is_some_and(|fields| fields.len() == 3) || input["confirmed"] != true
         {
@@ -159,6 +204,7 @@ impl Editor {
             &backup_dir,
             &backup_name,
             guard,
+            after_swap,
         )?;
         let checked = super::read(app_data, &preview.library_id, &preview.scope, &preview.path)
             .map_err(|_| "保存结果未确认，请核对原文及恢复副本")?;
@@ -249,6 +295,7 @@ fn replace(
     backup: &Path,
     backup_name: &str,
     guard: &dyn Fn() -> Result<(), String>,
+    after_swap: &dyn Fn() -> Result<(), String>,
 ) -> Result<Option<String>, String> {
     use cap_std::fs::{OpenOptions, OpenOptionsExt};
     use std::os::fd::AsRawFd;
@@ -324,7 +371,7 @@ fn replace(
         &preview.before,
         &staged,
         &preview.after,
-        guard,
+        after_swap,
     ) {
         return Err(format!("{error}。原目录暂存文件：{temporary}"));
     }
@@ -412,6 +459,7 @@ fn replace(
     _backup: &Path,
     _name: &str,
     guard: &dyn Fn() -> Result<(), String>,
+    _after_swap: &dyn Fn() -> Result<(), String>,
 ) -> Result<Option<String>, String> {
     windows::replace(reader, original, preview, guard).map(|()| None)
 }
@@ -424,6 +472,7 @@ fn replace(
     _: &Preview,
     _: &Path,
     _: &str,
+    _: &dyn Fn() -> Result<(), String>,
     _: &dyn Fn() -> Result<(), String>,
 ) -> Result<Option<String>, String> {
     Err("当前桌面平台未提供知识库安全保存".into())
@@ -458,6 +507,38 @@ fn normalize_newlines(old: &str, new: &str) -> String {
 }
 
 fn blocks(content: &str) -> Result<Vec<&str>, String> {
+    Ok(block_ranges(content)?
+        .into_iter()
+        .map(|(_, range)| &content[range])
+        .collect())
+}
+
+fn current_context(content: &str) -> Result<(&str, &str), String> {
+    let range = block_ranges(content)?
+        .into_iter()
+        .find(|(name, _)| *name == "current")
+        .map(|(_, range)| range)
+        .ok_or("当前状态区不存在")?;
+    let block = &content[range.clone()];
+    let start = block.find(['\r', '\n']).ok_or("当前状态区标记无效")?;
+    let first_end = start
+        + if block[start..].starts_with("\r\n") {
+            2
+        } else {
+            1
+        };
+    let last_start = block
+        .trim_end_matches(['\r', '\n'])
+        .rfind(['\r', '\n'])
+        .ok_or("当前状态区标记无效")?
+        + 1;
+    Ok((
+        &content[..range.start + first_end],
+        &content[range.start + last_start..],
+    ))
+}
+
+fn block_ranges(content: &str) -> Result<Vec<(&str, Range<usize>)>, String> {
     let invalid = || "同步区域标记不完整，请先核对来源".to_owned();
     let mut result = Vec::new();
     let mut names = std::collections::HashSet::new();
@@ -524,13 +605,13 @@ fn blocks(content: &str) -> Result<Vec<&str>, String> {
             if start.is_some() || !names.insert(name) {
                 return Err(invalid());
             }
-            start = Some(begin);
+            start = Some((name, begin));
         } else if let Some(ending) = marker("sync:end") {
             if ending.trim() != "-->" {
                 return Err(invalid());
             }
-            let begin = start.take().ok_or_else(invalid)?;
-            result.push(&content[begin..offset]);
+            let (name, begin) = start.take().ok_or_else(invalid)?;
+            result.push((name, begin..offset));
         }
     }
     if start.is_some() {
@@ -543,6 +624,19 @@ fn blocks(content: &str) -> Result<Vec<&str>, String> {
 mod tests {
     use super::*;
     use crate::workspace::knowledge::{register, SelectedRoot};
+
+    #[test]
+    fn current_preview_requires_identical_markers_and_outside_bytes() {
+        let before = "页首\r\n<!-- sync:start section=\"current\" -->\r\n旧正文\r\n<!-- sync:end -->\r\n页尾";
+        let after = before.replace("旧正文", "新正文\r\n另起一行");
+        let expected = current_context(before).unwrap();
+        assert_eq!(current_context(&after).unwrap(), expected);
+        assert_ne!(
+            current_context(&after.replace("页尾", "修改页尾")).unwrap(),
+            expected
+        );
+        assert!(current_context(&after.replace("新正文", "```")).is_err());
+    }
 
     #[cfg(any(target_os = "macos", windows))]
     #[test]

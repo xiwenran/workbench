@@ -244,7 +244,7 @@ export const workbenchApi = {
   confirmProjectInitialization: (projectId: string, previewId: string) => api<ProjectInitializationReceipt>("POST", `/api/projects/${encodeURIComponent(projectId)}/initialization/confirm`, { previewId, confirm: true }),
   getProjectInitializationReceipt: (projectId: string) => api<ProjectInitializationReceipt | null>("GET", `/api/projects/${encodeURIComponent(projectId)}/initialization/receipt`),
 
-  exportZhifaBackup: (projectId: string) => api<ZhifaBackup>("POST", "/api/zhifa/backups/export", { projectId }),
+  exportZhifaBackup: (projectId: string) => api<ZhifaBackup | (Pick<ZhifaBackup, "format" | "version" | "projectId" | "projectFiles"> & { scope:"project"; fileCount:number; exportedAt:string })>("POST", "/api/zhifa/backups/export", { projectId }),
   previewZhifaBackup: (projectId: string, backup: unknown) => api<ZhifaBackupPreview>("POST", "/api/zhifa/backups/preview", { projectId, backup }),
   restoreZhifaBackup: (projectId: string, previewId: string) => api<{ restored: boolean; recoveryPath: string; requiresAuthorization: boolean }>("POST", "/api/zhifa/backups/restore", { projectId, previewId, confirm: true, otherInstancesClosed: true }),
   createZhifaUploadSession: (projectId: string, label: string) => api<ZhifaUploadSession>("POST", "/api/zhifa/sources/upload-session", { projectId, label }),

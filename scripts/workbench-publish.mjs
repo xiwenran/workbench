@@ -10,7 +10,9 @@ const help = `工作台笔记上传命令（复用正在运行的工作台授权
 只读：context、status、accounts、product-cards、workspace、records、job、publication-status
 本地素材：register-source、upload-start、upload-file、upload-complete、scan
 排期与建档：save-workspace、validate、preview、confirm
-原任务：retry-preparation、approve-publication、start-publication（均须 --confirm）
+原任务：publication-status 查询「发布管理」工作区的旧任务、账号绑定和回执。
+旧 Electron 工作台的原任务操作：retry-preparation、approve-publication、start-publication（均须 --confirm）。
+Rust 工作台的日常排期使用发布页的蚁小二队列。比特旧任务保留查询。
 补发核对：recover-records --input <含 recordIds 数组的 JSON 文件> --confirm
 按所选小红书原排期查蚁小二。已发布的回写飞书，发布中的继续跟踪，确认未发的按原账号补发。
 
@@ -19,12 +21,9 @@ const help = `工作台笔记上传命令（复用正在运行的工作台授权
 upload-file：--upload-id <编号> --relative-path <相对路径> --file <图片或视频>
 job：--job-id <编号>
 confirm：--preview-id <已审预览编号> --confirm [--approve-topics <该预览返回的 approvalFingerprint>]
-retry-preparation / approve-publication：--input <包含 revision、taskId、digest 的 JSON 文件> --confirm
-start-publication：--input <包含 revision、taskIds 的 JSON 文件> --confirm
-原任务命令固定使用「发布管理」工作区；启动时核对完整待执行队列、内容授权和未来排期。
-原任务排期：publication-status 核对内容与时间 → approve-publication --confirm 保存批准 → start-publication --confirm 启动排期。
-批准排期无需提前打开浏览器或上传素材；到点才串行打开对应环境，准备并发布一篇，回执落盘后关闭本次窗口。
-retry-preparation 用于显式恢复准备失败的原任务，会执行准备操作；确认排期直接使用 approve-publication。
+旧 Electron 的 retry-preparation / approve-publication：--input <包含 revision、taskId、digest 的 JSON 文件> --confirm
+旧 Electron 的 start-publication：--input <包含 revision、taskIds 的 JSON 文件> --confirm
+旧 Electron 启动时核对完整待执行队列、内容授权和未来排期，最终结果以原任务回执为准。
 同店铺同主题跨账号须核对 preview.approvals 后，显式传入该预览的 approvalFingerprint；不跳过其他排期约束。
 
 推荐引用原目录：context → register-source（input 为 {"relativePath":"<原笔记目录绝对路径>"}）→ scan → validate → preview，不复制素材。
@@ -38,7 +37,6 @@ retry-preparation 用于显式恢复准备失败的原任务，会执行准备�
 product-cards：{"accountName":"小红书发布账号昵称"}，可选 keyword 或 cursor。传入该页返回的 productId 可预览商品卡。
 preview 可在小红书图文 records 的单条记录加入 productCard。用 {"skuId":"已核对的规格ID"} 精确匹配，或用 {"keyword":"商品名"} 搜索；用户明确要求挂对应商品时，{} 使用笔记主题。无挂卡要求时省略。
 预览中的 productCard.name 和账号一起展示给本人。整批确认后使用原 previewId 和返回的 approvalFingerprint（--approve-topics）；确认会自动写入飞书挂车规格ID。
-start-publication 返回成功表示排期已启动，发布结果以原任务回执为准。
 当前本机连接支持 macOS/Linux。工作台未运行或版本缺少此入口时会明确失败。`;
 
 export async function socketPathForChannel(channel = 'production') {

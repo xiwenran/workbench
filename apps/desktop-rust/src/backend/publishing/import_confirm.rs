@@ -5,6 +5,7 @@ use super::{
     local::{dir_identity, open_child},
     optional_json,
     sources::{import_material, recover_copy_locations, recycle_import_copies, registry},
+    yixiaoer::{self, ApprovedCard, CardQuery},
     Backend, Body,
 };
 use crate::{
@@ -27,6 +28,16 @@ const LIMIT: u64 = 4 * 1024 * 1024;
 
 #[derive(Default)]
 pub(in crate::backend) struct Jobs(Mutex<Option<String>>);
+
+impl Jobs {
+    pub(super) fn hold_idle(&self) -> Result<std::sync::MutexGuard<'_, Option<String>>, String> {
+        let gate = self.0.try_lock().map_err(|_| "发布建档任务正在运行")?;
+        if gate.is_some() {
+            return Err("发布建档任务正在运行".into());
+        }
+        Ok(gate)
+    }
+}
 
 struct Active {
     backend: Arc<Backend>,
@@ -135,12 +146,41 @@ pub(in crate::backend) fn confirm(
     }) {
         return Err("建档确认参数无效".into());
     }
+    confirm_with(backend, project, &input, || Ok(()), |backend, id| {
+        backend.publishing_import_previews.lookup(id)
+    })
+}
+
+pub(super) fn confirm_prepared(
+    backend: Arc<Backend>,
+    project: &str,
+    id: &str,
+    prepared: &Value,
+    grant: impl Fn() -> Result<(), String>,
+) -> Result<Value, String> {
+    let mut input = json!({"previewId":id});
+    if let Some(fingerprint) = prepared["approvalFingerprint"].as_str() {
+        input["approvalFingerprint"] = json!(fingerprint);
+    }
+    confirm_with(backend, project, &input, grant, |_, _| Ok(prepared.clone()))
+}
+
+fn confirm_with(
+    backend: Arc<Backend>,
+    project: &str,
+    input: &Value,
+    grant: impl Fn() -> Result<(), String>,
+    prepared: impl FnOnce(&Backend, &str) -> Result<Value, String>,
+) -> Result<Value, String> {
     let id = input["previewId"]
         .as_str()
         .filter(|id| is_thread_id(id))
         .ok_or("预览编号无效")?;
     let owner = ProjectAnchor::open(&backend, project).map_err(|(_, message)| message)?;
-    let current = || owner_current(&backend, &owner, project);
+    let current = || {
+        grant()?;
+        owner_current(&backend, &owner, project)
+    };
     current()?;
     let name = job_name(id);
     if let Some(journal) = Journal::open(&owner, false)? {
@@ -166,7 +206,7 @@ pub(in crate::backend) fn confirm(
         backend: backend.clone(),
         id: id.into(),
     };
-    let saved = backend.publishing_import_previews.lookup(id)?;
+    let saved = prepared(&backend, id)?;
     let proof = &saved["proof"];
     if proof["projectId"] != project || proof["previewId"] != id {
         return Err("预览不属于当前发布工作区".into());
@@ -177,7 +217,15 @@ pub(in crate::backend) fn confirm(
         .is_some_and(|value| !value.is_string())
         || input["approvalFingerprint"].as_str() != approval
     {
-        return Err("同主题审批摘要与预览不符，请重新核对".into());
+        return Err(if proof["entries"]
+            .as_array()
+            .is_some_and(|entries| entries.iter().any(|entry| !entry["productCard"].is_null()))
+        {
+            "含商品卡的笔记需要明确确认原发布预览并提供审批摘要"
+        } else {
+            "同主题审批摘要与预览不符，请重新核对"
+        }
+        .into());
     }
     let rows = proof["entries"]
         .as_array()
@@ -186,7 +234,7 @@ pub(in crate::backend) fn confirm(
     let data = json!({"records":rows.iter().map(|row| &row["input"]).collect::<Vec<_>>()});
     let (_, checked) = import_preview::build(&backend, project, data, id)?;
     if checked.as_ref() != Some(&saved) {
-        return Err("排期、素材、账号或飞书记录已变化，请重新预览".into());
+        return Err("排期、素材、账号、商品卡或飞书记录已变化，请重新预览".into());
     }
     let journal = Journal::open(&owner, true)?.ok_or("建档回执目录不可用")?;
     let total_assets = rows
@@ -294,6 +342,14 @@ fn run(active: Active, owner: ProjectAnchor, project: String, journal: Journal, 
                     true,
                 )
             }
+            Err(Outcome::CardPending(record, reason)) => {
+                failure = true;
+                (
+                    json!({"noteKey":note,"status":"unknown","recordId":record,
+                    "error":format!("飞书已返回建档编号，商品卡确认待核对。{reason}")}),
+                    true,
+                )
+            }
         };
         if result["localPublication"]["state"] == "failed" {
             failure = true;
@@ -384,6 +440,7 @@ fn run(active: Active, owner: ProjectAnchor, project: String, journal: Journal, 
 enum Outcome {
     Failed(String),
     Unknown(Option<String>),
+    CardPending(String, String),
 }
 
 impl From<String> for Outcome {
@@ -416,6 +473,8 @@ fn run_entry(
         .filter(|value| digest(value))
         .ok_or("预览指纹无效")?;
     let approved = &entry["binding"];
+    let card: Option<ApprovedCard> =
+        serde_json::from_value(entry["productCard"].clone()).map_err(|_| "原商品卡预览无效")?;
     let current = || -> Result<(), String> {
         owner_current(backend, owner, project)?;
         legacy_writer_idle(backend)?;
@@ -451,8 +510,65 @@ fn run_entry(
         approved["destination"].as_str().ok_or("原飞书目标缺失")?,
         &current,
     )?;
+    let account_name = input["accountName"].as_str().ok_or("预览账号无效")?;
+    let approved_card_current = |card: &ApprovedCard| {
+        let id = approved["account"]["id"]
+            .as_str()
+            .ok_or("原商品卡账号编号无效")?;
+        let current_card = yixiaoer::preview_card(
+            backend,
+            account_name,
+            id,
+            &CardQuery::Sku(card.sku_id.clone()),
+            &current,
+        )?;
+        if current_card != *card {
+            return Err("商品卡或账号已变化，请重新预览".into());
+        }
+        Ok::<_, String>(())
+    };
+    let finish_card = |writer: &ImportWriter, record: &Value, card: &ApprovedCard| {
+        let id = record["recordId"].as_str().ok_or("飞书记录编号无效")?;
+        let filename = writer.card_filename(id)?;
+        if record["xiaohongshuCartSkuId"] != card.sku_id
+            || record["xiaohongshuAccount"] != account_name
+            || record["xiaohongshuPublishChannel"] != "蚁小二"
+            || (entry["existingRecordId"].is_string()
+                && (entry["existingRecordId"] != id
+                    || approved["recoveredRecordFingerprint"] != record["recordFingerprint"]))
+        {
+            return Err("读回的飞书记录与原商品卡确认不一致".into());
+        }
+        match yixiaoer::read_approved_card(&backend.engine.app_data, &filename)? {
+            Some(saved) if saved == *card => return Ok(()),
+            Some(_) => return Err("原记录已有其他商品卡确认，已保留".into()),
+            None => (),
+        }
+        let hashes = material
+            .images
+            .iter()
+            .map(|file| file.sha256())
+            .collect::<Vec<_>>();
+        verify_card_recovery(
+            owner,
+            project,
+            writer,
+            fingerprint,
+            card,
+            &entry["fields"],
+            &hashes,
+            record,
+        )?;
+        material.verify(owner, &current)?;
+        approved_card_current(card)?;
+        yixiaoer::save_approved_card(&backend.engine.app_data, &filename, card, &current)
+    };
     let finish_existing = |writer: &ImportWriter, record: &Value| {
-        let result = existing_result(note, entry, record)?;
+        let mut result = existing_result(note, entry, record)?;
+        if let Some(card) = &card {
+            finish_card(writer, record, card)?;
+            result["productCard"] = json!(card);
+        }
         Ok(finish_bit_draft(result, input, || {
             let id = record["recordId"].as_str().ok_or("飞书记录编号无效")?;
             material.verify(owner, &current)?;
@@ -517,6 +633,9 @@ fn run_entry(
     if let Some(existing) = writer.locate(fingerprint, &current)? {
         return finish_existing(&writer, &existing);
     }
+    if let Some(card) = &card {
+        approved_card_current(card)?;
+    }
     let mut fields = entry["fields"].clone();
     if !fields.is_object() {
         return Err("预览建档字段无效".into());
@@ -529,34 +648,136 @@ fn run_entry(
             fields["视频封面"] = json!(images);
         }
     }
-    let intent = json!({"state":"creating","jobId":proof["previewId"],"projectId":project,
+    let mut intent = json!({"state":"creating","jobId":proof["previewId"],"projectId":project,
         "fingerprint":fingerprint,"noteKey":note,"topic":entry["topic"],"platform":platform.key(),
         "fields":fields,"imageHashes":material.images.iter().map(|file|file.sha256()).collect::<Vec<_>>()});
+    if let Some(card) = &card {
+        intent["productCard"] = json!(card);
+        intent["cardTarget"] = json!(writer.card_target(fingerprint));
+    }
     create_from_intent(journal, owner, &receipt, intent, &current, || {
         writer.create_once(&fields)
     })
-    .map(|id| {
-        finish_bit_draft(
-            json!({"noteKey":note,"status":"created","recordId":id}),
-            input,
-            || {
-                let record = writer
-                    .locate(fingerprint, &current)?
-                    .ok_or("新飞书记录暂未读回")?;
-                verify_created_bit_record(&id, entry, &fields, &record)?;
-                material.verify(owner, &current)?;
-                attach_bit_draft(
-                    journal,
-                    owner,
-                    project,
-                    &writer.scope_hash(&id)?,
-                    entry,
-                    &record,
-                    &current,
-                )
-            },
-        )
+    .and_then(|id| {
+        let mut result = json!({"noteKey":note,"status":"created","recordId":id});
+        if let Some(card) = &card {
+            let record = writer
+                .locate(fingerprint, &current)
+                .map_err(|error| Outcome::CardPending(id.clone(), error))?
+                .filter(|record| record["recordId"] == id)
+                .ok_or_else(|| Outcome::CardPending(id.clone(), "暂未读回原飞书记录".into()))?;
+            finish_card(&writer, &record, card)
+                .map_err(|error| Outcome::CardPending(id.clone(), error))?;
+            result["productCard"] = json!(card);
+        }
+        Ok(finish_bit_draft(result, input, || {
+            let record = writer
+                .locate(fingerprint, &current)?
+                .ok_or("新飞书记录暂未读回")?;
+            verify_created_bit_record(&id, entry, &fields, &record)?;
+            material.verify(owner, &current)?;
+            attach_bit_draft(
+                journal,
+                owner,
+                project,
+                &writer.scope_hash(&id)?,
+                entry,
+                &record,
+                &current,
+            )
+        }))
     })
+}
+
+pub(super) fn verify_card_recovery(
+    owner: &ProjectAnchor,
+    project: &str,
+    writer: &ImportWriter,
+    fingerprint: &str,
+    card: &ApprovedCard,
+    fields: &Value,
+    hashes: &[String],
+    record: &Value,
+) -> Result<(), String> {
+    let journal = Journal::open(owner, false)?.ok_or("缺少原商品卡建档回执")?;
+    let (_, intent) = journal
+        .get(&format!("import-{fingerprint}.json"))?
+        .ok_or("缺少原商品卡建档回执")?;
+    verify_card_intent(
+        &intent,
+        project,
+        fingerprint,
+        &json!(writer.card_target(fingerprint)),
+        card,
+        fields,
+        hashes,
+        record,
+    )
+}
+
+fn verify_card_intent(
+    intent: &Value,
+    project: &str,
+    fingerprint: &str,
+    target: &Value,
+    card: &ApprovedCard,
+    expected: &Value,
+    hashes: &[String],
+    record: &Value,
+) -> Result<(), String> {
+    use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+    let saved = &intent["fields"];
+    let mut base = saved.clone();
+    let tokens = base
+        .as_object_mut()
+        .and_then(|fields| fields.remove("素材"))
+        .and_then(|files| {
+            files.as_array().map(|files| {
+                json!(files
+                    .iter()
+                    .map(|file| &file["file_token"])
+                    .collect::<Vec<_>>())
+            })
+        })
+        .ok_or("原商品卡建档缺少已上传素材")?;
+    let time = record["publishTime"]
+        .as_str()
+        .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok())
+        .map(|value| value.unix_timestamp_nanos() / 1_000_000);
+    if !is_thread_id(intent["jobId"].as_str().unwrap_or_default())
+        || intent["projectId"] != project
+        || intent["platform"] != "xiaohongshu"
+        || intent["fingerprint"] != fingerprint
+        || intent["cardTarget"] != *target
+        || intent["productCard"] != json!(card)
+        || intent["imageHashes"] != json!(hashes)
+        || !matches!(intent["state"].as_str(), Some("creating" | "created"))
+        || (intent["state"] == "created" && intent["recordId"] != record["recordId"])
+        || !record["recordId"].is_string()
+        || base != *expected
+        || record["title"] != saved["标题"]
+        || record["description"] != saved["正文"]
+        || record["tags"] != json!(feishu::tags(&saved["标签"]))
+        || record["xiaohongshuAccount"] != saved["小红书账号"]
+        || record["xiaohongshuPublishChannel"] != "蚁小二"
+        || record["xiaohongshuStatus"] != "待处理"
+        || record["published"] != false
+        || record["contentType"] != "图文"
+        || record["xiaohongshuCartSkuId"] != card.sku_id
+        || time.is_none()
+        || time != saved["发布时间"].as_i64().map(i128::from)
+        || tokens.as_array().is_none_or(|tokens| {
+            tokens.len() != hashes.len()
+                || tokens.is_empty()
+                || tokens
+                    .iter()
+                    .any(|token| token.as_str().is_none_or(str::is_empty))
+        })
+        || record["attachmentTokens"] != tokens
+    {
+        return Err("原商品卡建档回执与飞书记录不一致，请核对原笔记".into());
+    }
+    Ok(())
 }
 
 fn before_create(
@@ -915,6 +1136,56 @@ pub(in crate::backend) fn job(backend: &Backend, project: &str, id: &str) -> Res
         .map(|result| public_value(result, 0))
         .collect::<Vec<_>>());
     Ok(visible)
+}
+
+#[cfg(test)]
+#[test]
+fn import_confirm_card_recovery_requires_the_original_approved_spec_and_readback() {
+    let card_value = json!({"accountId":"account-1","skuId":"sku-2","name":"应用文"});
+    let card: ApprovedCard = serde_json::from_value(card_value.clone()).unwrap();
+    let fingerprint = "a".repeat(64);
+    let project = "workspace-1";
+    let target = json!("fixture-created-target");
+    let hashes = ["original-image".to_owned()];
+    let expected = json!({"导入指纹":fingerprint,"标题":"应用文","正文":"正文","标签":"#语文",
+        "小红书账号":"样例号","小红书发布状态":"待处理","内容类型":"图文","发布时间":1798761600000_i64,
+        (import_preview::PRODUCT_CARD_FIELD):"sku-2"});
+    let mut stored = expected.clone();
+    stored["素材"] = json!([{"file_token":"file-1"}]);
+    let mut intent = json!({"state":"creating","jobId":uuid::Uuid::new_v4(),"projectId":project,
+        "platform":"xiaohongshu","fingerprint":fingerprint,"cardTarget":target,
+        "productCard":card_value,"fields":stored,"imageHashes":hashes});
+    let record = json!({"recordId":"rec-1","title":"应用文","description":"正文","tags":["语文"],
+        "xiaohongshuAccount":"样例号","xiaohongshuPublishChannel":"蚁小二","xiaohongshuStatus":"待处理","published":false,"contentType":"图文",
+        "xiaohongshuCartSkuId":"sku-2","publishTime":"2027-01-01T00:00:00Z","attachmentTokens":["file-1"]});
+    let verify = |intent: &Value, record: &Value| {
+        verify_card_intent(
+            intent,
+            project,
+            &fingerprint,
+            &target,
+            &card,
+            &expected,
+            &hashes,
+            record,
+        )
+    };
+    verify(&intent, &record).unwrap();
+    intent["state"] = json!("created");
+    intent["recordId"] = json!("rec-1");
+    verify(&intent, &record).unwrap();
+    for (field, mismatch) in [
+        ("recordId", json!("rec-other")),
+        ("xiaohongshuCartSkuId", json!("sku-other")),
+        ("xiaohongshuAccount", json!("其他号")),
+        ("attachmentTokens", json!(["other-file"])),
+    ] {
+        let mut changed = record.clone();
+        changed[field] = mismatch;
+        assert!(verify(&intent, &changed).is_err());
+    }
+    intent["cardTarget"] = json!("other-target");
+    assert!(verify(&intent, &record).is_err());
 }
 
 #[cfg(test)]
