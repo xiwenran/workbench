@@ -4,7 +4,7 @@ import type { VisualArtifactGroup } from "@core/artifact-store.js";
 import type { ProjectArtifactEntry } from "../../lib/workbench-api.js";
 import { toFileUrl } from "../../lib/helpers.js";
 import { getWorkbenchApi } from "../../lib/workbench-api.js";
-import { projectContentApi, type ProjectContentItem } from "../../lib/project-content-api.js";
+import { projectContentApi, type OwnedProjectContent, type ProjectContentItem } from "../../lib/project-content-api.js";
 import { isTauriRuntime } from "../../lib/tauri-bridge.js";
 import { CONTENT_CREATION_TOOLS } from "./ContentCreationModule.js";
 import { TEXT_TOOLS } from "./TextToolsModule.js";
@@ -16,7 +16,7 @@ const TEXT_TOOL_DIR_KIND: Record<string, (typeof TEXT_TOOLS)[number]["kind"]> = 
   translate: "translate", format: "format", html: "html", "url-to-markdown": "url2md", youtube: "youtube", images: "compress"
 };
 
-type OwnedContent = ProjectContentItem & { projectId: string };
+type OwnedContent = OwnedProjectContent;
 type OwnedArtifact = ProjectArtifactEntry & { projectId: string };
 function contentKey(item: { projectId: string; id: string }): string {
   return JSON.stringify([item.projectId, item.id]);
@@ -41,7 +41,7 @@ export interface HistoryModuleProps {
   onShowToast: (msg: string) => void;
   onError: (msg: string) => void;
   onContinueEditing?: (item: VisualArtifactGroup & { projectId: string }) => void;
-  onContinueContentEditing?: (item: OwnedContent) => void;
+  onContinueContentEditing?: (item: OwnedContent) => void | Promise<void>;
 }
 
 export function HistoryModule(props: HistoryModuleProps) {
@@ -56,7 +56,6 @@ export function HistoryModule(props: HistoryModuleProps) {
   const [busy, setBusy] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<OwnedContent | null>(null);
   const [draftTarget, setDraftTarget] = useState<{ projectId: string; artifactId: string } | null>(null);
-  const selected = items.find((item) => contentKey(item) === selectedId) ?? items[0];
   const sources = useMemo(() => {
     const seen = new Set<string>();
     const workspaces = props.bootstrap?.businessWorkspaces;
@@ -75,6 +74,7 @@ export function HistoryModule(props: HistoryModuleProps) {
   const filters = useMemo(() => ["all", ...Array.from(new Set(items.map((item) => item.tool)))], [items]);
   const since = range === "all" ? 0 : (() => { const day = new Date(); day.setHours(0, 0, 0, 0); return range === "today" ? day.getTime() : day.getTime() - ((day.getDay() + 6) % 7) * 86400_000; })();
   const visible = items.filter((item) => (filter === "all" || item.tool === filter) && item.timestamp >= since);
+  const selected = visible.find((item) => contentKey(item) === selectedId) ?? visible[0];
 
   useEffect(() => {
     let active = true;
@@ -137,6 +137,10 @@ export function HistoryModule(props: HistoryModuleProps) {
 
   async function deleteArtifact() {
     if (!pendingDelete) return;
+    if (!visible.some(item => contentKey(item) === contentKey(pendingDelete))) {
+      setPendingDelete(null);
+      return;
+    }
     setBusy(true);
     try {
       const sourceProjectId = pendingDelete.projectId;
@@ -172,6 +176,8 @@ export function HistoryModule(props: HistoryModuleProps) {
 
   const artifact = artifacts.find((entry) => entry.projectId === selected?.projectId && entry.id === selected?.artifactId);
   const visual = artifact?.kind === "visual" ? artifact : undefined;
+  const images = visual?.imagePaths.map(path => toFileUrl(path)) ?? selected?.imageUrls ?? [];
+  const draftArtifactId = selected?.kind === "image" ? artifact?.id ?? (isTauriRuntime() ? selected.artifactId : undefined) : undefined;
   const canDelete = isTauriRuntime() ? Boolean(selected) : (Boolean(artifact) || selected?.tool === "创作会话");
   const previewSrc = (p?: string) => !p ? "" : p.startsWith("/api/") ? p : toFileUrl(p);
 
@@ -206,21 +212,24 @@ export function HistoryModule(props: HistoryModuleProps) {
               <div><h3>{selected.title}</h3><p className="history-workspace__meta">{toolName(selected)} · {formatTime(selected.timestamp)} · {selected.status === "confirmed" ? "已确认成品" : "草稿"}</p></div>
               <div className="history-workspace__actions">
                 {visual && CONTENT_CREATION_TOOLS.some((tool) => tool.skillName === visual.skillName) && <button type="button" className="history-action--primary" onClick={() => props.onContinueEditing?.(visual)}>继续编辑</button>}
-                {!visual && props.onContinueContentEditing && <button type="button" className="history-action--primary" onClick={() => props.onContinueContentEditing?.(selected)}>继续编辑</button>}
+                {!visual && props.onContinueContentEditing && <button type="button" className="history-action--primary" disabled={busy} onClick={() => {
+                  setBusy(true);
+                  void Promise.resolve(props.onContinueContentEditing?.(selected)).catch(error => props.onError(String(error))).finally(() => setBusy(false));
+                }}>继续编辑</button>}
                 {canDelete && <button type="button" className="history-row__delete" onClick={() => setPendingDelete(selected)}>删除</button>}
               </div>
             </div>
             <section className="history-facts-card">
               <h4>生成说明</h4>
-              <dl className="history-facts"><div><dt>工具</dt><dd>{toolName(selected)}</dd></div><div><dt>时间</dt><dd>{formatTime(selected.timestamp)}</dd></div>{visual && <div><dt>张数</dt><dd>{visual.imagePaths.length} 张</dd></div>}<div><dt>保存位置</dt><dd title={selected.path}>{selected.path}</dd></div></dl>
-              {(artifact && selected.kind === "image" || selected.status !== "confirmed") && <div className="history-workspace__actions history-facts-card__actions">
+              <dl className="history-facts"><div><dt>工具</dt><dd>{toolName(selected)}</dd></div><div><dt>时间</dt><dd>{formatTime(selected.timestamp)}</dd></div>{images.length > 0 && <div><dt>张数</dt><dd>{images.length} 张</dd></div>}<div><dt>保存位置</dt><dd title={selected.path}>{selected.path}</dd></div></dl>
+              {(draftArtifactId || selected.status !== "confirmed") && <div className="history-workspace__actions history-facts-card__actions">
                 {selected.status !== "confirmed" && <button type="button" disabled={busy} onClick={() => void confirmItem()}>确认成品</button>}
-                {artifact && selected.kind === "image" && <button type="button" onClick={() => setDraftTarget({ projectId: selected.projectId, artifactId: artifact.id })}>整理草稿</button>}
+                {draftArtifactId && <button type="button" onClick={() => setDraftTarget({ projectId: selected.projectId, artifactId: draftArtifactId })}>整理草稿</button>}
               </div>}
             </section>
           </section>
         </div>
-        {visual && visual.imagePaths.length > 1 && <section className="history-batch"><h4>同批产物</h4><div>{visual.imagePaths.map((path) => <img key={path} src={toFileUrl(path)} alt="" />)}</div></section>}
+        {images.length > 1 && <section className="history-batch"><h4>同批产物</h4><div>{images.map((url) => <img key={url} src={url} alt="" />)}</div></section>}
       </aside>}
     </div>}
     {draftTarget && <ZhifaDraftPanel key={contentKey({ projectId: draftTarget.projectId, id: draftTarget.artifactId })} projectId={draftTarget.projectId} artifactId={draftTarget.artifactId} onClose={() => setDraftTarget(null)} />}

@@ -5,6 +5,7 @@ import { accountPreference, codexAccountApi, remainingPercent, resetTime, validP
 import { workbenchApi } from "../lib/workbench-api.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { rateLimitPeriodLabel } from "../lib/codex-rate-limit-format.js";
+import { isTauriRuntime } from "../lib/tauri-bridge.js";
 import { aiProviderApi, providerPreference, providerStateLabel } from "../lib/ai-provider-client.js";
 import type { AiProvidersSnapshot } from "@core/ai-provider-types.js";
 import { SettingsActions, SettingsCard, SettingsFold, SettingsRow, SettingsStatus, SettingsSwitch, type SettingsTone } from "./SettingsKit.js";
@@ -179,5 +180,10 @@ function UiFeedbackCard() {
 
 function DefaultApprovalRow() {
   const [value, setValue] = useState<DefaultApproval>(() => readDefaultApproval());
-  return <SettingsRow label="审批方式"><WorkbenchSelect label="默认审批方式" value={value} options={[{ value: "request", label: "请求批准" }, { value: "auto", label: "帮我批准" }, { value: "full", label: "完全访问权限" }]} onChange={(next) => { setValue(next as DefaultApproval); writeDefaultApproval(next as DefaultApproval); }} /></SettingsRow>;
+  const options = [{ value: "request", label: "请求批准" }, { value: "auto", label: "帮我批准" }];
+  const desktop = isTauriRuntime();
+  return <SettingsRow label="审批方式"><WorkbenchSelect label="默认审批方式" value={value}
+    displayLabel={desktop && value === "full" ? "只读（原设置不可用）" : undefined}
+    options={desktop ? options : [...options, { value: "full", label: "完全访问权限" }]}
+    onChange={(next) => { setValue(next as DefaultApproval); writeDefaultApproval(next as DefaultApproval); }} /></SettingsRow>;
 }

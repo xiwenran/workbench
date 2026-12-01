@@ -159,7 +159,7 @@ impl Policy {
     }
 
     pub(super) fn product(&self) -> Option<(&str, bool)> {
-        self.product.as_deref().map(|project| (project, self.permissions == ":workspace"))
+        self.product.as_deref().map(|project| (project, self.permissions == ":workspace" && self.controls["mode"] != "plan"))
     }
 
     fn verify_tools(&self, engine: &Engine, thread: &Value, link: &Value) -> Result<(), String> {
@@ -236,7 +236,8 @@ impl Policy {
         {
             return Err("原生引擎未确认旧会话的加载权限".into());
         }
-        if self.controls["mode"] == "default" {
+        if let Some(mode @ ("default" | "plan")) = self.controls["mode"].as_str() {
+            if mode == "plan" { turn["permissions"] = ":read-only".into(); }
             let model = turn["model"]
                 .as_str()
                 .or_else(|| resumed["model"].as_str())
@@ -244,7 +245,7 @@ impl Policy {
             let effort = turn["effort"]
                 .as_str()
                 .or_else(|| resumed["reasoningEffort"].as_str());
-            turn["collaborationMode"] = json!({"mode":"default","settings":{"model":model,"reasoning_effort":effort,"developer_instructions":null}});
+            turn["collaborationMode"] = json!({"mode":mode,"settings":{"model":model,"reasoning_effort":effort,"developer_instructions":null}});
         }
         if let Some(instructions) = instructions {
             echo_rules::attach_turn_context(&mut turn, &instructions);

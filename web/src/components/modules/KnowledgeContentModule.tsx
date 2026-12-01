@@ -9,6 +9,7 @@ import { WorkbenchModal } from '../WorkbenchModal.js';
 import { WorkbenchSelect } from '../WorkbenchSelect.js';
 import { registerKnowledgeConnectionGuard } from '../../lib/knowledge-connection-guard.js';
 import { sortKnowledgeEntries, type KnowledgeSort } from '@core/knowledge-sort.js';
+import { isTauriRuntime } from '../../lib/tauri-bridge.js';
 
 type Snapshot = Awaited<ReturnType<typeof knowledgeApi.readerDocument>>;
 type Entry = Awaited<ReturnType<typeof knowledgeApi.list>>['entries'][number];
@@ -51,11 +52,17 @@ function KnowledgePage({ projectId, path, fragment, onNavigate, onQuote, report,
   const queue = useRef<Promise<unknown>>(Promise.resolve()), pendingDraft = useRef<string | null>(null), draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const locationTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), restored = useRef(false);
   const appliedFragment = useRef('');
-  const rendered = useMemo(() => snapshot ? renderKnowledgeMarkdown(snapshot.document.content, snapshot.document.path, snapshot.scopeKey) : null, [snapshot?.document.content, snapshot?.scopeKey]);
+  const libraryId = snapshot?.nativeVersions ? snapshot.state.libraryId : undefined;
+  const rendered = useMemo(() => snapshot ? renderKnowledgeMarkdown(snapshot.document.content, snapshot.document.path, snapshot.scopeKey, libraryId) : null, [snapshot?.document.content, snapshot?.document.path, snapshot?.scopeKey, libraryId]);
   function update(value: Snapshot) { current.current = value; if (alive.current) setSnapshot(value); }
   function mutate(action: Parameters<typeof knowledgeApi.readerState>[0]['action'], value?: unknown) {
     const run = queue.current.then(async () => {
       const capture = current.current; if (!capture) throw new Error('页面尚未加载。');
+      if (capture.nativeVersions) {
+        const next = await knowledgeApi.updateNativeReader(capture, action, value);
+        update(next);
+        return next.state;
+      }
       const state = await knowledgeApi.readerState({ path: capture.document.path, expectedRevision: capture.state.revision, expectedDocumentId: capture.state.documentId, expectedLibraryId: capture.state.libraryId, action, value });
       update({ ...capture, state }); return state;
     });
@@ -273,7 +280,7 @@ export function KnowledgeContentModule({ onKnowledgeRequest, onRadarPreparation,
       {error && <div className="knowledge-reader__error" role="alert"><span>{error}</span><button onClick={() => setError('')} aria-label="关闭提示">×</button></div>}
       <div className="knowledge-reader__reading">{path && status?.connection?.enabled && status?.health?.ok ? <KnowledgePage reviewRelations={relationsReviewPath === path} onRelationsReview={target => { setRelationsReviewPath(target); void openPage(target).then(() => setTreeVersion(n => n + 1)); }} projectId={selectedProjectId} key={`${treeVersion}:${path}`} path={path} fragment={fragment} onNavigate={(next, anchor) => void openPage(next, anchor)} beforeNavigate={beforeNavigate} onQuote={setReference} report={setError} /> : <div className="knowledge-reader__empty"><h3>知识库阅读</h3><p>{status?.health?.error || '在左侧展开真实目录，选择一篇知识页开始阅读。'}</p></div>}</div>
       <div className="knowledge-reader__chat-dock">
-      <div className="knowledge-reader__chat">{bootstrap && <ConversationModule {...chat} onKnowledgeRequest={request => { if (request.kind === 'radar') { setRadarOpen(true); return; } return onKnowledgeRequest?.({ ...request, text: request.kind === 'capture' ? messageWithKnowledgeReference(request.text, reference) : request.text }); }} bootstrap={bootstrap} selectedProjectId={selectedProjectId} embedded draftScope="knowledge" active={active} composerPlaceholder="针对选文提问，或让 AI 帮助总结…" messageReference={reference} onValidateReference={validateReference} onClearMessageReference={() => setReference(null)} onReferenceSent={id => setReference(value => value?.id === id ? null : value)} />}</div>
+      <div className="knowledge-reader__chat">{bootstrap && <ConversationModule {...chat} onKnowledgeRequest={request => { if (request.kind === 'radar') { if (isTauriRuntime()) throw new Error('知识雷达尚未接入 Mac 版。'); setRadarOpen(true); return; } return onKnowledgeRequest?.({ ...request, text: request.kind === 'capture' ? messageWithKnowledgeReference(request.text, reference) : request.text }); }} bootstrap={bootstrap} selectedProjectId={selectedProjectId} embedded draftScope="knowledge" active={active} composerPlaceholder="针对选文提问，或让 AI 帮助总结…" messageReference={reference} onValidateReference={validateReference} onClearMessageReference={() => setReference(null)} onReferenceSent={id => setReference(value => value?.id === id ? null : value)} />}</div>
       </div>
     </main>
   </div>;

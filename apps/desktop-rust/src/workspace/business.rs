@@ -23,6 +23,23 @@ const NAMES: &[(&str, &str)] = &[
 ];
 
 impl Workspace {
+    pub(crate) fn conversation_business(&self, cwd: &Path, project_id: Option<&str>) -> Result<Option<(&'static str, String)>, Box<dyn Error>> {
+        let Some(raw) = read_json(&self.app_data.join("business-workspaces.json"))? else {
+            return Ok(None);
+        };
+        for &(key, _) in NAMES.iter().filter(|(key, _)| !matches!(*key, "mobile" | "video")) {
+            let row = &raw["bindings"][key]["project"];
+            let Some(id) = row["id"].as_str().filter(|id| project_id.is_none_or(|expected| expected == *id)) else { continue; };
+            if row["path"].as_str().map(Path::new) != Some(cwd) { continue; }
+            let Some(verified) = self.registered_business(key, id)? else { return Err("业务工作区登记已变化".into()); };
+            if verified["status"] != "active" || verified["path"] != json!(cwd) {
+                return Err("业务工作区目录不可用".into());
+            }
+            return Ok(Some((key, id.to_owned())));
+        }
+        Ok(None)
+    }
+
     pub(crate) fn registered_business_paths(&self) -> Result<Vec<PathBuf>, Box<dyn Error>> {
         let Some(raw) = read_json(&self.app_data.join("business-workspaces.json"))? else {
             return Ok(Vec::new());

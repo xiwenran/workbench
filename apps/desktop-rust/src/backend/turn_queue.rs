@@ -417,6 +417,7 @@ fn drain(
                 if backend.closing.load(Ordering::Acquire) {
                     return Err("工作台正在关闭，待发送消息未自动执行".into());
                 }
+                super::products::bind_conversation_tool(backend, thread, input["workingMode"] == "plan")?;
                 sending::queued_turn(
                     &backend.engine,
                     &backend.workspace,

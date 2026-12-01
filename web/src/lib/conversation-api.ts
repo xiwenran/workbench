@@ -90,6 +90,7 @@ function toTauriStartInput(input: DesktopStartInput): Record<string, unknown> {
   if (input.projectId) result.projectId = input.projectId;
   if (input.access) result.access = input.access;
   if (input.approvalMode) result.approvalMode = input.approvalMode;
+  if (input.provider) result.provider = input.provider;
   return result;
 }
 
@@ -119,6 +120,10 @@ function toTauriTurnInput(
     ...(options.submissionId ? { submissionId: options.submissionId } : {}),
     ...(options.expectedTurnId ? { expectedTurnId: options.expectedTurnId } : {}),
     ...(!options.steering && input.model && input.effort ? { execution: { model: input.model, effort: input.effort } } : {}),
+    ...(!options.steering && input.mode ? { workingMode: input.mode } : {}),
+    ...(!options.steering && input.permissions === ":read-only" ? { turnAccess: "read-only" } : {}),
+    ...(!options.steering && input.permissions !== ":read-only" && (input.approvalMode === "auto" || input.approvalMode === "request")
+      ? { turnApproval: input.approvalMode } : {}),
     ...(attachments.length ? { attachments } : {})
   };
 }

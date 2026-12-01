@@ -74,6 +74,7 @@ export function nativeProductTurn(input: ConversationTurnInput, supplied: Produc
     text: input.text,
     ...(direct ? { composerText: input.text } : {}),
     ...(!steering && input.model && input.effort ? { execution: { model: input.model, effort: input.effort } } : {}),
+    ...(!steering && input.mode ? { workingMode: input.mode } : {}),
     attachments: [...new Map(files.map(file => [`${file.type}:${file.path}`, file])).values()]
   };
 }

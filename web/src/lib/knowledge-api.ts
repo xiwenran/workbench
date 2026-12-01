@@ -39,6 +39,18 @@ export interface KnowledgeSearch {
   scanned: number;
 }
 export interface KnowledgeDocument { path: string; name: string; content: string; size: number; modifiedAt: string }
+type KnowledgeReaderAction = 'annotation' | 'remove-annotation' | 'draft' | 'clear-draft' | 'archive' | 'location';
+type ReaderSnapshot = {
+  document: { path: string; name: string; content: string; sha256: string };
+  state: KnowledgeReaderState;
+  editingAvailable: boolean;
+  compositeAvailable?: boolean;
+  libraryRoot: string;
+  scopeKey: string;
+  connectionId?: string;
+  authorizationRevision?: string;
+  nativeVersions?: { annotations?: string; reading?: string };
+};
 
 export class KnowledgeApiError extends Error {
   constructor(message: string, public readonly code?: string, public readonly partialCreatedPaths: string[] = [], public readonly target?: string, public readonly stage?: KnowledgeSaveError["stage"], public readonly backupPath?: string, public readonly receiptPath?: string, public readonly status?: number) { super(message); }
@@ -136,7 +148,7 @@ async function resolveActiveRustLibrary(signal?: AbortSignal): Promise<Normalize
 }
 
 function useRustKnowledgeEndpoints(): boolean {
-  return rustKnowledgeState.detected;
+  return isTauriRuntime() || rustKnowledgeState.detected;
 }
 
 export const knowledgeApi = {
@@ -152,7 +164,7 @@ export const knowledgeApi = {
   pipelineDraft: (reviewId: string) => request<import('@core/echo-pipeline-review.js').PipelineReviewHandoff>('POST', 'pipeline/draft', { reviewId }),
   pipelineConstraint: (projectId: string, contentId: string) => request<{ targetPath: string; layer: string; operation: 'create_only' } | null>('GET', `pipeline/constraint?projectId=${encodeURIComponent(projectId)}&contentId=${encodeURIComponent(contentId)}`),
 
-  attachmentDownloadUrl: (path: string, scope: string) => `/api/knowledge/attachments/download?path=${encodeURIComponent(path)}&scope=${encodeURIComponent(scope)}`,
+  attachmentDownloadUrl: (path: string, scope: string, libraryId?: string) => `/api/knowledge/attachments/download?path=${encodeURIComponent(path)}&scope=${encodeURIComponent(scope)}${libraryId ? '&libraryId=' + encodeURIComponent(libraryId) : ''}`,
   attachmentBrowse: (input: {projectId:string; sourceDirectory:string; directory:string}) => request<{entries:{name:string;path:string;type:'file'|'directory'}[];directories:{name:string;path:string;type:string}[];allowedDirectories:string[];directory:string;sourceDirectory:string}>('POST','attachments/browse',input),
   attachmentPreview: (input: import('@core/knowledge-attachments.js').KnowledgeAttachmentInput) => request<import('@core/knowledge-attachments.js').KnowledgeAttachmentPreview>('POST','attachments/preview',input),
   attachmentConfirm: (input: {previewId:string;expectedPreviewHash:string;confirmed:true}) => request<import('@core/knowledge-attachments.js').KnowledgeAttachmentReceipt>('POST','attachments/confirm',input),
@@ -170,7 +182,7 @@ export const knowledgeApi = {
   compositeConfirm: (input: import('@core/knowledge-composite-save.js').KnowledgeCompositeConfirmation) => request<import('@core/knowledge-composite-save.js').KnowledgeCompositeStatus>('POST', 'composite/confirm', input),
   compositePending: (input: import('@core/knowledge-composite-save.js').KnowledgeCompositePendingInput) => request<import('@core/knowledge-composite-save.js').KnowledgeCompositeStatus | null>('POST', 'composite/pending', input),
   compositeStatus: (previewId: string) => request<import('@core/knowledge-composite-save.js').KnowledgeCompositeStatus>('GET', `composite/status?previewId=${encodeURIComponent(previewId)}`),
-  readerDocument: async (path: string) => {
+  readerDocument: async (path: string): Promise<ReaderSnapshot> => {
     if (useRustKnowledgeEndpoints()) {
       const lib = await resolveActiveRustLibrary();
       const query = new URLSearchParams({ libraryId: lib.id!, scope: lib.scope!, path });
@@ -179,8 +191,8 @@ export const knowledgeApi = {
         content: string;
         sha256: string;
         annotations?: import('@core/knowledge-reader-store.js').KnowledgeAnnotation[];
-        annotationsVersion?: number;
-        reading?: { archived?: boolean; offset?: number; readingOffset?: number };
+        annotationsVersion?: string;
+        reading?: { version?: string; archived?: boolean; offset?: number; readingOffset?: number };
       }>('GET', `read?${query}`);
       const name = path.split('/').pop() || path;
       return {
@@ -189,7 +201,7 @@ export const knowledgeApi = {
           documentId: data.path || path,
           libraryId: lib.id!,
           path: data.path || path,
-          revision: typeof data.annotationsVersion === 'number' ? data.annotationsVersion : 0,
+          revision: 0,
           archived: Boolean(data.reading?.archived),
           annotations: Array.isArray(data.annotations) ? data.annotations : [],
           readingOffset: typeof data.reading?.readingOffset === 'number' ? data.reading.readingOffset : (typeof data.reading?.offset === 'number' ? data.reading.offset : 0)
@@ -199,12 +211,39 @@ export const knowledgeApi = {
         libraryRoot: lib.root,
         scopeKey: lib.scope!,
         connectionId: lib.id,
-        authorizationRevision: lib.authorizationRevision
+        authorizationRevision: lib.authorizationRevision,
+        nativeVersions: { annotations: data.annotationsVersion, reading: data.reading?.version }
       };
     }
-    return request<{ document: { path: string; name: string; content: string; sha256: string }; state: KnowledgeReaderState; editingAvailable: boolean; compositeAvailable?: boolean; libraryRoot: string; scopeKey: string; connectionId?: string; authorizationRevision?: string }>('GET', `reader/document?path=${encodeURIComponent(path)}`);
+    return request<ReaderSnapshot>('GET', `reader/document?path=${encodeURIComponent(path)}`);
   },
-  readerState: (input: { path: string; expectedRevision: number; expectedDocumentId: string; expectedLibraryId: string; action: 'annotation' | 'remove-annotation' | 'draft' | 'clear-draft' | 'archive' | 'location'; value?: unknown }) => request<KnowledgeReaderState>('POST', 'reader/state', input),
+  readerState: (input: { path: string; expectedRevision: number; expectedDocumentId: string; expectedLibraryId: string; action: KnowledgeReaderAction; value?: unknown }) => request<KnowledgeReaderState>('POST', 'reader/state', input),
+  async updateNativeReader(snapshot: ReaderSnapshot, action: KnowledgeReaderAction, value: unknown): Promise<ReaderSnapshot> {
+    const versions = snapshot.nativeVersions;
+    const source = { libraryId: snapshot.state.libraryId, scope: snapshot.scopeKey, path: snapshot.document.path };
+    if (action === "annotation" || action === "remove-annotation") {
+      if (!versions?.annotations) throw new Error("批注版本不可读取，请重新打开知识页。");
+      const selection = value as import('@core/knowledge-reader-store.js').KnowledgeAnnotation;
+      const change = action === "remove-annotation" ? { action: "remove", id: value }
+        : { action: "add", note: selection.note, color: selection.color,
+          selection: { text: selection.text, start: selection.start, end: selection.end, prefix: selection.prefix, suffix: selection.suffix } };
+      const result = await request<{ annotationsVersion: string; annotations: KnowledgeReaderState["annotations"] }>("POST", "annotations", {
+        ...source, expectedSourceSha256: snapshot.document.sha256, expectedAnnotationsVersion: versions.annotations, change,
+      });
+      return { ...snapshot, state: { ...snapshot.state, annotations: result.annotations },
+        nativeVersions: { ...versions, annotations: result.annotationsVersion } };
+    }
+    if (action === "location" || action === "archive") {
+      if (!versions?.reading) throw new Error("阅读记录版本不可读取，请重新打开知识页。");
+      const result = await request<{ version: string; offset: number; archived: boolean }>("POST", "reading-state", {
+        ...source, expectedVersion: versions.reading,
+        change: action === "location" ? { readingOffset: value } : { archived: value },
+      });
+      return { ...snapshot, state: { ...snapshot.state, readingOffset: result.offset, archived: result.archived },
+        nativeVersions: { ...versions, reading: result.version } };
+    }
+    throw new Error("请通过「保存到知识库」修改正文。");
+  },
   editPreview: (input: { path: string; expectedSourceSha256: string; expectedDocumentId: string; expectedLibraryId: string }) => request<import('@core/knowledge-page-editor.js').KnowledgeEditPreview>('POST', 'editor/preview', input),
   editConfirm: (input: { previewId: string; expectedPreviewHash: string; confirmed: true }) => request<{ status: 'saved'; path: string; sha256: string; recoveryId: string; warning?: string }>('POST', 'editor/confirm', input),
   syncRoutes: () => request<EchoSyncRoutes>("GET", "sync/routes"),

@@ -12,10 +12,12 @@ import { aiProviderApi, providerPreference } from "../lib/ai-provider-client.js"
 import { isTauriRuntime } from "../lib/tauri-bridge.js";
 import type { AiProviderId, AiProvidersSnapshot } from "@core/ai-provider-types.js";
 
-export function ConversationControlBar({ value, onChange, runtime, busy, locked, onCompact, providerLocked=false, addActions, sendAction }: {
+export function ConversationControlBar({ value, onChange, runtime, busy, locked, onCompact, providerLocked=false, cwd, boundReadOnly, addActions, sendAction }: {
   value: ConversationControls; onChange: (value: ConversationControls) => void; runtime: RuntimeState;
   busy: boolean; locked: boolean; onCompact: () => void; onManage: () => void;
   providerLocked?: boolean;
+  cwd?: string;
+  boundReadOnly?: boolean;
   addActions?: ReactNode; sendAction?: ReactNode;
 }) {
   const [account, setAccount] = useState<CodexAccountStatus | null>(null);
@@ -77,15 +79,16 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
       .catch((cause) => { if (active) setError(`模型目录读取失败：${String(cause)}`); });
     void conversationApi.modes().then((result) => { if (active) { setModes(Array.isArray(result?.data) ? result.data : []); setModeError(""); } })
       .catch((cause) => directoryError(cause, '模式目录读取失败', setModeError));
-    if (!isTauriRuntime()) {
-      void conversationApi.native("global", "permissions").then((result) => { if (active && Array.isArray(result.data)) setProfiles(result.data as typeof profiles); })
+    setProfiles([]);
+    if (!isTauriRuntime() || cwd) {
+      void conversationApi.native("global", "permissions", isTauriRuntime() ? { cwd } : {}).then((result) => { if (active && Array.isArray(result.data)) setProfiles(result.data as typeof profiles); })
         .catch((cause) => directoryError(cause, '权限目录不可用', setModeError));
     }
     void conversationApi.approvalRequirements().then((result) => { if (active) { setRequirements(result); setApprovalError(""); } })
       .catch((cause) => { if (active) setRequirements(null); directoryError(cause, '审批方式不可用', setApprovalError); });
     const unsubscribe = codexAccountApi.subscribe((status) => { if (active) { setAccount(status); setError(status.error ?? ""); } }, () => { if (active) setError("账号连接中断，可刷新目录重试。"); });
     return () => { active = false; unsubscribe(); unsubscribeProviders(); };
-  }, [revision]);
+  }, [revision, cwd]);
   const provider = value.provider ?? "openai";
   const providerStatus = providers?.providers.find(entry => entry.id === provider);
   const models = provider === "openai" ? account?.models : providerStatus?.models ?? [];
@@ -97,7 +100,7 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   }, [value.model, value.effort, model?.defaultReasoningEffort]);
   const permissionLabel = (id: string) => ({ ":read-only": "只读", ":workspace": "当前项目", ":danger-full-access": "完全访问" } as Record<string, string>)[id] ?? id;
   const customPermission = value.permissions && value.permissions !== approvalPresets[value.approvalMode ?? "request"].permissions ? value.permissions : undefined;
-  const approvalChoices: SelectChoice[] = (Object.keys(approvalPresets) as ApprovalMode[]).map(mode => ({value:mode,label:approvalPresets[mode].label,description:approvalPresets[mode].description,disabled:!requirements || !allowedApprovalMode(mode,requirements) || !profiles.some(profile=>profile.id===approvalPresets[mode].permissions&&profile.allowed)}));
+  const approvalChoices: SelectChoice[] = (Object.keys(approvalPresets) as ApprovalMode[]).filter(mode => !isTauriRuntime() || mode !== "full").map(mode => ({value:mode,label:approvalPresets[mode].label,description:approvalPresets[mode].description,disabled:!requirements || !allowedApprovalMode(mode,requirements) || !profiles.some(profile=>profile.id===approvalPresets[mode].permissions&&profile.allowed)}));
   approvalChoices.splice(2,0,...profiles.filter(profile=>profile.id!==":workspace"&&profile.id!==":danger-full-access").map(profile=>({value:`permission:${profile.id}`,label:permissionLabel(profile.id),description:profile.id===":read-only"?"只查看文件，不修改项目内容。":profile.description??"使用已配置的访问范围。",disabled:!profile.allowed})));
   const usesOpenAiApi = account?.account?.type === "apiKey";
   const buckets = usesOpenAiApi ? [] : account?.rateLimits ?? [];
@@ -122,7 +125,7 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
       {addActions}
       <button aria-label="计划模式" disabled={locked || !modes.some(entry=>entry.mode==='plan')} aria-pressed={value.mode==='plan'} onClick={()=>onChange({...value,mode:value.mode==='plan'?'default':'plan'})}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 17c0-3-3-3-3-8a7 7 0 0 1 14 0c0 5-3 5-3 8M8 17h8M9 20h6M10 23h4"/></svg><span>计划模式</span><small>{value.mode==='plan'?'已开启':'先制定计划'}</small></button>
     </div></details>
-    <WorkbenchSelect label="审批方式" variant="toolbar" icon={<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m9 12 2 2 4-4"/></svg>} displayLabel={customPermission?permissionLabel(customPermission):value.approvalMode ? approvalPresets[value.approvalMode].label : "默认权限"} value={customPermission?`permission:${customPermission}`:value.approvalMode ?? ""} disabled={locked || !requirements || !profiles.length} options={approvalChoices} onChange={(id) => {
+    <WorkbenchSelect label="审批方式" variant="toolbar" icon={<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m9 12 2 2 4-4"/></svg>} displayLabel={boundReadOnly ? "只读" : customPermission?permissionLabel(customPermission):value.approvalMode ? approvalPresets[value.approvalMode].label : "默认权限"} value={customPermission?`permission:${customPermission}`:value.approvalMode ?? ""} disabled={locked || boundReadOnly || !requirements || !profiles.length} options={approvalChoices} onChange={(id) => {
       if(id.startsWith("permission:")){
         const profile=profiles.find(entry=>entry.id===id.slice(11));
         if(profile?.allowed && window.confirm(`下轮使用访问范围「${permissionLabel(profile.id)}」：${profile.description??"按当前配置执行。"}`))onChange({...value,permissions:profile.id,approvalMode:value.approvalMode==="full"?"request":value.approvalMode});

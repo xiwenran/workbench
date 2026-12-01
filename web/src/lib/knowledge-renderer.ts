@@ -27,10 +27,10 @@ export function knowledgeRelativePath(document: string, reference: string): stri
   return parts.length ? parts.join('/') : null;
 }
 
-export function renderKnowledgeMarkdown(content: string, document: string, scopeKey?: string): { html: string; headings: Heading[] } {
+export function renderKnowledgeMarkdown(content: string, document: string, scopeKey?: string, libraryId?: string): { html: string; headings: Heading[] } {
   const md = new MarkdownIt({ html: false, linkify: false, breaks: false });
   const headings: Heading[] = [];
-  const assetUrl = (file: string) => `/api/knowledge/asset?path=${encodeURIComponent(file)}${scopeKey ? '&amp;scope=' + encodeURIComponent(scopeKey) : ''}`;
+  const assetUrl = (file: string) => `/api/knowledge/asset?path=${encodeURIComponent(file)}${scopeKey ? '&amp;scope=' + encodeURIComponent(scopeKey) : ''}${libraryId ? '&amp;libraryId=' + encodeURIComponent(libraryId) : ''}`;
   const body = content.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$)/, '');
   let n = 0;
   md.renderer.rules.heading_open = (tokens, i, options, env, renderer) => {
@@ -52,7 +52,7 @@ export function renderKnowledgeMarkdown(content: string, document: string, scope
     if (!href.startsWith('#')) {
       const relative = knowledgeRelativePath(document, href);
       if (relative && /\.(?:pdf|docx|pptx|xlsx|txt)$/i.test(relative) && scopeKey) {
-        token.attrSet('href', knowledgeApi.attachmentDownloadUrl(relative, scopeKey)); token.attrSet('download', '');
+        token.attrSet('href', knowledgeApi.attachmentDownloadUrl(relative, scopeKey, libraryId)); token.attrSet('download', '');
       }
       else if (relative) { token.attrSet('data-knowledge-path', relative); const fragment = href.split('#').slice(1).join('#'); if (fragment) token.attrSet('data-knowledge-fragment', fragment); token.attrSet('href', '#'); }
       else { token.attrSet('target', '_blank'); token.attrSet('rel', 'noopener noreferrer'); }

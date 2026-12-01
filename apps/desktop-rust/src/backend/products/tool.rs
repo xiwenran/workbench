@@ -54,8 +54,8 @@ pub(crate) fn spec() -> Value {
           "required":["operation","arguments"]}})
 }
 
-pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(), String> {
-    bind_from(backend, thread, true)
+pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str, plan: bool) -> Result<(), String> {
+    bind_from(backend, thread, !plan)
 }
 
 pub(in crate::backend) fn bind_wechat(backend: &Arc<Backend>, thread: &str) -> Result<(), String> {

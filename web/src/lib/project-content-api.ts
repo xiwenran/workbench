@@ -1,4 +1,6 @@
 import type { ProjectContentItem } from "@core/project-content-store.js";
+import type { CodexThread, ConversationTurnInput } from "@core/conversation-types.js";
+import { getCatalog } from "@core/skill-catalog-registry.js";
 import { isTauriRuntime } from "./tauri-bridge.js";
 
 export type { ProjectContentItem } from "@core/project-content-store.js";
@@ -16,13 +18,14 @@ type RustHistoryItem = {
   files?: Array<{ name?: string; image?: boolean }>;
 };
 
-function mapRustHistoryItem(raw: RustHistoryItem): ProjectContentItem & { projectId: string } {
+export type OwnedProjectContent = ProjectContentItem & { projectId: string; imageUrls?: string[] };
+export type OpenedHistoryDraft = { thread: CodexThread; draftState: { draft: string; attachments?: NonNullable<ConversationTurnInput["attachments"]> } };
+
+function mapRustHistoryItem(raw: RustHistoryItem): OwnedProjectContent {
   const files = Array.isArray(raw.files) ? raw.files : [];
-  const firstImage = files.find(f => f?.image && f?.name);
+  const imageUrls = files.flatMap(file => file?.image && file.name
+    ? [`/api/history/file?projectId=${encodeURIComponent(raw.projectId)}&id=${encodeURIComponent(raw.id)}&name=${encodeURIComponent(file.name)}`] : []);
   const firstFile = files[0]?.name ?? "";
-  const preview = firstImage?.name
-    ? `/api/history/file?projectId=${encodeURIComponent(raw.projectId)}&id=${encodeURIComponent(raw.id)}&name=${encodeURIComponent(firstImage.name)}`
-    : undefined;
   return {
     id: raw.id,
     projectId: raw.projectId,
@@ -32,9 +35,11 @@ function mapRustHistoryItem(raw: RustHistoryItem): ProjectContentItem & { projec
     status: raw.status === "confirmed" ? "confirmed" : "draft",
     timestamp: Number(raw.timestamp) || 0,
     path: raw.projectName ? `${raw.projectName}/${firstFile || raw.id}` : (firstFile || raw.id),
-    preview,
+    preview: imageUrls[0],
+    imageUrls,
+    artifactId: raw.kind === "image" && /^(?:visual:|text-tool::)/.test(raw.id) ? raw.id : undefined,
     source: raw.source,
-  } as ProjectContentItem & { projectId: string };
+  };
 }
 
 async function request<T>(method: "GET" | "POST", url: string, body?: unknown): Promise<T> {
@@ -56,11 +61,23 @@ function base(projectId: string): string {
 }
 
 export const projectContentApi = {
-  async listAll(): Promise<{ items: Array<ProjectContentItem & { projectId: string }>; errors: string[] }> {
+  async listAll(): Promise<{ items: OwnedProjectContent[]; errors: string[] }> {
     const result = await request<{ items?: RustHistoryItem[]; errors?: string[] }>("GET", "/api/history");
     const items = Array.isArray(result?.items) ? result.items.map(mapRustHistoryItem) : [];
     const errors = Array.isArray(result?.errors) ? result.errors : [];
     return { items, errors };
+  },
+  async continueEditing(item: OwnedProjectContent, requestId: string): Promise<OpenedHistoryDraft> {
+    const { projectId, id } = item;
+    if (!id.startsWith("visual:")) return request("POST", "/api/history/continue", { projectId, id, requestId });
+    const query = new URLSearchParams({ projectId, id });
+    const previous = await request<{ settings?: object | null }>("GET", `/api/visual/history?${query}`);
+    const catalog = getCatalog(item.tool);
+    const aspectRatio = catalog?.aspectRatios.find(ratio => ratio.default)?.value ?? catalog?.aspectRatios[0]?.value;
+    if (!previous.settings && !aspectRatio) throw new Error("原成品的创作类型暂不可用。");
+    const settings = previous.settings ?? { skillName: item.tool, dimensions: {}, aspectRatio, sourceMode: "paste",
+      sourceText: "", extraRequirements: "" };
+    return request("POST", "/api/visual/start", { requestId, settings, origin: { projectId, id } });
   },
   async list(projectId: string): Promise<ProjectContentItem[]> {
     if (isTauriRuntime()) {

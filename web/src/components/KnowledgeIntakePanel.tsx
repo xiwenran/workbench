@@ -12,12 +12,13 @@ const rawLevels = { "raw-lite": "保留必要原文", "raw-full": "保留完整�
 const dedupeStates = { not_checked: "未检查重复", none_in_selected: "所选参考页未发现重复", possible: "所选参考页中可能重复", duplicate: "所选参考页中已有相同内容" };
 const runStates = { prepared: "资料已准备", suggesting: "等待会话建议", review: "资料分流报告", saved: "项目草稿已保存", stale: "准备资料已变化", unverified: "草稿保存结果未核实" };
 
-export function KnowledgeIntakePanel({ projectId, cwd, onPreparation, handoff, onHandoffConsumed, onContinueSave }: {
+export function KnowledgeIntakePanel({ projectId, cwd, initialText = "", onPreparation, handoff, onHandoffConsumed, onContinueSave }: {
   projectId: string; cwd: string; onPreparation?: (value: KnowledgePreparationHandoff) => void;
+  initialText?: string;
   handoff?: KnowledgeIntakeHandoff | null; onHandoffConsumed?: () => void;
   onContinueSave?: (value: KnowledgeSaveHandoff) => void;
 }) {
-  const [sourceText, setSourceText] = useState(""); const [sourceUrl, setSourceUrl] = useState(""); const [intent, setIntent] = useState("");
+  const [sourceText, setSourceText] = useState(initialText); const [sourceUrl, setSourceUrl] = useState(""); const [intent, setIntent] = useState("");
   const [requestFeishuSuggestion, setRequestFeishuSuggestion] = useState(false);
   const [directories, setDirectories] = useState<string[]>([]); const [directory, setDirectory] = useState("");
   const [children, setChildren] = useState<string[]>([]); const [files, setFiles] = useState<string[]>([]); const [references, setReferences] = useState<string[]>([]);

@@ -55,7 +55,7 @@ pub(crate) fn requested_access(input: &Value) -> Result<Access, String> {
 }
 
 pub fn create(engine: &Engine, workspace: &Workspace, input: &Value, selected: Option<&Identity>) -> Result<Value, String> {
-    require_fields(input, &["cwd", "projectId", "access", "approvalMode"])?;
+    require_fields(input, &["cwd", "projectId", "access", "approvalMode", "provider"])?;
     let access = requested_access(input)?;
     let cwd = input["cwd"]
         .as_str()
@@ -72,13 +72,12 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value, selected: O
             .as_ref()
             == Some(&cwd)
     };
-    let publishing = input["projectId"].as_str().is_some_and(|project| {
-        workspace.registered_business("publishing", project).ok().flatten()
-            .is_some_and(|item| path_matches(&item, "path"))
-    });
+    let requested_project = input.get("projectId").map(|value| value.as_str().ok_or("项目编号无效")).transpose()?;
+    let business = workspace.conversation_business(&cwd, requested_project).map_err(|error| error.to_string())?;
+    let publishing = business.as_ref().is_some_and(|(kind, _)| *kind == "publishing");
     if let Some(project) = input.get("projectId") {
         if !project.is_string()
-            || (!publishing && !workspace
+            || (business.is_none() && !workspace
                 .projects()
                 .map_err(|error| error.to_string())?
                 .iter()
@@ -86,7 +85,7 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value, selected: O
         {
             return Err("项目和工作目录不匹配".into());
         }
-    } else {
+    } else if business.is_none() {
         let registered = workspace.directories().map_err(|error| error.to_string())?;
         if !registered["directories"]
             .as_array()
@@ -100,7 +99,12 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value, selected: O
     if access != Access::ReadOnly && publishing {
         return Err("业务会话使用已登记的权限".into());
     }
-    create_resolved(engine, &cwd, input.get("projectId").and_then(Value::as_str), None, publishing, access, selected)
+    let project = business.as_ref().map(|(_, id)| id.as_str()).or(requested_project);
+    let product_source = business.as_ref().filter(|(kind, _)| *kind == "products")
+        .map(|(_, id)| json!({"projectId":id,"productWorkspace":{"task":"upload","templateImages":[]}}));
+    let provider = input.get("provider").map(|value| value.as_str().filter(|provider| matches!(*provider, "openai" | "deepseek"))
+        .ok_or("AI 服务选择无效")).transpose()?;
+    create_resolved(engine, &cwd, project, product_source, publishing, access, selected, provider)
 }
 
 pub(crate) fn continue_from_history(
@@ -165,11 +169,11 @@ pub(crate) fn open_project_workflow(
         let server = engine.server()?;
         Ok(json!({"thread":read_linked_thread(&server, thread, &link)?,"link":link}))
     } else {
-        create_resolved(engine, cwd, Some(project), Some(origin), false, Access::ReadOnly, None)
+        create_resolved(engine, cwd, Some(project), Some(origin), false, Access::ReadOnly, None, None)
     }
 }
 
-fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>, publishing: bool, access: Access, selected: Option<&Identity>) -> Result<Value, String> {
+fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>, publishing: bool, access: Access, selected: Option<&Identity>, provider: Option<&str>) -> Result<Value, String> {
     let write = access != Access::ReadOnly;
     access.verify_available(engine)?;
     let identity = match selected {
@@ -191,7 +195,15 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     let server = engine.server()?;
     // Native goal continuations can start a turn outside the workbench's mutation lock.
     // Keep them disabled until interrupt can target a turn atomically across that boundary.
-    let use_deepseek = crate::backend::ai_providers::active_default_deepseek(&engine.app_data);
+    let use_deepseek = match provider {
+        Some("openai") => None,
+        Some("deepseek") => {
+            let choice = crate::backend::ai_providers::resolve_deepseek_execution(&engine.app_data, None)?;
+            Some((choice["model"].as_str().ok_or("DeepSeek 模型无效")?.to_owned(),
+                choice["effort"].as_str().ok_or("DeepSeek 思考强度无效")?.to_owned()))
+        }
+        _ => crate::backend::ai_providers::active_default_deepseek(&engine.app_data),
+    };
     let mut input = if let Some((ref ds_model, ref ds_effort)) = use_deepseek {
         let mut cfg = crate::backend::ai_providers::deepseek_thread_config(&engine.app_data)?;
         cfg["model_reasoning_effort"] = json!(ds_effort);
@@ -368,13 +380,14 @@ fn send_turn(
                 "legacyPolicy",
             ]
         } else {
-            &["text", "composerText", "submissionId", "attachments", "execution"]
+            &["text", "composerText", "submissionId", "attachments", "execution", "workingMode", "turnAccess", "turnApproval"]
         },
     )?;
     let expected = steer.then(|| expected_turn(input)).transpose()?;
     let execution = input.get("execution")
         .map(|value| crate::model_choice::pair(value).ok_or("模型与思考强度无效"))
         .transpose()?;
+    let mode = working_mode(input)?;
     let attachments = match input.get("attachments") {
         None => &[][..],
         Some(value) => value
@@ -435,7 +448,15 @@ fn send_turn(
             || plain_managed(link) || chat_analysis || ingest || legacy_steer(link) || continuation)
         .ok_or("此会话的规则及权限尚未迁移，无法继续发送")?;
     let writable = if legacy.is_none() { writable_directory(link)? } else { None };
-    let access = stored_access(link, writable.is_some())?;
+    let bound_access = stored_access(link, writable.is_some())?;
+    let access = if plain_managed(link) {
+        turn_access(input, bound_access)?
+    } else if input.get("turnAccess").is_some() || input.get("turnApproval").is_some() || mode.is_some() {
+        return Err("此会话使用原有工作模式和权限".into());
+    } else {
+        bound_access
+    };
+    let writable = writable.filter(|_| access != Access::ReadOnly && mode != Some("plan"));
     access.verify_available(engine)?;
     let mut digest = if attachments.is_empty() {
         format!("{:x}", Sha256::digest(text.as_bytes()))
@@ -449,6 +470,9 @@ fn send_turn(
     if let Some(selection) = &execution {
         let key = Sha256::digest(selection.to_string().as_bytes());
         digest = format!("execution-v1:{key:x}:{digest}");
+    }
+    if mode.is_some() || input.get("turnAccess").is_some() || input.get("turnApproval").is_some() {
+        digest = format!("controls-v1:{:x}:{digest}", Sha256::digest(json!([mode, input["turnAccess"], input["turnApproval"]]).to_string()));
     }
     let legacy_key = if legacy.is_some() {
         let key = legacy_policy_key(&input["legacyPolicy"])?;
@@ -577,7 +601,7 @@ fn send_turn(
             let material = knowledge_ingest::prepare_followup(engine, workspace, &server, id, link, &thread)?;
             native_input.push(json!({"type":"text","text":material,"text_elements":[]}));
         } else {
-            prepare_managed(&server, engine, id, link, access)?;
+            prepare_managed(&server, engine, id, link, bound_access)?;
         }
         server
     };
@@ -596,6 +620,16 @@ fn send_turn(
         } else {
             crate::account::turn_execution(&server, &engine.app_data, execution.as_ref())?
         }
+    } else { None };
+    let mode_configuration = if let Some(mode) = mode {
+        let (model, effort) = if let Some(choice) = &choice {
+            (choice["model"].clone(), choice["effort"].clone())
+        } else {
+            let thread = read_linked_thread(&server, id, link)?;
+            (thread["model"].clone(), thread["reasoningEffort"].clone())
+        };
+        if !model.is_string() { return Err("无法确认原生工作模式对应的模型".into()); }
+        Some(json!({"mode":mode,"settings":{"model":model,"reasoning_effort":effort,"developer_instructions":null}}))
     } else { None };
     let closing = after
         .map(|(_, _, closing)| closing)
@@ -660,6 +694,7 @@ fn send_turn(
             params["model"] = choice["model"].clone();
             params["effort"] = choice["effort"].clone();
         }
+        if let Some(configuration) = mode_configuration { params["collaborationMode"] = configuration; }
         if let Some(submission) = submission {
             params["clientUserMessageId"] = submission.into();
         }
@@ -815,6 +850,21 @@ fn stored_access(link: &Value, writable: bool) -> Result<Access, String> {
     }
 }
 
+fn working_mode(input: &Value) -> Result<Option<&str>, String> {
+    input.get("workingMode").map(|value| value.as_str().filter(|mode| matches!(*mode, "default" | "plan"))
+        .ok_or_else(|| "会话工作模式无效".into())).transpose()
+}
+
+fn turn_access(input: &Value, bound: Access) -> Result<Access, String> {
+    match (input.get("turnAccess"), input.get("turnApproval")) {
+        (None, None) => Ok(bound),
+        (Some(value), None) if value == "read-only" => Ok(Access::ReadOnly),
+        (None, Some(value)) if bound != Access::ReadOnly && value == "request" => Ok(Access::Request),
+        (None, Some(value)) if bound != Access::ReadOnly && value == "auto" => Ok(Access::Auto),
+        _ => Err("下一轮审批与会话已登记的权限不匹配".into()),
+    }
+}
+
 fn plain_managed(link: &Value) -> bool {
     (link["rustReadOnly"] == true || link["rustWorkspaceWrite"].is_object())
         && (link["rustBoundEcho"] == true || (link["echo"].is_null() && link["echoHooks"].is_null()))
@@ -940,8 +990,10 @@ pub fn queue_target(engine: &Engine, id: &str, previous: &str) -> Result<Arc<App
 pub fn validate_queue(input: &Value) -> Result<(), String> {
     require_fields(
         input,
-        &["text", "composerText", "submissionId", "attachments", "execution"],
+        &["text", "composerText", "submissionId", "attachments", "execution", "workingMode", "turnAccess", "turnApproval"],
     )?;
+    working_mode(input)?;
+    turn_access(input, Access::Request)?;
     let text = input["text"]
         .as_str()
         .filter(|text| !text.trim().is_empty() && text.encode_utf16().count() <= 250_000)
