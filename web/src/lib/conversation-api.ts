@@ -20,6 +20,7 @@ export type KnowledgePreparationHandoff = {
 export type ConversationPublishingImportPreview = import('@core/zhifa-integration-types.js').ZhifaImportPreview & { jobId?: string };
 
 const base = "/api/conversations";
+export const OPEN_LINKED_CONVERSATION = "workbench:open-linked-conversation";
 type NativeProductTurn = ReturnType<typeof nativeProductTurn>;
 export type ConversationPreferences = {
   pinnedThreads: Array<{ id: string; title: string; cwd: string }>;
@@ -128,6 +129,25 @@ function toTauriTurnInput(
   };
 }
 
+async function sendTurn(id: string, buildPayload: (legacyPolicy?: string) => object) {
+  const tauri = isTauriRuntime();
+  const dispatch = (legacyPolicy?: string) =>
+    request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", buildPayload(legacyPolicy));
+  let legacyPolicy = tauri && legacyPolicyByThread.has(id)
+    ? await refreshLegacyPolicy(id).catch(() => legacyPolicyByThread.get(id))
+    : undefined;
+  let result: { turnId: string; execution?: { model: string; effort: string } };
+  try {
+    result = await dispatch(legacyPolicy);
+  } catch (cause) {
+    if (!tauri || !isLegacyPolicyChangedError(cause)) throw cause;
+    legacyPolicy = await refreshLegacyPolicy(id);
+    result = await dispatch(legacyPolicy);
+  }
+  continued(id, result.turnId);
+  return result;
+}
+
 export const conversationApi = {
   publishingImportPreview: (id: string, signal?: AbortSignal) => request<ConversationPublishingImportPreview | null>(`${base}/${encodeURIComponent(id)}/publishing-preview`, 'GET', undefined, signal),
   confirmPublishingImport: (id: string, previewId: string) => request<{ jobId: string }>(`${base}/${encodeURIComponent(id)}/publishing-preview/confirm`, 'POST', { previewId, confirmed: true }),
@@ -196,9 +216,10 @@ export const conversationApi = {
   preferences() { return request<ConversationPreferences>(`${base}/preferences`); },
   approvalRequirements() { return request<import("@core/conversation-permissions.js").ApprovalRequirements>(`${base}/approval-requirements`); },
   savePreferences(input: ConversationPreferences) { return request<ConversationPreferences>(`${base}/preferences`, "PUT", input); },
-  list(cwd?: string, cursor?: string, scan = false, filter: { searchTerm?: string; archived?: boolean } = {}) {
+  list(cwd?: string, cursor?: string, scan = false, filter: { searchTerm?: string; archived?: boolean; projectId?: string } = {}) {
     const query = new URLSearchParams();
     if (cwd) query.set("cwd", cwd);
+    if (filter.projectId && isTauriRuntime()) query.set("projectId", filter.projectId);
     if (cursor) query.set("cursor", cursor);
     if (scan) query.set("scan", "1");
     if (filter.searchTerm) query.set("search", filter.searchTerm);
@@ -270,24 +291,9 @@ export const conversationApi = {
     const buildPayload = (legacyPolicy?: string) => tauri
       ? toTauriTurnInput(input, { submissionId, legacyPolicy })
       : (submissionId ? { ...input, submissionId } : input);
-    const dispatch = (legacyPolicy?: string) =>
-      request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", buildPayload(legacyPolicy));
-    let legacyPolicy = tauri && legacyPolicyByThread.has(id)
-      ? await refreshLegacyPolicy(id).catch(() => legacyPolicyByThread.get(id))
-      : undefined;
-    let result: { turnId: string; execution?: { model: string; effort: string } };
-    try {
-      result = await dispatch(legacyPolicy);
-    } catch (cause) {
-      if (!tauri || !isLegacyPolicyChangedError(cause)) throw cause;
-      legacyPolicy = await refreshLegacyPolicy(id);
-      result = await dispatch(legacyPolicy);
-    }
-    continued(id, result.turnId);
-    return result;
+    return sendTurn(id, buildPayload);
   },
   async sendProduct(id: string, input: NativeProductTurn, submissionId?: string) {
-    const tauri = isTauriRuntime();
     const buildPayload = (legacyPolicy?: string) => legacyPolicy
       ? {
           text: input.text,
@@ -297,21 +303,7 @@ export const conversationApi = {
           legacyPolicy
         }
       : (submissionId ? { ...input, submissionId } : input);
-    const dispatch = (legacyPolicy?: string) =>
-      request<{ turnId: string; execution?: { model: string; effort: string } }>(`${base}/${encodeURIComponent(id)}/turns`, "POST", buildPayload(legacyPolicy));
-    let legacyPolicy = tauri && legacyPolicyByThread.has(id)
-      ? await refreshLegacyPolicy(id).catch(() => legacyPolicyByThread.get(id))
-      : undefined;
-    let result: { turnId: string; execution?: { model: string; effort: string } };
-    try {
-      result = await dispatch(legacyPolicy);
-    } catch (cause) {
-      if (!tauri || !isLegacyPolicyChangedError(cause)) throw cause;
-      legacyPolicy = await refreshLegacyPolicy(id);
-      result = await dispatch(legacyPolicy);
-    }
-    continued(id, result.turnId);
-    return result;
+    return sendTurn(id, buildPayload);
   },
   async steer(id: string, input: ConversationTurnInput & { expectedTurnId: string }) {
     const payload = isTauriRuntime()
@@ -323,7 +315,9 @@ export const conversationApi = {
   },
   async followProduct(id: string, expectedTurnId: string, input: NativeProductTurn, steer: boolean) {
     const url = `${base}/${encodeURIComponent(id)}/${steer ? "steer" : "queue"}`;
-    return request(url, "POST", steer ? { ...input, expectedTurnId } : { expectedTurnId, input });
+    const result = await request<{ turnId?: string }>(url, "POST", steer ? { ...input, expectedTurnId } : { expectedTurnId, input });
+    if (steer) continued(id, result.turnId);
+    return result;
   },
   async compact(id: string) {
     const tauri = isTauriRuntime();

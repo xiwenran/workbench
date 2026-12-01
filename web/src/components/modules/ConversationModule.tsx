@@ -9,8 +9,8 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Mous
 import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, ConversationTurnInput, NativeSkill } from "@core/conversation-types.js";
 import type { OpenedHistoryDraft } from "../../lib/project-content-api.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
-import { conversationApi, type ConversationPreferences, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
-import { nativeProductTurn, ownsProductConversation, productConversationTask, xiaohongshuProductApi, type ProductAttachment, type ProductEntry, type ProductTemplate } from "../../lib/xiaohongshu-product-api.js";
+import { conversationApi, onConversationContinued, OPEN_LINKED_CONVERSATION, type ConversationPreferences, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
+import { nativeProductTurn, xiaohongshuProductApi, type ProductAttachment, type ProductEntry, type ProductTemplate } from "../../lib/xiaohongshu-product-api.js";
 import { isTauriRuntime, setActiveTauriThread } from "../../lib/tauri-bridge.js";
 import { groupSkills } from "../../lib/skill-groups.js";
 import { toFileUrl } from "../../lib/helpers.js";
@@ -39,7 +39,7 @@ import { pastedAttachment, pastedFiles } from "../../lib/clipboard-attachments.j
 import { ImagePreview, type PreviewImage } from "../ImagePreview.js";
 import { ConversationVisualInput } from "../ConversationVisualInput.js";
 import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineItemText } from "../../lib/conversation-timeline.js";
-import { mergeThreadMetadata, sessionMessages, sessionThreads, sessionTitle, turnIsTerminal, useConversationSession, type PendingTurn } from "../../lib/conversation-session-state.js";
+import { mergeThreadMetadata, sessionMessages, sessionThreads, sessionTitle, sortSessionThreads, turnIsTerminal, useConversationSession, type PendingTurn } from "../../lib/conversation-session-state.js";
 import { workspaceEnvironmentApi, type EnvironmentSnapshot } from "../../lib/workspace-environment-api.js";
 import { WorkspaceEnvironment } from "../WorkspaceEnvironment.js";
 import { ConversationInspector, InspectorTabs, type InspectorTab } from "../ConversationInspector.js";
@@ -152,7 +152,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     projectId: string;
     task: ProductEntry;
     templates: ProductTemplate[];
-    openHistory: (threadId: string, cwd: string, task?: ProductEntry) => void;
   };
   insertTextRequest?: { requestId: string; text: string; threadId?: string; cwd?: string } | null;
   composerPlaceholder?: string;
@@ -195,6 +194,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 }) {
   const productTemplate = productTemplates.length > 0;
   const projects = bootstrap?.projects ?? [];
+  const businessDirectories = Object.entries(bootstrap?.businessWorkspaces ?? {})
+    .filter(([kind]) => !["mobile", "video"].includes(kind)).map(([, entry]) => entry);
+  const businessDirectory = (directory: string) => businessDirectories.find(entry => entry.path === directory);
+  const listDirectory = (thread: CodexThread) => businessDirectories.find(entry => entry.id === thread.workbenchProjectId)?.path ?? thread.cwd;
   const workspaceName = bootstrap?.settings.workspaceName?.trim() || "工作台";
   const [cwd, setCwd] = useState(() => (embedded ? bootstrap?.projects.find((project) => project.id === selectedProjectId && project.status !== "missing")?.path : "") || bootstrap?.settings.projectRoot || "");
   useEffect(() => { onCwdChange?.(cwd); }, [cwd, onCwdChange]);
@@ -218,6 +221,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [openDirectories, setOpenDirectories] = useState<Record<string, boolean>>({});
   const [hiddenDirectories, setHiddenDirectories] = useState<string[]>([]);
   const [pinnedThreads, setPinnedThreads] = useState<Record<string, { cwd: string; title: string }>>({});
+  const [sentAt, setSentAt] = useState<Record<string, number>>({});
+  useEffect(() => embedded ? undefined : onConversationContinued(id => setSentAt(current => ({ ...current, [id]: Date.now() }))), [embedded]);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [preferencesError, setPreferencesError] = useState("");
   const [preferencesReload, setPreferencesReload] = useState(0);
@@ -340,11 +345,14 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const defaultApproval = readDefaultApproval();
   const controls: ConversationControls = { ...(savedControls ?? EMPTY_CONTROLS), provider: savedControls ? savedControls.provider ?? "openai" : threadId ? "openai" : defaultProvider,
     ...(savedControls?.approvalMode || preparation ? {} : { approvalMode: defaultApproval, ...(defaultApproval === "full" && !savedControls?.permissions ? { permissions: ":danger-full-access" } : {}) }) };
-  const nativeReadOnly = isTauriRuntime() && (productConversation !== undefined
+  const nativeReadOnly = isTauriRuntime() && ((!threadId && productConversation !== undefined)
     || (!threadId && bootstrap?.businessWorkspaces?.publishing?.path === cwd)
     || (threadLink?.threadId === threadId && "rustReadOnly" in threadLink && threadLink.rustReadOnly === true));
   const unsupportedFull = isTauriRuntime() && (controls.approvalMode === "full" || controls.permissions === ":danger-full-access");
   const turnControls = nativeReadOnly || unsupportedFull ? { ...controls, permissions: ":read-only" } : controls;
+  function matchesProductWorkspace(link: ConversationLink | null | undefined, directory: string) {
+    return link?.cwd === directory && (!link.projectId || link.projectId === productConversation?.projectId);
+  }
   const appliedDefault=useRef('');
   useEffect(()=>{const key=draftKey+':'+defaultProvider;if(threadId||!clientStateLoaded||draftOwner!==draftKey||draft.trim()||attachments.length||appliedDefault.current===key)return;appliedDefault.current=key;setControlsByThread(old=>({...old,[draftKey]:{...old[draftKey],provider:defaultProvider,model:undefined,effort:undefined,serviceTier:undefined}}));},[defaultProvider,clientStateLoaded,draftOwner,draftKey,threadId]);
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
@@ -658,6 +666,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }, [project?.id, initialSourcePath]);
 
   useEffect(() => {
+    if (embedded) return;
     let active = true;
     setPreferencesLoaded(false);
     void conversationApi.preferences().then((value) => {
@@ -669,7 +678,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       setPreferencesLoaded(true);
     }).catch((cause: unknown) => { if (active) setPreferencesError(`侧栏偏好读取失败：${conversationError(cause)}`); });
     return () => { active = false; };
-  }, [preferencesReload]);
+  }, [embedded, preferencesReload]);
   useEffect(() => {
     const reload = () => setPreferencesReload((value) => value + 1);
     window.addEventListener("workbench:conversation-directories-changed", reload);
@@ -677,7 +686,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }, []);
 
   useEffect(() => {
-    if (!preferencesLoaded) return;
+    if (embedded || !preferencesLoaded) return;
     const value: ConversationPreferences = {
       pinnedThreads: Object.entries(pinnedThreads).map(([id, item]) => ({ id, title: item.title.slice(0, 160), cwd: item.cwd })),
       collapsedCwds: Object.entries(openDirectories).filter(([, open]) => !open).map(([directory]) => directory),
@@ -686,7 +695,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     preferencesQueue.current = preferencesQueue.current.catch(() => undefined).then(() => conversationApi.savePreferences(value))
       .then(() => setPreferencesError(""))
       .catch((cause: unknown) => setPreferencesError(`侧栏偏好保存失败：${conversationError(cause)}`));
-  }, [preferencesLoaded, pinnedThreads, openDirectories, hiddenDirectories, preferencesSaveRetry]);
+  }, [embedded, preferencesLoaded, pinnedThreads, openDirectories, hiddenDirectories, preferencesSaveRetry]);
 
   useEffect(() => {
     if (embedded) return;
@@ -832,7 +841,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       const result = await conversationApi.readPage(id, { signal: controller.signal, ...(productConversation ? { activate: false } : {}) });
       if (seq !== readSeq.current) return false;
       if (embedded && result.thread.cwd !== cwd) throw new Error("会话不属于当前模块的保存位置。");
-      if (productConversation && !ownsProductConversation(result.link, productConversation.projectId, productConversation.task)) throw new Error("会话不属于当前商品功能。");
+      if (productConversation && !matchesProductWorkspace(result.link, cwd)) throw new Error("无法核对该会话的商品工作区。");
       if (typeof result.thread.cwd === "string") setCwd(result.thread.cwd);
       setTurns((current) => {
         if (replace) return result.turns;
@@ -848,7 +857,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       setThreadLink(result.link ?? null);
       setThreads((current) => {
         const previous = current.find((entry) => entry.id === id);
-        return [mergeThreadMetadata(previous, result.thread),
+        return [mergeThreadMetadata(previous, { ...result.thread, workbenchProjectId: result.link?.projectId }),
         ...current.filter((entry) => entry.id !== id)];
       });
       session.dispatch({ type: "read", threadId: id, turns: result.turns });
@@ -1022,19 +1031,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         try {
           const result = await conversationApi.readPage(id, { activate: false });
           if (request !== productHistoryRequest.current) return;
-          const link = result.link;
           if (result.thread.id !== id || result.thread.cwd !== expectedCwd
-            || link?.cwd !== expectedCwd || link.projectId !== productConversation.projectId) {
+            || !matchesProductWorkspace(result.link, expectedCwd)) {
             throw new Error("无法核对该会话的商品工作区。");
-          }
-          const task = productConversationTask(link, productConversation.projectId);
-          if (task !== productConversation.task) {
-            if (task || link.hostTaskTools === 1) {
-              setError("");
-              productConversation.openHistory(id, expectedCwd, task);
-              return;
-            }
-            throw new Error("该会话没有可核对的商品用途，请从 AI 对话打开原记录。");
           }
           setError("");
         } catch (cause) {
@@ -1174,7 +1173,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (controllerUnavailable) { setError("本会话已交出主控或交接仍待核实，请打开接续会话。"); return; }
     if (controllerContinuation && (attachments.length || effectiveSkills.length || override?.attachments?.length || override?.skillPaths?.length || productTemplate)) { setError("接续主控保持既定权限，请用文字补充当前任务。"); return; }
     if (independentExecutor || (threadId && threadLoading)) { setError("请通过协作任务卡补充本任务要求。"); return; }
-    if (productConversation && threadId && !ownsProductConversation(threadLink, productConversation.projectId, productConversation.task)) { setError("商品会话归属未核对，请重新打开。"); return; }
+    if (productConversation && threadId && !matchesProductWorkspace(threadLink, cwd)) { setError("商品会话归属未核对，请重新打开。"); return; }
     const referenceSnapshot = messageReference;
     const draftSnapshot = draft;
     const text = override?.text ?? (draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ") || (productTemplate ? "请使用已选商品模板制作图片。" : attachments.length ? "请查看所附文件。" : ""));
@@ -1248,7 +1247,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         freshThreadIds.current.add(id);
         setDraftOwner(id);
         setThreadId(id);
-        setThreads((current) => [result.thread, ...current]);
+        setThreads((current) => [{ ...result.thread, workbenchProjectId: result.link?.projectId }, ...current]);
         owner = id;
         pending = { ...pending, threadId: id };
         session.dispatch({ type: "begin", pending });
@@ -1327,7 +1326,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (controllerUnavailable) { setError("本会话已交出主控或交接仍待核实，请打开接续会话。"); return; }
     if (controllerContinuation && (attachments.length || effectiveSkills.length || productTemplate)) { setError("接续主控保持既定权限，请用文字补充当前任务。"); return; }
     if (independentExecutor || (threadId && threadLoading)) { setError("请通过协作任务卡补充本任务要求。"); return; }
-    if (productConversation && threadId && !ownsProductConversation(threadLink, productConversation.projectId, productConversation.task)) { setError("商品会话归属未核对，请重新打开。"); return; }
+    if (productConversation && threadId && !matchesProductWorkspace(threadLink, cwd)) { setError("商品会话归属未核对，请重新打开。"); return; }
     if (!running && session.ref.current.activeTurn?.threadId !== threadId) { await send(); return; }
     const id = threadId;
     const turnId = session.ref.current.activeTurn?.turnId || runtime.turnId || lastTurn?.id;
@@ -1521,7 +1520,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const query = queryIdentity.current;
     setDirectoryPages((current) => ({ ...current, [directory]: { ...(current[directory] ?? emptyDirectoryPage()), loading: true, error: "" } }));
     try {
-      const result = await conversationApi.list(directory, cursor, false, { searchTerm, archived: false });
+      const result = await conversationApi.list(directory, cursor, false, { searchTerm, archived: false, projectId: businessDirectory(directory)?.id });
       if (query !== queryIdentity.current) return;
       setDirectoryPages((current) => {
         const previous = cursor ? (current[directory]?.threads ?? []) : [];
@@ -1568,7 +1567,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const preparationDraft = preparation ? items.filter(({ item }) => item.type === "agentMessage").map(({ item }) => timelineItemText(item)).filter(Boolean).at(-1) : undefined;
   const allKnownThreads = sessionThreads([...threads, ...recentThreads, ...Object.values(directoryPages).flatMap((page) => page.threads)], threadId, items);
   const directories = [...new Set([
-    ...recentThreads.map((entry) => entry.cwd).filter((value): value is string => typeof value === "string" && isAbsoluteDirectory(value)),
+    ...recentThreads.map(listDirectory).filter((value): value is string => typeof value === "string" && isAbsoluteDirectory(value)),
     ...projects.filter((entry) => entry.status !== "missing").map((entry) => entry.path),
     ...workspaceDirectories.map((entry) => entry.cwd),
     ...Object.values(pinnedThreads).map((entry) => entry.cwd),
@@ -1635,8 +1634,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const box = event.currentTarget.getBoundingClientRect();
     const x = "clientX" in event && event.type === "contextmenu" ? event.clientX : header ? box.right - 220 : box.left;
     const y = "clientY" in event && event.type === "contextmenu" ? event.clientY : box.bottom + 4;
-    if (!header) event.currentTarget.querySelector<HTMLButtonElement>(".conversation__nav-thread-main")?.focus();
-    setConversationMenu({ id, cwd: directory, title, header, x, y, ...(header && event.type === "click" ? { trigger: event.currentTarget } : {}) });
+    if (!header && event.type !== "click") event.currentTarget.querySelector<HTMLButtonElement>(".conversation__nav-thread-main")?.focus({ preventScroll: true });
+    setConversationMenu({ id, cwd: directory, title, header, x, y, trigger: event.currentTarget });
   };
   const rowMenuKey = (event: KeyboardEvent<HTMLElement>, id: string, directory: string, title: string) => {
     if (event.key === "ContextMenu" || event.key === "F10" && event.shiftKey) openConversationMenu(event, id, directory, title);
@@ -1655,6 +1654,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       const displayTitle = threadTitle(entry);
       return <div className="conversation__nav-thread" key={id} onContextMenu={(event) => openConversationMenu(event, id, pinned.cwd, originalThreadTitle(entry))} onKeyDown={(event) => rowMenuKey(event, id, pinned.cwd, originalThreadTitle(entry))}>
         <button className={`conversation__nav-thread-main${threadId === id ? " is-active" : ""}`} title={originalThreadTitle(entry)} onClick={() => selectDirectoryThread(pinned.cwd, id)}>{displayTitle}</button>
+        <button type="button" className="conversation__nav-thread-options" aria-label={`更多操作 ${displayTitle}`} title="会话操作"
+          onClick={event => openConversationMenu(event, id, pinned.cwd, originalThreadTitle(entry))}>⋯</button>
         {relatedTasks(id).map(task => <button key={task.taskId} className="conversation__collaboration-related" aria-label={`打开协作任务：${task.contract.name}`} onClick={() => selectDirectoryThread(task.cwd, task.executorThreadId!)}>↳ {task.contract.name}</button>)}
         <span className="conversation__pinned-indicator" aria-label="已置顶">◆</span>
       </div>;
@@ -1665,25 +1666,26 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     {directories.map((directory) => {
       const unavailable = workspaceDirectories.find((entry) => entry.cwd === directory && entry.status !== "available");
       const page = directoryPages[directory];
-      const directoryRecent = recentThreads.filter((entry) => entry.cwd === directory);
+      const directoryRecent = recentThreads.filter((entry) => listDirectory(entry) === directory);
       const baseThreads = page
         ? [...page.threads, ...directoryRecent.filter((entry) => !page.threads.some((loaded) => loaded.id === entry.id))]
         : directoryRecent;
-      const visibleCandidates = [
-        ...(!searchTerm ? threads.filter((entry) => entry.cwd === directory) : []),
-        ...baseThreads.filter((entry) => searchTerm || !threads.some((newer) => newer.id === entry.id))
-      ];
-      const visible = [...new Map(visibleCandidates.filter(entry => !executorThreadIds.has(entry.id) && !pinnedThreads[entry.id])
-        .map(entry => [entry.id, entry])).values()];
+      const visibleCandidates = sessionThreads([
+        ...baseThreads, ...(!searchTerm ? threads.filter((entry) => listDirectory(entry) === directory) : [])
+      ], threadId, items);
+      const visible = sortSessionThreads(visibleCandidates.filter(entry => listDirectory(entry) === directory
+        && !executorThreadIds.has(entry.id) && !pinnedThreads[entry.id]), sentAt);
       return <div className="conversation__nav-project" key={directory}>
         <button className={`conversation__nav-project-toggle${cwd === directory ? " is-current" : ""}`} disabled={!preferencesLoaded || Boolean(unavailable)} title={directory} aria-expanded={openDirectories[directory] !== false} onClick={() => { applyCwd(directory); toggleDirectory(directory); }}><span className="conversation__chevron" aria-hidden="true">{openDirectories[directory] !== false ? "⌄" : "›"}</span><svg className="conversation__project-folder" viewBox="0 0 24 24" aria-hidden="true"><path fill="#E4A62D" d="M2 6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/><path fill="#F5C451" d="M2 10a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/></svg><span className="conversation__project-name">{directoryLabel(directory)}{unavailable ? " · 目录不可用" : ""}</span></button>
         {unavailable && <p className="conversation__load-state conversation__load-state--error">{unavailable.error || "目录不可用，请检查文件夹位置"}</p>}
         {!unavailable && openDirectories[directory] !== false && <div className="conversation__nav-project-threads">
           {visible.map((entry) => {
             const title = threadTitle(entry);
-            return <div className="conversation__nav-thread" key={entry.id} onContextMenu={(event) => openConversationMenu(event, entry.id, directory, originalThreadTitle(entry))} onKeyDown={(event) => rowMenuKey(event, entry.id, directory, originalThreadTitle(entry))}>
-              <button className={`conversation__nav-thread-main${threadId === entry.id ? " is-active" : ""}`} title={originalThreadTitle(entry)} onClick={() => selectDirectoryThread(directory, entry.id)}>{title}</button>
-              {pinnedThreads[entry.id] && <span className="conversation__pinned-indicator" aria-label="已置顶">◆</span>}
+            const originalCwd = entry.cwd ?? directory;
+            return <div className="conversation__nav-thread" key={entry.id} onContextMenu={(event) => openConversationMenu(event, entry.id, originalCwd, originalThreadTitle(entry))} onKeyDown={(event) => rowMenuKey(event, entry.id, originalCwd, originalThreadTitle(entry))}>
+              <button className={`conversation__nav-thread-main${threadId === entry.id ? " is-active" : ""}`} title={originalThreadTitle(entry)} onClick={() => selectDirectoryThread(originalCwd, entry.id)}>{title}</button>
+              <button type="button" className="conversation__nav-thread-options" aria-label={`更多操作 ${title}`} title="会话操作"
+                onClick={event => openConversationMenu(event, entry.id, originalCwd, originalThreadTitle(entry))}>⋯</button>
               {relatedTasks(entry.id).map(task => <button key={task.taskId} className="conversation__collaboration-related" aria-label={`打开协作任务：${task.contract.name}`} onClick={() => selectDirectoryThread(task.cwd, task.executorThreadId!)}>↳ {task.contract.name}</button>)}
             </div>;
           })}
@@ -1699,7 +1701,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
   const headerThread = allKnownThreads.find((entry) => entry.id === threadId) ?? { id: threadId };
   const contextActions: ContextMenuAction[] = conversationMenu ? [
-    { id: "rename", label: "重命名" }, { id: "pin", label: pinnedThreads[conversationMenu.id] ? "取消置顶" : "置顶", disabled: !preferencesLoaded },
+    { id: "rename", label: "重命名" }, ...(!embedded ? [{ id: "pin", label: pinnedThreads[conversationMenu.id] ? "取消置顶" : "置顶", disabled: !preferencesLoaded }] : []),
     ...(!isTauriRuntime() ? [{ id: "fork", label: "创建分支", separatorBefore: true },
       ...(conversationMenu.header ? [{ id: "goal-set", label: "持续目标", disabled: !!preparation || running }, { id: "review", label: "代码审查", disabled: !!preparation || running }] : [])] : []),
     { id: "archive", label: "归档", separatorBefore: true }
@@ -1751,7 +1753,22 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       }
     }catch(cause){if(request===previewRequest.current)setFilePreview({path,kind:"error",message:conversationError(cause)});}
   }
-  const moduleActions = embedded && !controlledWorkflow ? <ModuleConversationHistory cwd={cwd} threadId={threadId} active={active} onSelect={id => void chooseThread(id)} onNew={() => { void chooseThread(""); setThreadLoading(false); setThreadError(""); }} /> : null;
+  const businessHistoryId = isTauriRuntime() && businessDirectory(cwd)?.id === selectedProjectId
+    ? selectedProjectId : undefined;
+  async function openModuleHistory(thread: CodexThread) {
+    const request = ++productHistoryRequest.current;
+    if (thread.cwd === cwd) { await chooseThread(thread.id); return; }
+    if (!businessHistoryId || !thread.cwd) return;
+    const originalCwd = thread.cwd;
+    try {
+      const result = await conversationApi.readPage(thread.id, { activate: false });
+      if (request !== productHistoryRequest.current) return;
+      if (result.thread.id !== thread.id || result.thread.cwd !== originalCwd || result.link?.cwd !== originalCwd
+        || result.link?.projectId !== businessHistoryId) throw new Error("无法核对旧会话的业务归属。");
+      window.dispatchEvent(new CustomEvent(OPEN_LINKED_CONVERSATION, { detail: { threadId: thread.id, cwd: originalCwd } }));
+    } catch (cause) { if (request === productHistoryRequest.current) setError(conversationError(cause)); }
+  }
+  const moduleActions = embedded && !controlledWorkflow ? <ModuleConversationHistory cwd={cwd} projectId={businessHistoryId} threadId={threadId} active={active} onSelect={thread => void openModuleHistory(thread)} onNew={() => { void chooseThread(""); setThreadLoading(false); setThreadError(""); }} /> : null;
   const pendingQuestion = !independentExecutor && approvals.find(approval => approval.method === "item/tool/requestUserInput" &&
     !collaboration.snapshot.questions.some(question => question.origin.requestId === approval.requestId && question.origin.connectionNonce === approval.connectionNonce));
   return <div className={`conversation${embedded ? " conversation--embedded" : ""}`} aria-hidden={!active}>

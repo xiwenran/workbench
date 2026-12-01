@@ -13,8 +13,8 @@ export function WorkbenchContextMenu({ anchor, actions, onSelect, onClose, trigg
     const previous = document.activeElement as HTMLElement | null;
     const box = root.current?.getBoundingClientRect();
     if (box) setPosition({ x: Math.max(8, Math.min(anchor.x, window.innerWidth - box.width - 8)), y: Math.max(8, Math.min(anchor.y, window.innerHeight - box.height - 8)) });
-    root.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
-    return () => { if (previous?.isConnected) previous.focus(); };
+    root.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+    return () => { if (previous?.isConnected) previous.focus({ preventScroll: true }); };
   }, [anchor.x, anchor.y]);
   useEffect(() => {
     const outside = (event: Event) => { if (!root.current?.contains(event.target as Node) && !trigger?.contains(event.target as Node)) close.current(); };

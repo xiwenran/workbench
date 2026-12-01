@@ -48,7 +48,7 @@ pub(super) fn list(
     cursor: Option<String>,
 ) -> Result<Value, String> {
     let (cwd, root) = project_directory(backend, project)?;
-    let mut query = HashMap::from([(
+    let mut query = HashMap::from([("projectId".into(), project.into()), (
         "cwd".into(),
         cwd.to_str().ok_or("商品工作区路径无效")?.into(),
     )]);
@@ -57,9 +57,6 @@ pub(super) fn list(
     }
     let mut result = conversations::list(&backend.engine, &query)?;
     product_scope(backend, project, &cwd, &root)?;
-    if let Some(rows) = result["threads"].as_array_mut() {
-        rows.retain(|row| row["cwd"] == json!(cwd));
-    }
     result["projectId"] = project.into();
     Ok(result)
 }

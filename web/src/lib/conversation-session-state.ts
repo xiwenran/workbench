@@ -137,8 +137,24 @@ export function sessionTitle(thread: CodexThread, intent = "", short = true): st
   return characters.length > 28 ? `${characters.slice(0, 28).join("")}…` : characters.join("");
 }
 
+function recencyMilliseconds(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value < 1e12 ? value * 1000 : value;
+  if (typeof value === "string") return Date.parse(value) || 0;
+  return 0;
+}
+
+export function sortSessionThreads(threads: CodexThread[], sent: Readonly<Record<string, number>> = {}): CodexThread[] {
+  const recency = (thread: CodexThread) => Math.max(sent[thread.id] ?? 0,
+    recencyMilliseconds(thread.recencyAt ?? thread.updatedAt ?? thread.createdAt));
+  return threads.toSorted((left, right) => recency(right) - recency(left));
+}
+
 export function mergeThreadMetadata(previous: CodexThread | undefined, next: CodexThread): CodexThread {
+  const hasActivity = previous?.recencyAt != null || next.recencyAt != null;
+  const previousRecency = hasActivity ? previous?.recencyAt : previous?.updatedAt;
+  const nextRecency = hasActivity ? next.recencyAt : next.updatedAt;
   return { ...previous, ...next,
+    recencyAt: recencyMilliseconds(previousRecency) > recencyMilliseconds(nextRecency) ? previousRecency : nextRecency,
     name: typeof next.name === "string" && next.name.trim() ? next.name : previous?.name,
     preview: typeof next.preview === "string" && next.preview.trim() ? next.preview : previous?.preview };
 }

@@ -17,6 +17,18 @@ pub fn list(engine: &Engine, query: &HashMap<String, String>) -> Result<Value, S
         .cloned();
     let mut seen = HashSet::new();
     let mut threads = Vec::new();
+    let project = query.get("projectId");
+    let cwd = query.get("cwd");
+    let project_paths = project.map(|project| {
+        let mut paths: Vec<_> = links.values()
+            .filter(|link| link["hostTask"].is_null() && link["projectId"] == project.as_str())
+            .filter_map(|link| link["cwd"].as_str())
+            .chain(cwd.map(String::as_str))
+            .collect();
+        paths.sort_unstable();
+        paths.dedup();
+        paths
+    });
     for _ in 0..10 {
         if cursor
             .as_ref()
@@ -35,6 +47,7 @@ pub fn list(engine: &Engine, query: &HashMap<String, String>) -> Result<Value, S
                 params[name] = value.as_str().into();
             }
         }
+        if let Some(paths) = &project_paths { params["cwd"] = json!(paths); }
         if let Some(archived) = query.get("archived") {
             params["archived"] = (archived == "1").into();
         }
@@ -47,7 +60,15 @@ pub fn list(engine: &Engine, query: &HashMap<String, String>) -> Result<Value, S
             let Some(link) = links.get(id).filter(|link| link["hostTask"].is_null()) else {
                 continue;
             };
+            if project.is_some_and(|project| {
+                thread["cwd"] != link["cwd"]
+                    || !(link["projectId"] == project.as_str()
+                        || (link["projectId"].is_null() && thread["cwd"].as_str() == cwd.map(String::as_str)))
+            }) { continue; }
             let mut value = public_value(thread, 0);
+            if let Some(project) = link["projectId"].as_str() {
+                value["workbenchProjectId"] = project.into();
+            }
             if !link["chatAnalysis"].is_null()
                 && value["name"]
                     .as_str()

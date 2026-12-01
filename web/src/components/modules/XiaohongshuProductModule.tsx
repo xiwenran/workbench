@@ -139,7 +139,7 @@ function DirectoryUpload({ projectId }: { projectId: string }) {
   </details>;
 }
 
-export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, selectedProjectId, skillConfigurationRevision, active = true, onSelectProject, onAddWorkspaceDirectory, onOpenSettings, onOpenConversation }: {
+export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, selectedProjectId, skillConfigurationRevision, active = true, onSelectProject, onAddWorkspaceDirectory, onOpenSettings }: {
   bootstrap: BootstrapState | null;
   workspaceDirectories: WorkspaceDirectory[];
   selectedProjectId: string;
@@ -148,7 +148,6 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
   onSelectProject: (id: string) => void;
   onAddWorkspaceDirectory?: () => Promise<string | null>;
   onOpenSettings: () => void;
-  onOpenConversation?: (threadId: string, cwd: string) => void;
 }) {
   const [entry, setEntry] = useState<ProductEntry>("templates");
   const [visited, setVisited] = useState<ProductEntry[]>(["templates"]);
@@ -160,7 +159,6 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [insert, setInsert] = useState<{ requestId: string; text: string } | null>(null);
-  const [history, setHistory] = useState<{ requestId: string; threadId: string; cwd: string; task: ProductEntry } | null>(null);
   const project = bootstrap?.projects.find(value => value.id === selectedProjectId && value.status !== "missing");
   useEffect(() => {
     const controller = new AbortController(); setWorkspace(null); setError(""); setInsert(null); setPreview(null);
@@ -181,11 +179,6 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
   function selectEntry(task: ProductEntry) {
     setEntry(task);
     setVisited(previous => previous.includes(task) ? previous : [...previous, task]);
-  }
-  function openHistory(threadId: string, cwd: string, task?: ProductEntry) {
-    if (!task) { onOpenConversation?.(threadId, cwd); return; }
-    selectEntry(task);
-    setHistory({ requestId: crypto.randomUUID(), threadId, cwd, task });
   }
   return <div className="xhs-product" aria-label="商品管理" hidden={!active}>
     <aside className="xhs-product__sidebar">
@@ -214,7 +207,7 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
         const visible = value.id === entry;
         const templates = value.id === "templates" ? data.templates.filter(template => selected.includes(template.id)) : [];
         return <div key={`${project.id}:${value.id}`} className="xhs-product__conversation" hidden={!visible} style={visible ? undefined : { display: "none" }}>
-          <ConversationModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={project.id} skillConfigurationRevision={skillConfigurationRevision} active={active && visible} embedded productConversation={{ projectId: project.id, task: value.id, templates, openHistory }} openThreadRequest={history?.task === value.id && visible ? history : undefined} onThreadRequestConsumed={() => setHistory(null)} insertTextRequest={value.id === "templates" ? insert : undefined} composerPlaceholder={value.placeholder} productTemplates={templates} onClearProductTemplate={value.id === "templates" ? () => setSelected([]) : undefined} onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory} />
+          <ConversationModule bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={project.id} skillConfigurationRevision={skillConfigurationRevision} active={active && visible} embedded productConversation={{ projectId: project.id, task: value.id, templates }} insertTextRequest={value.id === "templates" ? insert : undefined} composerPlaceholder={value.placeholder} productTemplates={templates} onClearProductTemplate={value.id === "templates" ? () => setSelected([]) : undefined} onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory} />
         </div>;
       })}
       {data && !data.nativeConversations && binding?.name && binding.path && <div className="xhs-product__conversation"><ConversationModule key={project?.id} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} skillConfigurationRevision={skillConfigurationRevision} active={active} embedded reopenUnfinishedOnEntry pinnedSkill={binding} insertTextRequest={insert} composerPlaceholder={current.placeholder} productTemplates={entry === "templates" ? data.templates.filter(template => selected.includes(template.id)) : []} onClearProductTemplate={() => setSelected([])} onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory} /></div>}

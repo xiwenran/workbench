@@ -1346,9 +1346,16 @@ async fn route(
                     .uri()
                     .query()
                     .and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
-                    .map(|url| url.query_pairs().into_owned().collect())
+                    .map(|url| url.query_pairs().into_owned().collect::<std::collections::HashMap<_, _>>())
                     .unwrap_or_default();
                 state_json(backend.clone(), move |backend| {
+                    if let Some(project) = query.get("projectId") {
+                        let cwd = query.get("cwd").ok_or("请选择业务工作区目录")?;
+                        let cwd = dunce::canonicalize(cwd).map_err(|_| "业务工作区目录不可用")?;
+                        if backend.workspace.conversation_business(&cwd, Some(project))?.is_none() {
+                            return Err("业务工作区归属无法核对".into());
+                        }
+                    }
                     crate::conversations::list(&backend.engine, &query).map_err(Into::into)
                 })
                 .await
