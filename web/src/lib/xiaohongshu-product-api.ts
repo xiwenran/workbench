@@ -54,10 +54,16 @@ function readWorkspace(value: unknown, projectId: string): ProductWorkspace {
   };
 }
 
-export function ownsProductConversation(link: unknown, projectId: string, task: ProductEntry): boolean {
+export function productConversationTask(link: unknown, projectId: string): ProductEntry | undefined {
   const record = object(link);
   const source = object(record?.historySource);
-  return record?.projectId === projectId && source?.projectId === projectId && object(source?.productWorkspace)?.task === task;
+  const task = object(source?.productWorkspace)?.task;
+  if (record?.projectId === projectId && source?.projectId === projectId
+    && (task === "templates" || task === "drive" || task === "upload")) return task;
+}
+
+export function ownsProductConversation(link: unknown, projectId: string, task: ProductEntry): boolean {
+  return productConversationTask(link, projectId) === task;
 }
 
 export function nativeProductTurn(input: ConversationTurnInput, supplied: ProductAttachment[] = [], steering = false) {

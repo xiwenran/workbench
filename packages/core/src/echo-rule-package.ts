@@ -24,6 +24,8 @@ export interface EchoRuleSourceCheck { sourcePath: string; sha256: string; bytes
 export interface EchoRuleSynchronization { consistent: boolean; codexSha256: string; claudeSha256: string; commonKernelSha256: string }
 export class EchoRulePackageError extends Error {}
 const BUNDLED_SOURCE = "echo-workflow:portable-v1/config/AGENTS.md";
+const PREVIOUS_BUNDLED_RULE_SHA256 = "0d029a6093c35531e4c8d86bc2c8e7a8287941cf2c3b70090905a696c5339b2b";
+const KERNEL_HEADINGS = ["# 一、通用核（双端共用）", "# 一、通用核（Codex 权威）"];
 type RuleSource = { root: string; sourcePath: string; bundled: boolean; identity: string };
 const MAX_BYTES = 256 * 1024;
 const PREFIX = "工作台运行环境仅提供实际引擎工具；本版本包只加载通用核。桌面专属 UI、接单与 Hook 不代表工作台能力；项目 AGENTS 仍由引擎原生读取。\n\n";
@@ -45,13 +47,12 @@ type RuleSettings = { enabled: boolean; snapshotSha256: string | null; ruleScope
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 function fail(message: string): never { throw new EchoRulePackageError(message); }
 function sections(content: string): EchoRulePackageMetadata["sections"] {
-  const first = "# 一、通用核（双端共用）";
   const second = "# 二、Codex 端机制层";
   const lines = content.split(/(?<=\n)/);
   let offset = 0; const starts: number[] = []; const ends: number[] = [];
   for (const line of lines) {
     const title = line.replace(/\r?\n$/, "");
-    if (title === first) starts.push(offset);
+    if (KERNEL_HEADINGS.includes(title)) starts.push(offset);
     if (title === second) ends.push(offset);
     offset += Buffer.byteLength(line);
   }
@@ -133,7 +134,7 @@ export class EchoRulePackageManager {
     if ((await this.#history()).includes(pack.sourcePath)) return true;
     // 仅迁移旧发行镜像的已核验正文；旧安装路径只作记录，永不沿该路径读取。
     if (this.resources && typeof pack.sourcePath === "string" && path.isAbsolute(pack.sourcePath) && path.normalize(pack.sourcePath) === pack.sourcePath && pack.sourcePath.endsWith(`${path.sep}echo${path.sep}workflow-sources${path.sep}config${path.sep}AGENTS.md`)) {
-      return sha(await this.resources.read("config/AGENTS.md")) === pack.sha256;
+      return pack.sha256 === PREVIOUS_BUNDLED_RULE_SHA256 || sha(await this.resources.read("config/AGENTS.md")) === pack.sha256;
     }
     return false;
   }
@@ -234,11 +235,10 @@ export class EchoRulePackageManager {
     const kernel = (bytes: Buffer, second: string) => {
       const content = bytes.toString("utf8");
       if (!Buffer.from(content).equals(bytes)) fail("Echo 来源不是有效 UTF-8 文本");
-      const start = "# 一、通用核（双端共用）";
       const lines = content.split(/(?<=\n)/); let offset = 0; let first = -1; let end = -1;
       for (const line of lines) {
         const title = line.replace(/\r?\n$/, "");
-        if (title === start) { if (first !== -1) fail("双端通用核标题重复"); first = offset; }
+        if (KERNEL_HEADINGS.includes(title)) { if (first !== -1) fail("通用核标题重复"); first = offset; }
         if (title === second) { if (end !== -1) fail("双端机制层标题重复"); end = offset; }
         offset += Buffer.byteLength(line);
       }

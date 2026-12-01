@@ -5,6 +5,7 @@ fn main() {
     for path in [
         "prepare-echo-hook-inputs.mjs",
         "../../packages/core/src/echo-hook-package.ts",
+        "../../packages/core/src/echo-hook-runner.py",
         "../../packages/core/src/codex-engine-version.ts",
         "../../resources/echo-hook-sources",
     ] {

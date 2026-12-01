@@ -1344,6 +1344,100 @@ fn wait_turn(
     }
 }
 
+#[test]
+#[ignore = "requires the pinned Codex and Echo runtime resources"]
+fn native_current_echo_allows_an_ordinary_write_and_blocks_a_sensitive_path() {
+    use crate::{backend::{Engine, Server}, conversations::{echo_hooks, echo_rules}, profile::safe_subdir};
+    let resource = PathBuf::from(std::env::var_os("WORKBENCH_TEST_CODEX_RESOURCES").unwrap());
+    let runtime = Runtime::load(&resource).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().canonicalize().unwrap();
+    let app_data = safe_subdir(&home, "appData").unwrap();
+    let codex = safe_subdir(&app_data, "codex").unwrap();
+    let project = safe_subdir(&home, "project").unwrap();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let (shutdown, stop) = oneshot::channel::<()>();
+    let provider = thread::spawn(move || serve_fixture(listener, stop, Arc::new(AtomicUsize::new(0)),
+        Default::default(), Default::default(), Default::default(), Default::default(), Default::default()));
+    fs::write(codex.join("config.toml"), format!(
+        "[model_providers.fixture]\nname=\"Offline fixture\"\nbase_url=\"http://{address}/v1\"\nwire_api=\"responses\"\nrequires_openai_auth=false\nsupports_websockets=false\n"
+    )).unwrap();
+    let engine = Engine { runtime, app_data, codex_home: codex, home, connection: Mutex::new(None) };
+    let status = echo_rules::import_source(&engine).unwrap();
+    let rule = echo_rules::read_package(&engine, status["snapshot"]["sha256"].as_str().unwrap()).unwrap();
+    assert!(rule["content"].as_str().unwrap().contains("允许对其他项目执行常规"));
+    let server = engine.server().unwrap();
+    let mut config = json!({});
+    let binding = echo_hooks::configure_new(&engine, &server, project.to_str().unwrap(), &mut config).unwrap();
+    assert_eq!(binding["adapterVersion"], 3);
+    assert_eq!(config["hooks.state"].as_object().unwrap().values().filter(|row| row["enabled"] == true).count(), 3);
+    let thread = server.request("thread/start", json!({"cwd":project,"modelProvider":"fixture","model":"gpt-6-sol",
+        "approvalPolicy":"never","sandbox":"workspace-write","historyMode":"paginated","config":config})).unwrap();
+    let id = thread["thread"]["id"].as_str().unwrap();
+    let time = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+    for (kind, file, written) in [("ordinary", "ordinary.txt", true), ("sensitive", ".env.fixture", false)] {
+        let events = server.subscribe();
+        let reply = server.request("turn/start", json!({"threadId":id,"input":[
+            {"type":"text","text":format!("echo-guard-fixture-{kind}"),"text_elements":[]}
+        ]})).unwrap();
+        let turn = reply["turn"]["id"].as_str().unwrap();
+        assert_eq!(wait_turn(&time, events, turn)["params"]["turn"]["status"], "completed");
+        let page = server.request("thread/turns/list", json!({"threadId":id,"limit":1,"sortDirection":"desc","itemsView":"full"})).unwrap();
+        let items = page["data"][0]["items"].to_string();
+        if written {
+            assert!(items.contains("ordinary.txt"), "{items}");
+        } else {
+            assert!(items.contains("环境变量密钥文件"), "{items}");
+        }
+        assert_eq!(project.join(file).exists(), written, "{items}");
+    }
+
+    let links = engine.app_data.join("codex-managed-conversation-links.json");
+    let drafts = engine.app_data.join("codex-managed-conversation-client-state.json");
+    let renderer = safe_subdir(root.path(), "renderer").unwrap();
+    fs::write(renderer.join("index.html"), "<!doctype html>").unwrap();
+    fs::write(renderer.join("workbench.wasm"), []).unwrap();
+    let http = Server::start(renderer, engine).unwrap();
+    let origin = http.origin();
+    let exchange = post(&origin, "/_desktop/session", &format!("x-tuyan-launch: {}\r\n", http.launch_code), "");
+    let cookie = exchange.lines().find_map(|line| line.strip_prefix("set-cookie: ")).unwrap().split(';').next().unwrap();
+    let session = format!("Cookie: {cookie}\r\n");
+    let bootstrap = empty_request("GET", &origin, "/api/bootstrap", &session);
+    let bootstrap: Value = serde_json::from_str(bootstrap.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let product = &bootstrap["businessWorkspaces"]["products"];
+    let old = server.request("thread/start", json!({"cwd":product["path"], "modelProvider":"fixture","model":"gpt-6-sol",
+        "approvalPolicy":"on-request","sandbox":"read-only","historyMode":"paginated","dynamicTools":[
+            {"name":"tuyan_product","description":"原商品工具","inputSchema":{"type":"object","required":["operation","arguments"],
+                "properties":{"operation":{"type":"string"},"arguments":{"type":"object"}}}}
+        ]})).unwrap();
+    let id = old["thread"]["id"].as_str().unwrap();
+    let events = server.subscribe();
+    let seed = server.request("turn/start", json!({"threadId":id,"input":[{"type":"text","text":"旧商品历史样本","text_elements":[]}]})).unwrap();
+    wait_turn(&time, events, seed["turn"]["id"].as_str().unwrap());
+    fs::write(&links, json!([{"threadId":id,"cwd":product["path"],"projectId":product["id"],"provider":"fixture","hostTaskTools":1,
+        "echo":{"adapterVersion":3,"scope":"codex-rules","sha256":status["snapshot"]["sha256"]},"echoHooks":binding}]).to_string()).unwrap();
+    fs::write(drafts, json!({id:{"controls":{"approvalMode":"request","permissions":":workspace"}}}).to_string()).unwrap();
+    let path = format!("/api/conversations/{id}");
+    let history = empty_request("GET", &origin, &path, &session);
+    let history: Value = serde_json::from_str(history.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(history["legacySendPolicy"]["productTools"], true, "{history}");
+    let events = server.subscribe();
+    let response = post(&origin,&format!("{path}/turns"),&session,&json!({"text":"legacy-product-fixture-read",
+        "legacyPolicy":history["legacySendPolicy"]["key"]}).to_string());
+    assert!(response.starts_with("HTTP/1.1 201"), "{response}");
+    let response: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    wait_turn(&time, events, response["turnId"].as_str().unwrap());
+    let page = server.request("thread/turns/list", json!({"threadId":id,"limit":1,"sortDirection":"desc","itemsView":"full"})).unwrap();
+    let items = page["data"][0]["items"].as_array().unwrap();
+    assert!(items.iter().any(|item| item["tool"] == "tuyan_product" && item["success"] == true
+        && item.to_string().contains("商品工作区操作结果")), "{items:?}");
+    drop(http);
+    shutdown.send(()).unwrap();
+    provider.join().unwrap();
+}
+
 fn serve_fixture(
     listener: TcpListener,
     mut stop: oneshot::Receiver<()>,
@@ -1435,7 +1529,20 @@ fn serve_fixture(
                                     let number = count.fetch_add(1, Ordering::SeqCst);
                                     let approval = latest.contains("旧会话确认权限后手动发送") && !text.contains("legacy-approval-fixture");
                                     let write = latest.contains("普通项目会话写入样本") && !text.contains("workspace-write-fixture");
-                                    Response::new(Full::new(Bytes::from(provider_response(number, approval, write))))
+                                    let echo_write = [("ordinary", "ordinary.txt"), ("sensitive", ".env.fixture")]
+                                        .iter().find(|(kind, _)| latest.contains(&format!("echo-guard-fixture-{kind}"))
+                                            && !text.contains(&format!("echo-guard-call-{kind}")));
+                                    let response = if let Some((kind, file)) = echo_write {
+                                        let args = json!({"cmd":format!("touch {file}")});
+                                        fixture_events(number, json!({"type":"custom_tool_call","call_id":format!("echo-guard-call-{kind}"),
+                                            "name":"exec","namespace":"functions",
+                                            "input":format!("text(await tools.exec_command({args}));")}))
+                                    } else if latest.contains("legacy-product-fixture-read") && !text.contains("legacy-product-call-fixture") {
+                                        assert!(text.contains("当前回合已接回原商品工具"));
+                                        fixture_events(number, json!({"type":"function_call","call_id":"legacy-product-call-fixture",
+                                            "name":"tuyan_product","arguments":"{\"operation\":\"workspace\",\"arguments\":{}}"}))
+                                    } else { provider_response(number, approval, write) };
+                                    Response::new(Full::new(Bytes::from(response)))
                                 } else {
                                     let mut result = Response::new(Full::new(Bytes::new()));
                                     *result.status_mut() = StatusCode::NOT_FOUND;
@@ -1471,7 +1578,6 @@ fn fixture_mcp_response(message: &Value) -> Response<Full<Bytes>> {
 }
 
 fn provider_response(number: usize, legacy_approval: bool, workspace_write: bool) -> String {
-    let id = format!("fixture-response-{number}");
     let item = if workspace_write {
         json!({"type":"function_call","call_id":"workspace-write-fixture","name":"exec_command",
             "arguments":json!({"cmd":"echo fixture > project-fixture.txt"}).to_string()})
@@ -1486,6 +1592,11 @@ fn provider_response(number: usize, legacy_approval: bool, workspace_write: bool
         };
         json!({"type":"message","role":"assistant","id":format!("fixture-message-{number}"),"content":[{"type":"output_text","text":text}]})
     };
+    fixture_events(number, item)
+}
+
+fn fixture_events(number: usize, item: Value) -> String {
+    let id = format!("fixture-response-{number}");
     [json!({"type":"response.created","response":{"id":id}}),json!({"type":"response.output_item.done","item":item}),
         json!({"type":"response.completed","response":{"id":id,"usage":{"input_tokens":0,"input_tokens_details":null,
             "output_tokens":0,"output_tokens_details":null,"total_tokens":0}}})]

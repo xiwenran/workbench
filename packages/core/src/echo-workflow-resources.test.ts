@@ -22,10 +22,10 @@ test("clean install loads full default rules, all workflows and intake contracts
   const manager = new EchoRulePackageManager(path.join(f.temp, "app"), f.home, f.resources);
   const status = await manager.ensureDefault(); assert.equal(status.enabled, true); assert.equal(status.scope, "codex-rules");
   const instruction = await manager.instructionsForNew(); assert.ok(instruction?.developerInstructions.includes("# 二、Codex 端机制层"));
-  assert.ok(instruction?.developerInstructions.includes('模型与档位不改变主会话职责'));
+  assert.ok(instruction?.developerInstructions.includes('允许对其他项目执行常规 `git add / commit / push`'));
   assert.ok(!instruction?.developerInstructions.includes('Astra 负责实质业务规划与设计'));
   assert.ok(!instruction?.developerInstructions.includes("我是西里"));
-  assert.equal((await manager.checkSynchronization()).consistent, true);
+  assert.equal((await manager.checkSynchronization()).consistent, false);
   const rules = new KnowledgeWorkflowRules(undefined, f.home, f.resources);
   const listed = await rules.list(); assert.equal(listed.rules.length, 5); assert.ok(listed.rules.every(rule => rule.readable));
   assert.equal(listed.companion.readable, true); assert.equal((await rules.readCompanion()).name, "通用写作规范");

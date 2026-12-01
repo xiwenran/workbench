@@ -9,7 +9,7 @@ import { CODEX_ENGINE_VERSION, isSupportedCodexEngineVersion, type CodexEngineVe
 
 export const MAX_WRITE_APPROVAL_PREVIEW = 256_000;
 
-export interface EchoHookBinding { sha256: string; adapterVersion: 1 | 2; engineVersion: CodexEngineVersion }
+export interface EchoHookBinding { sha256: string; adapterVersion: 1 | 2 | 3; engineVersion: CodexEngineVersion }
 export interface EchoHookPackageClient {
   runtime?: { source: string; version: string; codexHome: string };
   request<T>(method: string, params: object): Promise<T>;

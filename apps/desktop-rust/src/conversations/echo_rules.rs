@@ -11,7 +11,8 @@ use std::{
 
 const MAX_RULES: usize = 256 * 1024;
 const BUNDLED: &str = "echo-workflow:portable-v1/config/AGENTS.md";
-const WORKFLOW_MANIFEST: &str = "30e93d524b412d76fbf8c1e99874ce5df2872d8c9a666d15bade7ef5483034b5";
+const WORKFLOW_MANIFEST: &str = "5848f48d523ce274c879fa1e1d8a6ae23e077260418b60c80bf170fe6a3f4b26";
+const PREVIOUS_BUNDLED_RULE: &str = "0d029a6093c35531e4c8d86bc2c8e7a8287941cf2c3b70090905a696c5339b2b";
 const BUNDLED_MANIFEST_BYTES: &[u8] =
     include_bytes!("../../../../resources/echo-workflow-sources/manifest.json");
 const BUNDLED_RULE_BYTES: &[u8] =
@@ -387,6 +388,7 @@ fn verify_source(engine: &Engine, source: &str, hash: &str) -> Result<(), String
     if !path.ends_with("echo/workflow-sources/config/AGENTS.md") {
         return Err(INVALID.into());
     }
+    if hash == PREVIOUS_BUNDLED_RULE { return Ok(()); }
     verify_bundled_source(hash)
 }
 

@@ -13,6 +13,7 @@ use std::{
 };
 
 const ENGINE: &str = "0.169.1";
+pub(crate) const CURRENT_VERSION: u64 = 3;
 const SETTINGS: &str = "echo-hook-settings.json";
 const HOOKS: &str = "hooks.json";
 const MAX_CONFIG: usize = 2 * 1024 * 1024;
@@ -27,9 +28,11 @@ const CROSS_PROJECT: &str = "scripts/shared/pretool-cross-project-check.sh";
 
 #[derive(Deserialize)]
 struct FixedInputs {
-    sources: [Box<RawValue>; 2],
-    checks: [Box<RawValue>; 2],
+    sources: [Box<RawValue>; 3],
+    checks: [Box<RawValue>; 3],
     adapted: BTreeMap<String, String>,
+    #[serde(rename = "currentRunner")]
+    current_runner: String,
 }
 
 impl FixedInputs {
@@ -43,9 +46,13 @@ impl FixedInputs {
 
     fn sources(&self, version: u64) -> Result<&RawValue, String> {
         match version {
-            1 | 2 => Ok(&self.sources[version as usize - 1]),
+            1..=CURRENT_VERSION => Ok(&self.sources[version as usize - 1]),
             _ => Err(INVALID.into()),
         }
+    }
+
+    fn runner(&self, version: u64) -> &str {
+        if version == CURRENT_VERSION { &self.current_runner } else { bundle::WORKDIR_RUNNER }
     }
 }
 
@@ -115,7 +122,7 @@ fn selected(engine: &Engine, settings: &Value) -> Result<(PathBuf, String, Value
     let header: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
     let version = header["adapterVersion"]
         .as_u64()
-        .filter(|v| matches!(v, 1 | 2))
+        .filter(|v| matches!(v, 1..=CURRENT_VERSION))
         .ok_or(INVALID)?;
     let engine_version = header["engineVersion"]
         .as_str()
@@ -166,8 +173,8 @@ fn adapter(manifest: &Value, engine_version: &str) -> Result<Adapter, String> {
         return Err(UNKNOWN_ADAPTER.into());
     }
     let current_runner =
-        manifest["files"]["runner.py"] == bundle::digest(bundle::WORKDIR_RUNNER.as_bytes());
-    let old_runner = manifest["files"]["runner.py"] == PRE_WORKDIR_RUNNER;
+        manifest["files"]["runner.py"] == bundle::digest(inputs.runner(version).as_bytes());
+    let old_runner = version < CURRENT_VERSION && manifest["files"]["runner.py"] == PRE_WORKDIR_RUNNER;
     let mut cross_project_was_old = false;
     for name in sources.keys() {
         let installed = &manifest["files"][format!("adapted/{name}")];
@@ -180,10 +187,10 @@ fn adapter(manifest: &Value, engine_version: &str) -> Result<Adapter, String> {
             return Err(UNKNOWN_ADAPTER.into());
         }
     }
-    if current_runner && !cross_project_was_old && manifest["engineVersion"] == engine_version {
+    if version == CURRENT_VERSION && current_runner && !cross_project_was_old && manifest["engineVersion"] == engine_version {
         Ok(Adapter::Current)
-    } else if engine_version == ENGINE && (current_runner || old_runner) {
-        Ok(Adapter::Upgrade(version))
+    } else if version < CURRENT_VERSION && engine_version == ENGINE && (current_runner || old_runner) {
+        Ok(Adapter::Upgrade(CURRENT_VERSION))
     } else {
         Err(UNKNOWN_ADAPTER.into())
     }
@@ -280,7 +287,7 @@ pub(super) fn new_binding(
         && engine.runtime.version() == ENGINE
         && bundle::has_bundled_python(engine)
     {
-        import_bundle_inner(engine, 2, before, settings, Some(true))?;
+        import_bundle_inner(engine, CURRENT_VERSION, before, settings, Some(true))?;
         read_settings(engine)?.1
     } else if settings["enabled"] == true {
         let (binding, manifest, _) = verified_selection(engine, &settings)?;
@@ -366,7 +373,7 @@ fn check_summary(version: u64) -> Value {
     let rows = [
         ("push", "推送内容脱敏", ""),
         ("roadmap", "完成依据提醒", ""),
-        ("cross-project", "跨项目写检查", ""),
+        ("cross-project", if version == CURRENT_VERSION { "敏感路径检查" } else { "跨项目写检查" }, ""),
         ("skill-entry", "技能入口检查", ""),
         ("correction", "纠错计数", ""),
         ("closeout", "收尾证据审计", ""),
@@ -476,7 +483,7 @@ fn import_bundle_inner(
     let mut files = BTreeMap::from([
         (
             "runner.py".to_owned(),
-            bundle::WORKDIR_RUNNER.as_bytes().to_vec(),
+            inputs.runner(version).as_bytes().to_vec(),
         ),
         ("bin/python3".to_owned(), wrapper(&python)?),
     ]);
@@ -763,7 +770,7 @@ mod tests {
             bundle::digest(&wrapper(python).unwrap()),
         );
         let mut manifest = json!({"adapterVersion":2,"engineVersion":ENGINE,"pythonPath":python,"sources":sources,"files":files});
-        assert_eq!(adapter(&manifest, ENGINE), Ok(Adapter::Upgrade(2)));
+        assert_eq!(adapter(&manifest, ENGINE), Ok(Adapter::Upgrade(CURRENT_VERSION)));
         manifest["files"]["adapted/scripts/shared/pretool-skill-entry-check.sh"] =
             "a".repeat(64).into();
         assert_eq!(adapter(&manifest, ENGINE), Err(UNKNOWN_ADAPTER.into()));
@@ -787,7 +794,7 @@ mod tests {
         let codex_home = crate::profile::safe_subdir(&scratch_root, "codex").unwrap();
         let home = crate::profile::safe_subdir(&scratch_root, "home").unwrap();
         let manifest = bundle::load_manifest(&source, old_hash, 2, ENGINE).unwrap();
-        assert_eq!(adapter(&manifest, ENGINE), Ok(Adapter::Upgrade(2)));
+        assert_eq!(adapter(&manifest, ENGINE), Ok(Adapter::Upgrade(CURRENT_VERSION)));
         let legacy_bytes = fs::read(source.join("manifest.json")).unwrap();
         let old = scratch_root.join("echo-hook-packages").join(old_hash);
         fs::create_dir_all(&old).unwrap();
@@ -850,7 +857,8 @@ mod tests {
         let updated = read_settings(&engine).unwrap().1;
         assert_eq!(updated["selectedSha256"], new_hash);
         assert_eq!(fs::read(old.join("manifest.json")).unwrap(), legacy_bytes);
-        assert_eq!(config["hooks.state"].as_object().unwrap().len(), 22);
+        assert_eq!(selected["adapterVersion"], CURRENT_VERSION);
+        assert_eq!(config["hooks.state"].as_object().unwrap().len(), 14);
         for owned in updated["owned"].as_array().unwrap() {
             let native_event = match owned["event"].as_str().unwrap() {
                 "PreToolUse" => "pre_tool_use",
@@ -868,34 +876,9 @@ mod tests {
                 owned["sha256"] == new_hash
             );
         }
-        let thread = server.request("thread/start", json!({"cwd":cwd,"config":config,"modelProvider":"fixture","model":"gpt-6-sol","historyMode":"legacy"})).unwrap();
-        let sid = thread["thread"]["id"].as_str().unwrap();
-        server.request("turn/start", json!({"threadId":sid,"input":[{"type":"text","text":"不是这样，隔离操作检查验证","text_elements":[]}]})).unwrap();
-        let selected_state = scratch_root
-            .join("echo-hook-state")
-            .join(new_hash)
-            .join(sid)
-            .join("correction-log")
-            .join(format!("{sid}.json"));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-        let correction = loop {
-            if let Ok(bytes) = fs::read(&selected_state) {
-                if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
-                    break value;
-                }
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "native turn did not run the selected correction check"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        };
-        assert_eq!(correction["count"], 1);
-        assert!(!scratch_root
-            .join("echo-hook-state")
-            .join(old_hash)
-            .join(sid)
-            .exists());
+        let current = bundle::load(&engine, &selected, &Value::Null).unwrap().unwrap();
+        assert_eq!(current.checks.len(), 3);
+        assert!(current.checks.iter().all(|check| check.event == "PreToolUse"));
     }
 
     #[test]

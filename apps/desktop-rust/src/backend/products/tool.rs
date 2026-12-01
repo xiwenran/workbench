@@ -27,7 +27,7 @@ pub(crate) fn spec() -> Value {
         "expectedAccountId":{"type":"string","description":"查询对象详情及第 2 页以后时，必须填写原查询返回的账号编号。"}
     }});
     json!({"type":"function","name":crate::codex::PRODUCT_TOOL,
-        "description":"查询商品工作区、飞书商品资料、本人百度网盘或指定的千帆商品。当前用户消息明确指令「上传『源文件路径』到百度网盘『目标目录』，账号『账号编号』」时，可在会话里执行单文件上传。分享和规格变更只准备计划。",
+        "description":"查询商品工作区、飞书商品资料、本人百度网盘或指定的千帆商品。当前用户消息明确指令「上传『源文件路径』到百度网盘『目标目录』，账号『账号编号』」时，可在会话里执行单文件上传。用「上传目录」明确授权整个目录。用 chatStatus 查询批次，用 chatRecover 只读回查原批次。分享和规格变更只准备计划。",
         "inputSchema":{"type":"object","additionalProperties":false,
           "properties":{"operation":{"type":"string","enum":["workspace","mcp_call","check_connection","netdisk_upload","feishu_product_source","qianfan_snapshot","qianfan_price_plan","qianfan_sku_plan"]},
             "arguments":{"type":"object","additionalProperties":false,"properties":{
@@ -36,7 +36,9 @@ pub(crate) fn spec() -> Value {
               "sourcePath":{"type":"string","description":"当前项目内的源文件路径。"},
               "remoteDirectory":{"type":"string","description":"网盘完整目录。会话上传使用本轮本人明确指定的目录，旧上传草稿限 /apps/。"},
               "expectedAccountId":{"type":"string","description":"用户已指定的网盘账号编号，可省略。"},
-              "mode":{"type":"string","enum":["single","chat"],"description":"chat 直接执行本轮本人明确要求的单文件上传。"},
+              "mode":{"type":"string","enum":["single","chat","chatDirectory","chatStatus","chatRecover"],"description":"会话单文件、整目录、批次进度和只读回查。"},
+              "batchId":{"type":"string","description":"原目录上传批次编号。"},
+              "manifestSha256":{"type":"string","description":"原回执中的清单摘要，供只读回查。"},
               "productId":{"type":"string","description":"已指定的千帆商品或草稿编号。"},
               "productRecordId":{"type":"string","description":"已指定的飞书商品记录编号。"},
               "skuRecordIds":source_records,
@@ -247,6 +249,7 @@ pub(super) struct AuthorizedChatFile<'a> {
     pub(super) source_path: &'a str,
     pub(super) remote_directory: &'a str,
     pub(super) account_id: &'a str,
+    pub(super) directory: bool,
     pub(super) guard: &'a dyn Fn() -> Result<(), String>,
 }
 
@@ -264,14 +267,16 @@ fn chat_upload_matches(turn: &Value, turn_id: &str, upload: &ChatUpload) -> bool
 
     static COMMAND: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(
-            r"\A(?:请\s*)?上传(?:文件)?\s*[「『]([^「」『』\r\n]+)[」』]\s*到\s*百度网盘\s*[「『]([^「」『』\r\n]+)[」』]\s*[，,]\s*账号\s*[「『]?([0-9]+)[」』]?\s*[。.]?\z",
+            r"\A(?:请\s*)?上传(文件|目录)?\s*[「『]([^「」『』\r\n]+)[」』]\s*到\s*百度网盘\s*[「『]([^「」『』\r\n]+)[」』]\s*[，,]\s*账号\s*[「『]?([0-9]+)[」』]?\s*[。.]?\z",
         ).expect("valid upload command")
     });
     text.and_then(|text| COMMAND.captures(text.trim()))
         .is_some_and(|request| {
-            request[1] == upload.source_path
-                && request[2] == upload.remote_directory
-                && request[3] == upload.expected_account_id
+            (request.get(1).is_some_and(|kind| kind.as_str() == "目录")
+                == (upload.mode.as_deref() == Some("chatDirectory")))
+                && request[2] == upload.source_path
+                && request[3] == upload.remote_directory
+                && request[4] == upload.expected_account_id
         })
 }
 
@@ -292,6 +297,12 @@ fn chat_upload_requires_the_latest_direct_user_message_and_exact_scope() {
     turn["items"][0]["content"][0] = item(request);
     assert!(chat_upload_matches(&turn, "active", &upload));
     assert!(!chat_upload_matches(&turn, "other", &upload));
+    let directory = ChatUpload { mode: Some("chatDirectory".into()), ..upload };
+    assert!(!chat_upload_matches(&turn, "active", &directory));
+    turn["items"][0]["content"][0] = item(&request.replace("上传文件", "上传目录"));
+    assert!(chat_upload_matches(&turn, "active", &directory));
+    let upload = ChatUpload { mode: Some("chat".into()), ..directory };
+    assert!(!chat_upload_matches(&turn, "active", &upload));
     for changed in [
         request.replace("资料/测试.txt", "资料/其他.txt"),
         request.replace("/我的资源", "/其他目录"),
@@ -336,14 +347,35 @@ fn run(
 ) -> Result<Value, String> {
     if input["operation"] == "netdisk_upload" {
         let arguments = &input["arguments"];
-        let explicit = arguments["mode"] == "chat";
+        if let Some(mode @ ("chatStatus" | "chatRecover")) = arguments["mode"].as_str() {
+            guard()?;
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct BatchRequest {
+                #[serde(rename = "mode")]
+                _mode: String,
+                batch_id: String,
+                manifest_sha256: Option<String>,
+            }
+            let request: BatchRequest = serde_json::from_value(arguments.clone())
+                .map_err(|_| "批次查询参数无效")?;
+            let action = match (mode, request.manifest_sha256) {
+                ("chatStatus", None) => json!({"phase":"status","projectId":project,"batchId":request.batch_id}),
+                ("chatRecover", Some(hash)) => json!({"phase":"recover","projectId":project,"batchId":request.batch_id,"manifestSha256":hash}),
+                _ => return Err("批次查询参数与操作不匹配".into()),
+            };
+            return upload::directory_action(backend, serde_json::from_value(action)
+                .map_err(|_| "批次查询参数无效")?);
+        }
+        let directory = arguments["mode"] == "chatDirectory";
+        let explicit = arguments["mode"] == "chat" || directory;
         if !desktop && (explicit || arguments["expectedAccountId"].is_string()) {
             return Err("网盘直接上传请在工作台确认，或在本会话中准备待确认的上传计划。".into());
         }
         if explicit || arguments["expectedAccountId"].is_string() {
             let upload = serde_json::from_value::<ChatUpload>(arguments.clone())
                 .map_err(|_| "请提供本轮指定的源文件、目标目录和网盘账号")?;
-            if matches!(upload.mode.as_deref(), None | Some("single" | "chat")) {
+            if matches!(upload.mode.as_deref(), None | Some("single" | "chat" | "chatDirectory")) {
                 guard()?;
                 let server = backend.engine.server()?;
                 if let Some(turn) = server.owned_turn(thread) {
@@ -366,10 +398,14 @@ fn run(
                             source_path: &upload.source_path,
                             remote_directory: &upload.remote_directory,
                             account_id: &upload.expected_account_id,
+                            directory,
                             guard: &current,
                         }.into());
                     }
                 }
+            }
+            if directory {
+                return Err("请由本人发送「上传目录『当前项目内目录』到百度网盘『目标目录』，账号『账号编号』」。".into());
             }
             if explicit {
                 return Err("请在本轮输入框明确指定上传范围，例如：上传「当前项目文件路径」到百度网盘「/我的资源」，账号「网盘账号编号」。".into());

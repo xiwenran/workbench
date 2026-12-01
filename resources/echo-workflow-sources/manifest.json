@@ -4,12 +4,12 @@
   "entries": [
     {
       "path": "config/AGENTS.md",
-      "sha256": "0d029a6093c35531e4c8d86bc2c8e7a8287941cf2c3b70090905a696c5339b2b",
-      "bytes": 37253,
+      "sha256": "dbb7453e19756d39f31114a664fea57e58c9cfa21686c9ce03e4238b8e10dbbb",
+      "bytes": 16658,
       "source": {
         "path": "Echo/config/AGENTS.md",
-        "sha256": "fb0e3cca64f3708fb908865eda45d4063b0e9fd84918e2900d0e7ddfa6ae283a",
-        "bytes": 37619
+        "sha256": "3ed4598a4bfd561dca4582e9556463f5dd351a085fbaaee9f89d69af47fbb0b3",
+        "bytes": 16848
       },
       "transformation": "portable-v1: replace author profile; map author home examples to explicitly selected sources"
     },

@@ -19,16 +19,33 @@ hook.deregister();
 
 export const sourceDirectory = new URL('../../resources/echo-hook-sources/', import.meta.url);
 
+const sensitivePaths = 'scripts/shared/pretool-sensitive-paths.sh';
+const currentChecks = [
+  ...checksFor(2).filter(check => check.id === 'push' || check.id === 'roadmap'),
+  { id: 'cross-project', event: 'PreToolUse', script: sensitivePaths, matcher: 'Bash|apply_patch' },
+];
+const currentSources = {
+  ...Object.fromEntries(Object.entries(ECHO_WORKFLOW_HOOK_SOURCES).filter(([name]) =>
+    currentChecks.some(check => check.script === name)
+    || ['scripts/pre-push-sanitize.sh', 'scripts/shared/lib-resolve-target-repo.sh', 'scripts/shared/lib-resolve-target-repo.py'].includes(name))),
+  [sensitivePaths]: '54f70af1dec4d68f4821d7d514928ac5e2ac306fac83999a104d67fe8a18bba6',
+};
+
 export async function fixedInputs() {
   const adapted = {};
-  for (const [relative, expected] of Object.entries(ECHO_WORKFLOW_HOOK_SOURCES)) {
+  for (const [relative, expected] of Object.entries({ ...ECHO_WORKFLOW_HOOK_SOURCES, ...currentSources })) {
     const source = await readFile(new URL(relative, sourceDirectory));
     if (createHash('sha256').update(source).digest('hex') !== expected) {
       throw new Error(`Echo 固定来源摘要不符：${relative}`);
     }
-    adapted[relative] = adapt(relative, source.toString('utf8'));
+    adapted[relative] = relative === sensitivePaths ? source.toString('utf8') : adapt(relative, source.toString('utf8'));
   }
-  return { sources: [ECHO_HOOK_FROZEN_SOURCES, ECHO_WORKFLOW_HOOK_SOURCES], checks: [checksFor(1), checksFor(2)], adapted };
+  const oldRunner = await readFile(new URL('../../packages/core/src/echo-hook-runner.py', import.meta.url), 'utf8');
+  const patchShape = 'manifest.get("adapterVersion") == 2 and name == "apply_patch"';
+  if (oldRunner.split(patchShape).length !== 2) throw new Error('Echo 原生补丁参数适配位置无法核对');
+  const currentRunner = oldRunner.replace(patchShape, 'manifest.get("adapterVersion") in (2, 3) and name == "apply_patch"');
+  return { sources: [ECHO_HOOK_FROZEN_SOURCES, ECHO_WORKFLOW_HOOK_SOURCES, currentSources],
+    checks: [checksFor(1), checksFor(2), currentChecks], adapted, currentRunner };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

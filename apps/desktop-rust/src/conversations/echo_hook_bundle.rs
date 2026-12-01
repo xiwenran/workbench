@@ -33,7 +33,7 @@ pub(super) fn load(engine: &Engine, binding: &Value, workdir_adapters: &Value) -
         .ok_or(INVALID)?;
     let version = binding["adapterVersion"]
         .as_u64()
-        .filter(|version| matches!(version, 1 | 2))
+        .filter(|version| matches!(version, 1..=3))
         .ok_or(INVALID)?;
     if binding["engineVersion"] != engine.runtime.version() {
         return Err(INVALID.into());
@@ -152,7 +152,9 @@ fn known_sources(version: u64, manifest: &[u8], sources: &Value) -> bool {
         .bytes()
         .filter(|byte| !byte.is_ascii_whitespace())
         .collect::<Vec<_>>();
-    let known: &[&str] = if version == 1 {
+    let known: &[&str] = if version == 3 {
+        &["f17b1e4040c3465145687e14e7bf95d0a964725eae1db3b24f5dae280f424da7"]
+    } else if version == 1 {
         &[
             "47dc9617a0a6250a7f50163bc643e7d9a350ae421a048a9879f7fb0282c1df43",
             "d08f9be9abad3b121cd1999ee6a4b51ef78abbb8b98ab0059f6dfb2e0e970a0c",
@@ -172,6 +174,13 @@ fn known_sources(version: u64, manifest: &[u8], sources: &Value) -> bool {
 }
 
 pub(super) fn checks(version: u64) -> Value {
+    if version == 3 {
+        return json!([
+            {"id":"push","event":"PreToolUse","script":"scripts/codex/pretool-git-push-sanitize.sh","matcher":"Bash"},
+            {"id":"roadmap","event":"PreToolUse","script":"scripts/shared/pretool-roadmap-done-evidence.sh","matcher":"Bash"},
+            {"id":"cross-project","event":"PreToolUse","script":"scripts/shared/pretool-sensitive-paths.sh","matcher":"Bash|apply_patch"}
+        ]);
+    }
     let mut checks = vec![
         json!({"id":"push","event":"PreToolUse","script":"scripts/codex/pretool-git-push-sanitize.sh"}),
         json!({"id":"roadmap","event":"PreToolUse","script":"scripts/shared/pretool-roadmap-done-evidence.sh"}),

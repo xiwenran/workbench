@@ -9,7 +9,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Mous
 import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, ConversationTurnInput, NativeSkill } from "@core/conversation-types.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { conversationApi, type ConversationPreferences, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
-import { nativeProductTurn, ownsProductConversation, xiaohongshuProductApi, type ProductAttachment, type ProductEntry, type ProductTemplate } from "../../lib/xiaohongshu-product-api.js";
+import { nativeProductTurn, ownsProductConversation, productConversationTask, xiaohongshuProductApi, type ProductAttachment, type ProductEntry, type ProductTemplate } from "../../lib/xiaohongshu-product-api.js";
 import { isTauriRuntime, setActiveTauriThread } from "../../lib/tauri-bridge.js";
 import { groupSkills } from "../../lib/skill-groups.js";
 import { toFileUrl } from "../../lib/helpers.js";
@@ -147,7 +147,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   embedded?: boolean;
   reopenUnfinishedOnEntry?: boolean;
   pinnedSkill?: { name: string; path?: string };
-  productConversation?: { projectId: string; task: ProductEntry; templates: ProductTemplate[] };
+  productConversation?: {
+    projectId: string;
+    task: ProductEntry;
+    templates: ProductTemplate[];
+    openHistory: (threadId: string, cwd: string, task?: ProductEntry) => void;
+  };
   insertTextRequest?: { requestId: string; text: string; threadId?: string; cwd?: string } | null;
   composerPlaceholder?: string;
   emptyTitle?: string;
@@ -621,7 +626,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (!openThreadRequest || handledOpenRequests.current.has(openThreadRequest.requestId)) return;
     handledOpenRequests.current.add(openThreadRequest.requestId);
     applyCwd(openThreadRequest.cwd);
-    void chooseThread(openThreadRequest.threadId);
+    void chooseThread(openThreadRequest.threadId, openThreadRequest.cwd);
     onThreadRequestConsumed?.();
   }, [openThreadRequest]);
   useEffect(() => {
@@ -996,7 +1001,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     return () => { disposed = true; close(); setLarkMessages([]); setResearchAuthorizationMessage(""); setResearchAuthorizationPending(false); ++readSeq.current; readAbort.current?.abort(); olderAbort.current?.abort(); setApprovals([]); };
   }, [threadId]);
 
-  async function chooseThread(id: string) {
+  useEffect(() => () => { ++productHistoryRequest.current; }, [active]);
+
+  async function chooseThread(id: string, expectedCwd = cwd) {
     entryLookup.current?.abort();
     if (productConversation) {
       const request = ++productHistoryRequest.current;
@@ -1004,9 +1011,21 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         try {
           const result = await conversationApi.readPage(id, { activate: false });
           if (request !== productHistoryRequest.current) return;
-          if (result.thread.cwd !== cwd || !ownsProductConversation(result.link, productConversation.projectId, productConversation.task)) {
-            throw new Error("该会话属于其他用途，请在对应商品功能打开。");
+          const link = result.link;
+          if (result.thread.id !== id || result.thread.cwd !== expectedCwd
+            || link?.cwd !== expectedCwd || link.projectId !== productConversation.projectId) {
+            throw new Error("无法核对该会话的商品工作区。");
           }
+          const task = productConversationTask(link, productConversation.projectId);
+          if (task !== productConversation.task) {
+            if (task || link.hostTaskTools === 1) {
+              setError("");
+              productConversation.openHistory(id, expectedCwd, task);
+              return;
+            }
+            throw new Error("该会话没有可核对的商品用途，请从 AI 对话打开原记录。");
+          }
+          setError("");
         } catch (cause) {
           if (request === productHistoryRequest.current) setError(conversationError(cause));
           return;

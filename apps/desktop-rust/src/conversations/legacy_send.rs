@@ -12,6 +12,7 @@ const OLD_WORKBENCH_TOOLS: &[&str] = &[
     "github_project_mappings", "lark_connection_status", "lark_common_targets",
     "tuyan_spawn_task", "tuyan_read_task", "tuyan_stop_task",
 ];
+const PRODUCT_GUIDANCE: &str = "当前回合已接回原商品工具 tuyan_product。网盘账号、目录和进度均通过该工具处理。目录查询使用 mcp_call。本人本轮发出明确的「上传目录」指令时，使用 netdisk_upload 和 mode=chatDirectory，sourcePath、remoteDirectory、expectedAccountId 保持指令原文中的取值。进度使用 chatStatus，只读回查使用 chatRecover。工具不可用时报告工具错误，终端和工作台 CLI 不承接此回合的商品授权。";
 
 pub(crate) struct Policy {
     key: String,
@@ -247,6 +248,12 @@ impl Policy {
         }
         if let Some(instructions) = instructions {
             echo_rules::attach_turn_context(&mut turn, &instructions);
+        }
+        if self.product.is_some() {
+            if !turn["additionalContext"].is_object() {
+                turn["additionalContext"] = json!({});
+            }
+            turn["additionalContext"]["tuyan.product"] = json!({"kind":"application","value":PRODUCT_GUIDANCE});
         }
         self.verify_tools(engine, &resumed["thread"], link)?;
         Ok(turn)

@@ -561,13 +561,36 @@ pub(in crate::backend::products) fn action(
             if !confirmed {
                 return Err("请确认原账号、源目录和目标路径后执行".into());
             }
-            run(backend, &project_id, &batch_id, &manifest_sha256, false)
+            run(backend, &project_id, &batch_id, &manifest_sha256, false, &|| Ok(()))
         }
         Input::Recover {
             project_id,
             batch_id,
             manifest_sha256,
-        } => run(backend, &project_id, &batch_id, &manifest_sha256, true),
+        } => run(backend, &project_id, &batch_id, &manifest_sha256, true, &|| Ok(())),
+        Input::ChatFile(upload) if upload.directory => {
+            (upload.guard)()?;
+            let plan = action(backend, Input::Plan {
+                project_id: upload.project_id.into(),
+                source_path: upload.source_path.into(),
+                remote_directory: upload.remote_directory.into(),
+                account_id: upload.account_id.into(),
+                approved_source_root: None,
+                confirmed: None,
+            })?;
+            let batch = plan["batchId"].as_str().ok_or("无法读取本次上传批次")?;
+            let digest = plan["manifestSha256"].as_str().ok_or("无法读取本次清单摘要")?;
+            run(backend, upload.project_id, batch, digest, false, upload.guard)
+                .or_else(|error| {
+                    let mut status = action(backend, Input::Status {
+                        project_id: upload.project_id.into(),
+                        batch_id: batch.into(),
+                    }).unwrap_or_else(|_| json!({"batchId":batch,"manifestSha256":digest,
+                        "status":"unknown"}));
+                    status["startError"] = error.into();
+                    Ok(status)
+                })
+        }
         Input::ChatFile(upload) => upload_chat_file(backend, upload),
     }
 }
@@ -629,6 +652,7 @@ fn run(
     key: &str,
     expected: &str,
     read_only: bool,
+    authorize: &dyn Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
     let (cwd, root) = project_directory(backend, project)?;
     let app = &backend.engine.app_data;
@@ -670,6 +694,7 @@ fn run(
         Some((path, folder))
     };
     guard()?;
+    authorize()?;
     batch.error = None;
     if !read_only {
         batch.status = BatchStatus::Running;

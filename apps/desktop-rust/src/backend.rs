@@ -864,8 +864,7 @@ async fn route(
             match action.as_str() {
                 "/api/echo/read-source" => echo_rules::import_source(&app.engine),
                 "/api/echo/hooks/check-source" => echo_hooks::check_source(&app.engine),
-                "/api/echo/hooks/import" => echo_hooks::import_bundle(&app.engine, 1),
-                _ => echo_hooks::import_bundle(&app.engine, 2),
+                _ => echo_hooks::import_bundle(&app.engine, echo_hooks::CURRENT_VERSION),
             }
         }).await
     } else if publishing::zhifa_backup_route(method, path) {
