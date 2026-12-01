@@ -1817,9 +1817,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       }} />}
       {(error || session.state.failure) && <div className="conversation__error" role="alert">{error || session.state.failure}<button onClick={() => { setError(""); session.dispatch({ type: "dismissFailure", threadId }); }}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
-      {isTauriRuntime() && !preparation && !controlledWorkflow && !controllerContinuation && !chatAnalysis && !independentExecutor
-        && !running && !activeTurn && !draft.trim() && lastTurn?.status === "completed" && lastTurn.items?.some(item => item.type === "plan")
-        && <div className="conversation__notice"><button disabled={working || threadLoading} onClick={() => void send({text:"按刚才确认的计划执行。",mode:"default"})}>确认并执行计划</button></div>}
       {canContinueProduct && <div className="conversation__notice"><span>用商品工具接续时，新会话会带入原会话近期对话。</span><button onClick={() => void continueProduct()} disabled={working || running || !!activeTurn}>接续商品会话</button></div>}
       {syncAudit?.threadId === threadId && syncAudit.turnId === lastTurn?.id && !activeTurn && syncAudit.checks.some(check => check.id === "write-closeout" && check.state !== "passed") && <div className="conversation__notice" role="status" aria-label="保存结果核对">本次保存记录需要核对，请查看任务结果。<button onClick={() => setSyncAudit(null)}>关闭</button></div>}
       {preparation && <div className="conversation__notice" aria-label="只读准备"><span>此会话仅做只读准备。</span></div>}
@@ -1905,6 +1902,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
             : skill?.dependencies?.tools.length ? skill.dependencies.tools.map((dependency, index) => <p key={index}>{dependency.value}：{skill.dependencyChecks?.[index]?.reason ?? "依赖声明，尚未核验"}</p>)
             : <p>未声明运行依赖；技能整体可用性尚未核验。</p>}</div>;
         })}</div>}
+        {isTauriRuntime() && !preparation && !controlledWorkflow && !controllerContinuation && !chatAnalysis && !independentExecutor
+          && !running && !activeTurn && !draft.trim() && lastTurn?.status === "completed" && lastTurn.items?.some(item => item.type === "plan")
+          && <button className="ghost-button" type="button" disabled={working || threadLoading} onMouseDown={event => event.preventDefault()}
+            onClick={() => void send({text:"按刚才确认的计划执行。",mode:"default"})}>确认并执行计划</button>}
         {skillMenuOpen && !chatAnalysis && <div className="conversation__skill-menu" role="listbox" aria-label="选择操作或技能">
           {commands.length>0&&<div role="group" aria-label="会话操作"><p>会话操作</p>{commands.map((command,index)=><button type="button" key={command.id} role="option" aria-selected={skillFocus===index} className={skillFocus===index?'is-focused':''} onMouseDown={event=>event.preventDefault()} onClick={()=>chooseCommand(index)}><span>{command.label}</span><small>{command.description}</small></button>)}</div>}
           {skillsLoading && <p role="status">正在读取技能…</p>}
