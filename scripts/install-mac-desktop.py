@@ -51,11 +51,18 @@ def check_idle(cfg_root: Path):
     ):
         raise RuntimeError("2 分钟内有待发或回查任务，暂缓替换")
     upload_dir = cfg_root / "product-workspace/directory-uploads"
-    if upload_dir.is_dir() and any(
-        json.loads(p.read_text()).get("status") == "running"
-        for p in upload_dir.glob("*.json")
-    ):
-        raise RuntimeError("仍有目录上传处于执行中，暂缓替换")
+    if upload_dir.is_dir():
+        has_curl = bool(
+            subprocess.run(["/usr/bin/pgrep", "-x", "curl"], capture_output=True, text=True).stdout.strip()
+        )
+        now_sec = time.time()
+        for p in upload_dir.glob("*.json"):
+            if json.loads(p.read_text()).get("status") != "running":
+                continue
+            age_sec = now_sec - p.stat().st_mtime
+            if age_sec < 300 or has_curl:
+                raise RuntimeError(f"仍有目录上传处于执行中（{p.name}），暂缓替换")
+            print(f"[check_idle] 检测到已中断残留批次 {p.name}（{age_sec / 60:.1f} 分钟未更新且无 curl 进程），放行安装")
     return schedule_sig(jobs), len(jobs)
 
 
