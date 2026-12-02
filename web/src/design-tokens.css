@@ -436,6 +436,30 @@ button:not(:disabled):active,
   animation: workbenchStageIn 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* 全站隐藏默认粗灰滚动条（保持滚轮与触控板流畅滚动，仅代码块保留极细柔和滚条） */
+* {
+  scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+  display: none;
+}
+pre, code {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(15, 23, 42, 0.16) transparent;
+}
+pre::-webkit-scrollbar {
+  display: block;
+  width: 5px;
+  height: 5px;
+}
+pre::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.16);
+  border-radius: 999px;
+}
+pre::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

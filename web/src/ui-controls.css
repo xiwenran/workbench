@@ -1884,3 +1884,75 @@ html body .app-shell-v2 {
   padding: 6px 8px !important;
   text-align: left;
 }
+
+/* ===== 2026-12-02 微信风顶部标签栏（无外框纯文字 + 微信绿底部下划线）与危险按钮权重收口 ===== */
+:root .rj-workspace > .rj-nav {
+  width: auto !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 12px 24px 0 !important;
+  gap: 22px !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08) !important;
+}
+:root .rj-workspace > .rj-nav > button:not(.rj-settings-link),
+:root .research-nav__items button {
+  position: relative;
+  margin: 0 !important;
+  padding: 6px 2px 10px !important;
+  height: auto !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: #5C616B !important;
+  font-size: 14px !important;
+  font-weight: 400 !important;
+}
+:root .rj-workspace > .rj-nav > button:not(.rj-settings-link):hover,
+:root .research-nav__items button:hover {
+  color: #1C1C1E !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+:root .rj-workspace > .rj-nav > button[aria-current="page"],
+:root .research-nav__items button.is-active {
+  background: transparent !important;
+  color: #07C160 !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+:root .rj-workspace > .rj-nav > button[aria-current="page"]::after,
+:root .research-nav__items button.is-active::after {
+  content: "" !important;
+  display: block !important;
+  position: absolute !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: -1px !important;
+  top: auto !important;
+  height: 2.5px !important;
+  border-radius: 999px !important;
+  background: #07C160 !important;
+  animation: none !important;
+  -webkit-mask: none !important;
+  mask: none !important;
+}
+:root .research-nav__items {
+  display: inline-flex !important;
+  gap: 22px !important;
+  padding: 0 4px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+}
+:root .rj-workspace button.rj-danger-link {
+  background: transparent !important;
+  box-shadow: none !important;
+  color: #C4231A !important;
+  font-weight: 500 !important;
+}
+:root .rj-workspace button.rj-danger-link:not(:disabled):hover {
+  background: rgba(255, 59, 48, 0.08) !important;
+}
