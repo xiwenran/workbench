@@ -109,6 +109,30 @@ pub(super) fn allowed_fields(
                 "outputDirectory",
             ],
             Some("dewatermark") => &["kind", "sources", "strength", "format", "outputDirectory"],
+            Some("video") => &[
+                "kind",
+                "assetIds",
+                "templateKeys",
+                "maxWidth",
+                "realismEnabled",
+                "realismStrength",
+                "outputDirectory",
+            ],
+            Some("page-video") => &[
+                "kind",
+                "groups",
+                "holdSeconds",
+                "turnSeconds",
+                "fps",
+                "direction",
+                "maxWidth",
+                "realismEnabled",
+                "realismStrength",
+                "musicMode",
+                "musicIds",
+                "musicVolume",
+                "outputDirectory",
+            ],
             _ => return None,
         },
         "notes:job" | "notes:cancel" => &["jobId"],
@@ -131,13 +155,19 @@ pub(super) async fn run(
         return call(backend, action, body, false).await;
     }
     if command == "notes:asset" {
-        if input.get("kind").and_then(Value::as_str) != Some("office") {
-            return Err("当前制作命令接受 office 资料".into());
+        let kind = input.get("kind").and_then(Value::as_str);
+        if !matches!(kind, Some("office" | "video")) {
+            return Err("当前制作命令接受 office 或 video 资料".into());
         }
         let target = selected_path(&input, "file")?.to_owned();
         let project = project.to_owned();
+        let is_video = kind == Some("video");
         return tokio::task::spawn_blocking(move || {
-            rongjing::register_office_asset(&backend, &project, &target)
+            if is_video {
+                rongjing::register_video_asset(&backend, &project, &target)
+            } else {
+                rongjing::register_office_asset(&backend, &project, &target)
+            }
         })
         .await
         .map_err(|_| "资料登记结果未确认，请核对当前工作区")?;
@@ -766,4 +796,22 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         let original = call("notes:preview-file", json!({"previewId":from_job["previewId"],"variant":"original"}), None).await.unwrap();
         assert_eq!(decode_preview(original).dimensions(), (100,132));
     });
+}
+
+#[test]
+fn notes_cli_allows_video_and_page_video_operations() {
+    let video = json!({"kind": "video"}).as_object().unwrap().clone();
+    let video_fields = allowed_fields("notes:operation", &video).unwrap();
+    assert!(video_fields.contains(&"assetIds"));
+    assert!(video_fields.contains(&"templateKeys"));
+    assert!(video_fields.contains(&"maxWidth"));
+    assert!(video_fields.contains(&"realismEnabled"));
+    assert!(video_fields.contains(&"realismStrength"));
+
+    let page_video = json!({"kind": "page-video"}).as_object().unwrap().clone();
+    let pv_fields = allowed_fields("notes:operation", &page_video).unwrap();
+    assert!(pv_fields.contains(&"groups"));
+    assert!(pv_fields.contains(&"musicMode"));
+    assert!(pv_fields.contains(&"musicIds"));
+    assert!(pv_fields.contains(&"musicVolume"));
 }

@@ -23,6 +23,48 @@ struct Asset {
     sha: String,
 }
 
+const MAX_CLI_VIDEO_UPLOAD: u64 = 512 * 1024 * 1024;
+
+#[cfg(target_os = "macos")]
+pub(in crate::backend) fn register(
+    backend: &Backend,
+    project: &str,
+    file: &Path,
+) -> Result<Value, String> {
+    use std::io::Read;
+    use std::sync::atomic::Ordering;
+
+    if backend.closing.load(Ordering::Acquire) {
+        return Err("工作台正在关闭".into());
+    }
+    let selected = project_root(backend, project)?;
+    let dir = source_directory(backend, project)?;
+    let canonical = dunce::canonicalize(file).map_err(|_| "所选视频不可读取")?;
+    let name = canonical
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| {
+            !name.starts_with('.')
+                && name.len() <= 720
+                && !name.chars().any(|ch| ch.is_control() || "/\\".contains(ch))
+        })
+        .ok_or("视频文件名称无效")?
+        .to_owned();
+    let mut source = std::fs::File::open(&canonical).map_err(|_| "所选视频不可读取")?;
+    let meta = source.metadata().map_err(|_| "所选视频不可读取")?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_CLI_VIDEO_UPLOAD {
+        return Err("请选择 512 MB 以内的普通视频文件".into());
+    }
+    let mut temp = NamedTempFile::new_in(&dir).map_err(|_| "视频暂存失败")?;
+    let bytes = io::copy(&mut (&mut source).take(MAX_CLI_VIDEO_UPLOAD + 1), &mut temp)
+        .map_err(|_| "视频读取失败")?;
+    if bytes == 0 || bytes > MAX_CLI_VIDEO_UPLOAD {
+        return Err("视频文件大小超出限制".into());
+    }
+    temp.flush().map_err(|_| "视频暂存失败")?;
+    upload(backend, project, &selected, &dir, &name, temp, bytes)
+}
+
 pub(super) fn upload(
     backend: &Backend,
     project: &str,

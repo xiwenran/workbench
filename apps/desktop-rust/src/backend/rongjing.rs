@@ -44,6 +44,8 @@ mod office;
 #[cfg(target_os = "macos")]
 pub(super) use office::register as register_office_asset;
 mod video_embed;
+#[cfg(target_os = "macos")]
+pub(super) use video_embed::register as register_video_asset;
 mod backup;
 mod restore;
 mod cache;
@@ -3013,7 +3015,8 @@ fn existing_delivery(record: &Value, saved: &Path, target: &ExportTarget) -> Res
             .map_err(|_| "本批成品已移动或不可读取")?;
         let proof = serde_json::from_value::<ExportImageProof>(result["outputProof"].clone())
             .map_err(|_| "旧任务没有原成品凭据，请在历史保存目录查看成品")?;
-        verify_export_bytes(file, &proof, io::sink())?;
+        let limit = if result["kind"] == "video" { music::MAX_UPLOAD } else { MAX_PREVIEW as u64 };
+        verify_export_bytes_with_limit(file, &proof, limit, io::sink())?;
         files.push(ExportedFile { path, proof });
     }
     if files.is_empty() || !target.current() || !output.current() { return Err("成品或保存目录已变化".into()); }
@@ -3047,10 +3050,11 @@ fn copy_job_results(
         let proof = result.get("sourceProof").map(|value| serde_json::from_value::<ExportImageProof>(value.clone()))
             .transpose().map_err(|_| "成品来源凭据无效")?;
         if automatic && proof.is_none() { return Err("本次制作品缺少来源凭据，已保留项目成品".into()); }
-        images.push((relative, proof));
+        let is_video = result["kind"] == "video";
+        images.push((relative, proof, is_video));
     }
     if images.is_empty() {
-        return Err("此任务没有可导出的图片".into());
+        return Err("此任务没有可导出的成品".into());
     }
     let source = project_directory.open_dir_nofollow("visuals").map_err(|_| "无法打开项目成品目录")?;
     let source_identity = export_dir_id(&source)?;
@@ -3087,7 +3091,7 @@ fn copy_job_results(
     };
     let result = (|| -> Result<Vec<ExportedFile>, String> {
         let mut copies = Vec::with_capacity(images.len());
-        for (relative, source_proof) in &images {
+        for (relative, source_proof, is_video) in &images {
             current()?;
             if !verify() {
                 return Err("项目或保存目录已变化".into());
@@ -3098,10 +3102,12 @@ fn copy_job_results(
             let written = if let Some(expected) = source_proof {
                 let stamp = copy_verified_export_image(&source, relative, &output, name, expected)?;
                 ExportImageProof { stamp, digest: expected.digest }
+            } else if *is_video {
+                copy_export_video(&source, relative, &output, name)?
             } else {
                 copy_export_image(&source, relative, &output, name)?
             };
-            copies.push((relative, parent, written));
+            copies.push((relative, parent, written, *is_video));
         }
         let mut read = OpenOptions::new();
         read.read(true).follow(FollowSymlinks::No);
@@ -3110,7 +3116,7 @@ fn copy_job_results(
             use cap_std::fs::OpenOptionsExt;
             read.custom_flags(libc::O_NONBLOCK);
         }
-        for (relative, original_parent, written) in &copies {
+        for (relative, original_parent, written, is_video) in &copies {
             let parent = export_parent(&destination, relative, false)?;
             let name = relative.file_name().ok_or("成品保存路径无效")?;
             let file = parent.open_with(name, &read)
@@ -3119,13 +3125,14 @@ fn copy_job_results(
             if (actual.device, actual.inode) != (original_parent.device, original_parent.inode) {
                 return Err("本次导出的成品已变化".into());
             }
-            verify_export_bytes(file, written, io::sink())?;
+            let limit = if *is_video { music::MAX_UPLOAD } else { MAX_PREVIEW as u64 };
+            verify_export_bytes_with_limit(file, written, limit, io::sink())?;
         }
         current()?;
         if project_root(backend, project)? != root || !verify() {
             return Err("项目或保存目录已变化".into());
         }
-        Ok(copies.into_iter().map(|(relative, _, proof)| ExportedFile { path: path.join(relative), proof }).collect())
+        Ok(copies.into_iter().map(|(relative, _, proof, _)| ExportedFile { path: path.join(relative), proof }).collect())
     })();
     let context = |message: String| format!("{message}。请核对本次导出位置 {} 或 {}", path.display(), staged_path.display());
     let files = result.map_err(context)?;
@@ -3283,6 +3290,50 @@ pub(super) fn copy_export_image(
     Ok(ExportImageProof { stamp: written, digest })
 }
 
+fn copy_export_video(
+    root: &Dir,
+    input: &Path,
+    output: &Dir,
+    name: &std::ffi::OsStr,
+) -> Result<ExportImageProof, String> {
+    if !input.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("mp4")) {
+        return Err("请导出 MP4 视频成品".into());
+    }
+    let open = || open_export_source(root, input);
+    let mut source = open().map_err(|_| "视频成品无法读取")?;
+    let metadata = source.metadata().map_err(|_| "视频成品无法读取")?;
+    let identity = identify(&source).map_err(|_| "视频成品身份无法核对")?;
+    if !metadata.is_file() || identity.links != 1 || metadata.len() < 12 || metadata.len() > music::MAX_UPLOAD {
+        return Err("视频成品类型或大小无效".into());
+    }
+    let mut head = [0u8; 12];
+    source.read_exact(&mut head).map_err(|_| "视频成品格式无法读取")?;
+    if &head[4..8] != b"ftyp" {
+        return Err("请导出有效 MP4 视频成品".into());
+    }
+    source.seek(SeekFrom::Start(0)).map_err(|_| "视频成品无法读取")?;
+    let mut destination = output
+        .open_with(name, OpenOptions::new().write(true).create_new(true))
+        .map_err(|_| "视频成品无法保存")?;
+    let (copied, digest) = super::document_export::copy_with_digest(
+        (&mut source).take(music::MAX_UPLOAD + 1), &mut destination,
+    )
+    .map_err(|_| "视频成品复制失败")?;
+    let current = open().map_err(|_| "导出期间视频成品发生变化")?;
+    if copied != metadata.len()
+        || identify(&current).ok().as_ref() != Some(&identity)
+        || current.metadata().and_then(|file| file.modified()).ok() != metadata.modified().ok()
+    {
+        return Err("导出期间视频成品发生变化".into());
+    }
+    destination.sync_all().map_err(|_| "视频成品无法保存")?;
+    let written = export_file_stamp(&destination.into_std())?;
+    if written.1 != copied {
+        return Err("导出期间保存的视频字节数已变化".into());
+    }
+    Ok(ExportImageProof { stamp: written, digest })
+}
+
 pub(super) fn copy_verified_export_image(
     root: &Dir, input: &Path, output: &Dir, name: &std::ffi::OsStr, expected: &ExportImageProof,
 ) -> Result<ExportFileStamp, String> {
@@ -3299,8 +3350,17 @@ pub(super) fn copy_verified_export_image(
     Ok(stamp)
 }
 
-fn verify_export_bytes(mut source: fs::File, expected: &ExportImageProof, output: impl Write) -> Result<(), String> {
-    if expected.stamp.1 > MAX_PREVIEW as u64 || export_file_stamp(&source)? != expected.stamp {
+fn verify_export_bytes(source: fs::File, expected: &ExportImageProof, output: impl Write) -> Result<(), String> {
+    verify_export_bytes_with_limit(source, expected, MAX_PREVIEW as u64, output)
+}
+
+fn verify_export_bytes_with_limit(
+    mut source: fs::File,
+    expected: &ExportImageProof,
+    limit: u64,
+    output: impl Write,
+) -> Result<(), String> {
+    if expected.stamp.1 > limit || export_file_stamp(&source)? != expected.stamp {
         return Err("本批成品文件身份已变化".into());
     }
     let (bytes, digest) = super::document_export::copy_with_digest((&mut source).take(expected.stamp.1 + 1), output)
