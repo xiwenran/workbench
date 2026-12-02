@@ -1512,10 +1512,10 @@ html.reduce-motion .conversation__nav .conversation__chevron::before { transitio
   --l2: rgba(0,0,0,.55);
   --l3: rgba(0,0,0,.35);
   --f3: rgba(0,0,0,.06);
-  --ac: #1C1C1E;
-  --ac-t: #F2F2F2;
-  --ac-tx: #1C1C1E;
-  --grad: linear-gradient(135deg, #1C1C1E, #1C1C1E);
+  --ac: #07C160;
+  --ac-t: rgba(7, 193, 96, 0.10);
+  --ac-tx: #05964A;
+  --grad: linear-gradient(135deg, #07C160, #06AD56);
   --sh1: 0 1px 2px rgba(0,0,0,.05), 0 2px 8px rgba(0,0,0,.05);
   --sh2: 0 2px 4px rgba(0,0,0,.06), 0 6px 16px rgba(0,0,0,.07);
   --sh3: 0 2px 5px rgba(0,0,0,.09), 0 10px 24px rgba(0,0,0,.11);
@@ -1523,8 +1523,8 @@ html.reduce-motion .conversation__nav .conversation__chevron::before { transitio
   --shch: 0 1px 3px rgba(0,0,0,.06);
   --t-shadow-popup: 0 16px 44px rgba(0,0,0,.16), 0 2px 8px rgba(0,0,0,.06);
   --t-shadow-composer: 0 1px 2px rgba(0,0,0,.04), 0 8px 20px rgba(0,0,0,.04), 0 24px 48px rgba(0,0,0,.05);
-  --t-shadow-primary: 0 4px 12px rgba(0,0,0,.18);
-  --t-bg-app: #FFFFFF;
+  --t-shadow-primary: 0 4px 12px rgba(7, 193, 96, 0.24);
+  --t-bg-app: #F5F6F7;
   --t-bg-scrim: rgba(0,0,0,.28);
 }
 /* 空状态标题不再用渐变字，改为近黑正文色 */
@@ -1549,13 +1549,13 @@ html.reduce-motion .conversation__nav .conversation__chevron::before { transitio
 :root .nav-rail { background: var(--wb-rail-bg); border-right: 1px solid var(--wb-rail-line); }
 :root .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn) { color: #3A3A3C; }
 :root .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn):hover { background: var(--wb-hover-bg); color: #000; }
-/* 选中：浅灰胶囊 + 近黑粗体，不再是黑底白字加投影 */
+/* 选中：浅微信绿胶囊 + 深绿文字 */
 :root .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn).is-active,
-:root .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn).is-active:hover { background: var(--wb-select-bg); color: #000; box-shadow: none; font-weight: 600; }
-/* 侧栏图标：无底色块，只留近黑线条 */
+:root .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn).is-active:hover { background: var(--ac-t, rgba(7, 193, 96, 0.10)); color: var(--ac-tx, #05964A); box-shadow: none; font-weight: 600; }
+/* 侧栏图标：无底色块，只留线条 */
 :root .nav-rail .module-icon, :root .nav-rail .is-active .module-icon,
 :root .nav-rail__group-btn.is-active .module-icon { background: transparent !important; color: currentColor !important; box-shadow: none !important; }
-:root .nav-rail__dot.is-on { background: #1C1C1E; box-shadow: none; }
+:root .nav-rail__dot.is-on { background: #07C160; box-shadow: 0 0 0 3px rgba(7, 193, 96, 0.18); }
 
 
 /* 中栏与主区之间一条细线 */
@@ -1779,38 +1779,35 @@ html body .app-shell-v2 {
   gap: 8px;
   padding: 0 8px;
 }
-:root .nav-rail .module-icon,
-:root .nav-rail .is-active .module-icon,
-:root .nav-rail__group-btn.is-active .module-icon {
+/* 左侧模块图标统一极简线性风：默认中性灰，选中态微信绿 */
+:root .nav-rail .module-icon {
   display: inline-grid;
   place-items: center;
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
-  background: var(--rail-icon-bg, #6B7280) !important;
-  color: #FFFFFF !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 1px 2px rgba(0, 0, 0, .08) !important;
+  border-radius: 7px;
+  background: transparent !important;
+  color: #5C616B !important;
+  box-shadow: none !important;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+:root .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn):hover .module-icon {
+  color: #1C1C1E !important;
+}
+:root .nav-rail .is-active .module-icon,
+:root .nav-rail__group-btn.is-active .module-icon,
+:root .nav-rail__settings-btn.is-active .module-icon {
+  background: rgba(7, 193, 96, 0.14) !important;
+  color: #07C160 !important;
+  box-shadow: none !important;
 }
 :root .nav-rail .module-icon svg {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   stroke: currentColor;
-  stroke-width: 1.9;
+  stroke-width: 1.8;
 }
-:root .nav-rail .module-icon--conversation { --rail-icon-bg: #3B82F6; }
-:root .nav-rail .module-icon--visual       { --rail-icon-bg: #F59E0B; }
-:root .nav-rail .module-icon--video        { --rail-icon-bg: #EF4444; }
-:root .nav-rail .module-icon--collage      { --rail-icon-bg: #06B6D4; }
-:root .nav-rail .module-icon--clock        { --rail-icon-bg: #7C6CF0; }
-:root .nav-rail .module-icon--phone        { --rail-icon-bg: #1C1C1E; }
-:root .nav-rail .module-icon--products     { --rail-icon-bg: #E05252; }
-:root .nav-rail .module-icon--research     { --rail-icon-bg: #EC4899; }
-:root .nav-rail .module-icon--knowledge    { --rail-icon-bg: #6366F1; }
-:root .nav-rail .module-icon--history      { --rail-icon-bg: #EAB308; }
-:root .nav-rail .module-icon--skills       { --rail-icon-bg: #64748B; }
-:root .nav-rail .module-icon--settings     { --rail-icon-bg: #6B7280; }
-:root .nav-rail .module-icon--text         { --rail-icon-bg: #FF3B30; }
 
 /* ===== 2026-11-29 修复中栏会话列表横向滚动条与左侧/右侧裁切，统一左右 10px 对齐 ===== */
 :root .conversation__nav {
