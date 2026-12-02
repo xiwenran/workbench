@@ -66,8 +66,8 @@ button.conversation__process-head:hover .conversation__process-meta { color: var
 .conversation__thinking-body { max-height: 300px; overflow-y: auto; margin: 2px 0 4px 22px; color: var(--conv-step-color); }
 .conversation__thinking-body .conversation__prose { font-size: var(--conv-step-size); line-height: 1.7; color: var(--conv-step-color); }
 
-/* 中间文字：浅灰圆角底，与最终回答区分 */
-.conversation__process-text { margin: 4px 0 8px; padding: 8px 12px; border-radius: 10px; background: var(--conv-inner-bg); }
+/* 中间文字：柔和中性浅灰底，与最终回答区分 */
+.conversation__process-text { margin: 4px 0 8px; padding: 9px 12px; border-radius: 10px; background: var(--conv-inner-bg, #F7F7F8); border: 1px solid rgba(15, 23, 42, 0.05); }
 :root .conversation .conversation__process-text .conversation__prose { font-size: var(--conv-step-size); line-height: 1.7; color: var(--conv-step-color); }
 
 /* 工具组：标题按类型汇总，组内每项一行 */
@@ -87,7 +87,7 @@ button.conversation__process-head:hover .conversation__process-meta { color: var
 .conversation__answer { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 .conversation__process > .conversation__answer { padding: 6px 2px 4px; border-top: 0; }
 .conversation__process > .conversation__process-attention { margin: 2px 0 6px 10px; }
-.conversation__answer-mark { margin-top: 6px; opacity: 0.78; }
+.conversation__answer-mark { --mark-size: 18px; margin-top: 4px; opacity: 0.9; }
 .conversation__answer-body { flex: 1; min-width: 0; }
 .conversation__answer-streaming { margin: 2px 0 0 2px; font-size: var(--conv-meta-size); color: var(--conv-meta-color); }
 .conversation__running { display: flex; align-items: center; gap: 8px; font-size: var(--conv-status-size); color: var(--conv-step-color); }

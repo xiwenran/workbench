@@ -631,17 +631,32 @@
 :root .native-workflow__references .native-workflow__reference-preview:hover { background: var(--t-bg-raised); box-shadow: var(--sh2); }
 :root .native-workflow__reference-description { color: var(--l2); font-size: 12px; line-height: 18px; }
 :root .native-workflow__reference-name { color: var(--l1); }
-/* 画幅、内容密度这类互斥选项：每个选项自己是分段小块——未选中略下凹，选中浮起；小标题单独占一行，不进选项的底 */
+/* 画幅、内容密度与用途：标签统一左对齐、绝不裁切，选中态白卡 + 微信绿字 */
+:root .native-workflow__purpose > span { display: block; margin: 0 0 6px; color: var(--l2); font-size: 12px; font-weight: 500; line-height: 18px; text-align: left; }
 :root .native-workflow__ratios {
-  display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; padding: 0; background: transparent; box-shadow: none; border-radius: 0;
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; padding: 0; margin: 8px 0 6px; background: transparent; box-shadow: none; border-radius: 0;
 }
-:root .native-workflow__ratios > span { grid-column: 1 / -1; margin: 2px 0 0; color: var(--l2); font-size: 12px; line-height: 18px; text-align: left; }
+:root .native-workflow__ratios > span { grid-column: 1 / -1; margin: 2px 0 2px; color: var(--l2); font-size: 12px; font-weight: 500; line-height: 18px; text-align: left; }
 :root .native-workflow__ratios button {
-  background: rgba(255,255,255,.55); box-shadow: inset 0 1px 4px rgba(0,0,0,.14); color: var(--l2); border-radius: 10px; transform: none;
+  background: rgba(255,255,255,.72); box-shadow: none; border: 1px solid rgba(15, 23, 42, 0.08); color: var(--l2); border-radius: 9px; transform: none; min-height: 32px; font-size: 13px;
 }
-:root .native-workflow__ratios button:hover:not(:disabled) { background: rgba(255,255,255,.8); box-shadow: inset 0 1px 4px rgba(0,0,0,.14); transform: none; }
+:root .native-workflow__ratios button:hover:not(:disabled) { background: #FFFFFF; border-color: rgba(15, 23, 42, 0.14); color: var(--l1); box-shadow: none; transform: none; }
 :root .native-workflow__ratios button[aria-pressed="true"],
-:root .native-workflow__ratios button[aria-pressed="true"]:hover { background: var(--t-bg-raised); color: var(--l1); box-shadow: var(--sh1); }
+:root .native-workflow__ratios button[aria-pressed="true"]:hover { background: var(--t-bg-raised); border-color: rgba(7, 193, 96, 0.35); color: var(--ac-tx, #05964A); font-weight: 500; box-shadow: var(--sh1); }
+
+/* 隐藏侧栏与配置栏常驻丑滚动条（仍可正常滚轮滚动，符合桌面工作台 UI 视觉规范） */
+:root .conversation__nav,
+:root .rj-parameter-scroll,
+:root .research-history,
+:root .native-workflow__references,
+:root .zf-workspace-scroll,
+:root .zf-activity-list { scrollbar-width: none; }
+:root .conversation__nav::-webkit-scrollbar,
+:root .rj-parameter-scroll::-webkit-scrollbar,
+:root .research-history::-webkit-scrollbar,
+:root .native-workflow__references::-webkit-scrollbar,
+:root .zf-workspace-scroll::-webkit-scrollbar,
+:root .zf-activity-list::-webkit-scrollbar { display: none; }
 
 /* 项目文件夹只是分组标题，不是可选中的条目：任何状态都不做白底、投影和光圈，当前项目只用强调色文字标出（选择器加权，盖过上面通用的「大选项」规则） */
 html:root .conversation__nav [class].conversation__nav-project-toggle,
