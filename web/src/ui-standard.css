@@ -576,5 +576,5 @@ button:hover:not(:disabled) { background-color: var(--ui-hover); }
   --conv-inner-bg: var(--t-gray-6, #F2F2F7);
   --conv-success: var(--t-success, #34C759); --conv-live-color: var(--ac, #1C1C1E); --conv-danger: var(--t-danger, #D93025);
   --conv-mark-bg: var(--ac, #1C1C1E); --conv-mark-eye: #FFFFFF;
-  --wb-mascot-body: #1C1C1E; --wb-mascot-eye: #FFFFFF; --wb-mascot-shadow: rgba(0, 0, 0, 0.16); /* 2026-11-05 界面统一黑白：近黑球、白眼、中性投影 */
+  --wb-mascot-body: #07C160; --wb-mascot-eye: #FFFFFF; --wb-mascot-shadow: rgba(7, 193, 96, 0.20); /* 微信绿主色同步 */
 }

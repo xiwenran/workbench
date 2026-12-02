@@ -1549,9 +1549,9 @@ html.reduce-motion .conversation__nav .conversation__chevron::before { transitio
 :root .nav-rail { background: var(--wb-rail-bg); border-right: 1px solid var(--wb-rail-line); }
 :root .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn) { color: #3A3A3C; }
 :root .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn):hover { background: var(--wb-hover-bg); color: #000; }
-/* 选中：浅微信绿胶囊 + 深绿文字 */
+/* 选中：纯白浮卡 + 极轻投影，文字深黑，图标纯正微信绿 */
 :root .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn).is-active,
-:root .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn).is-active:hover { background: var(--ac-t, rgba(7, 193, 96, 0.10)); color: var(--ac-tx, #05964A); box-shadow: none; font-weight: 600; }
+:root .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn).is-active:hover { background: #FFFFFF; color: #1C1C1E; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06); font-weight: 600; }
 /* 侧栏图标：无底色块，只留线条 */
 :root .nav-rail .module-icon, :root .nav-rail .is-active .module-icon,
 :root .nav-rail__group-btn.is-active .module-icon { background: transparent !important; color: currentColor !important; box-shadow: none !important; }
@@ -1798,7 +1798,7 @@ html body .app-shell-v2 {
 :root .nav-rail .is-active .module-icon,
 :root .nav-rail__group-btn.is-active .module-icon,
 :root .nav-rail__settings-btn.is-active .module-icon {
-  background: rgba(7, 193, 96, 0.14) !important;
+  background: transparent !important;
   color: #07C160 !important;
   box-shadow: none !important;
 }
