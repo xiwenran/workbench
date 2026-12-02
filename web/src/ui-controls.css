@@ -650,13 +650,23 @@
 :root .research-history,
 :root .native-workflow__references,
 :root .zf-workspace-scroll,
-:root .zf-activity-list { scrollbar-width: none; }
+:root .zf-activity-list,
+:root .studio-settings-nav,
+:root .history-workspace__list,
+:root .knowledge-notes,
+:root .knowledge-page__outline,
+:root .xhs-product__sidebar { scrollbar-width: none; }
 :root .conversation__nav::-webkit-scrollbar,
 :root .rj-parameter-scroll::-webkit-scrollbar,
 :root .research-history::-webkit-scrollbar,
 :root .native-workflow__references::-webkit-scrollbar,
 :root .zf-workspace-scroll::-webkit-scrollbar,
-:root .zf-activity-list::-webkit-scrollbar { display: none; }
+:root .zf-activity-list::-webkit-scrollbar,
+:root .studio-settings-nav::-webkit-scrollbar,
+:root .history-workspace__list::-webkit-scrollbar,
+:root .knowledge-notes::-webkit-scrollbar,
+:root .knowledge-page__outline::-webkit-scrollbar,
+:root .xhs-product__sidebar::-webkit-scrollbar { display: none; }
 
 /* 项目文件夹只是分组标题，不是可选中的条目：任何状态都不做白底、投影和光圈，当前项目只用强调色文字标出（选择器加权，盖过上面通用的「大选项」规则） */
 html:root .conversation__nav [class].conversation__nav-project-toggle,
@@ -1546,8 +1556,10 @@ html.reduce-motion .conversation__nav .conversation__chevron::before { transitio
 }
 /* 空状态标题不再用渐变字，改为近黑正文色 */
 :root .conversation__empty-title--gradient, :root .conversation__empty h2.conversation__empty-title--gradient { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: var(--t-text-primary, #1C1C1E); opacity: 1; }
-/* 侧栏模块图标与设置图标：去掉彩色底，浅灰底配近黑线条图标 */
-:root .module-icon, :root .settings-nav-icon { background: #F2F2F2 !important; color: #1C1C1E !important; box-shadow: none !important; }
+/* 设置页中栏图标与主导航一致：默认浅灰线性，选中态微信绿 */
+:root .settings-nav-icon { background: transparent !important; color: #5C616B !important; box-shadow: none !important; }
+:root .studio-settings-nav__item.is-active .settings-nav-icon { background: rgba(7, 193, 96, 0.12) !important; color: #07C160 !important; }
+:root .studio-settings-nav__item.is-active { color: #1C1C1E; font-weight: 600; }
 
 /* ===== 2026-11-05 全局黑白审查：窗口底、左导航、图标、主按钮阴影（接近 Grok 的平面黑白；中栏白卡片与选中柔光环按此前决定保留，只是已去色） ===== */
 :root {
