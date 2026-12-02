@@ -59,10 +59,16 @@ fn description(input: &Value, trim_fields: bool) -> Result<String, String> {
             .map(|text| if trim_fields { text.trim() } else { text })
             .ok_or("背景描述参数无效")
     };
+    let target = get("target")?;
+    let device = get("device")?;
     let mut prompt=format!(
             "生成一张用于课件透视合成的实拍背景照片，画面比例 {aspect}。\n场景：{}。设备或主体：{}。环境：{}。\n装饰：{}。光线：{}。拍摄角度：{}。\n",
-            get("target")?,get("device")?,get("scene")?,get("decor")?,get("light")?,get("angle")?
+            target,device,get("scene")?,get("decor")?,get("light")?,get("angle")?
         );
+    let is_paper = target == "文档纸张" || device.contains('纸');
+    if !is_paper {
+        prompt.push_str("近景实拍构图，横向屏幕宽度占整图 85%–95%，位置居中偏上，确保手机竖屏阅读正文清晰。\n");
+    }
     prompt.push_str(if green {
         "主体屏幕或纸张区域使用平整、纯净的绿色，完整露出四个角，方便之后替换课件图片。"
     } else {
@@ -81,9 +87,9 @@ fn description(input: &Value, trim_fields: bool) -> Result<String, String> {
 pub(in crate::backend) fn notes_prompt(
     provided: serde_json::Map<String, Value>,
 ) -> Result<Value, String> {
-    let mut defaults = json!({"target":"笔记本室内","device":"笔记本电脑","scene":"自然连贯的普通教师住宅或办公室",
-        "greenscreen":true,"decor":"少量朴素生活物件","light":"环境偏暗、屏幕区域清晰",
-        "angle":"轻斜拍，完整露出自然横向16:9屏幕四角","extra":"","aspectRatio":"3:4"});
+    let mut defaults = json!({"target":"桌面显示器","device":"台式显示器","scene":"自然连贯的普通教师住宅或办公室书桌近景",
+        "greenscreen":true,"decor":"少量朴素桌面物件，键盘留在画外","light":"环境偏暗、屏幕区域清晰",
+        "angle":"正面平视或轻斜拍，横向16:9屏幕宽度占画幅85%–95%、居中偏上、完整露出四角","extra":"","aspectRatio":"3:4"});
     defaults
         .as_object_mut()
         .ok_or("背景提示词参数无法读取")?
@@ -412,10 +418,10 @@ fn as_background(bytes: Vec<u8>, ext: &'static str) -> Result<(Vec<u8>, &'static
 #[cfg(test)]
 #[test]
 fn rongjing_background_accepts_only_the_completed_native_image_from_this_turn() {
-    let job=Job::load(&json!({"target":"教室场景","device":"希沃白板","scene":"小学教室",
-        "decor":"","light":"自然光","angle":"","extra":"","greenscreen":true,"aspectRatio":"3:4","count":2})).unwrap();
+    let job=Job::load(&json!({"target":"桌面显示器","device":"台式显示器","scene":"教师办公桌",
+        "decor":"","light":"偏暗氛围","angle":"正面平视","extra":"","greenscreen":true,"aspectRatio":"3:4","count":2})).unwrap();
     assert_eq!(job.count, 2);
-    assert!(job.prompt.contains("画面比例 3:4") && job.prompt.contains("完整露出四个角"));
+    assert!(job.prompt.contains("画面比例 3:4") && job.prompt.contains("85%–95%") && job.prompt.contains("完整露出四个角"));
     assert_eq!(request_id("batch", 0), request_id("batch", 0));
     assert_ne!(request_id("batch", 0), request_id("batch", 1));
     let result = json!({"id":"expected","status":"completed","items":[{"type":"agentMessage","text":"结果"},

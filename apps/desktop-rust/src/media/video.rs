@@ -91,6 +91,74 @@ impl Tools {
         }
         command
     }
+
+    pub(crate) fn supports_videotoolbox(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let mut command = Command::new(&self.ffmpeg);
+            command
+                .args(["-hide_banner", "-encoders"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            command
+                .output()
+                .ok()
+                .filter(|out| out.status.success())
+                .is_some_and(|out| {
+                    String::from_utf8_lossy(&out.stdout).contains("h264_videotoolbox")
+                })
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    pub(crate) fn configure_h264(
+        command: &mut Command,
+        use_videotoolbox: bool,
+        width: u32,
+        height: u32,
+        crf: &str,
+    ) {
+        if use_videotoolbox {
+            let max_dim = width.max(height);
+            let bitrate = if max_dim >= 3000 {
+                "20M"
+            } else if max_dim >= 2200 {
+                "14M"
+            } else if max_dim >= 1400 {
+                "10M"
+            } else {
+                "8M"
+            };
+            command.args([
+                "-c:v",
+                "h264_videotoolbox",
+                "-b:v",
+                bitrate,
+                "-allow_sw",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+            ]);
+        } else {
+            // Keep CPU usage modest (max 3 threads) so concurrent tools like Codex/agy stay responsive.
+            command.args([
+                "-threads",
+                "3",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "fast",
+                "-crf",
+                crf,
+                "-pix_fmt",
+                "yuv420p",
+            ]);
+        }
+    }
 }
 
 struct Probe {

@@ -1289,11 +1289,10 @@
             <summary>AI 背景图</summary>
             <div id="rj-ai-chips-container" class="rj-ai-chips-container">
               <div class="rj-ai-chip-group"><span class="rj-ai-chip-label">背景场景</span><div class="rj-ai-chips" data-ai-field="aiTarget">
-                <button type="button" data-ai-val="教室场景" aria-pressed="true">教室场景</button>
-                <button type="button" data-ai-val="台式机电脑" aria-pressed="false">台式机电脑</button>
-                <button type="button" data-ai-val="笔记本室内" aria-pressed="false">笔记本室内</button>
+                <button type="button" data-ai-val="桌面显示器" aria-pressed="true">桌面显示器</button>
+                <button type="button" data-ai-val="近景平板/笔记本" aria-pressed="false">近景平板/笔记本</button>
                 <button type="button" data-ai-val="文档纸张" aria-pressed="false">文档纸张</button>
-                <button type="button" class="rj-chip-full" data-ai-val="自定义场景" aria-pressed="false">自定义场景</button>
+                <button type="button" data-ai-val="自定义场景" aria-pressed="false">自定义场景</button>
               </div></div>
               <div class="rj-ai-chip-group"><span class="rj-ai-chip-label">主体类型</span><div class="rj-ai-chips" data-ai-field="aiDevice" id="rj-ai-chips-device"></div></div>
               <div class="rj-ai-chip-group"><span class="rj-ai-chip-label">环境位置</span><div class="rj-ai-chips" data-ai-field="aiScene" id="rj-ai-chips-scene"></div></div>
@@ -1301,11 +1300,11 @@
               <div class="rj-ai-chip-group"><span class="rj-ai-chip-label">拍摄角度</span><div class="rj-ai-chips" data-ai-field="aiAngle" id="rj-ai-chips-angle">
                 <button type="button" data-ai-val="正面平视" aria-pressed="true">正面平视</button>
                 <button type="button" data-ai-val="略偏侧角" aria-pressed="false">略偏侧角</button>
-                <button type="button" class="rj-chip-full" data-ai-val="略微仰视" aria-pressed="false">略微仰视</button>
+                <button type="button" class="rj-chip-full" data-ai-val="近景微俯" aria-pressed="false">近景微俯</button>
               </div></div>
             </div>
             <div class="rongjing-options visually-hidden">
-              <label>背景场景<select name="aiTarget"><option>教室场景</option><option>台式机电脑</option><option>笔记本室内</option><option>文档纸张</option><option>自定义场景</option></select></label>
+              <label>背景场景<select name="aiTarget"><option>桌面显示器</option><option>近景平板/笔记本</option><option>文档纸张</option><option>自定义场景</option></select></label>
               <label>主体类型<input name="aiDevice" list="rongjing-ai-devices" maxlength="100"></label>
               <label>环境位置<input name="aiScene" list="rongjing-ai-scenes" maxlength="100"></label>
               <label>灯光<input name="aiLight" list="rongjing-ai-lights" maxlength="100"></label>
@@ -1314,7 +1313,7 @@
             </div>
             <datalist id="rongjing-ai-devices"></datalist><datalist id="rongjing-ai-scenes"></datalist>
             <datalist id="rongjing-ai-lights"></datalist><datalist id="rongjing-ai-decoration"></datalist>
-            <datalist id="rongjing-ai-angles"><option value="正面平视"><option value="略偏侧角"><option value="略微仰视"></datalist>
+            <datalist id="rongjing-ai-angles"><option value="正面平视"><option value="略偏侧角"><option value="近景微俯"></datalist>
             <label class="rongjing-collage-text-label">补充描述（可选）<textarea name="aiExtra" rows="2" maxlength="10000" placeholder="可补充摆件、色调或拍摄细节…"></textarea></label>
             <div class="rongjing-options">
               <label class="rj-inline-field"><span>画幅</span><select name="aiRatio"><option value="3:4">3:4</option><option value="4:3">4:3</option><option value="1:1">1:1</option><option value="16:9">16:9</option><option value="9:16">9:16</option></select></label>
@@ -1702,8 +1701,8 @@
       <h2 id="rongjing-template-title">模板信息</h2>
       <div class="rongjing-template-fields">
         <label><span>名称</span><input name="name" maxlength="180" placeholder="例如：手机竖屏" required></label>
-        <label><span>模板分类</span><input name="category" list="rj-category-presets" maxlength="80" placeholder="教室场景 / 笔记本室内…"></label>
-        <datalist id="rj-category-presets"><option value="教室场景"><option value="台式机电脑"><option value="笔记本室内"><option value="文档纸张"><option value="自定义场景"></datalist>
+        <label><span>模板分类</span><input name="category" list="rj-category-presets" maxlength="80" placeholder="桌面显示器 / 近景平板/笔记本…"></label>
+        <datalist id="rj-category-presets"><option value="桌面显示器"><option value="近景平板/笔记本"><option value="文档纸张"><option value="自定义场景"></datalist>
         <label><span>模板类型</span><select name="templateType"><option value="screen">屏幕</option><option value="document_paper">文档纸张</option></select></label>
         <div class="rj-custom-file-row">
           <span>背景图</span>

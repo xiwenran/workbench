@@ -53,6 +53,30 @@ impl Encoder {
             return Err("请选择翻页图片".into());
         }
         active()?;
+        let prefer_vt = self.0.supports_videotoolbox();
+        if prefer_vt {
+            match self.render_with_codec(output, count, timeline, music.as_ref(), &mut page, &active, true) {
+                Ok(effect) => return Ok(effect),
+                Err(_) if active().is_ok() => {
+                    let _ = std::fs::remove_file(output);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        self.render_with_codec(output, count, timeline, music.as_ref(), &mut page, &active, false)
+    }
+
+    fn render_with_codec(
+        &self,
+        output: &Path,
+        count: usize,
+        timeline: &Timeline,
+        music: Option<&Soundtrack<'_>>,
+        page: &mut impl FnMut(usize) -> Result<RgbImage, String>,
+        active: &impl Fn() -> Result<(), String>,
+        use_videotoolbox: bool,
+    ) -> Result<&'static str, Box<dyn Error>> {
+        active()?;
         let mut current = page(0)?;
         let (w, h) = (
             (current.width() & !1).max(2),
@@ -79,7 +103,7 @@ impl Encoder {
             "-i",
             "pipe:0",
         ]);
-        if let Some(track) = music.as_ref() {
+        if let Some(track) = music {
             command.args(["-stream_loop", "-1", "-protocol_whitelist", "file,pipe"]);
             select_local_format(&mut command, track.format);
             command
@@ -94,18 +118,9 @@ impl Encoder {
         } else {
             command.arg("-an");
         }
+        Tools::configure_h264(&mut command, use_videotoolbox, w, h, "20");
         let mut child = command
             .args([
-                "-threads",
-                "2",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "fast",
-                "-crf",
-                "20",
-                "-pix_fmt",
-                "yuv420p",
                 "-frames:v",
                 &timings,
                 "-movflags",
@@ -180,11 +195,15 @@ impl Encoder {
                 }
                 current = following;
             }
-            Ok(match (used_core, used_flat) {
-                (true, false) => "core-image",
-                (false, true) => "planar",
-                (true, true) => "mixed",
-                (false, false) => "none",
+            Ok(match (used_core, used_flat, use_videotoolbox) {
+                (true, false, true) => "core-image+videotoolbox",
+                (true, false, false) => "core-image+libx264",
+                (false, true, true) => "planar+videotoolbox",
+                (false, true, false) => "planar+libx264",
+                (true, true, true) => "mixed+videotoolbox",
+                (true, true, false) => "mixed+libx264",
+                (false, false, true) => "none+videotoolbox",
+                (false, false, false) => "none+libx264",
             })
         })();
         let effect = match rendered {

@@ -2085,11 +2085,10 @@ function bindRongjingBackgroundSettings() {
   const settings = document.getElementById('rongjing-ai-settings');
   const field = name => rongjingForm.elements.namedItem(name);
   const scenes = {
-    教室场景:[['希沃白板','教室大屏','多媒体大屏'],['小学教室','中学教室','多媒体教室','教师办公室'],['自然光','柔光','冷白光']],
-    台式机电脑:[['台式显示器','一体机屏幕','双屏桌面'],['教师办公桌','家里书桌','校园办公室','教研室'],['暖色灯光','自然光','冷白光']],
-    笔记本室内:[['笔记本电脑','笔记本外接屏'],['家里书桌','教师办公桌','居家备课','宿舍'],['暖色灯光','自然光','偏暗氛围']],
+    桌面显示器:[['台式显示器','桌面大屏','窄边框显示器'],['教师办公桌','家里书桌','校园办公室','居家备课'],['偏暗氛围','窗边自然光','暖色台灯','柔和环境光']],
+    '近景平板/笔记本':[['近景平板屏','支架平板','笔记本近景','笔记本外接屏'],['暗环境近景','家里书桌','教师办公桌','居家备课'],['偏暗氛围','暖色台灯','窗边自然光','柔和环境光']],
     文档纸张:[['A4 竖版纸','A4 横版纸'],['木质桌面','暖光书桌','冷白办公桌','浅色桌面'],['自然光','柔光','冷白光']],
-    自定义场景:[['屏幕区域','纸张区域'],['教师办公桌','家里书桌','校园办公室','木质桌面'],['暖色灯光','自然光','冷白光','柔光','偏暗氛围']],
+    自定义场景:[['屏幕区域','纸张区域'],['教师办公桌','家里书桌','暗环境近景','木质桌面'],['偏暗氛围','暖色台灯','窗边自然光','柔和环境光']],
   };
   const renderChipGroup = (containerId, fieldName, list, selected) => {
     const box = document.getElementById(containerId);
@@ -2107,7 +2106,7 @@ function bindRongjingBackgroundSettings() {
   function fill(reset) {
     const target = field('aiTarget').value;
     const options = scenes[target] || scenes.自定义场景;
-    const decor = target === '教室场景' ? ['学生背影','粉笔槽板擦','标语横幅','国旗','极简'] : ['有植物','有咖啡杯','有书本','有小摆件','极简'];
+    const decor = ['极简','有书本','有咖啡杯','有植物','有小摆件'];
     ['devices','scenes','lights','decoration'].forEach((id,index) => {
       document.getElementById('rongjing-ai-' + id).replaceChildren(...[...options, decor][index].map(value => new Option(value,value)));
     });
@@ -2116,7 +2115,7 @@ function bindRongjingBackgroundSettings() {
       field('aiScene').value = options[1]?.[0] || '';
       field('aiLight').value = options[2]?.[0] || '';
       field('aiDecor').value = '';
-      if (target === '笔记本室内') field('aiRatio').value = '3:4';
+      if (target === '桌面显示器' || target === '近景平板/笔记本') field('aiRatio').value = '3:4';
     } else {
       if (!field('aiDevice').value && options[0]?.[0]) field('aiDevice').value = options[0][0];
       if (!field('aiScene').value && options[1]?.[0]) field('aiScene').value = options[1][0];

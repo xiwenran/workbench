@@ -16,6 +16,7 @@ pub(crate) struct SourceInfo {
     size: (u32, u32),
     duration: Option<f64>,
     audio: usize,
+    audio_all_aac: bool,
 }
 
 pub(crate) fn format_for(extension: &str) -> Option<&'static str> {
@@ -38,7 +39,7 @@ impl Worker {
         let mut json = tempfile::tempfile()?;
         let mut command = self.0.command(&self.0.ffprobe);
         select_local_format(&mut command, format);
-        command.args(["-show_entries","format=duration:stream=index,codec_type,width,height:stream_disposition=attached_pic","-of","json"])
+        command.args(["-show_entries","format=duration:stream=index,codec_type,codec_name,width,height:stream_disposition=attached_pic","-of","json"])
             .arg(input).stdout(json.try_clone()?);
         super::wait_media(command, 25).map_err(|_| "无法读取本地视频")?;
         json.rewind()?;
@@ -63,15 +64,21 @@ impl Worker {
             .as_str()
             .and_then(|value| value.parse::<f64>().ok())
             .filter(|seconds| seconds.is_finite() && *seconds > 0.0);
-        let audio = streams
+        let audio_streams: Vec<_> = streams
             .iter()
             .filter(|stream| stream["codec_type"] == "audio")
-            .count();
+            .collect();
+        let audio = audio_streams.len();
+        let audio_all_aac = audio > 0
+            && audio_streams
+                .iter()
+                .all(|stream| stream["codec_name"].as_str() == Some("aac"));
         Ok(SourceInfo {
             index,
             size,
             duration,
             audio,
+            audio_all_aac,
         })
     }
 
@@ -91,17 +98,46 @@ impl Worker {
         screen.gain.save(&gain)?;
         screen.bias.save(&bias)?;
         let graph = screen.graph(info.index);
+        let prefer_vt = self.0.supports_videotoolbox();
+        if prefer_vt {
+            match self.encode_with_codec(source, format, info, screen, &gain, &bias, &graph, output, &active, true) {
+                Ok(()) => return Ok(()),
+                Err(_) if active().is_ok() => {
+                    let _ = std::fs::remove_file(output);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        self.encode_with_codec(source, format, info, screen, &gain, &bias, &graph, output, &active, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_with_codec(
+        &self,
+        source: &Path,
+        format: &str,
+        info: &SourceInfo,
+        screen: &Screen,
+        gain: &Path,
+        bias: &Path,
+        graph: &str,
+        output: &Path,
+        active: &impl Fn() -> Result<(), String>,
+        use_videotoolbox: bool,
+    ) -> Result<(), Box<dyn Error>> {
+        active()?;
         let mut diagnostics = tempfile::tempfile()?;
         let mut command = self.0.command(&self.0.ffmpeg);
         select_local_format(&mut command, format);
         command.arg("-i").arg(source);
-        for image in [&gain, &bias] {
+        for image in [gain, bias] {
             command
                 .args(["-protocol_whitelist", "file,pipe", "-f", "image2", "-i"])
                 .arg(image);
         }
-        let mut child = command
-            .args(["-y", "-filter_complex_threads", "2", "-filter_complex"])
+        let (w, h) = screen.gain.dimensions();
+        command
+            .args(["-y", "-filter_complex_threads", "3", "-filter_complex"])
             .arg(graph)
             .args([
                 "-map",
@@ -109,15 +145,11 @@ impl Worker {
                 "-map",
                 "0:a?",
                 "-c:a",
-                "aac",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "fast",
-                "-crf",
-                "18",
-                "-threads",
-                "2",
+                if info.audio_all_aac { "copy" } else { "aac" },
+            ]);
+        Tools::configure_h264(&mut command, use_videotoolbox, w, h, "18");
+        let mut child = command
+            .args([
                 "-fps_mode",
                 "passthrough",
                 "-map_metadata",
