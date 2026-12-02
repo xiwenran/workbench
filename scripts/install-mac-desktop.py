@@ -151,6 +151,9 @@ def main():
     shutil.rmtree(renderer / "assets")
     shutil.copytree(web_dist / "assets", renderer / "assets")
     shutil.copy2(web_dist / "index.html", renderer / "index.html")
+    brand_icns = repo / "web/public/branding/app-icon.icns"
+    if brand_icns.is_file():
+        shutil.copy2(brand_icns, candidate / resources_rel / "app-icon.icns")
     (candidate / manifest_rel).write_text(
         json.dumps({**old_manifest, "version": new_version, "sourceModified": False}, ensure_ascii=False, indent=2) + "\n"
     )
