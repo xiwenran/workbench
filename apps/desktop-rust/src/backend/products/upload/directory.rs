@@ -772,6 +772,7 @@ where
     F: Fn(&Url, Payload<'_>) -> Result<Value, String>,
     G: Fn() -> Result<(), String>,
 {
+    let mut pending_files = 0;
     for index in 0..batch.entries.len() {
         let entry = batch.entries[index].clone();
         if drive.account()? != batch.account_id {
@@ -813,6 +814,12 @@ where
                 continue;
             }
             if let Some(prior) = prior {
+                if observed_file(&found, &entry)
+                    && matches!(prior.status, ItemStatus::Attempted | ItemStatus::Unknown)
+                {
+                    pending_files += 1;
+                    continue;
+                }
                 if prior.status != ItemStatus::Conflict {
                     return Err("已找到原目标文件，但网盘信息不足或与原回执不一致，请核对原文件".into());
                 }
@@ -886,11 +893,8 @@ where
                 .filter(|row| row["path"] == target)
                 .and_then(|row| id(&row["fs_id"]))
         };
-        let verified = drive
-            .lookup(&target)
-            .ok()
-            .flatten()
-            .as_ref()
+        let found = drive.lookup(&target).ok().flatten();
+        let verified = found.as_ref()
             .and_then(|current| remote_identity(current, &entry, &target, original.as_deref()))
             .filter(|actual| original.as_ref().is_none_or(|id| id == actual));
         if let Some(id) = verified {
@@ -910,11 +914,26 @@ where
                 ItemStatus::Unknown,
                 original,
             );
+            if found.as_ref().is_some_and(|row| observed_file(row, &entry)) {
+                journal.save(batch)?;
+                pending_files += 1;
+                continue;
+            }
             return Err("目录上传步骤结果待核对，请回查同一批次".into());
         }
     }
+    if pending_files > 0 {
+        return Err(format!("有 {pending_files} 个网盘文件仍待核对内容，其余文件已核对"));
+    }
     batch.status = BatchStatus::Complete;
     journal.save(batch)
+}
+
+fn observed_file(raw: &Value, entry: &Entry) -> bool {
+    !entry.directory
+        && (raw["isdir"].is_null() || number(&raw["isdir"]) == Some(0))
+        && number(&raw["size"]) == Some(entry.size)
+        && id(&raw["fs_id"]).or_else(|| id(&raw["fsid"])).is_some()
 }
 
 fn item(batch: &mut Batch, key: &str, path: String, status: ItemStatus, fs_id: Option<String>) {
@@ -1041,6 +1060,7 @@ fn product_directory_upload_recovers_unknown_without_remote_writes() {
     let created = Cell::new(false);
     let file_present = Cell::new(false);
     let omit_md5 = Cell::new(false);
+    let followup_present = Cell::new(false);
     let writes = RefCell::new(Vec::new());
     let drive = Drive {
         token: "isolated",
@@ -1052,10 +1072,18 @@ fn product_directory_upload_recovers_unknown_without_remote_writes() {
                 "list" if q["dir"] == "/apps/shop" => Ok(json!({"list":if created.get(){
                 json!([{"path":"/apps/shop/资料","isdir":1,"fs_id":1}])
             }else{json!([])}})),
-                "list" => Ok(json!({"list":if file_present.get(){
-                json!([{"path":"/apps/shop/资料/sample.txt","isdir":0,"size":6,
-                    "md5":if omit_md5.get() {None} else {md5.as_deref()}, "fs_id":2}])
-            }else{json!([])}})),
+                "list" => {
+                    let mut rows = Vec::new();
+                    if file_present.get() {
+                        rows.push(json!({"path":"/apps/shop/资料/sample.txt","isdir":0,"size":6,
+                            "md5":if omit_md5.get() {None} else {md5.as_deref()}, "fs_id":2}));
+                    }
+                    if followup_present.get() {
+                        rows.push(json!({"path":"/apps/shop/资料/second.txt","isdir":0,"size":6,
+                            "md5":md5,"fs_id":3}));
+                    }
+                    Ok(json!({"list":rows}))
+                }
                 "create" => {
                     assert!(
                         matches!(body,Payload::Form(fields) if fields.contains(&("isdir".into(),"1".into())))
@@ -1066,6 +1094,10 @@ fn product_directory_upload_recovers_unknown_without_remote_writes() {
                 }
                 "precreate" => {
                     writes.borrow_mut().push("precreate");
+                    if matches!(body, Payload::Form(fields) if fields.contains(&("path".into(), "/apps/shop/资料/second.txt".into()))) {
+                        followup_present.set(true);
+                        return Ok(json!({"return_type":2,"fs_id":3}));
+                    }
                     Err(fail())
                 }
                 _ => panic!("unexpected request"),
@@ -1133,4 +1165,21 @@ fn product_directory_upload_recovers_unknown_without_remote_writes() {
     assert_eq!(batch.status, BatchStatus::Complete);
     assert!(batch.verified("sample.txt"));
     assert_eq!(&*writes.borrow(), &["mkdir", "precreate"]);
+
+    fs::rename(app.join("moved.txt"), source.join("sample.txt")).unwrap();
+    fs::write(source.join("second.txt"), "sample").unwrap();
+    batch.entries = scan(&source, &folder, &|| Ok(())).unwrap();
+    batch.manifest_sha256 = batch.digest().unwrap();
+    store.save(&other_account).unwrap();
+    let target = batch.target("sample.txt");
+    item(&mut batch, "sample.txt", target, ItemStatus::Unknown, None);
+    batch.status = BatchStatus::NeedsReconcile;
+    process(&app, &drive, &journal, None, &mut batch).unwrap();
+    assert_eq!(batch.status, BatchStatus::Planned);
+    assert_eq!(&*writes.borrow(), &["mkdir", "precreate"]);
+    let error = process(&app, &drive, &journal, Some((&source, &folder)), &mut batch).unwrap_err();
+    assert!(error.contains("1 个网盘文件仍待核对"));
+    assert_eq!(batch.results["sample.txt"].status, ItemStatus::Unknown);
+    assert!(batch.verified("second.txt"));
+    assert_eq!(&*writes.borrow(), &["mkdir", "precreate", "precreate"]);
 }
