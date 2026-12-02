@@ -1956,3 +1956,162 @@ html body .app-shell-v2 {
 :root .rj-workspace button.rj-danger-link:not(:disabled):hover {
   background: rgba(255, 59, 48, 0.08) !important;
 }
+
+/* ===== 2026-12-02 全站标签栏、分段按钮组、筛选胶囊与主次按钮统一微信风 ===== */
+/* 1. 扩展技能、设置页、知识库、发布排期所有顶部标签栏统一为无外框纯文字 + 微信绿底部下划线 */
+:root .skills-page__tabs {
+  padding: 12px 24px 0 !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
+:root .skills-page__tabs .studio-settings-tabs,
+:root .studio-settings-tabs,
+:root .knowledge-settings__tabs,
+:root .zf-topic-tabs,
+:root .zhifa-settings .zf-settings-tabs {
+  display: inline-flex !important;
+  gap: 20px !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+:root .skills-page__tabs .studio-settings-tabs button,
+:root .studio-settings-tabs button,
+:root .knowledge-settings__tabs button,
+:root .zf-topic-tabs button,
+:root .zhifa-settings .zf-settings-tabs button {
+  position: relative;
+  min-width: auto !important;
+  min-height: 32px !important;
+  padding: 6px 2px 10px !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: #5C616B !important;
+  font-size: 14px !important;
+  font-weight: 400 !important;
+}
+:root .skills-page__tabs .studio-settings-tabs button:hover,
+:root .studio-settings-tabs button:hover,
+:root .knowledge-settings__tabs button:hover,
+:root .zf-topic-tabs button:hover,
+:root .zhifa-settings .zf-settings-tabs button:hover {
+  color: #1C1C1E !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+:root .skills-page__tabs .studio-settings-tabs button.is-active,
+:root .studio-settings-tabs button.is-active,
+:root .knowledge-settings__tabs button.is-active,
+:root .zf-topic-tabs button.active,
+:root .zhifa-settings .zf-settings-tabs button.active {
+  color: #07C160 !important;
+  font-weight: 600 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+:root .skills-page__tabs .studio-settings-tabs button.is-active::after,
+:root .studio-settings-tabs button.is-active::after,
+:root .knowledge-settings__tabs button.is-active::after,
+:root .zf-topic-tabs button.active::after,
+:root .zhifa-settings .zf-settings-tabs button.active::after {
+  content: "" !important;
+  display: block !important;
+  position: absolute !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: -1px !important;
+  top: auto !important;
+  height: 2.5px !important;
+  border-radius: 999px !important;
+  background: #07C160 !important;
+  transform: none !important;
+  animation: none !important;
+  -webkit-mask: none !important;
+  mask: none !important;
+}
+
+/* 2. 全站分段按钮组（标注角点/嵌入效果、普通网格/上大图、JPEG/PNG/保持原格式等）：浅灰轻轨道 + 纯白选中块 + 微信绿深字 */
+:root .rj-seg,
+:root .zf-seg,
+:root .segmented {
+  padding: 3px !important;
+  border-radius: 9px !important;
+  background: #F1F2F4 !important;
+  box-shadow: none !important;
+  border: 0 !important;
+}
+:root .rj-seg button,
+:root .zf-seg button,
+:root .segmented button {
+  min-height: 28px !important;
+  border-radius: 7px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: #5C616B !important;
+  font-size: 13px !important;
+  font-weight: 400 !important;
+}
+:root .rj-seg button:hover:not(:disabled),
+:root .zf-seg button:hover:not(:disabled),
+:root .segmented button:hover:not(:disabled) {
+  color: #1C1C1E !important;
+  background: rgba(255, 255, 255, 0.55) !important;
+  box-shadow: none !important;
+}
+:root .rj-seg button[aria-pressed="true"],
+:root .zf-seg button[aria-pressed="true"],
+:root .segmented button.active {
+  background: #FFFFFF !important;
+  color: #05964A !important;
+  font-weight: 500 !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08) !important;
+}
+
+/* 3. 筛选胶囊（创作记录筛选、动效库分组）：选中浅微信绿底 + 深绿字 */
+:root .history-workspace__filters button,
+:root .animation-gallery__packs button {
+  border-radius: 8px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: #5C616B !important;
+  font-size: 13px !important;
+}
+:root .history-workspace__filters button:hover,
+:root .animation-gallery__packs button:hover {
+  background: rgba(15, 23, 42, 0.045) !important;
+  color: #1C1C1E !important;
+}
+:root .history-workspace__filters button.is-active,
+:root .animation-gallery__packs button.is-active {
+  background: rgba(7, 193, 96, 0.12) !important;
+  color: #05964A !important;
+  font-weight: 500 !important;
+  box-shadow: none !important;
+}
+:root .history-workspace__filters button.is-active::after,
+:root .animation-gallery__packs button.is-active::after {
+  content: none !important;
+  display: none !important;
+}
+
+/* 4. 全站主/次按钮与开关统一微信绿体系 */
+:root .primary-button:not(:disabled),
+:root .rj-primary:not(:disabled),
+:root .zf-primary:not(:disabled) {
+  background: #07C160 !important;
+  color: #FFFFFF !important;
+  border-color: #07C160 !important;
+  box-shadow: 0 2px 6px rgba(7, 193, 96, 0.22) !important;
+  font-weight: 500 !important;
+}
+:root .primary-button:not(:disabled):hover,
+:root .rj-primary:not(:disabled):hover,
+:root .zf-primary:not(:disabled):hover {
+  background: #06AD56 !important;
+  border-color: #06AD56 !important;
+}
+:root .sc-switch input:checked + .sc-switch__track,
+:root .zhifa-settings .zf-check input[type="checkbox"]:checked {
+  background: #07C160 !important;
+}
