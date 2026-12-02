@@ -12,14 +12,20 @@
 .rj-workspace h3 { margin:2px 0 12px; font-size:15px; font-weight:600; }
 .rj-parameters { display:flex; flex-direction:column; flex-shrink:0; align-self:stretch; background:var(--ui-sidebar,#efefef); border-right:1px solid var(--ui-divider,#e5e5e5); height:100%; max-height:100%; min-height:0; overflow:hidden; box-sizing:border-box; }
 .rj-parameters--editor { width:420px; }.rj-parameters--batch { width:380px; }.rj-parameters--collage { width:340px; }.rj-parameters--watermark { width:392px; }
-.rj-parameter-scroll { overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; padding:16px 14px 28px; flex:1 1 0%; min-height:0; display:flex; flex-direction:column; gap:10px; }.rj-parameter-scroll > * { flex-shrink:0; }
-.rj-parameters h3 { text-align:center; }
-.rj-workspace label, .rj-settings label { display:flex; flex-direction:column; gap:6px; font-size:13px; }
-.rj-workspace input:not([type="checkbox"]), .rj-settings input:not([type="checkbox"]) { width:100%; min-width:0; border:1px solid var(--ui-divider,#e5e5e5); background:var(--ui-input,#f0f0f0); color:inherit; padding:9px 10px; border-radius:7px; font:inherit; }
+.rj-parameter-scroll { overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; padding:18px 18px 28px; flex:1 1 0%; min-height:0; display:flex; flex-direction:column; gap:14px; }.rj-parameter-scroll > * { flex-shrink:0; }
+.rj-parameters h3 { text-align:center; font-size:14px; font-weight:600; margin:2px 0 10px; }
+.rj-row-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.rj-row-head h3 { margin:0; text-align:left; font-size:14px; font-weight:600; }
+.rj-row-head button { min-height:30px; padding:4px 10px; font-size:13px; border-radius:8px; }
+.rj-workspace label, .rj-settings label { display:flex; flex-direction:column; gap:6px; font-size:13px; color:var(--t-text-secondary); }
+.rj-workspace input:not([type="checkbox"]), .rj-settings input:not([type="checkbox"]) { width:100%; min-width:0; min-height:34px; border:1px solid var(--t-line-hairline, rgba(15,23,42,0.08)); background:var(--ui-white,#fff); color:var(--t-text-primary); padding:7px 10px; border-radius:10px; font:inherit; }
 .rj-workspace input[type="file"] { font-size:12px; }
-.rj-workspace button, .rj-settings button { font:inherit; cursor:pointer; border:0; border-radius:7px; padding:9px 12px; background:var(--ui-input,#f0f0f0); color:inherit; }
+.rj-workspace button, .rj-settings button { font:inherit; cursor:pointer; border:0; border-radius:10px; padding:7px 12px; min-height:34px; background:var(--ui-input,#f0f0f0); color:var(--t-text-primary); }
 .rj-workspace button:disabled, .rj-settings button:disabled, .rj-workspace input:disabled { opacity:.5; cursor:not-allowed; }
-.rj-workspace button.rj-primary, .rj-settings button.rj-primary { background:var(--t-accent-solid); color:#fff; }
+.rj-workspace button.rj-primary, .rj-settings button.rj-primary { background:var(--t-accent-solid); color:#fff; font-weight:500; }
+.rj-workspace button.rj-danger, .rj-settings button.rj-danger { background:#E5484D; color:#fff; font-weight:500; }
+.rj-workspace button.rj-danger-link { background:transparent; color:#C4231A; font-weight:500; }
+.rj-workspace button.rj-danger-link:not(:disabled):hover { background:rgba(255,59,48,0.08); }
 .rj-workspace button[aria-pressed="true"] { background:var(--t-accent-solid); color:white; }
 .rj-workspace hr { width:100%; border:0; border-top:1px solid var(--ui-divider,#e5e5e5); margin:10px 0; }
 .rj-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }.rj-actions > input { flex:1; }.rj-actions > label { flex:1; min-width:70px; }.rj-actions--end { justify-content:flex-end; }
@@ -58,7 +64,7 @@
 .rj-workspace label.rj-check, .rj-settings label.rj-check, .rj-picker label.rj-check { flex-direction:row; align-items:center; gap:8px; }.rj-workspace fieldset { border:0; padding:0; display:flex; flex-direction:column; gap:8px; }
 .rj-results { margin-top:24px; }.rj-results figure { display:inline-block; vertical-align:top; width:180px; margin:0 12px 15px 0; }.rj-results img { width:100%; max-height:210px; object-fit:contain; }.rj-results figcaption { font-size:11px; color:var(--t-text-secondary); overflow-wrap:anywhere; }
 .rj-picker { display:flex; flex-direction:column; gap:14px; min-width:280px; }
-.rj-placeholder-main { flex:1; min-width:0; min-height:0; padding:18px; display:flex; flex-direction:column; gap:10px; overflow:auto; }.rj-preview-empty { flex:1; min-height:180px; display:flex; align-items:center; justify-content:center; color:var(--t-text-secondary); background:var(--ui-white,#fff); border:1px solid var(--ui-divider,#e5e5e5); border-radius:8px; }.rj-thumbnail-empty { min-height:150px; padding:14px 0; font-size:12px; color:var(--t-text-secondary); }.rj-strip-title { flex-shrink:0; }.rj-export-bar { display:flex; align-items:center; flex-wrap:wrap; gap:12px; flex-shrink:0; border-top:1px solid var(--ui-divider,#e5e5e5); padding-top:12px; }.rj-export-bar > span { flex:1; }
+.rj-placeholder-main { flex:1; min-width:0; min-height:0; padding:18px 24px 24px; display:flex; flex-direction:column; gap:14px; overflow:auto; }.rj-preview-empty { flex:1; min-height:180px; display:flex; align-items:center; justify-content:center; color:var(--t-text-secondary); background:var(--ui-white,#fff); border:1px solid var(--t-line-hairline, rgba(15,23,42,0.08)); border-radius:12px; }.rj-thumbnail-empty { min-height:150px; padding:14px 0; font-size:12px; color:var(--t-text-secondary); }.rj-strip-title { flex-shrink:0; }.rj-export-bar { display:flex; align-items:center; flex-wrap:wrap; gap:12px; flex-shrink:0; border-top:1px solid var(--ui-divider,#e5e5e5); padding-top:12px; }.rj-export-bar > span { flex:1; }
 .rj-field-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }.rj-tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }.rj-tags button { padding:7px 9px; }
 .rj-office { height:100%; overflow:auto; padding:28px 36px; background:var(--ui-sidebar,#f7f7f7); }.rj-office h2 { font-size:22px; margin:0 0 10px; }.rj-office-card { background:var(--ui-white,#fff); border-radius:10px; padding:22px 24px; display:flex; flex-direction:column; gap:14px; margin:16px 0; }
 .rj-settings { display:flex; flex-direction:column; gap:16px; }.rj-settings .settings-card { display:flex; flex-direction:column; gap:12px; }.rj-settings h3 { margin:0; font-size:15px; }.rj-settings > .rj-primary { align-self:flex-start; }.rj-settings label { max-width:600px; }
