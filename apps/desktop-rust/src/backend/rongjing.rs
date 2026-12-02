@@ -610,7 +610,7 @@ pub(super) fn execute(
                 project_root(backend, project)?;
             }
             let (templates, unreadable) = templates(&root)?;
-            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageTemplates":true,"dewatermark":true,"dewatermarkPreview":true,"aiBackground":true,"video":true,"pageVideo":true,"pageVideoPreview":true,"bgm":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
+            json!({"available":true,"capabilities":{"templates":true,"createTemplate":true,"editTemplate":true,"deleteTemplate":true,"autoDetect":true,"templatePreview":true,"imageImport":true,"imageBatch":true,"collage":true,"collageBackground":true,"collageTemplates":true,"dewatermark":true,"dewatermarkPreview":true,"aiBackground":true,"video":true,"pageVideo":true,"pageVideoPreview":true,"bgm":true,"diversify":true,"resolution":true,"templateOutputSize":true,"realism":true},
                 "templates":templates.iter().map(Template::dto).collect::<Vec<_>>(),"unreadableKeys":unreadable})
         }
         Action::Background(key) => {

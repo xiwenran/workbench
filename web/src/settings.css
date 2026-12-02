@@ -21,7 +21,7 @@
 .native-skills-panel { display: grid; gap: 28px; }
 .studio-settings-tabs { display: flex; gap: 8px; }
 .studio-settings-tabs button { border: 0; border-radius: 8px; padding: 7px 14px; background: transparent; color: var(--studio-text-secondary); cursor: pointer; }
-.studio-settings-tabs button.is-active { background: #F0F0F0; color: #1C1C1E; }
+.studio-settings-tabs button.is-active { background: var(--ac-t, rgba(7, 193, 96, 0.10)); color: var(--ac-tx, #05964A); font-weight: 500; }
 .native-skills-panel section, .native-skills-panel__list { display: grid; gap: 12px; }
 .native-skills-panel__heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .native-skills-panel h4, .native-skills-panel p { margin: 0; }

@@ -22,7 +22,7 @@
 .zhifa-module p, .zhifa-settings p { margin:8px 0; }
 .zhifa-module .zf-intro, .zhifa-settings .zf-intro, .zhifa-module .zf-muted, .zhifa-settings .zf-muted { font-size:12px; color:var(--zf-muted); }
 .zhifa-module .zf-actions, .zhifa-settings .zf-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-.zhifa-module .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active { background:var(--zf-soft); color:#1C1C1E; }
+.zhifa-module .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active { background:var(--ac-t, rgba(7,193,96,0.10)); color:var(--ac-tx, #05964A); font-weight:500; }
 .zhifa-module .zf-shell { flex:1; min-height:0; min-width:0; display:grid; grid-template-columns:minmax(260px,300px) minmax(0,1fr); gap:14px; overflow:hidden; }
 .zf-settings-card fieldset { border:0; padding:0; margin:0; min-width:0; }
 .zhifa-module .zf-workspace-main, .zhifa-module .zf-workspace-preview { min-height:0; min-width:0; background:var(--zf-app-bg); border-radius:16px; box-shadow:0 2px 12px #00000006; }
@@ -36,7 +36,7 @@
 .zhifa-module .zf-toolbar-status>span:last-child { grid-column:1/-1; white-space:normal; }
 .zhifa-module .zf-toolbar-status span { padding:4px 10px; border-radius:10px; background:var(--zf-input); text-align:center; white-space:nowrap; }
 .zhifa-module .zf-toolbar-status span[data-running="false"] { color:#d94841; }
-.zhifa-module .zf-toolbar-status span[data-running="true"] { color:#1C1C1E; }
+.zhifa-module .zf-toolbar-status span[data-running="true"] { color:var(--ac-tx, #05964A); font-weight:500; }
 .zhifa-module .zf-toolbar-actions { display:flex; justify-content:center; flex-wrap:wrap; gap:8px; }
 .zhifa-module .zf-toolbar-actions button { min-height:34px; padding:6px 14px; border-radius:18px; }
 .zhifa-module .zf-queue-list { margin:12px 0 0; padding:0; list-style:none; }

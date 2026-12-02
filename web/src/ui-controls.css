@@ -749,7 +749,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .rj-workspace > .rj-nav > button:not(.rj-settings-link) {
   height: 28px; min-width: 84px; padding: 0 12px; margin: 3px 0; border-radius: 8px; font-size: 12px; text-align: center; color: var(--l2); background: transparent; box-shadow: none; flex-shrink: 0;
 }
-:root .rj-workspace > .rj-nav > button[aria-current="page"] { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(0,0,0,.22); }
+:root .rj-workspace > .rj-nav > button[aria-current="page"] { background: var(--t-bg-raised); color: var(--ac-tx, #05964A); font-weight: 600; box-shadow: 0 2px 8px rgba(7, 193, 96, 0.16); }
 :root .rj-workspace > .rj-nav > .rj-settings-link { margin: 0 0 0 auto; }
 :root .rj-workspace .rj-parameters--editor, :root .rj-workspace .rj-parameters--batch,
 :root .rj-workspace .rj-parameters--collage, :root .rj-workspace .rj-parameters--watermark, :root .rj-workspace .rj-parameters--office, :root .rj-workspace .rj-parameters--ai { width: 300px; padding: 18px 18px 12px; border: 0; background: transparent; display: flex; flex-direction: column; align-self: stretch; height: 100%; max-height: 100%; min-height: 0; overflow: hidden; box-sizing: border-box; }
@@ -1394,8 +1394,10 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 
 /* ===== 第六轮：图文合成底栏与顶部 ===== */
 /* 格式两段切换：内部按钮不继承底栏按钮的最小宽度，选中 PNG 时不再压到右侧按钮 */
-:root .rj-workspace .rj-export-bar .rj-seg--format { width: 132px; flex: none; overflow: hidden; }
-:root .rj-workspace .rj-export-bar .rj-seg--format button { min-width: 0 !important; width: 100%; padding: 0 !important; }
+:root .rj-workspace .rj-export-bar .rj-seg--format { width: auto; min-width: 196px; flex: none; overflow: visible; }
+:root .rj-workspace .rj-export-bar .rj-seg--format button { min-width: 0 !important; width: auto; padding: 0 10px !important; white-space: nowrap; }
+:root .rj-workspace .rj-export-bar .rj-primary:not(:disabled) { background: var(--ac, #07C160) !important; color: #FFFFFF !important; font-weight: 500; box-shadow: 0 2px 8px rgba(7, 193, 96, 0.22); }
+:root .rj-workspace .rj-export-bar .rj-primary:disabled { background: rgba(7, 193, 96, 0.14) !important; color: #05964A !important; opacity: 0.75; }
 /* 导出位置：下拉显示当前项目或文件夹名，旁边一行导出结果 */
 :root .rj-workspace .rj-output-folder { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 :root .rj-workspace .rj-output-folder .workbench-select { width: 160px; height: 32px; min-height: 32px; }
@@ -1518,7 +1520,7 @@ html.reduce-motion .conversation__nav .conversation__chevron::before { transitio
   --grad: linear-gradient(135deg, #07C160, #06AD56);
   --sh1: 0 1px 2px rgba(0,0,0,.05), 0 2px 8px rgba(0,0,0,.05);
   --sh2: 0 2px 4px rgba(0,0,0,.06), 0 6px 16px rgba(0,0,0,.07);
-  --sh3: 0 2px 5px rgba(0,0,0,.09), 0 10px 24px rgba(0,0,0,.11);
+  --sh3: 0 2px 8px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.04);
   --shc: 0 1px 2px rgba(0,0,0,.04);
   --shch: 0 1px 3px rgba(0,0,0,.06);
   --t-shadow-popup: 0 16px 44px rgba(0,0,0,.16), 0 2px 8px rgba(0,0,0,.06);
