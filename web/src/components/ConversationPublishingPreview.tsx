@@ -9,13 +9,13 @@ export function ConversationPublishingPreview({ threadId }: { threadId: string }
   useEffect(() => {
     const controller = new AbortController();
     void conversationApi.publishingImportPreview(threadId, controller.signal).then(value => {
-      if (!controller.signal.aborted) setPreview(value);
-    }).catch(cause => {
-      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '发布预览读取失败');
+      if (!controller.signal.aborted) { setPreview(value); setError(''); }
+    }).catch(() => {
+      if (!controller.signal.aborted) setPreview(null);
     });
     return () => controller.abort();
   }, [threadId]);
-  if (!preview) return error ? <p role="alert">{error}</p> : null;
+  if (!preview) return null;
   async function confirm(previewId: string) {
     setFinding(true);
     setError('');

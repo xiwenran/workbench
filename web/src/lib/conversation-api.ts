@@ -114,6 +114,7 @@ function toTauriTurnInput(
       ...(options.submissionId ? { submissionId: options.submissionId } : {}),
       ...(attachments.length ? { attachments } : {}),
       workingMode: input.mode ?? "default",
+      ...(input.researchJobId ? { researchJobId: input.researchJobId } : {}),
       ...(input.desktopApprovalMode ? { approvalPreset: input.desktopApprovalMode } : {}),
       legacyPolicy: options.legacyPolicy
     };
@@ -125,6 +126,7 @@ function toTauriTurnInput(
     ...(options.expectedTurnId ? { expectedTurnId: options.expectedTurnId } : {}),
     ...(!options.steering && input.model && input.effort ? { execution: { model: input.model, effort: input.effort } } : {}),
     ...(!options.steering && input.mode ? { workingMode: input.mode } : {}),
+    ...(!options.steering && input.researchJobId ? { researchJobId: input.researchJobId } : {}),
     ...(!options.steering && input.desktopApprovalMode ? { approvalPreset: input.desktopApprovalMode } : {}),
     ...(attachments.length ? { attachments } : {})
   };

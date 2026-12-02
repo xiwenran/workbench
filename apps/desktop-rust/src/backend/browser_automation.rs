@@ -108,6 +108,7 @@ impl BrowserAutomation {
         thread: &str,
         cwd: &Path,
         input: &Value,
+        read_only: bool,
         current: &dyn Fn() -> bool,
     ) -> Result<Value, String> {
         let fields = input
@@ -123,6 +124,9 @@ impl BrowserAutomation {
             .get("arguments")
             .filter(|value| value.is_object())
             .ok_or("浏览器操作参数有误。")?;
+        if read_only && !is_observation(operation, arguments) {
+            return Err("当前会话只能查看网页。商品写操作请使用对应的确认入口。".into());
+        }
         if arguments.to_string().len() > 512 * 1024 {
             return Err("浏览器操作参数过大。".into());
         }
@@ -142,6 +146,11 @@ impl BrowserAutomation {
             current,
         )
     }
+}
+
+fn is_observation(operation: &str, arguments: &Value) -> bool {
+    matches!(operation, "snapshot" | "screenshot" | "console" | "wait_for")
+        || operation == "tabs" && arguments["action"] == "list"
 }
 
 pub(crate) fn valid_config(input: &Value) -> bool {
@@ -199,6 +208,7 @@ pub(super) fn bind(
     server: &Arc<crate::codex::AppServer>,
     thread: &str,
     legacy: bool,
+    read_only: bool,
 ) -> Result<bool, String> {
     if backend.browser_automation.launch.is_none() {
         return Ok(false);
@@ -241,7 +251,7 @@ pub(super) fn bind(
             )?;
             backend
                 .browser_automation
-                .execute(&original, directory.path(), input, &current)
+                .execute(&original, directory.path(), input, read_only, &current)
         }),
     )?;
     Ok(true)
@@ -250,6 +260,19 @@ pub(super) fn bind(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_only_browser_excludes_interaction_and_page_changes() {
+        let browser = BrowserAutomation::new(Path::new("/unused"), Path::new("/unused"), false);
+        for operation in ["click", "type", "press_key", "select_option", "upload", "navigate"] {
+            let result = browser.execute("thread", Path::new("/unused"),
+                &json!({"operation":operation,"arguments":{}}), true, &|| true);
+            assert!(result.unwrap_err().contains("只能查看网页"));
+        }
+        assert!(is_observation("snapshot", &json!({})));
+        assert!(is_observation("tabs", &json!({"action":"list"})));
+        assert!(!is_observation("tabs", &json!({"action":"select"})));
+    }
 
     #[test]
     fn settings_and_page_references_accept_only_documented_values() {

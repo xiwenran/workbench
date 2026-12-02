@@ -20,6 +20,7 @@ pub(crate) use host_tools::PUBLISHING as PUBLISHING_TOOL;
 pub(crate) use host_tools::PRODUCT as PRODUCT_TOOL;
 pub(crate) use host_tools::MOBILE as MOBILE_TOOL;
 pub(crate) use host_tools::BROWSER as BROWSER_TOOL;
+pub(crate) use host_tools::RESEARCH as RESEARCH_TOOL;
 #[cfg(test)]
 mod contract_tests;
 
@@ -298,7 +299,7 @@ impl AppServer {
 
     pub(crate) fn discard_legacy_product(&self, thread: &str) {
         if let Ok(mut state) = self.state.lock() {
-            state.host_tools.discard_once(thread);
+            state.host_tools.discard_once(thread, PRODUCT_TOOL);
         }
     }
 
@@ -314,7 +315,7 @@ impl AppServer {
 
     pub(crate) fn discard_browser_tool(&self, thread: &str) {
         if let Ok(mut state) = self.state.lock() {
-            state.host_tools.discard_browser(thread);
+            state.host_tools.discard_once(thread, BROWSER_TOOL);
         }
     }
 

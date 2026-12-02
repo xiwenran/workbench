@@ -4,6 +4,7 @@ use super::{
     read_settings_root, transfer, valid_id, valid_name, wire, Backend, Drive, Payload, Source,
     Status as UploadStatus, Store as SingleStore, FILE_API,
 };
+use super::draft::DirectoryDraft;
 use crate::backend::products::tool::AuthorizedChatFile;
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
@@ -186,6 +187,17 @@ impl Batch {
             "totalBytes":self.entries.iter().fold(0u64,|sum,entry|sum.saturating_add(entry.size)),
             "results":self.results,"error":error.or(self.error.as_ref())})
     }
+
+    fn current_view(&self, active: bool) -> Value {
+        if self.status == BatchStatus::Running && !active {
+            return self.view(BatchStatus::NeedsReconcile, Some(&json!({
+                "code":"PREVIOUS_PROCESS_RESULT_UNKNOWN","message":"上一进程的上传结果待回查。"
+            })));
+        }
+        let mut view = self.view(self.status, None);
+        view["active"] = active.into();
+        view
+    }
     #[cfg(test)]
     fn verified(&self, key: &str) -> bool {
         self.results
@@ -289,16 +301,11 @@ impl Journal {
     }
 
     fn check_overlaps(&self, remote: &str, account: &str, exclude: Option<&str>) -> Result<(), String> {
-        for item in self.folder.entries().map_err(|_| "目录上传回执不可读取")? {
-            let entry = item.map_err(|_| "目录上传回执不可读取")?.file_name();
-            let Some(key) = entry
-                .to_str()
-                .and_then(|name| name.strip_suffix(".json"))
-                .filter(|key| hash(key, 32) && Some(*key) != exclude)
-            else {
+        for key in self.keys()? {
+            if Some(key.as_str()) == exclude {
                 continue;
-            };
-            let old = self.load(key)?;
+            }
+            let old = self.load(&key)?;
             if old.account_id == account
                 && paths_overlap(&old.remote, remote)
                 && matches!(
@@ -312,16 +319,33 @@ impl Journal {
         Ok(())
     }
 
-    fn matching_batch(&self, planned: &Batch) -> Result<Option<Batch>, String> {
-        let mut found = None;
+    fn keys(&self) -> Result<Vec<String>, String> {
+        let mut keys = Vec::new();
         for entry in self.folder.entries().map_err(|_| "目录上传回执不可读取")? {
             let name = entry.map_err(|_| "目录上传回执不可读取")?.file_name();
-            let Some(key) = name.to_str().and_then(|name| name.strip_suffix(".json"))
-                .filter(|key| hash(key, 32))
-            else {
-                continue;
-            };
-            let batch = self.load(key)?;
+            if let Some(key) = name.to_str().and_then(|name| name.strip_suffix(".json")).filter(|key| hash(key, 32)) {
+                keys.push(key.to_owned());
+            }
+        }
+        keys.sort_unstable();
+        Ok(keys)
+    }
+
+    fn recent_keys(&self) -> Result<Vec<String>, String> {
+        let mut keys = self.keys()?.into_iter().map(|key| {
+            let modified = self.folder.symlink_metadata(format!("{key}.json"))
+                .and_then(|metadata| metadata.modified())
+                .map_err(|_| "目录上传回执更新时间不可读取")?.into_std();
+            Ok((modified, key))
+        }).collect::<Result<Vec<_>, String>>()?;
+        keys.sort_unstable_by(|left, right| right.cmp(left));
+        Ok(keys.into_iter().map(|(_, key)| key).collect())
+    }
+
+    fn matching_batch(&self, planned: &Batch) -> Result<Option<Batch>, String> {
+        let mut found = None;
+        for key in self.keys()? {
+            let batch = self.load(&key)?;
             if batch.manifest_sha256 != planned.manifest_sha256
                 || batch.registration != planned.registration
             {
@@ -467,8 +491,12 @@ fn scan(
     Ok(entries)
 }
 
-fn token(app: &Path) -> Result<String, String> {
-    let (_, vault) = read_settings_root(app)?;
+fn token(backend: &Backend) -> Result<String, String> {
+    #[cfg(test)]
+    if backend.directory_upload_fixture.lock().map_err(|_| "隔离网盘不可用")?.is_some() {
+        return Ok("isolated-directory-fixture".into());
+    }
+    let (_, vault) = read_settings_root(&backend.engine.app_data)?;
     let vault = vault
         .map_err(|_| "原目录上传授权目录不可核对")?
         .ok_or("请配置百度网盘资料授权")?;
@@ -491,10 +519,18 @@ fn still_current(
         return Err("工作台正在关闭，保留原目录上传记录".into());
     }
     product_scope(app, project, cwd, root)?;
-    if token(&app.engine.app_data)? != key {
+    if token(app)? != key {
         return Err("目录上传授权已变化".into());
     }
     Ok(())
+}
+
+fn directory_wire(backend: &Backend, url: &Url, body: Payload<'_>) -> Result<Value, String> {
+    #[cfg(test)]
+    if let Some(fixture) = backend.directory_upload_fixture.lock().map_err(|_| "隔离网盘不可用")?.as_mut() {
+        return fixture.call(url, body);
+    }
+    wire::send(&backend.engine.app_data, url, body)
 }
 
 pub(in crate::backend::products) fn read_account(
@@ -502,11 +538,10 @@ pub(in crate::backend::products) fn read_account(
     project: &str,
 ) -> Result<Value, String> {
     let (cwd, root) = project_directory(backend, project)?;
-    let app = &backend.engine.app_data;
-    let credential = token(app)?;
+    let credential = token(backend)?;
     let drive = Drive {
         token: &credential,
-        wire: |url: &Url, body: Payload<'_>| wire::send(app, url, body),
+        wire: |url: &Url, body: Payload<'_>| directory_wire(backend, url, body),
         current: || still_current(backend, &cwd, &root, project, &credential),
     };
     Ok(json!({"projectId":project,"accountId":drive.account()?}))
@@ -574,12 +609,7 @@ pub(in crate::backend::products) fn action(
                 .get(&batch.remote)
                 .and_then(Option::as_deref)
                 == Some(batch.id.as_str());
-            if batch.status == BatchStatus::Running && !active {
-                return Ok(batch.view(BatchStatus::NeedsReconcile,Some(&json!({"code":"PREVIOUS_PROCESS_RESULT_UNKNOWN","message":"上一进程的上传结果待回查。"}))));
-            }
-            let mut view = batch.view(batch.status, None);
-            view["active"] = active.into();
-            Ok(view)
+            Ok(batch.current_view(active))
         }
         Input::Run {
             project_id,
@@ -590,38 +620,115 @@ pub(in crate::backend::products) fn action(
             if !confirmed {
                 return Err("请确认原账号、源目录和目标路径后执行".into());
             }
-            run(backend, &project_id, &batch_id, &manifest_sha256, false, &|| Ok(()))
+            run(backend, &project_id, &batch_id, &manifest_sha256, false, None)
         }
         Input::Recover {
             project_id,
             batch_id,
             manifest_sha256,
-        } => run(backend, &project_id, &batch_id, &manifest_sha256, true, &|| Ok(())),
-        Input::ChatFile(upload) if upload.directory => {
-            (upload.guard)()?;
-            let plan = action(backend, Input::Plan {
-                project_id: upload.project_id.into(),
-                source_path: upload.source_path.into(),
-                remote_directory: upload.remote_directory.into(),
-                account_id: upload.account_id.into(),
-                approved_source_root: None,
-                confirmed: None,
-            })?;
-            let batch = plan["batchId"].as_str().ok_or("无法读取本次上传批次")?;
-            let digest = plan["manifestSha256"].as_str().ok_or("无法读取本次清单摘要")?;
-            run(backend, upload.project_id, batch, digest, false, upload.guard)
-                .or_else(|error| {
-                    let mut status = action(backend, Input::Status {
-                        project_id: upload.project_id.into(),
-                        batch_id: batch.into(),
-                    }).unwrap_or_else(|_| json!({"batchId":batch,"manifestSha256":digest,
-                        "status":"unknown"}));
-                    status["startError"] = error.into();
-                    Ok(status)
-                })
-        }
+        } => run(backend, &project_id, &batch_id, &manifest_sha256, true, None),
         Input::ChatFile(upload) => upload_chat_file(backend, upload),
     }
+}
+
+pub(in crate::backend::products) fn list(
+    backend: &Backend, project: &str, source: Option<&str>, remote: Option<&str>, account: Option<&str>,
+) -> Result<Value, String> {
+    let (cwd, root) = project_directory(backend, project)?;
+    let journal = Journal::open(&backend.engine.app_data)?;
+    let source = source.filter(|value| !value.is_empty()).map(|value| cwd.join(value));
+    let remote = remote.map(remote_path).transpose()?;
+    if account.is_some_and(|value| !valid_id(value)) {
+        return Err("网盘账号编号无效".into());
+    }
+    let targets = backend.product_upload_targets.lock().map_err(|_| "目录上传状态不可读取")?.clone();
+    let mut items = Vec::new();
+    let mut total = 0;
+    for key in journal.recent_keys()? {
+        let batch = journal.load(&key)?;
+        if batch.project_id != project || batch.registration.as_deref().is_some_and(|saved| saved != cwd) {
+            continue;
+        }
+        if batch.status == BatchStatus::Complete
+            || source.as_ref().is_some_and(|path| path != &batch.source)
+            || remote.is_some_and(|value| value != batch.remote)
+            || account.is_some_and(|value| value != batch.account_id)
+        {
+            continue;
+        }
+        total += 1;
+        if items.len() < 20 {
+            let active = targets.get(&batch.remote).and_then(Option::as_deref) == Some(batch.id.as_str());
+            let mut view = batch.current_view(active);
+            view.as_object_mut().expect("batch view").remove("results");
+            items.push(view);
+        }
+    }
+    product_scope(backend, project, &cwd, &root)?;
+    Ok(json!({"batches":items,"total":total}))
+}
+
+pub(in crate::backend::products) fn remember_preview(
+    backend: &Backend, thread: &str, turn: &str, project: &str, batch: &Value,
+) -> Result<(), String> {
+    if batch["status"] == "planned" && batch["active"] != true {
+        backend.product_upload_drafts.remember_directory(thread, turn, project,
+            batch["batchId"].as_str().ok_or("目录清单编号无效")?,
+            batch["manifestSha256"].as_str().ok_or("目录清单摘要无效")?)?;
+    }
+    Ok(())
+}
+
+pub(in crate::backend::products) fn chat_preview(
+    backend: &Arc<Backend>, thread: &str, turn: &str,
+) -> Result<Value, String> {
+    let Some(preview) = backend.product_upload_drafts.directory(thread, turn)? else {
+        return Ok(Value::Null);
+    };
+    if !latest_completed(backend, thread, turn)? { return Ok(Value::Null); }
+    preview_status(backend, preview)
+}
+
+fn preview_status(backend: &Arc<Backend>, preview: DirectoryDraft) -> Result<Value, String> {
+    let mut view = action(backend, Input::Status { project_id: preview.project, batch_id: preview.batch })?;
+    view["confirmationAccepted"] = preview.accepted.into();
+    Ok(view)
+}
+
+fn latest_completed(backend: &Backend, thread: &str, turn: &str) -> Result<bool, String> {
+    let server = backend.engine.server()?;
+    let latest = crate::conversations::sending::latest_turn(&server, thread)?;
+    Ok(latest["id"] == turn && latest["status"] == "completed" && server.owned_turn(thread).is_none())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(in crate::backend::products) struct PreviewConfirmation {
+    batch_id: String,
+    manifest_sha256: String,
+    confirmed: bool,
+}
+
+pub(in crate::backend::products) fn confirm_preview(
+    backend: &Arc<Backend>, thread: &str, turn: &str, input: PreviewConfirmation,
+) -> Result<Value, String> {
+    let original = backend.product_upload_drafts.directory(thread, turn)?
+        .filter(|preview| input.confirmed && preview.batch == input.batch_id && preview.manifest == input.manifest_sha256)
+        .ok_or("原会话的上传确认已失效")?;
+    if !latest_completed(backend, thread, turn)? {
+        return Err("会话已进入新的回合，请重新核对上传清单".into());
+    }
+    if original.accepted {
+        return preview_status(backend, original);
+    }
+    run(backend, &original.project, &original.batch, &original.manifest, false, Some(&original))
+}
+
+pub(in crate::backend::products) fn dismiss_preview(
+    backend: &Backend, thread: &str, turn: &str,
+) -> Result<Value, String> {
+    backend.product_upload_drafts.dismiss_directory(thread, turn)?;
+    Ok(Value::Null)
 }
 
 fn upload_chat_file(backend: &Backend, upload: AuthorizedChatFile<'_>) -> Result<Value, String> {
@@ -640,13 +747,13 @@ fn upload_chat_file(backend: &Backend, upload: AuthorizedChatFile<'_>) -> Result
     let app = &backend.engine.app_data;
     let journal = Journal::open(app)?;
     journal.check_overlaps(&target, upload.account_id, None)?;
-    let credential = token(app)?;
+    let credential = token(backend)?;
     let (source_path, source_directory) = source_dir(&cwd, parent, None)?;
     let source = Source::open(source_directory, file_name.into(), source_path.join(file_name))?;
     let store = SingleStore::open(app, &target)?;
     let drive = Drive {
         token: &credential,
-        wire: |url: &Url, body: Payload<'_>| wire::send(app, url, body),
+        wire: |url: &Url, body: Payload<'_>| directory_wire(backend, url, body),
         current: || {
             (upload.guard)()?;
             still_current(backend, &cwd, &root, upload.project_id, &credential)?;
@@ -681,7 +788,7 @@ fn run(
     key: &str,
     expected: &str,
     read_only: bool,
-    authorize: &dyn Fn() -> Result<(), String>,
+    preview: Option<&DirectoryDraft>,
 ) -> Result<Value, String> {
     let (cwd, root) = project_directory(backend, project)?;
     let app = &backend.engine.app_data;
@@ -699,14 +806,14 @@ fn run(
         return Err("已有执行断点，请先只读回查".into());
     }
     journal.check_overlaps(&batch.remote, &batch.account_id, Some(&batch.id))?;
-    let token = token(app)?;
+    let token = token(backend)?;
     let guard = || {
         still_current(backend, &cwd, &root, project, &token)?;
         journal.current()
     };
     let drive = Drive {
         token: &token,
-        wire: |url: &Url, body: Payload<'_>| wire::send(app, url, body),
+        wire: |url: &Url, body: Payload<'_>| directory_wire(backend, url, body),
         current: guard,
     };
     if drive.account()? != batch.account_id {
@@ -723,11 +830,18 @@ fn run(
         Some((path, folder))
     };
     guard()?;
-    authorize()?;
     batch.error = None;
     if !read_only {
         batch.status = BatchStatus::Running;
-        journal.save(&batch)?;
+        if let Some(preview) = preview {
+            let _session = backend.native_mutation.lock().map_err(|_| "会话操作暂不可用")?;
+            if !latest_completed(backend, &preview.thread, &preview.turn)? {
+                return Err("会话已进入新的回合，请重新核对上传清单".into());
+            }
+            backend.product_upload_drafts.accept_directory(preview, &|| journal.save(&batch))?;
+        } else {
+            journal.save(&batch)?;
+        }
     }
     let mut initial = batch.view(batch.status, None);
     initial["active"] = true.into();
@@ -740,7 +854,7 @@ fn run(
             let app = &backend.engine.app_data;
             let drive = Drive {
                 token: &token,
-                wire: |url: &Url, body: Payload<'_>| wire::send(app, url, body),
+                wire: |url: &Url, body: Payload<'_>| directory_wire(&backend, url, body),
                 current: || {
                     still_current(&backend, &cwd, &root, &project, &token)?;
                     journal.current()
@@ -936,6 +1050,64 @@ fn observed_file(raw: &Value, entry: &Entry) -> bool {
         && id(&raw["fs_id"]).or_else(|| id(&raw["fsid"])).is_some()
 }
 
+#[cfg(test)]
+pub(in crate::backend) struct DirectoryFixture {
+    existing: Value,
+    missing: Value,
+    uploaded: bool,
+}
+
+#[cfg(test)]
+impl DirectoryFixture {
+    fn call(&mut self, url: &Url, body: Payload<'_>) -> Result<Value, String> {
+        let query: BTreeMap<_, _> = url.query_pairs().collect();
+        match query.get("method").map(|value| value.as_ref()) {
+            Some("uinfo") => Ok(json!({"uk":1234})),
+            Some("list") if query["dir"] == "/apps/testing" =>
+                Ok(json!({"list":[{"path":"/apps/testing/resume","isdir":1,"fs_id":1}]})),
+            Some("list") if query["dir"] == "/apps/testing/resume" => {
+                let mut rows = vec![self.existing.clone()];
+                if self.uploaded { rows.push(self.missing.clone()); }
+                Ok(json!({"list":rows}))
+            }
+            Some("precreate") if !self.uploaded && matches!(body, Payload::Form(fields)
+                if fields.iter().any(|(key, value)| key == "path" && self.missing["path"] == *value)) => {
+                self.uploaded = true;
+                Ok(json!({"return_type":2,"fs_id":3}))
+            }
+            _ => Err("隔离网盘收到非预期操作".into()),
+        }
+    }
+}
+
+#[cfg(test)]
+pub(in crate::backend) fn seed_directory_fixture(backend: &Backend, project: &str) -> Result<Value, String> {
+    let (cwd, _) = project_directory(backend, project)?;
+    let source = cwd.join("resume-fixture");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(source.join("existing.txt"), "saved").unwrap();
+    std::fs::write(source.join("resume.txt"), "remaining").unwrap();
+    let entries = scan(&source, &ambient(&source)?, &|| Ok(()))?;
+    let mut batch = Batch {
+        id: "a".repeat(32), project_id: project.into(), source: source.clone(), registration: Some(cwd),
+        remote: "/apps/testing/resume".into(), account_id: "1234".into(),
+        entries, manifest_sha256: String::new(), status: BatchStatus::NeedsReconcile,
+        results: BTreeMap::new(), error: None,
+    };
+    let saved = |name: &str, fs_id: u32| {
+        let entry = batch.entries.iter().find(|entry| entry.relative == name).unwrap();
+        json!({"path":batch.target(name),"size":entry.size,"md5":entry.md5,"isdir":0,"fs_id":fs_id})
+    };
+    *backend.directory_upload_fixture.lock().unwrap() = Some(DirectoryFixture {
+        existing: saved("existing.txt", 2), missing: saved("resume.txt", 3), uploaded: false,
+    });
+    let existing_path = batch.target("existing.txt");
+    item(&mut batch, "existing.txt", existing_path, ItemStatus::Verified, Some("2".into()));
+    batch.manifest_sha256 = batch.digest()?;
+    Journal::open(&backend.engine.app_data)?.save(&batch)?;
+    Ok(batch.view(batch.status, None))
+}
+
 fn item(batch: &mut Batch, key: &str, path: String, status: ItemStatus, fs_id: Option<String>) {
     batch.results.insert(
         key.into(),
@@ -1023,6 +1195,22 @@ fn product_directory_manifest_keeps_fractional_timestamps() {
     let original = journal.load(&batch.id).unwrap();
     assert_eq!(original.entries[0].mtime_ms, mtime_ms);
     assert_eq!(original.digest().unwrap(), batch.manifest_sha256);
+}
+
+#[cfg(test)]
+#[test]
+fn directory_lookup_prioritizes_recent_activity_before_the_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = dunce::canonicalize(temp.path()).unwrap();
+    let journal = Journal::open(&app).unwrap();
+    for index in 0..22 {
+        let key = format!("{:032x}", index);
+        let file = std::fs::File::create(journal.path.join(format!("{key}.json"))).unwrap();
+        file.set_times(std::fs::FileTimes::new().set_modified(UNIX_EPOCH + std::time::Duration::from_secs(index + 1))).unwrap();
+    }
+    let keys = journal.recent_keys().unwrap();
+    assert_eq!(keys[0], format!("{:032x}", 21));
+    assert!(!keys[..20].contains(&"0".repeat(32)));
 }
 
 #[cfg(test)]

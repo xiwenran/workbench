@@ -29,6 +29,7 @@ import { conversationWorkflowContext, type ConversationWorkflow } from "@core/co
 import { messageWithKnowledgeReference } from '../../lib/knowledge-reference.js';
 import { ConversationApproval, ConversationQuestion, type ApprovalRequest } from "../ConversationApproval.js";
 import { ConversationPublishingPreview } from "../ConversationPublishingPreview.js";
+import { ConversationDirectoryUpload } from "../ConversationDirectoryUpload.js";
 import { ConversationControlBar } from "../ConversationControlBar.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { emptyRuntime, runtimeEvent, runtimeTerminalTurn, type ConversationControls } from "../../lib/conversation-controls.js";
@@ -158,7 +159,7 @@ function sameDraft(left: ConversationDraft, right: ConversationDraft) {
     && JSON.stringify(left.attachments ?? []) === JSON.stringify(right.attachments ?? []);
 }
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, onReviewPipelineTopic, onKnowledgeRequest, embedded = false, reopenUnfinishedOnEntry = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplates = [], onClearProductTemplate, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow, productConversation }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, onReviewPipelineTopic, onKnowledgeRequest, embedded = false, reopenUnfinishedOnEntry = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplates = [], onClearProductTemplate, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow, productConversation, researchJobId }: {
   controlledWorkflow?: { threadId:string;disabled:boolean;start?:(text:string)=>Promise<void>;send:(text:string)=>Promise<{turnId:string}>;stop:()=>Promise<unknown>;formatEntries?:(entries:import('../../lib/conversation-timeline.js').TimelineEntry[])=>import('../../lib/conversation-timeline.js').TimelineEntry[];results?:ReactNode;attachmentPreview?:ReactNode;attachFiles?:(files:File[])=>void };
   bootstrap: BootstrapState | null;
   embedded?: boolean;
@@ -170,6 +171,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     templates: ProductTemplate[];
   };
   insertTextRequest?: { requestId: string; text: string; threadId?: string; cwd?: string } | null;
+  researchJobId?: string;
   composerPlaceholder?: string;
   emptyTitle?: string;
   emptyMessage?: string;
@@ -1120,13 +1122,22 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         notifyTurnCompleted();
       }
     };
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     void (async () => {
       if (!freshThreadIds.current.has(threadId)) await refresh(threadId, true);
       if (disposed) return;
-      close = conversationApi.events(threadId, onEvent, () => { if (!disposed) session.dispatch({ type: "disconnected", threadId }); },
+      close = conversationApi.events(threadId, onEvent, () => {
+        if (disposed) return;
+        session.dispatch({ type: "disconnected", threadId });
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          if (!disposed) void refresh(threadId);
+        }, 1500);
+      },
         isTauriRuntime() ? undefined : eventAfterRef.current || undefined);
     })();
-    return () => { disposed = true; close(); setLarkMessages([]); setResearchAuthorizationMessage(""); setResearchAuthorizationPending(false); ++readSeq.current; readAbort.current?.abort(); olderAbort.current?.abort(); setApprovals([]); };
+    return () => { disposed = true; if (reconnectTimer) clearTimeout(reconnectTimer); close(); setLarkMessages([]); setResearchAuthorizationMessage(""); setResearchAuthorizationPending(false); ++readSeq.current; readAbort.current?.abort(); olderAbort.current?.abort(); setApprovals([]); };
   }, [threadId]);
 
   useEffect(() => () => { ++productHistoryRequest.current; }, [active]);
@@ -1368,6 +1379,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         ...(preparation && isTauriRuntime() ? { model: controls.model, effort: controls.effort } : controls),
         ...workflowInput(text + sourceHint),
         ...override,
+        ...(isTauriRuntime() && researchJobId ? { researchJobId } : {}),
         ...(!override && draft.trim() && !preparation && !controlledWorkflow ? {composerSource: composerSource(editComposerDraft(sentSource,text,false))} : {}),
         ...(productTemplate ? { productTemplateIds: productTemplates.map(template => template.id) } : {}),
         skillPaths: effectiveSkills.map(({ name, path }) => ({ name, path }))
@@ -1454,6 +1466,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const epoch = threadEpoch.current, referenceSnapshot = messageReference;
     const input: ConversationTurnInput = { ...controls, ...(draft.trim() && !preparation ? {composerSource:composerSource(editComposerDraft(draftSource.current,text,false))} : {}), ...workflowInput(text + (selectedSource && !preparation && !chatAnalysis ? `\n\n参考本地文件：${selectedSource}` : "")), ...(productTemplate ? { productTemplateIds: productTemplates.map(template => template.id) } : {}), skillPaths: effectiveSkills };
     const action = runningInputAction;
+    if (isTauriRuntime() && researchJobId && action !== "steer") input.researchJobId = researchJobId;
     sendLock.current = true;
     setWorking(true); setError("");
     setFollowupSendingThread(id);
@@ -1770,6 +1783,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (event.key === "ContextMenu" || event.key === "F10" && event.shiftKey) openConversationMenu(event, id, directory, title);
   };
   const executorThreadIds = new Set(collaboration.snapshot.tasks.flatMap(task => task.executorThreadId ? [task.executorThreadId] : []));
+  const isHiddenInternalThread = (id: string, title: string) =>
+    id !== threadId && /^Use the native image gen/i.test(title.trim());
   const relatedTasks = (controllerId: string) => [...new Map(collaboration.snapshot.tasks
     .filter(task => task.controllerThreadId === controllerId && task.executorThreadId)
     .map(task => [task.executorThreadId, task])).values()];
@@ -1778,7 +1793,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     <button className="conversation__new-chat" type="button" aria-label="新聊天" onClick={() => { void chooseThread(""); setThreadLoading(false); setThreadError(""); setOlderCursor(null); setOlderError(""); setDirectoryMenuOpen(false); }}><span aria-hidden="true">＋</span><span>新聊天</span></button>
     {preferencesError && <p className="conversation__load-state conversation__load-state--error" role="alert">{preferencesError}<button onClick={() => preferencesLoaded ? setPreferencesSaveRetry((value) => value + 1) : setPreferencesReload((value) => value + 1)}>重试</button></p>}
     <div className="conversation__nav-heading"><span>置顶</span></div>
-    {Object.entries(pinnedThreads).filter(([id]) => !executorThreadIds.has(id)).map(([id, pinned]) => {
+    {Object.entries(pinnedThreads).filter(([id, pinned]) => {
+      if (executorThreadIds.has(id)) return false;
+      const entry = allKnownThreads.find((thread) => thread.id === id) ?? { id, preview: pinned.title };
+      return !isHiddenInternalThread(id, originalThreadTitle(entry));
+    }).map(([id, pinned]) => {
       const entry = allKnownThreads.find((thread) => thread.id === id) ?? { id, preview: pinned.title };
       const displayTitle = threadTitle(entry);
       return <div className="conversation__nav-thread" key={id} onContextMenu={(event) => openConversationMenu(event, id, pinned.cwd, originalThreadTitle(entry))} onKeyDown={(event) => rowMenuKey(event, id, pinned.cwd, originalThreadTitle(entry))}>
@@ -1803,7 +1822,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         ...baseThreads, ...(!searchTerm ? threads.filter((entry) => listDirectory(entry) === directory) : [])
       ], threadId, items);
       const visible = sortSessionThreads(visibleCandidates.filter(entry => listDirectory(entry) === directory
-        && !executorThreadIds.has(entry.id) && !pinnedThreads[entry.id]), sentAt);
+        && !executorThreadIds.has(entry.id) && !pinnedThreads[entry.id]
+        && !isHiddenInternalThread(entry.id, originalThreadTitle(entry))), sentAt);
       return <div className="conversation__nav-project" key={directory}>
         <button className={`conversation__nav-project-toggle${cwd === directory ? " is-current" : ""}`} disabled={!preferencesLoaded || Boolean(unavailable)} title={directory} aria-expanded={openDirectories[directory] !== false} onClick={() => { applyCwd(directory); toggleDirectory(directory); }}><span className="conversation__chevron" aria-hidden="true">{openDirectories[directory] !== false ? "⌄" : "›"}</span><svg className="conversation__project-folder" viewBox="0 0 24 24" aria-hidden="true"><path fill="#E4A62D" d="M2 6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/><path fill="#F5C451" d="M2 10a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/></svg><span className="conversation__project-name">{directoryLabel(directory)}{unavailable ? " · 目录不可用" : ""}</span></button>
         {unavailable && <p className="conversation__load-state conversation__load-state--error">{unavailable.error || "目录不可用，请检查文件夹位置"}</p>}
@@ -1960,11 +1980,15 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
             onInspect={(entry) => setTaskDetailFocus((current) => ({ key: entry.key, request: current.request + 1 }))}
             onArtifact={showArtifact} /> : null}
           running={timelineRunning} runningStatus={status} sessionKey={threadId} localImageUrl={path => attachmentUrl({ path })}
+          onRetryMissingReply={threadId && !running && !working && !activeTurn && !preparation ? () => void send("继续") : undefined}
           onArtifact={showArtifact} onFileLink={threadId ? path=>void showFile(path) : undefined} onLoadDetail={({ turnId, item }, offset) => {
           if (!item.id || !threadId) throw new Error("这条记录没有可读取的详情标识。");
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
         }} />
         {followupSendingThread && followupSendingThread === threadId && <p className="conversation__process-waiting" role="status">发送中</p>}
+        {isTauriRuntime() && active && !preparation && !running && !activeTurn && lastTurn?.status === "completed"
+          && threadLink?.threadId === threadId && threadLink.projectId && threadLink.projectId === bootstrap?.businessWorkspaces?.products?.id
+          && <ConversationDirectoryUpload key={`${threadId}:${lastTurn.id}`} threadId={threadId} turnId={lastTurn.id} projectId={threadLink.projectId} />}
         {(!isTauriRuntime() || (threadLink?.threadId === threadId && 'rustPublishingTool' in threadLink && threadLink.rustPublishingTool === true))
           && !preparation && threadId && lastTurn?.status === "completed" && !running && !activeTurn &&
           <ConversationPublishingPreview key={`publishing:${threadId}:${lastTurn.id}`} threadId={threadId} />}

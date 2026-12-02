@@ -32,6 +32,8 @@ pub(super) use tool::bind_legacy as bind_legacy_conversation_tool;
 pub(super) use tool::{bind_legacy_wechat, bind_wechat};
 pub(crate) use tool::spec as conversation_tool_spec;
 pub(super) use upload::Board as ProductUploadDrafts;
+#[cfg(test)]
+pub(super) use upload::{seed_directory_fixture, DirectoryFixture};
 pub(super) mod settings;
 
 const PREFIX: &str = "/api/xiaohongshu-products/";
@@ -57,6 +59,7 @@ pub(super) enum Action {
     StartConversation,
     UploadAccount(String),
     DirectoryAccount(String),
+    DirectoryPreview(String, String, Method),
     UploadFile,
     UploadDrafts(String),
     ConfirmUpload,
@@ -89,6 +92,14 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "templates") => Some(Action::Add),
         (&Method::POST, "batches") => Some(Action::Batch),
         (&Method::POST, "drive/upload") => Some(Action::UploadFile),
+        (&Method::GET | &Method::POST | &Method::DELETE, path)
+            if uri.query().is_none() && path.starts_with("drive/upload/preview/") => {
+            let (thread, turn) = path.strip_prefix("drive/upload/preview/")?.split_once('/')?;
+            if !is_thread_id(thread) || turn.contains('/') || !crate::conversations::process::valid_turn_id(turn) {
+                return None;
+            }
+            Some(Action::DirectoryPreview(thread.into(), turn.into(), method.clone()))
+        }
         (&Method::POST, "drive/upload/approve") => Some(Action::ConfirmUpload),
         (&Method::POST, "drive/share") => Some(Action::Share),
         (&Method::POST, "feishu/source") => Some(Action::ProductSource),
@@ -206,6 +217,7 @@ pub(super) async fn handle(
             | Action::Batch
             | Action::StartConversation
             | Action::UploadFile
+            | Action::DirectoryPreview(_, _, Method::POST)
             | Action::ConfirmUpload
             | Action::Share
             | Action::ProductSource
@@ -324,6 +336,15 @@ pub(super) async fn handle(
                 StatusCode::OK,
                 upload::account(&backend, &project)?,
             )),
+            Action::DirectoryPreview(thread, turn, method) => {
+                let value = match method {
+                    Method::POST => upload::confirm_directory_preview(&backend, &thread, &turn,
+                        serde_json::from_slice(&body).map_err(|_| "目录确认参数无效")?)?,
+                    Method::DELETE => upload::dismiss_directory_preview(&backend, &thread, &turn)?,
+                    _ => upload::directory_chat_preview(&backend, &thread, &turn)?,
+                };
+                Ok(json_response(StatusCode::OK, value))
+            }
             Action::UploadFile => {
                 let mut value: Value =
                     serde_json::from_slice(&body).map_err(|_| "商品上传请求格式无效")?;
@@ -968,4 +989,22 @@ fn products_preserve_old_template_names_preview_bytes_and_batch_structure() {
         assert!(Path::new(batch["directories"][name].as_str().unwrap()).is_dir());
     }
     assert!(create_batch(&project, &root, "..", || Ok(())).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn directory_preview_route_accepts_non_uuid_turn_ids() {
+    let thread = "11111111-1111-4111-8111-111111111111";
+    let ok_uri: Uri = format!("{PREFIX}drive/upload/preview/{thread}/turn_42").parse().unwrap();
+    assert!(matches!(
+        route(&Method::GET, &ok_uri),
+        Some(Action::DirectoryPreview(t, turn, Method::GET)) if t == thread && turn == "turn_42"
+    ));
+    let numeric_uri: Uri = format!("{PREFIX}drive/upload/preview/{thread}/0").parse().unwrap();
+    assert!(matches!(
+        route(&Method::POST, &numeric_uri),
+        Some(Action::DirectoryPreview(_, turn, Method::POST)) if turn == "0"
+    ));
+    let bad_uri: Uri = format!("{PREFIX}drive/upload/preview/{thread}/a/b").parse().unwrap();
+    assert!(route(&Method::GET, &bad_uri).is_none());
 }

@@ -29,19 +29,20 @@
 .conversation__prose tbody tr:nth-child(even) { background: var(--ui-sidebar, #fafafa); }
 .conversation__checks summary:focus-visible, .conversation__code-toolbar button:focus-visible { outline: 2px solid var(--studio-success); outline-offset: 3px; }
 
-/* ===== 每轮过程卡片（参考 Grox「已处理」卡片，颜色与字号取自 ui-standard.css 的 --conv-* 令牌） ===== */
-.conversation__process { margin: 4px 0 10px; border-radius: var(--conv-card-radius); background: var(--conv-card-bg); box-shadow: var(--conv-card-shadow); min-width: 0; }
-.conversation__process-head { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 38px; padding: 0 14px; border: 0; border-radius: var(--conv-card-radius); background: transparent; text-align: left; font: inherit; color: var(--conv-status-color); }
+/* ===== 每轮过程与回复（轻折叠过程条 + 自然流式正文，去套娃外框） ===== */
+.conversation__process { margin: 6px 0 16px; border-radius: 0; background: transparent; box-shadow: none; min-width: 0; }
+.conversation__process-head { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-width: 0; min-height: 28px; padding: 3px 10px 3px 8px; border: 0; border-radius: 8px; background: transparent; text-align: left; font: inherit; color: var(--conv-meta-color); }
 button.conversation__process-head { cursor: pointer; }
-button.conversation__process-head:hover { background: var(--conv-card-hover); }
-.conversation__process:is(.is-open, :has(> .conversation__answer)) > .conversation__process-head { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-.conversation__process-check { flex: none; color: var(--conv-success); font-size: var(--conv-meta-size); font-weight: 600; }
-.conversation__process-title { flex: none; font-size: var(--conv-status-size); font-weight: var(--conv-status-weight); color: var(--conv-status-color); }
+button.conversation__process-head:hover { background: rgba(15, 23, 42, 0.045); }
+.conversation__process-check { flex: none; color: var(--conv-meta-color); font-size: var(--conv-meta-size); font-weight: 600; }
+.conversation__process-title { flex: none; font-size: var(--conv-meta-size); font-weight: 500; color: var(--conv-step-color); }
 .conversation__process-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--conv-meta-size); color: var(--conv-meta-color); font-variant-numeric: tabular-nums; }
 .conversation__process-flag { flex: none; font-size: var(--conv-meta-size); color: var(--conv-danger); }
-.conversation__process-body { padding: 2px 14px 12px 36px; min-width: 0; }
+.conversation__process-body { margin: 4px 0 10px 10px; padding: 2px 0 6px 14px; border-left: 1.5px solid rgba(15, 23, 42, 0.09); min-width: 0; }
 .conversation__process-body[hidden], .conversation__thinking-body[hidden], .conversation__tool-batch-body[hidden], .conversation__thinking-preview[hidden] { display: none; }
-.conversation__process-waiting { margin: 4px 0; font-size: var(--conv-step-size); color: var(--conv-meta-color); }
+.conversation__process-waiting { display: inline-flex; align-items: center; gap: 10px; margin: 6px 0; font-size: var(--conv-step-size); color: var(--conv-meta-color); }
+.conversation__missing-retry { border: 1px solid rgba(15, 23, 42, 0.14); border-radius: 7px; padding: 2px 10px; font-size: 12px; background: #ffffff; color: var(--t-text-primary, #1C1C1E); cursor: pointer; }
+.conversation__missing-retry:hover { border-color: var(--ac, #5A7CFF); color: var(--ac, #5A7CFF); }
 .conversation__process-attention { margin: -4px 0 10px; min-width: 0; font-size: var(--conv-meta-size); color: var(--conv-step-color); }
 .conversation__process-attention > summary { display: flex; align-items: center; gap: 12px; min-height: 30px; cursor: pointer; list-style: none; }
 .conversation__process-attention > summary::-webkit-details-marker { display: none; }
@@ -81,11 +82,11 @@ button.conversation__process-head:hover { background: var(--conv-card-hover); }
 .conversation__tool-batch-body .conversation__timeline-toggle small { font-size: var(--conv-meta-size); color: var(--conv-meta-color); font-variant-numeric: tabular-nums; }
 .conversation__tool-batch-body .conversation__activity-result { display: none; }
 
-/* 最终回答：左侧小助手标记，正文保持原有阅读字号 */
+/* 最终回答：流式自然排版，去掉冗余分隔线与外框感 */
 .conversation__answer { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
-.conversation__process > .conversation__answer { padding: 10px 14px 12px; border-top: 1px solid var(--conv-inner-bg); }
-.conversation__process > .conversation__process-attention { margin: 0 14px 4px 36px; }
-.conversation__answer-mark { margin-top: 6px; }
+.conversation__process > .conversation__answer { padding: 6px 2px 4px; border-top: 0; }
+.conversation__process > .conversation__process-attention { margin: 2px 0 6px 10px; }
+.conversation__answer-mark { margin-top: 6px; opacity: 0.78; }
 .conversation__answer-body { flex: 1; min-width: 0; }
 .conversation__answer-streaming { margin: 2px 0 0 2px; font-size: var(--conv-meta-size); color: var(--conv-meta-color); }
 .conversation__running { display: flex; align-items: center; gap: 8px; font-size: var(--conv-status-size); color: var(--conv-step-color); }

@@ -10,16 +10,16 @@ pub(crate) const PUBLISHING: &str = "workbench_publishing";
 pub(crate) const PRODUCT: &str = "tuyan_product";
 pub(crate) const MOBILE: &str = "tuyan_mobile_douyin";
 pub(crate) const BROWSER: &str = "tuyan_browser";
+pub(crate) const RESEARCH: &str = "tuyan_research";
 pub(crate) type Handler =
     Arc<dyn Fn(&Value, &dyn Fn() -> bool) -> Result<Value, String> + Send + Sync>;
 
 #[derive(Default)]
 pub(super) struct Registry {
-    bindings: HashMap<String, Bound>,
+    bindings: HashMap<String, HashMap<&'static str, Bound>>,
 }
 
 struct Bound {
-    tool: &'static str,
     handler: Handler,
     turn: Option<String>,
     once: bool,
@@ -27,15 +27,11 @@ struct Bound {
 
 impl Registry {
     pub(super) fn bind(&mut self, thread: &str, tool: &'static str, handler: Handler) {
-        let turn = self
-            .bindings
-            .remove(thread)
-            .filter(|prior| prior.tool == tool)
-            .and_then(|prior| prior.turn);
-        self.bindings.insert(
-            thread.to_owned(),
+        let tools = self.bindings.entry(thread.to_owned()).or_default();
+        let turn = tools.get(tool).and_then(|bound| bound.turn.clone());
+        tools.insert(
+            tool,
             Bound {
-                tool,
                 handler,
                 turn,
                 once: false,
@@ -44,45 +40,52 @@ impl Registry {
     }
 
     pub(super) fn bind_once(&mut self, thread: &str, tool: &'static str, handler: Handler) -> bool {
-        if self.bindings.get(thread).is_some_and(|bound| bound.turn.is_some()) {
+        let tools = self.bindings.entry(thread.into()).or_default();
+        if tools.values().any(|bound| bound.turn.is_some()) {
             return false;
         }
-        self.bindings.insert(thread.into(), Bound { tool, handler, turn: None, once: true });
+        tools.insert(tool, Bound { handler, turn: None, once: true });
         true
     }
 
-    pub(super) fn discard_once(&mut self, thread: &str) {
-        if self.bindings.get(thread).is_some_and(|bound| bound.once) {
-            self.bindings.remove(thread);
-        }
-    }
-
-    pub(super) fn discard_browser(&mut self, thread: &str) {
-        if self.bindings.get(thread).is_some_and(|bound| bound.tool == BROWSER) {
-            self.bindings.remove(thread);
+    pub(super) fn discard_once(&mut self, thread: &str, tool: &str) {
+        if let Some(tools) = self.bindings.get_mut(thread) {
+            if tools.get(tool).is_some_and(|bound| bound.once) {
+                tools.remove(tool);
+            }
+            if tools.is_empty() {
+                self.bindings.remove(thread);
+            }
         }
     }
 
     pub(super) fn started(&mut self, thread: &str, turn: &str) {
         if crate::conversations::is_thread_id(turn) {
-            if let Some(bound) = self.bindings.get_mut(thread) {
-                if bound.once && bound.turn.as_deref().is_some_and(|prior| prior != turn) {
-                    self.bindings.remove(thread);
-                } else {
+            if let Some(tools) = self.bindings.get_mut(thread) {
+                tools.retain(|_, bound| {
+                    if bound.once && bound.turn.as_deref().is_some_and(|prior| prior != turn) {
+                        return false;
+                    }
                     bound.turn = Some(turn.into());
-                }
+                    true
+                });
             }
         }
     }
 
     pub(super) fn completed(&mut self, thread: &str, turn: &str) {
-        if let Some(bound) = self.bindings.get_mut(thread) {
-            if bound.turn.as_deref() == Some(turn) {
-                if bound.once {
-                    self.bindings.remove(thread);
-                } else {
+        if let Some(tools) = self.bindings.get_mut(thread) {
+            tools.retain(|_, bound| {
+                if bound.turn.as_deref() == Some(turn) {
+                    if bound.once {
+                        return false;
+                    }
                     bound.turn = None;
                 }
+                true
+            });
+            if tools.is_empty() {
+                self.bindings.remove(thread);
             }
         }
     }
@@ -90,7 +93,8 @@ impl Registry {
     fn handler(&self, thread: &str, turn: &str, tool: &str) -> Option<Handler> {
         self.bindings
             .get(thread)
-            .filter(|bound| bound.turn.as_deref() == Some(turn) && bound.tool == tool)
+            .and_then(|tools| tools.get(tool))
+            .filter(|bound| bound.turn.as_deref() == Some(turn))
             .map(|bound| Arc::clone(&bound.handler))
     }
 }
@@ -167,7 +171,7 @@ impl Dispatch {
         let thread = params["threadId"].as_str().unwrap_or_default();
         let turn = params["turnId"].as_str().unwrap_or_default();
         let tool = params["tool"].as_str().unwrap_or_default();
-        if !matches!(tool, PUBLISHING | PRODUCT | MOBILE | BROWSER) {
+        if !matches!(tool, PUBLISHING | PRODUCT | MOBILE | BROWSER | RESEARCH) {
             reply(&self.writer, id, Err("这个工作台工具尚未接入重写版，未执行请求。".into()));
             return;
         }
@@ -261,12 +265,17 @@ fn netdisk_tool_requires_its_declared_thread_and_active_turn() {
     let other = "00000000-0000-4000-8000-000000000023";
     let mut registry = Registry::default();
     registry.bind(thread, PRODUCT, Arc::new(|_, _| Ok(json!({}))));
+    assert!(registry.bind_once(thread, BROWSER, Arc::new(|_, _| Ok(json!({})))));
     assert!(registry.handler(thread, turn, PRODUCT).is_none());
     registry.started(thread, turn);
     assert!(registry.handler(thread, turn, PRODUCT).is_some());
+    assert!(registry.handler(thread, turn, BROWSER).is_some());
     assert!(registry.handler(thread, turn, PUBLISHING).is_none());
     assert!(registry.handler(other, turn, PRODUCT).is_none());
     assert!(registry.handler(thread, other, PRODUCT).is_none());
     registry.completed(thread, turn);
     assert!(registry.handler(thread, turn, PRODUCT).is_none());
+    registry.started(thread, other);
+    assert!(registry.handler(thread, other, PRODUCT).is_some());
+    assert!(registry.handler(thread, other, BROWSER).is_none());
 }

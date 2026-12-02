@@ -75,6 +75,7 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value, selected: O
     let requested_project = input.get("projectId").map(|value| value.as_str().ok_or("项目编号无效")).transpose()?;
     let business = workspace.conversation_business(&cwd, requested_project).map_err(|error| error.to_string())?;
     let publishing = business.as_ref().is_some_and(|(kind, _)| *kind == "publishing");
+    let research = business.as_ref().is_some_and(|(kind, _)| *kind == "research");
     if let Some(project) = input.get("projectId") {
         if !project.is_string()
             || (business.is_none() && !workspace
@@ -104,7 +105,7 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value, selected: O
         .map(|(_, id)| json!({"projectId":id,"productWorkspace":{"task":"upload","templateImages":[]}}));
     let provider = input.get("provider").map(|value| value.as_str().filter(|provider| matches!(*provider, "openai" | "deepseek"))
         .ok_or("AI 服务选择无效")).transpose()?;
-    create_resolved(engine, &cwd, project, product_source, publishing, access, selected, provider)
+    create_resolved(engine, &cwd, project, product_source, publishing, research, access, selected, provider)
 }
 
 pub(crate) fn continue_from_history(
@@ -169,11 +170,11 @@ pub(crate) fn open_project_workflow(
         let server = engine.server()?;
         Ok(json!({"thread":read_linked_thread(&server, thread, &link)?,"link":link}))
     } else {
-        create_resolved(engine, cwd, Some(project), Some(origin), false, Access::ReadOnly, None, None)
+        create_resolved(engine, cwd, Some(project), Some(origin), false, false, Access::ReadOnly, None, None)
     }
 }
 
-fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>, publishing: bool, access: Access, selected: Option<&Identity>, provider: Option<&str>) -> Result<Value, String> {
+fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>, publishing: bool, research: bool, access: Access, selected: Option<&Identity>, provider: Option<&str>) -> Result<Value, String> {
     let mobile_tool = history_source.as_ref().and_then(mobile_note_id).is_some();
     let inherited = if mobile_tool { None } else { echo_permissions::native_config(&engine.home)? };
     let write = if let Some(policy) = &inherited {
@@ -221,14 +222,16 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     };
     let product_tool = history_source.as_ref().is_some_and(|source|
         matches!(source["productWorkspace"]["task"].as_str(),Some("drive"|"upload")));
-    if publishing {
-        input["dynamicTools"] = json!([crate::backend::conversation_tool_spec()]);
-    } else if product_tool {
-        input["dynamicTools"] = json!([crate::backend::product_tool_spec()]);
-    } else if mobile_tool {
-        input["dynamicTools"] = json!([crate::backend::mobile_tool_spec()]);
-    } else if history_source.is_none() {
-        input["dynamicTools"] = json!([crate::backend::browser_automation::tool_spec()]);
+    let browser = product_tool || (!publishing && history_source.is_none());
+    let mut tools = Vec::new();
+    if browser { tools.push(crate::backend::browser_automation::tool_spec()); }
+    if product_tool { tools.push(crate::backend::product_tool_spec()); }
+    if research { tools.push(crate::backend::research_conversation::spec()); }
+    if publishing { tools.push(crate::backend::conversation_tool_spec()); }
+    if mobile_tool { tools.push(crate::backend::mobile_tool_spec()); }
+    if !tools.is_empty() { input["dynamicTools"] = json!(tools); }
+    if write && (product_tool || research) {
+        input["config"]["features.request_permissions_tool"] = true.into();
     }
     let rules = echo_rules::binding_for_new(engine)?;
     let hooks = echo_hooks::configure_new(engine, &server, cwd.to_str().ok_or("工作目录不可用")?, &mut input["config"])?;
@@ -277,9 +280,9 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
         link["rustProductTool"] = Value::Bool(true);
     } else if mobile_tool {
         link["rustMobileTool"] = Value::Bool(true);
-    } else if history_source.is_none() {
-        link["rustBrowserTool"] = true.into();
     }
+    if browser { link["rustBrowserTool"] = true.into(); }
+    if research { link["rustResearchTool"] = true.into(); }
     if let Some(source) = history_source {
         link["historySource"] = source;
     }
@@ -306,7 +309,7 @@ pub(crate) fn workflow_turn(
 
 type BindLegacyProduct<'a> =
     &'a dyn Fn(&AppServer, &str, &str, &str, bool) -> Result<(), String>;
-type BindBrowser<'a> = &'a dyn Fn(&Arc<AppServer>, bool) -> Result<bool, String>;
+type BindBrowser<'a> = &'a dyn Fn(&Arc<AppServer>, bool, bool) -> Result<bool, String>;
 
 pub(crate) fn desktop_turn(
     engine: &Engine, workspace: &Workspace, thread: &str, input: &Value, closing: &AtomicBool,
@@ -363,7 +366,7 @@ pub fn queued_turn(
         Some((server, previous, closing)),
         legacy,
         None,
-        legacy_key.is_some().then_some(bind_browser),
+        Some(bind_browser),
     )
 }
 
@@ -397,9 +400,10 @@ fn send_turn(
                 "legacyPolicy",
                 "workingMode",
                 "approvalPreset",
+                "researchJobId",
             ]
         } else {
-            &["text", "composerText", "submissionId", "attachments", "execution", "workingMode", "approvalPreset"]
+            &["text", "composerText", "submissionId", "attachments", "execution", "workingMode", "approvalPreset", "researchJobId"]
         },
     )?;
     let expected = steer.then(|| expected_turn(input)).transpose()?;
@@ -408,6 +412,7 @@ fn send_turn(
         .transpose()?;
     let mode = working_mode(input)?;
     let preset = approval_preset(input)?;
+    let research_job = selected_research_job(input)?;
     let attachments = match input.get("attachments") {
         None => &[][..],
         Some(value) => value
@@ -470,6 +475,18 @@ fn send_turn(
         echo_permissions::native_config(&engine.home)?
     } else { None };
     let writable = if legacy.is_none() { writable_directory(link)? } else { None };
+    let research_directory = workspace.zip(link["projectId"].as_str()).is_some_and(|(workspace, project)| {
+        workspace.registered_business("research", project).ok().flatten()
+            .is_some_and(|registered| registered["status"] == "active" && registered["path"] == link["cwd"])
+    });
+    let research = link["rustResearchTool"] == true || research_directory;
+    if let Some(job) = research_job {
+        let (workspace, project) = workspace.zip(link["projectId"].as_str())
+            .filter(|_| research_directory && (plain_managed(link) || legacy.is_some()))
+            .ok_or("当前会话不属于所选采集记录的工作区")?;
+        crate::workspace::research::read_active(workspace, project, crate::workspace::research::Read::Job(job), None)
+            .map_err(|_| "所选采集记录已变化或不可读取，请重新选择")?;
+    }
     if preset.is_some() && (steer || link["rustMobileTool"] == true || link["rustPublishingTool"] == true
         || !(plain_managed(link) || legacy.is_some()) || workflow.is_some()) {
         return Err("此会话使用已登记的审批方式".into());
@@ -515,6 +532,9 @@ fn send_turn(
     }
     if let Some(preset) = preset {
         digest = format!("approval-v1:{preset}:{digest}");
+    }
+    if let Some(job) = research_job {
+        digest = format!("research-job-v1:{job}:{digest}");
     }
     let legacy_key = if legacy.is_some() {
         let key = legacy_policy_key(&input["legacyPolicy"])?;
@@ -630,8 +650,9 @@ fn send_turn(
                 return Err(LEGACY_POLICY_CHANGED.into());
             }
             if let Some(mode) = mode { policy.use_turn_mode(mode); }
-            legacy_turn_params = Some(policy.prepare(engine, &server, &thread, link, inherited.as_ref())?);
             let writable = selected_access.map(|_| true).or_else(|| inherited.as_ref().map(echo_permissions::allows_workspace_write));
+            legacy_turn_params = Some(policy.prepare(engine, &server, &thread, link, inherited.as_ref(),
+                bind_browser.is_some() && policy.product(writable).is_some_and(|(_, write)| write))?);
             legacy_product = policy.product(writable).map(|(project, writable)| (project.to_owned(), writable));
             verify_legacy_policy(engine, legacy.workspace, id, policy.key())?;
         } else if chat_analysis {
@@ -647,7 +668,7 @@ fn send_turn(
             native_input.push(json!({"type":"text","text":material,"text_elements":[]}));
         } else {
             let reload = preset == Some("custom") && thread["path"].is_string();
-            prepare_managed(&server, engine, id, link, access, inherited.as_ref(), reload)?;
+            prepare_managed(&server, engine, id, link, access, inherited.as_ref(), reload, research)?;
             if let Some(source) = link["historySource"]["sourceProductThreadId"].as_str() {
                 let first_message = match latest_turn(&server, id) {
                     Ok(turn) => turn.is_null(),
@@ -779,6 +800,20 @@ fn send_turn(
             }
         }
         if let Some(intent) = &suggestion { intent.attach(&mut params); }
+        if research && plain_managed(link) {
+            if !params["additionalContext"].is_object() { params["additionalContext"] = json!({}); }
+            params["additionalContext"]["tuyan.research-workspace"] = json!({
+                "kind":"application",
+                "value":"当前会话的工作区是内容雷达项目。核对已保存的采集时，优先调用已提供的 tuyan_research 工具。已有会话若没有该工具，可用原生目录工具查看项目内 research/collections 及原回执。用户要求处理项目外源码时，通过原生审批申请具体目录权限，保持本会话的业务归属。"
+            });
+        }
+        if let Some(job) = research_job {
+            if !params["additionalContext"].is_object() { params["additionalContext"] = json!({}); }
+            params["additionalContext"]["tuyan.research-selection"] = json!({
+                "kind":"application",
+                "value":format!("用户当前在内容雷达选中的已保存采集记录编号为 {job}。本轮提到「这个结果」时，使用此编号读取原记录。")
+            });
+        }
         if let Some(context) = product_handoff {
             if !params["additionalContext"].is_object() { params["additionalContext"] = json!({}); }
             params["additionalContext"]["tuyan.product-handoff"] = json!({"kind":"application","value":context});
@@ -817,8 +852,12 @@ fn send_turn(
                 return Err(message);
             }
         }
-        let browser_bound = match (bind_browser, &legacy_product) {
-            (Some(bind), None) if !continuation && suggestion.is_none() => bind(&server, legacy.is_some())?,
+        let browser_bound = match bind_browser {
+            Some(bind) if !continuation && suggestion.is_none() => {
+                let read_only = mode == Some("plan") || params["collaborationMode"]["mode"] == "plan"
+                    || link["rustProductTool"] == true || legacy_product.is_some();
+                bind(&server, legacy.is_some(), read_only)?
+            }
             _ => false,
         };
         let response = server.request("turn/start", params).map_err(|error| {
@@ -922,7 +961,7 @@ pub fn compact(engine: &Engine, workspace: &Workspace, id: &str, input: &Value) 
             return Err(LEGACY_POLICY_CHANGED.into());
         }
         let inherited = echo_permissions::native_config(&engine.home)?;
-        policy.prepare(engine, &server, &thread, link, inherited.as_ref())?;
+        policy.prepare(engine, &server, &thread, link, inherited.as_ref(), false)?;
         verify_legacy_policy(engine, workspace, id, expected)?;
     } else if link["controllerContinuation"]["state"] == "active" {
         super::collab_executor::prepare_controller_followup(engine, workspace, &server, id, link)?;
@@ -931,7 +970,7 @@ pub fn compact(engine: &Engine, workspace: &Workspace, id: &str, input: &Value) 
         let access = stored_access(link, writable)?;
         let inherited = if link["rustMobileTool"] == true { None } else { echo_permissions::native_config(&engine.home)? };
         if inherited.is_none() { access.verify_available(engine)?; }
-        prepare_managed(&server, engine, id, link, access, inherited.as_ref(), false)?;
+        prepare_managed(&server, engine, id, link, access, inherited.as_ref(), false, link["rustResearchTool"] == true)?;
     }
     server.compact(id)?;
     Ok(json!({"ok":true}))
@@ -1019,6 +1058,16 @@ pub(crate) fn product_tool_project(engine: &Engine, thread: &str) -> Result<Opti
     Ok(Some((project.into(), cwd, task.into())))
 }
 
+pub(crate) fn research_tool_project(engine: &Engine, thread: &str) -> Result<Option<(String, PathBuf)>, String> {
+    let links = index::links(engine)?;
+    let Some(link) = links.get(thread).filter(|link| plain_managed(link) && link["rustResearchTool"] == true) else {
+        return Ok(None);
+    };
+    let project = link["projectId"].as_str().filter(|id| is_thread_id(id)).ok_or("原采集项目无效")?;
+    let cwd = link["cwd"].as_str().map(PathBuf::from).filter(|path| path.is_absolute()).ok_or("原采集目录无效")?;
+    Ok(Some((project.into(), cwd)))
+}
+
 pub(crate) fn verify_product_handoff(engine: &Engine, workspace: &Workspace, server: &AppServer, project: &str, source: &str) -> Result<(), String> {
     let current = workspace.registered_business("products", project).map_err(|error| error.to_string())?
         .filter(|registered| registered["status"] == "active").ok_or("原商品工作区不可用")?;
@@ -1089,7 +1138,7 @@ fn managed_instructions(engine: &Engine, link: &Value) -> Result<Option<String>,
     Ok((!text.is_empty()).then_some(text))
 }
 
-fn prepare_managed(server: &AppServer, engine: &Engine, id: &str, link: &Value, access: Access, inherited: Option<&Value>, reload: bool) -> Result<(), String> {
+fn prepare_managed(server: &AppServer, engine: &Engine, id: &str, link: &Value, access: Access, inherited: Option<&Value>, reload: bool, research: bool) -> Result<(), String> {
     if reload || link["rustConnection"] != server.connection_nonce() {
         let mut params = json!({"threadId":id,"excludeTurns":true,"sandbox":"read-only","approvalPolicy":access.approval(),"approvalsReviewer":access.reviewer(),"deferGoalContinuation":true,
             "config":{"features.goals":false}});
@@ -1097,6 +1146,9 @@ fn prepare_managed(server: &AppServer, engine: &Engine, id: &str, link: &Value, 
             let cfg = crate::backend::ai_providers::deepseek_thread_config(&engine.app_data)?;
             params["modelProvider"] = json!("deepseek");
             params["config"] = cfg;
+        }
+        if access != Access::ReadOnly && (link["rustProductTool"] == true || research) {
+            params["config"]["features.request_permissions_tool"] = true.into();
         }
         if link["rustBoundEcho"] == true {
             let cwd = link["cwd"].as_str().ok_or("会话目录无效")?;
@@ -1148,10 +1200,11 @@ pub fn queue_target(engine: &Engine, workspace: &Workspace, id: &str, previous: 
 pub fn validate_queue(input: &Value) -> Result<(), String> {
     require_fields(
         input,
-        &["text", "composerText", "submissionId", "attachments", "execution", "workingMode", "approvalPreset"],
+        &["text", "composerText", "submissionId", "attachments", "execution", "workingMode", "approvalPreset", "researchJobId"],
     )?;
     working_mode(input)?;
     approval_preset(input)?;
+    selected_research_job(input)?;
     let text = input["text"]
         .as_str()
         .filter(|text| !text.trim().is_empty() && text.encode_utf16().count() <= 250_000)
@@ -1235,7 +1288,7 @@ fn current_turn(
     Ok((server, owned))
 }
 
-fn latest_turn(server: &AppServer, id: &str) -> Result<Value, String> {
+pub(crate) fn latest_turn(server: &AppServer, id: &str) -> Result<Value, String> {
     let mut latest = server.request(
         "thread/turns/list",
         json!({"threadId":id,"limit":1,"sortDirection":"desc","itemsView":"full"}),
@@ -1260,6 +1313,12 @@ pub(super) fn read_linked_thread(server: &AppServer, id: &str, link: &Value) -> 
         return Err("原生会话归属不符".into());
     }
     Ok(thread)
+}
+
+fn selected_research_job(input: &Value) -> Result<Option<&str>, String> {
+    input.get("researchJobId").map(|value| {
+        value.as_str().filter(|id| is_thread_id(id)).ok_or_else(|| "所选采集记录编号无效".into())
+    }).transpose()
 }
 
 fn require_fields(input: &Value, allowed: &[&str]) -> Result<(), String> {

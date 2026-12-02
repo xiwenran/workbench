@@ -12,7 +12,7 @@ const OLD_WORKBENCH_TOOLS: &[&str] = &[
     "github_project_mappings", "lark_connection_status", "lark_common_targets",
     "tuyan_spawn_task", "tuyan_read_task", "tuyan_stop_task",
 ];
-const PRODUCT_GUIDANCE: &str = "当前回合已接回原商品工具 tuyan_product。网盘账号、目录和进度均通过该工具处理。目录查询使用 mcp_call。本人本轮发出明确的「上传目录」指令时，使用 netdisk_upload 和 mode=chatDirectory，sourcePath、remoteDirectory、expectedAccountId 保持指令原文中的取值。进度使用 chatStatus，只读回查使用 chatRecover。工具不可用时报告工具错误，终端和工作台 CLI 不承接此回合的商品授权。";
+const PRODUCT_GUIDANCE: &str = "当前回合已接回原商品工具 tuyan_product。网盘账号和目录可用 mcp_call 查询。续传先用 netdisk_upload 的 chatStatus 查询。省略 batchId 时按活动时间列出本项目未完成批次，可按 sourcePath、remoteDirectory、expectedAccountId 精确筛选；有多项符合本轮要求时请核对。结果未明用 chatRecover 只读回查。确认已找到原批次时，用 chatDirectory 和原 batchId 准备会话内的上传清单。首次上传用 chatDirectory、sourcePath、remoteDirectory，可带本人指定的 expectedAccountId。用户在会话清单里确认账号、源目录和目标后才执行。项目内文件、代码和日志可通过原生工具排查。";
 
 pub(crate) struct Policy {
     key: String,
@@ -184,6 +184,7 @@ impl Policy {
         thread: &Value,
         link: &Value,
         inherited: Option<&Value>,
+        request_directory: bool,
     ) -> Result<Value, String> {
         if !recovery::supports_runtime(engine) || !recovery::matches_thread(thread, link) {
             return Err("旧会话与原生引擎的归属无法确认".into());
@@ -207,6 +208,9 @@ impl Policy {
         self.apply_execution(engine, &mut turn)?;
         let config = server.request("config/read", json!({"cwd":cwd,"includeLayers":true}))?;
         let mut config = recovery::recovery_config(server, &config["config"], false)?;
+        if request_directory {
+            config["features.request_permissions_tool"] = true.into();
+        }
         let hook_binding = &link["echoHooks"];
         if inherited.is_some() {
             echo_hooks::configure_new(engine, server, cwd, &mut config)?;

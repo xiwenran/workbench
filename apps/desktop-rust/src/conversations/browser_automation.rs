@@ -33,13 +33,13 @@ fn eligible(link: &serde_json::Value, legacy: bool) -> bool {
         "collaboration",
         "chatAnalysis",
         "preparation",
-        "historySource",
         "taskId",
         "workflowKind",
     ]
     .iter()
     .all(|field| link[*field].is_null())
-        && ["rustPublishingTool", "rustProductTool", "rustMobileTool"]
+        && (link["historySource"].is_null() || (!legacy && link["rustProductTool"] == true))
+        && ["rustPublishingTool", "rustMobileTool"]
             .iter()
             .all(|field| link[*field] != true)
 }

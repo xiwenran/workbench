@@ -1425,6 +1425,60 @@ fn native_old_product_continues_with_bound_echo_and_product_tools() {
     wait_turn(&time, events, response["turnId"].as_str().unwrap());
     assert!(product_worked.load(Ordering::SeqCst), "旧商品会话没有回传商品工作区的只读结果");
 
+    let batch = http.seed_directory_resume_fixture(product["id"].as_str().unwrap()).unwrap();
+    let send_product = |text: &str| {
+        let events = server.subscribe();
+        let reply = post(&origin, &format!("{path}/turns"), &session, &json!({
+            "text":text,"workingMode":"default","legacyPolicy":history["legacySendPolicy"]["key"]
+        }).to_string());
+        assert!(reply.starts_with("HTTP/1.1 201"), "{reply}");
+        let reply: Value = serde_json::from_str(reply.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let turn = reply["turnId"].as_str().unwrap().to_owned();
+        wait_turn(&time, events, &turn);
+        turn
+    };
+    let status = || -> Value {
+        let reply = post(&origin, "/api/xiaohongshu-products/drive/upload", &session, &json!({
+            "mode":"directory","phase":"status","projectId":product["id"],"batchId":batch["batchId"]
+        }).to_string());
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        serde_json::from_str(reply.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    let wait_status = |expected: &str| {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let saved = status();
+            if saved["status"] == expected && saved["active"] != true { return saved; }
+            assert!(std::time::Instant::now() < until, "{saved}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    send_product("继续刚才那批 fixture-directory-recover");
+    let product_thread = server.request("thread/read", json!({"threadId":id,"includeTurns":false})).unwrap();
+    let product_rollout = fs::read_to_string(product_thread["thread"]["path"].as_str().unwrap()).unwrap();
+    assert!(product_rollout.lines().any(|line| line.contains("function_call_output")
+        && line.contains("directory-recover-call") && line.contains("manifestSha256")), "{}",
+        product_rollout.lines().filter(|line| line.contains("function_call_output") && line.contains("directory-"))
+            .collect::<Vec<_>>().join("\n"));
+    assert_eq!(wait_status("planned")["results"]["existing.txt"]["status"], "verified");
+    let approval = json!({"batchId":batch["batchId"],"manifestSha256":batch["manifestSha256"],"confirmed":true}).to_string();
+    let card_route = |turn: &str| format!("/api/xiaohongshu-products/drive/upload/preview/{id}/{turn}");
+    let outdated = card_route(&send_product("请核对原批次 fixture-directory-card-a"));
+    let preview = empty_request("GET", &origin, &outdated, &session);
+    assert!(preview.contains(batch["batchId"].as_str().unwrap()), "{preview}");
+    send_product("先等等，我要再看一下");
+    let stale = post(&origin, &outdated, &session, &approval);
+    assert!(stale.contains("重新核对上传清单"), "{stale}");
+    assert_eq!(status()["status"], "planned");
+    let current = card_route(&send_product("按同一批准备续传 fixture-directory-card-b"));
+    let confirmed = post(&origin, &current, &session, &approval);
+    assert!(confirmed.starts_with("HTTP/1.1 200"), "{confirmed}");
+    let done = wait_status("complete");
+    assert_eq!(done["batchId"], batch["batchId"]);
+    assert_eq!(done["results"]["existing.txt"]["fsId"], "2");
+    assert_eq!(done["results"]["resume.txt"]["fsId"], "3");
+    assert!(delete(&origin, &current, &session).contains("该批次已经确认"));
+
     let events = server.subscribe();
     let active = post(&origin, &format!("{path}/turns"), &session, &json!({"text":"fixture-hold-active",
         "workingMode":"default","legacyPolicy":history["legacySendPolicy"]["key"]}).to_string());
@@ -1487,12 +1541,73 @@ fn native_old_product_continues_with_bound_echo_and_product_tools() {
     assert!(handoff_worked.load(Ordering::SeqCst), "未收到带原会话摘录及商品工具的新回合");
 
     let research = &bootstrap["businessWorkspaces"]["research"];
+    let job = uuid::Uuid::new_v4().to_string();
+    let job_dir = Path::new(research["path"].as_str().unwrap()).join("research/collections").join(&job);
+    fs::create_dir_all(&job_dir).unwrap();
+    fs::write(job_dir.join("job.json"), json!({
+        "id":job,"projectId":research["id"],"source":"link","target":"https://example.test/work",
+        "createdAt":"2026-12-02T00:00:00Z","status":"complete","title":"雷达隔离回执样本",
+        "message":"本地样本","warnings":[],"items":[{"title":"样本作品","text":"样本文字","comments":[]}]
+    }).to_string()).unwrap();
     let ordinary = post(&origin, "/api/conversations", &session,
         &json!({"projectId":research["id"],"cwd":research["path"]}).to_string());
     assert!(ordinary.starts_with("HTTP/1.1 201"), "{ordinary}");
     let ordinary: Value = serde_json::from_str(ordinary.split_once("\r\n\r\n").unwrap().1).unwrap();
     let ordinary_id = ordinary["thread"]["id"].as_str().unwrap();
     let ordinary_turn = format!("/api/conversations/{ordinary_id}/turns");
+    let events = server.subscribe();
+    let sent = post(&origin, &ordinary_turn, &session, &json!({
+        "text":"这个结果不对，帮我查一下 fixture-research-jobs",
+        "researchJobId":job,
+        "approvalPreset":"request",
+        "execution":{"model":"gpt-6-sol","effort":"medium"}
+    }).to_string());
+    assert!(sent.starts_with("HTTP/1.1 201"), "{sent}");
+    let sent: Value = serde_json::from_str(sent.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let turn = wait_turn(&time, events, sent["turnId"].as_str().unwrap());
+    assert_eq!(turn["params"]["threadId"], ordinary_id);
+    let thread = server.request("thread/read", json!({"threadId":ordinary_id,"includeTurns":false})).unwrap();
+    let file = fs::read_to_string(thread["thread"]["path"].as_str().unwrap()).unwrap();
+    let metadata: Value = serde_json::from_str(file.lines().next().unwrap()).unwrap();
+    let names: Vec<_> = metadata["payload"]["dynamic_tools"].as_array().unwrap().iter()
+        .filter_map(|tool| tool["name"].as_str()).collect();
+    assert!(names.contains(&"tuyan_browser") && names.contains(&"tuyan_research"));
+    assert!(file.lines().any(|line| line.contains("tuyan.research-selection") && line.contains(&job)));
+    assert!(file.contains("research-jobs-call") && file.contains("雷达隔离回执样本"),
+        "原生记录未收到已保存的雷达任务：{}",
+        file.lines().filter(|line| line.contains("function_call_output") && line.contains("research-jobs-call"))
+            .collect::<Vec<_>>().join("\n"));
+    #[cfg(unix)]
+    {
+        let extra = safe_subdir(&root.path().canonicalize().unwrap(), "fixture-extra-source").unwrap();
+        let events = server.subscribe();
+        let sent = post(&origin, &ordinary_turn, &session, &json!({
+            "text":format!("fixture-extra-directory {}",extra.display()),
+            "approvalPreset":"request",
+            "execution":{"model":"gpt-6-sol","effort":"medium"}
+        }).to_string());
+        assert!(sent.starts_with("HTTP/1.1 201"), "{sent}");
+        let sent: Value = serde_json::from_str(sent.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let turn_id = sent["turnId"].as_str().unwrap();
+        let (events, approval) = wait_event(&time, events, "item/permissions/requestApproval");
+        assert_eq!(approval["params"]["threadId"], ordinary_id);
+        assert_eq!(approval["params"]["turnId"], turn_id);
+        assert!(approval["params"]["permissions"].to_string().contains(extra.to_str().unwrap()));
+        let route = format!("/api/conversations/{ordinary_id}/approvals/{}", approval["requestId"].as_str().unwrap());
+        let reply = post(&origin, &route, &session, &json!({
+            "connectionNonce":approval["connectionNonce"],"permissions":approval["params"]["permissions"],"scope":"turn"
+        }).to_string());
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        let done = wait_turn(&time, events, turn_id);
+        assert_eq!(done["params"]["threadId"], ordinary_id);
+        let proof = fs::read_to_string(extra.join("fixture-proof.txt"));
+        assert_eq!(proof.as_deref().ok(), Some("works"), "{}",
+            fs::read_to_string(thread["thread"]["path"].as_str().unwrap()).unwrap().lines()
+                .filter(|line| line.contains("extra-directory-write-call") || line.contains("extra-directory-permissions-call"))
+                .collect::<Vec<_>>().join("\n"));
+        assert_eq!(server.request("thread/read", json!({"threadId":ordinary_id,"includeTurns":false}))
+            .unwrap()["thread"]["cwd"], research["path"]);
+    }
     let business_manifest = links.with_file_name("business-workspaces.json");
     let skill_path = links.parent().unwrap().join("codex/skills/social-research/SKILL.md");
     let send_plain = |text, warning: bool, preset: Option<&str>| {
@@ -1647,6 +1762,45 @@ fn serve_fixture(
                                     } else if handoff && !text.contains("handoff-tool-call") {
                                         fixture_events(number, json!({"type":"function_call","id":"handoff-tool-fixture","call_id":"handoff-tool-call",
                                             "name":"tuyan_product","arguments":"{\"operation\":\"workspace\",\"arguments\":{}}"}))
+                                    } else if latest.contains("fixture-directory-recover") && !text.contains("directory-recover-call") {
+                                        let prior = payload["input"].as_array().into_iter().flatten()
+                                            .find(|item| item["type"] == "function_call_output" && item["call_id"] == "directory-find-call");
+                                        if let Some(prior) = prior {
+                                            let matches: Value = serde_json::from_str(prior["output"].as_str().unwrap()).unwrap();
+                                            let batch = &matches["result"]["batches"][0];
+                                            fixture_events(number, json!({"type":"function_call","id":"fixture-directory-recover","call_id":"directory-recover-call",
+                                                "name":"tuyan_product","arguments":json!({"operation":"netdisk_upload","arguments":{
+                                                    "mode":"chatRecover","batchId":batch["batchId"],"manifestSha256":batch["manifestSha256"]
+                                                }}).to_string()}))
+                                        } else {
+                                            fixture_events(number, json!({"type":"function_call","id":"fixture-directory-find","call_id":"directory-find-call",
+                                                "name":"tuyan_product","arguments":json!({"operation":"netdisk_upload",
+                                                    "arguments":{"mode":"chatStatus","sourcePath":"resume-fixture","remoteDirectory":"/apps/testing/resume"}
+                                                }).to_string()}))
+                                        }
+                                    } else if let Some(card) = ["fixture-directory-card-a","fixture-directory-card-b"].into_iter()
+                                        .find(|card| latest.contains(card) && !payload["input"].as_array().into_iter().flatten()
+                                            .any(|item| item["type"] == "function_call_output" && item["call_id"] == *card)) {
+                                        fixture_events(number, json!({"type":"function_call","id":format!("{card}-request"),"call_id":card,
+                                            "name":"tuyan_product","arguments":json!({"operation":"netdisk_upload","arguments":{
+                                                "mode":"chatDirectory","batchId":"a".repeat(32)
+                                            }}).to_string()}))
+                                    } else if latest.contains("fixture-research-jobs") && !text.contains("research-jobs-call") {
+                                        fixture_events(number, json!({"type":"function_call","id":"research-jobs-fixture","call_id":"research-jobs-call",
+                                            "name":"tuyan_research","arguments":"{\"operation\":\"jobs\"}"}))
+                                    } else if let Some(directory) = payload["input"].as_array().into_iter().flatten()
+                                        .rfind(|item| item["role"] == "user")
+                                        .and_then(|item| item["content"].as_array())
+                                        .and_then(|parts| parts.iter().find_map(|part| part["text"].as_str()?.strip_prefix("fixture-extra-directory "))) {
+                                        if !text.contains("extra-directory-permissions-call") {
+                                            fixture_events(number, json!({"type":"function_call","id":"fixture-extra-request","call_id":"extra-directory-permissions-call",
+                                                "name":"request_permissions","arguments":json!({"reason":"隔离源码目录演练","permissions":{
+                                                    "file_system":{"write":[directory]}
+                                                }}).to_string()}))
+                                        } else if !text.contains("extra-directory-write-call") {
+                                            fixture_events(number, json!({"type":"function_call","id":"fixture-extra-write","call_id":"extra-directory-write-call",
+                                                "name":"exec_command","arguments":json!({"cmd":"printf works > fixture-proof.txt","workdir":directory}).to_string()}))
+                                        } else { provider_response(number, false, false) }
                                     } else { provider_response(number, approval, write) };
                                     Response::new(Full::new(Bytes::from(response)))
                                 } else {

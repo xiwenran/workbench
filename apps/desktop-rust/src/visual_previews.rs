@@ -70,7 +70,10 @@ fn encode(image: DynamicImage) -> Result<Option<Vec<u8>>, image::ImageError> {
 fn requires_png(bytes: &[u8]) -> bool {
     let mut chunks = &bytes[8..];
     while let Some(header) = chunks.get(..8) {
-        let size = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
+        let Ok(len_bytes) = header[..4].try_into() else {
+            return true;
+        };
+        let size = u32::from_be_bytes(len_bytes) as usize;
         let kind = &header[4..];
         if matches!(
             kind,

@@ -307,6 +307,7 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
         bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={projectId}
         skillConfigurationRevision={skillConfigurationRevision} composerPlaceholder="粘贴作品分享链接，读取正文或分析已保存资料…"
         insertTextRequest={insertText?.projectId === projectId ? insertText : null}
+        researchJobId={result?.id}
         onTurnCompleted={refresh} onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory} /></div>}
     </main>
   </div>;

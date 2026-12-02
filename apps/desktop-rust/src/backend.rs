@@ -32,6 +32,7 @@ mod research_media;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod research_youtube;
 mod research_topics;
+pub(crate) mod research_conversation;
 mod knowledge;
 pub(crate) mod knowledge_sync;
 pub(crate) mod collaboration;
@@ -157,7 +158,10 @@ impl Engine {
                     .map_err(|error| error.to_string())?,
             ));
         }
-        Ok(Arc::clone(connection.as_ref().expect("opened connection")))
+        connection
+            .as_ref()
+            .map(Arc::clone)
+            .ok_or_else(|| "内置引擎连接初始化失败".to_owned())
     }
 
     pub(crate) fn reset_connection(&self) {
@@ -184,6 +188,8 @@ struct Backend {
     product_prices: Mutex<()>,
     product_upload_targets: Arc<Mutex<std::collections::HashMap<String,Option<String>>>>,
     product_upload_drafts: products::ProductUploadDrafts,
+    #[cfg(test)]
+    directory_upload_fixture: Mutex<Option<products::DirectoryFixture>>,
     selected_images: crate::conversations::preview::SelectedImages,
     queues: turn_queue::Queues,
     visual_pending: Mutex<std::collections::HashSet<(String, String)>>,
@@ -253,6 +259,13 @@ fn read_research_record(backend: &Backend, project: &str, job: &str) -> Result<V
         .map_err(|error| error.to_string())
 }
 
+fn read_active_research(backend: &Backend, project: &str, action: crate::workspace::research::Read<'_>) -> Result<Value, String> {
+    let active = backend.research_pending.lock().map_err(|_| "采集状态暂不可读取")?
+        .as_ref().filter(|active| active.project == project).map(|active| active.id.clone());
+    crate::workspace::research::read_active(&backend.workspace, project, action, active.as_deref())
+        .map_err(|error| error.to_string())
+}
+
 pub(crate) struct McpVerification {
     connection: Arc<AppServer>,
     request: crate::codex::Verification,
@@ -263,6 +276,11 @@ impl McpVerification {
 }
 
 impl Server {
+    #[cfg(test)]
+    pub(crate) fn seed_directory_resume_fixture(&self, project: &str) -> Result<Value, String> {
+        products::seed_directory_fixture(&self.backend, project)
+    }
+
     pub(crate) fn prepare_research_copy(&self, selection: ResearchCopy)
         -> impl FnOnce() -> Result<String, String> + Send + 'static {
         let backend = Arc::clone(&self.backend);
@@ -512,6 +530,8 @@ impl Server {
             product_prices: Mutex::new(()),
             product_upload_targets: Default::default(),
             product_upload_drafts: Default::default(),
+            #[cfg(test)]
+            directory_upload_fixture: Default::default(),
             selected_images: selected_images.clone(),
             queues,
             visual_pending: Mutex::new(Default::default()),
@@ -939,9 +959,7 @@ async fn route(
         let path = path.to_owned();
         state_json(backend.clone(), move |backend| {
             let (project, action) = crate::workspace::research::route(&path).ok_or("采集记录路径无效")?;
-            let active = backend.research_pending.lock().map_err(|_| "采集状态暂不可读取")?
-                .as_ref().filter(|active| active.project == project).map(|active| active.id.clone());
-            crate::workspace::research::read_active(&backend.workspace, project, action, active.as_deref())
+            Ok(read_active_research(backend, project, action)?)
         }).await
     } else if let Some(project) = publishing::route(method, path) {
         publishing::handle(backend.clone(), project).await
@@ -1806,11 +1824,12 @@ async fn sending_request(
                     publishing::bind_conversation_tool(&backend, &thread)?;
                     products::bind_conversation_tool(&backend, &thread, input["workingMode"] == "plan")?;
                     mobile_douyin::conversation::bind(&backend, &thread)?;
+                    research_conversation::bind(&backend, &thread)?;
                 }
                 let mut response = crate::conversations::sending::desktop_turn(&backend.engine, &backend.workspace,
                     &thread, &input, &backend.closing,
                     &|server, id, project, key, writable| products::bind_legacy_conversation_tool(&backend, server, id, project, key, writable),
-                    &|server, legacy| browser_automation::bind(&backend, server, &thread, legacy))?;
+                    &|server, legacy, read_only| browser_automation::bind(&backend, server, &thread, legacy, read_only))?;
                 if input["submissionId"].as_str().is_some_and(|id| backend.queues.confirm_submission(&thread, id).is_err()) {
                     response["warning"] = "消息已发送，排队回执未能更新".into();
                 }

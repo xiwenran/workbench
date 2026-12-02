@@ -383,11 +383,12 @@ type TurnViewProps = {
   lastInTurn: boolean;
   onInspectEntry: (key: string) => void;
   onFileLink?: (path: string) => void;
+  onRetryMissingReply?: () => void;
   row: (entry: TimelineEntry) => ReactNode;
 };
 
 /** 追加输入从原生发送位置开始新段，用户消息保留在过程卡片外。 */
-function TurnView({ entries, running, waiting, runningStatus, sessionKey, focusedEntryKey, focusRequest, taskTurnId, lastInTurn, onInspectEntry, onFileLink, row }: TurnViewProps) {
+function TurnView({ entries, running, waiting, runningStatus, sessionKey, focusedEntryKey, focusRequest, taskTurnId, lastInTurn, onInspectEntry, onFileLink, onRetryMissingReply, row }: TurnViewProps) {
   const turnId = entries[0]?.turnId ?? "";
   const processKey = `${turnId}:${entries[0]?.key ?? ""}`;
   const complete = !running;
@@ -465,12 +466,15 @@ function TurnView({ entries, running, waiting, runningStatus, sessionKey, focuse
           {streaming && <p className="conversation__answer-streaming" role="status">正在输出…</p>}
         </div>
       </div>}
-      {missingReply && <p className="conversation__process-waiting" role="status">本轮已结束，未生成最终回复。{showCard && "可展开处理记录查看此前的输出。"}</p>}
+      {missingReply && <p className="conversation__process-waiting" role="status">
+        <span>本轮已结束，未生成最终回复。{showCard && "可展开处理记录查看此前的输出。"}</span>
+        {onRetryMissingReply && <button type="button" className="conversation__missing-retry" onClick={onRetryMissingReply}>继续</button>}
+      </p>}
     </section>}
   </>;
 }
 
-export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAgent, onLoadDetail, initialCount = 80, taskTurnId = "", taskSummary, focusedEntryKey: requestedEntryKey = "", focusRequest: requestedFocusRequest = 0, onSubtask, readOnly = false, mediaThreadId = "", localImageUrl = toFileUrl, afterTurn, running = false, runningStatus = "", sessionKey = "" }: {
+export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAgent, onLoadDetail, initialCount = 80, taskTurnId = "", taskSummary, focusedEntryKey: requestedEntryKey = "", focusRequest: requestedFocusRequest = 0, onSubtask, readOnly = false, mediaThreadId = "", localImageUrl = toFileUrl, afterTurn, running = false, runningStatus = "", sessionKey = "", onRetryMissingReply }: {
   entries: TimelineEntry[];
   onArtifact: (path: string) => void;
   onFileLink?: (path: string) => void;
@@ -491,6 +495,7 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
   runningStatus?: string;
   /** 记住每轮手动展开状态的会话身份。 */
   sessionKey?: string;
+  onRetryMissingReply?: () => void;
 }) {
   const [inspected, setInspected] = useState<{ key: string; request: number; externalKey: string; externalRequest: number } | null>(null);
   const localFocus = inspected?.externalKey === requestedEntryKey && inspected.externalRequest === requestedFocusRequest ? inspected : null;
@@ -540,7 +545,7 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
       {index === summaryIndex && taskSummary}
       <TurnView entries={group.filter((entry) => entry.item.type !== "hookRun")} running={groupRunning(group, index)} waiting={index === groups.length - 1} lastInTurn={lastInTurn(index)}
         runningStatus={runningStatus} sessionKey={sessionKey || mediaThreadId} focusedEntryKey={focusedEntryKey} focusRequest={focusRequest}
-        taskTurnId={taskTurnId} onInspectEntry={inspectEntry} onFileLink={readOnly ? undefined : onFileLink} row={row} />
+        taskTurnId={taskTurnId} onInspectEntry={inspectEntry} onFileLink={readOnly ? undefined : onFileLink} onRetryMissingReply={index === groups.length - 1 ? onRetryMissingReply : undefined} row={row} />
       {group.some((entry) => entry.item.type === "hookRun") && <CheckGroup entries={group.filter((entry) => entry.item.type === "hookRun")} focusedEntryKey={focusedEntryKey} focusRequest={focusRequest}>{group.filter((entry) => entry.item.type === "hookRun").map(row)}</CheckGroup>}
       {lastInTurn(index) && afterTurn?.(group[0].turnId)}
     </div>)}

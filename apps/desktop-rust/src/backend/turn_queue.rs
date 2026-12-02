@@ -423,6 +423,7 @@ fn drain(
                 }
                 if legacy_key.is_none() {
                     super::products::bind_conversation_tool(backend, thread, input["workingMode"] == "plan")?;
+                    super::research_conversation::bind(backend, thread)?;
                 }
                 sending::queued_turn(
                     &backend.engine,
@@ -434,7 +435,7 @@ fn drain(
                     &backend.closing,
                     legacy_key,
                     &|server, id, project, key, writable| super::products::bind_legacy_conversation_tool(backend, server, id, project, key, writable),
-                    &|server, legacy| super::browser_automation::bind(backend, server, thread, legacy),
+                    &|server, legacy, read_only| super::browser_automation::bind(backend, server, thread, legacy, read_only),
                 )
             }),
             Err(message) => Err(message),
