@@ -8,11 +8,12 @@ import test from "node:test";
 import type { CodexConversationClient } from "./codex-conversation-client.js";
 import { ConversationRecoveryStore, recoveryText } from "./conversation-recovery.js";
 import { ConversationService } from "./conversation-service.js";
+import { CODEX_ENGINE_VERSION } from "./codex-engine-version.js";
 import { PREPARATION_DISABLED_FEATURES } from "./knowledge-preparation.js";
 import type { CodexThread, CodexTurn } from "./conversation-types.js";
 
 class RecoveryEngine extends EventEmitter {
-  runtime = {version:'0.163.0'};
+  runtime = { version: CODEX_ENGINE_VERSION };
   connectionNonce = "fixture-connection";
   nativeProcessId: number | undefined;
   threads = new Map<string, { thread: CodexThread; turns: CodexTurn[] }>();

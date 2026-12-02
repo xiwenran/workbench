@@ -1,26 +1,26 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {XiaohongshuPublishingAdapter} from './publishing-xiaohongshu.js';
-import {PublishingSafetyStop} from './publishing-safety.js';
 import type {PublishingTask} from './browser-publishing.js';
 const postId='a'.repeat(24);
 const task:PublishingTask={schemaVersion:1,taskId:'observe',platform:'xiaohongshu',channel:'bitbrowser',profileId:'profile',accountId:'account',title:'标题',content:'正文',images:['/fixture/image.png']};
-function fixture(error?:Error){
- let closed=0,reads=0,identity=0,expression='';
+function fixture(){
+ let connections=0;
  const adapter=new XiaohongshuPublishingAdapter({} as any);
- const page={navigate:async()=>{},wait:async(expr:string)=>{reads++;expression=expr;if(error)throw error;return {postId,accountId:'account',title:'标题',content:'正文',imageCount:1,imageHashes:[],imageIdentities:[]};},closeOwnTab:async()=>{closed++;}};
- Object.assign(adapter,{requireAccount:async()=>{identity++;},connect:async()=>({page:async()=>page})});
- return {adapter,state:()=>({closed,reads,identity,expression})};
+ Object.assign(adapter,{connect:async()=>{connections++;throw new Error('不能打开桌面浏览器');}});
+ return {adapter,connectionCount:()=>connections};
 }
-test('manual observation uses independent public note and account read without image fetching or submission',async()=>{
- const f=fixture();const result=await f.adapter.observeManualPublication(task,postId);
- assert.equal(result.status,'available');assert.equal(f.state().identity,1);assert.equal(f.state().closed,1);assert.match(f.state().expression,/if\(!false\)return/);
- await assert.rejects(f.adapter.observeManualPublication(task,'invalid'));assert.equal(f.state().reads,1);
+test('人工登记保留待核验状态，作品编号格式错误会拒绝',async()=>{
+ const f=fixture();
+ assert.deepEqual(await f.adapter.observeManualPublication(task,postId),{status:'pending',postId});
+ await assert.rejects(f.adapter.observeManualPublication(task,'invalid'));
+ assert.equal(f.connectionCount(),0);
 });
-test('unreadable public note stays pending; safety challenge keeps its tab for human handling',async()=>{
- const pending=fixture(Error('timeout'));assert.deepEqual(await pending.adapter.observeManualPublication(task,postId),{status:'pending',postId});assert.equal(pending.state().closed,1);
- const challenge=fixture(new PublishingSafetyStop('challenge'));await assert.rejects(challenge.adapter.observeManualPublication(task,postId),PublishingSafetyStop);assert.equal(challenge.state().closed,0);
+test('缺少手机查看入口时明确报错并保留桌面浏览器状态',async()=>{
+ const f=fixture();
+ await assert.rejects(f.adapter.observeMobilePublication(task,postId),/虚拟手机查看入口尚未接入/);
+ assert.equal(f.connectionCount(),0);
 });
 test('automatic verification still requires observed create receipt before opening any page',async()=>{
- const f=fixture();const result=await f.adapter.verify(task,{} as any);assert.equal(result.status,'unknown');assert.equal(f.state().reads,0);assert.equal(f.state().identity,0);
+ const f=fixture();const result=await f.adapter.verify(task,{} as any);assert.equal(result.status,'unknown');assert.equal(f.connectionCount(),0);
 });

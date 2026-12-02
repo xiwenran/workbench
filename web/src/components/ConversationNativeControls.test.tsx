@@ -38,7 +38,7 @@ test("插件仅选择本地来源，查看说明和准备安装不自动执行�
   };
   view.window.confirm = (message) => { prompts.push(message); return allow; };
   const click = async (label: string) => act(async () => {
-    const button = [...view.host.querySelectorAll("button")].find((node) => node.textContent === label); assert.ok(button, label); button.click();
+    const button = [...view.host.querySelectorAll("button:not(.workbench-select)")].find((node) => node.textContent === label); assert.ok(button, label); button.click();
   });
   try {
     await act(async () => view.root.render(<ConversationNativePanel threadId="thread" initialAction="plugins" onClose={() => {}} onThread={() => {}} onRefresh={() => {}} onReview={async () => {}} />));
@@ -77,7 +77,7 @@ test("管理列表真实游标能读第二页，切换操作不会沿用旧字�
     await act(async () => { const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.textContent?.startsWith(nativeActions.find(entry => entry.id === id)!.label)); assert.ok(option, document.body.innerHTML); option.click(); });
   };
   const click = async (label: string) => act(async () => {
-    const node = [...view.host.querySelectorAll("button")].find((entry) => entry.textContent === label); assert.ok(node, label); node.click();
+    const node = [...view.host.querySelectorAll("button:not(.workbench-select)")].find((entry) => entry.textContent === label); assert.ok(node, label); node.click();
   });
   try {
     await act(async () => view.root.render(<ConversationNativePanel threadId="thread" onClose={() => {}} onThread={() => {}} onRefresh={() => {}} onReview={async () => {}} />));
@@ -104,11 +104,11 @@ test("语音切换会话会释放设备、停止原线程并恢复新线程入�
   try {
     await act(async () => view.root.render(<ConversationVoice threadId="first" disabled={false} />));
     await act(async () => view.host.querySelector("button")!.click());
-    assert.match(view.host.textContent!, /取消语音连接/);
+    assert.equal(view.host.querySelector("button")?.getAttribute("aria-label"), "取消语音连接");
     await act(async () => view.root.render(<ConversationVoice threadId="second" disabled={false} />));
     assert.equal(stoppedTracks, 1); assert.equal(closedPeers, 1);
     assert.deepEqual(calls, [{ id: "first", action: "start" }, { id: "first", action: "stop" }]);
-    assert.match(view.host.textContent!, /🎙 语音/);
+    assert.equal(view.host.querySelector("button")?.getAttribute("aria-label"), "语音会话");
     await act(async () => view.host.querySelector("button")!.click());
     assert.deepEqual(calls.at(-1), { id: "second", action: "start" });
   } finally {

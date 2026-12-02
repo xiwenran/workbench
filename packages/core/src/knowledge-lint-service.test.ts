@@ -18,8 +18,9 @@ async function fixture() {
   await fs.utimes(path.join(allowed, "乙.md"), new Date("2020-01-01"), new Date("2020-01-01"));
   await fs.writeFile(path.join(vault, "未授权", "隐藏.md"), "未授权秘密 [[甲]]");
   const library = new KnowledgeLibrary(path.join(temp, "app"));
-  await library.register({ root: vault, allowedDirectories: ["公开"], readonly: true, enabled: true });
-  return { temp, vault, library };
+  const registration = { root: vault, allowedDirectories: ["公开"], readonly: true as const, enabled: true };
+  await library.register(registration);
+  return { temp, vault, library, registration };
 }
 
 test("真实原 Python 算法只收授权两页，源库字节不变、无报告与正文副本", async () => {
@@ -41,12 +42,11 @@ test("真实原 Python 算法只收授权两页，源库字节不变、无报告
 });
 
 test("未连接、禁用、空范围与越界直接拒绝；截断与文件失败明确部分范围", async () => {
-  const { temp, library } = await fixture();
+  const { temp, library, registration } = await fixture();
   await assert.rejects(new KnowledgeLintService(new KnowledgeLibrary(path.join(temp, "missing"))).run(), /尚未登记/);
-  const status = await library.status();
-  await library.register({ ...status.connection!, enabled: false });
+  await library.register({ ...registration, enabled: false });
   await assert.rejects(new KnowledgeLintService(library).run(), /未启用/);
-  await library.register({ ...status.connection!, enabled: true });
+  await library.register(registration);
   const originalList = library.list.bind(library); const originalRead = library.read.bind(library);
   library.list = async (directory) => ({ ...await originalList(directory), truncated: true });
   library.read = async (rel) => { if (rel === "公开/乙.md") throw new KnowledgeLibraryError("too big", "FILE_TOO_LARGE", 413); return originalRead(rel); };
@@ -93,9 +93,8 @@ test("真实子进程 Python 缺失、解析失败、非法 JSON 与 timeout 不
 });
 
 test("巡检切换到同路径 B 库明确中止，读取期间切换不交出正文", async () => {
-  const { temp, library } = await fixture();
-  const original = (await library.status()).connection!;
-  const other = { ...original, root: path.join(temp, "other") };
+  const { temp, library, registration } = await fixture();
+  const other = { ...registration, root: path.join(temp, "other") };
   await fs.mkdir(path.join(other.root, "公开"), { recursive: true });
   await fs.writeFile(path.join(other.root, "公开/甲.md"), "B 库独有内容");
   await fs.writeFile(path.join(other.root, "公开/乙.md"), "B 库独有内容");
@@ -107,7 +106,7 @@ test("巡检切换到同路径 B 库明确中止，读取期间切换不交出�
   await assert.rejects(new KnowledgeLintService(library, { runner }).run(), changed);
   assert.equal(runnerCalled, false);
 
-  await library.register(original);
+  await library.register(registration);
   const check = library.assertConnection.bind(library);
   let switchAfterCheck = false; let observed = "";
   library.assertConnection = async (expected) => { await check(expected); if (switchAfterCheck) { switchAfterCheck = false; await library.register(other); } };
@@ -128,9 +127,8 @@ test("巡检切换到同路径 B 库明确中止，读取期间切换不交出�
 test("巡检送入 Python 前及返回结果前检测停用与移除", async () => {
   for (const revoke of ["disable", "remove"] as const) {
     for (const stage of ["before", "after"] as const) {
-      const { library } = await fixture();
-      const connection = (await library.status()).connection!;
-      const revokeConnection = () => revoke === "disable" ? library.register({ ...connection, enabled: false }) : library.remove();
+      const { library, registration } = await fixture();
+      const revokeConnection = () => revoke === "disable" ? library.register({ ...registration, enabled: false }) : library.remove();
       let runnerCalled = false;
       if (stage === "before") {
         const read = library.read.bind(library); let reads = 0;

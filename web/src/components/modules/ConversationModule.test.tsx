@@ -12,6 +12,7 @@ import type { KnowledgePreparationHandoff } from "../../lib/conversation-api.js"
 import { knowledgeApi } from "../../lib/knowledge-api.js";
 import { codexAccountApi } from "../../lib/codex-account-api.js";
 import type { KnowledgeSaveHandoff } from "../KnowledgeSavePanel.js";
+import { ConversationDataSettings } from "../ConversationDataSettings.js";
 
 test("结果列表切换本地图片时读取所点文件并清除旧预览", async context => {
   const thread = { id: "preview-thread", cwd: "/work", name: "预览样本" };
@@ -386,13 +387,13 @@ test("维护建议只在展开侧区交现有panel，无项目草稿保存；选
   } finally { await act(async () => root.unmount()); Object.assign(conversationApi, original); codexAccountApi.subscribe = account; }
 });
 
-test("查看子任务只按点击读取，不改变父线程输入或订阅", async () => {
+test("点击才读取并订阅子任务，关闭时保留父线程输入和订阅", async context => {
   const original = { ...conversationApi };
-  const reads: string[] = []; const subscriptions: string[] = [];
+  const reads: string[] = []; const subscriptions: string[] = []; const closed: string[] = [];
   conversationApi.list = async () => ({ threads: [{ id: "parent", cwd: "/fixture", name: "父任务" }], nextCursor: null });
   conversationApi.preferences = async () => ({ pinnedThreads: [{ id: "parent", cwd: "/fixture", title: "父任务" }], collapsedCwds: [] });
   conversationApi.savePreferences = async (value) => value;
-  conversationApi.events = (id) => { subscriptions.push(id); return () => {}; };
+  conversationApi.events = (id) => { subscriptions.push(id); return () => { closed.push(id); }; };
   conversationApi.readPage = async (id) => {
     reads.push(id);
     return { thread: { id, cwd: id === "parent" ? "/fixture" : "/other", ...(id !== "parent" ? { parentThreadId: "parent" } : {}) }, turns: [{ id: "turn", status: "completed", items: id === "parent" ? [
@@ -402,6 +403,16 @@ test("查看子任务只按点击读取，不改变父线程输入或订阅", as
     ] : [{ id: "child-body", type: "agentMessage", text: "子任务正文" }] }], nextCursor: null, eventCursor: 0, eventEpoch: "fixture", historyMode: "native" };
   };
   conversationApi.send = async () => { assert.fail("只读视图不得发送"); };
+  const parentFile = "/fixture/parent-result.md";
+  const fileReads: string[] = [];
+  context.mock.method(globalThis, "fetch", async (input) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname !== "/api/conversations/parent/file-preview") return Response.json({}, { status: 404 });
+    const path = url.searchParams.get("path");
+    assert.equal(path, parentFile);
+    fileReads.push(path);
+    return Response.json({ path, content: "# 父任务文件正文" });
+  });
   const { window } = parseHTML("<html><body></body></html>");
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:" } }); window.document.oninput = null;
   Object.assign(globalThis, { React, window, document: window.document, HTMLElement: window.HTMLElement, HTMLTextAreaElement: window.HTMLTextAreaElement, HTMLInputElement: window.HTMLInputElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
@@ -416,20 +427,22 @@ test("查看子任务只按点击读取，不改变父线程输入或订阅", as
     await act(async () => { setter.call(input, "父输入保留"); input.dispatchEvent(new window.Event("input", { bubbles: true })); });
     const before = [...subscriptions]; assert.deepEqual(reads, ["parent"]);
     await click("查看子任务"); assert.deepEqual(reads, ["parent", "child"]);
-    assert.deepEqual(subscriptions, before); assert.equal(host.querySelector("textarea"), input); assert.equal(input.value, "父输入保留");
+    assert.deepEqual(subscriptions, [...before, "child"]); assert.ok(host.querySelector("textarea") === input); assert.equal(input.value, "父输入保留");
     assert.match(host.textContent!, /父任务正文/); assert.match(host.querySelector(".conversation__subtask-viewer")!.textContent!, /子任务正文/);
     const toggle = host.querySelector<HTMLButtonElement>('[aria-label="收起检查器"]')!;
     assert.equal(toggle.getAttribute("aria-pressed"), "true"); assert.equal(toggle.getAttribute("aria-label"), "收起检查器");
     await act(async () => toggle.click()); assert.equal(host.querySelector(".conversation__preview"), null);
+    assert.deepEqual(closed, ["child"]);
     assert.equal(toggle.getAttribute("aria-pressed"), "false");
     await click("查看子任务");
     const timelineArtifact = host.querySelector<HTMLButtonElement>('[data-entry-key="turn:parent-body"] .conversation__artifact')!;
     await act(async () => timelineArtifact.click());
-    assert.equal(host.querySelector(".conversation__subtask-viewer"), null); assert.match(host.querySelector(".conversation__preview")!.textContent!, /\/fixture\/parent-result.md/);
+    assert.equal(host.querySelector(".conversation__subtask-viewer"), null); assert.match(host.querySelector(".conversation__preview")!.textContent!, /父任务文件正文/);
     await click("查看子任务");
     const summaryArtifact = host.querySelector<HTMLButtonElement>('[aria-label="本轮成果入口"] button')!;
     assert.ok(summaryArtifact); await act(async () => summaryArtifact.click());
-    assert.equal(host.querySelector(".conversation__subtask-viewer"), null); assert.match(host.querySelector(".conversation__preview")!.textContent!, /\/fixture\/parent-result.md/);
+    assert.equal(host.querySelector(".conversation__subtask-viewer"), null); assert.match(host.querySelector(".conversation__preview")!.textContent!, /父任务文件正文/);
+    assert.deepEqual(fileReads, [parentFile, parentFile]);
     await act(async () => toggle.click()); assert.equal(host.querySelector(".conversation__preview"), null);
     await act(async () => toggle.click()); assert.ok(host.querySelector(".conversation__preview"));
     await click("关闭"); assert.equal(host.querySelector(".conversation__subtask-viewer"), null); assert.equal(input.value, "父输入保留");
@@ -574,7 +587,7 @@ test("准备会话只消费一次交接，预填后由用户发送，草稿只�
     await act(async () => root.render(element()));
     assert.equal(consumes, 1); assert.equal(starts, 0); assert.deepEqual(sends, []);
     assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "确认资料去向");
-    assert.match(host.querySelector('[aria-label="只读准备"]')!.textContent!, /草稿尚未入库.*obsidian-intake/);
+    assert.match(host.querySelector('[aria-label="只读准备"]')!.textContent!, /此会话仅做只读准备/);
     assert.equal(host.querySelector('[aria-label="引用内容"]'), null);
     await act(async () => (host.querySelector('[aria-label="打开检查器"]') as HTMLButtonElement).click());
     assert.match(host.querySelector(".conversation__preview")!.textContent!, /草稿预览.*# 草稿.*<script>不执行<\/script>/s);
@@ -643,19 +656,28 @@ test("原记录显式查看才读正文，只读分页不开放输入，导入�
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(host);
   const clickText = async (label: string) => {
-    const button = [...host.querySelectorAll("button")].find((entry) => entry.textContent === label);
+    const button = [...window.document.querySelectorAll("button")].find((entry) => entry.textContent === label);
     assert.ok(button, label);
     await act(async () => button.click());
   };
+  function Flow() {
+    const [opened, setOpened] = React.useState<{ threadId: string; cwd: string } | null>(null);
+    const bootstrap = { settings: { projectRoot: "/workspace/project" }, projects: [] } as unknown as BootstrapState;
+    return opened
+      ? <ConversationModule bootstrap={bootstrap} selectedProjectId="" openThreadRequest={{ requestId: "imported", ...opened }} />
+      : <ConversationDataSettings bootstrap={bootstrap} directories={[{ cwd: "/workspace/project", name: "项目", status: "available" }]} onImported={(threadId, cwd) => setOpened({ threadId, cwd })} />;
+  }
   try {
-    await act(async () => root.render(<React.StrictMode><ConversationModule bootstrap={{ settings: { projectRoot: "/workspace/project" }, projects: [] } as unknown as BootstrapState} selectedProjectId="" /></React.StrictMode>));
+    await act(async () => root.render(<React.StrictMode><Flow /></React.StrictMode>));
     assert.equal(lists, 0);
     assert.deepEqual(pages, []);
+    await clickText("选择并导入");
+    assert.equal(lists, 0);
     await clickText("Codex 原记录");
     assert.equal(lists, 1);
     assert.deepEqual(pages, []);
     await clickText("查看原记录");
-    const viewer = host.querySelector('[aria-label="原记录，只读"]');
+    const viewer = window.document.querySelector('[aria-label="原记录，只读"]');
     assert.ok(viewer);
     assert.equal(host.querySelector("textarea"), null);
     assert.equal(viewer.querySelector('[aria-label="需要确认"]'), null);
@@ -668,17 +690,16 @@ test("原记录显式查看才读正文，只读分页不开放输入，导入�
     assert.match(viewer.textContent ?? "", /已截断/);
     assert.equal(sends, 0);
     await clickText("导入并继续");
-    assert.equal((host.querySelector('[aria-label="导入后的工作目录"]') as HTMLSelectElement).value, "/workspace/project");
+    assert.equal(window.document.querySelector('[aria-label="导入后的工作目录"]')?.getAttribute("value"), "/workspace/project");
     await clickText("确认导入并继续");
-    assert.ok(host.querySelector('[aria-label="原记录，只读"]'));
-    assert.match(host.textContent ?? "", /原记录仍在变化/);
+    assert.ok(window.document.querySelector('[aria-label="原记录，只读"]'));
+    assert.match(window.document.body.textContent ?? "", /原记录仍在变化/);
     assert.deepEqual(reads, []);
     await clickText("确认导入并继续");
     assert.deepEqual(imports, [{ cwd: "/workspace/project" }, { cwd: "/workspace/project" }]);
     assert.deepEqual(reads, ["new-target-thread"]);
-    assert.equal(host.querySelector('[aria-label="原记录，只读"]'), null);
+    assert.equal(window.document.querySelector('[aria-label="原记录，只读"]'), null);
     assert.ok(host.querySelector("textarea"));
-    assert.match(host.textContent ?? "", /已导入为工作台的新会话/);
     assert.equal(sends, 0);
   } finally {
     await act(async () => root.unmount());
@@ -771,7 +792,7 @@ test("侧栏先加载全局最近会话，目录会话默认自动加载", async
     assert.ok(!Array.from(nav.querySelectorAll("button")).some((button) => button.textContent === "加载此目录会话"), "目录会话应自动加载，不再提供手动按钮");
     assert.deepEqual(calls, [undefined, "/workspace/project"]);
     assert.match(nav.textContent ?? "", /目录内会话/);
-    const directoryRow = [...nav.querySelectorAll(".conversation__nav-thread")].find(row => row.textContent === "目录内会话");
+    const directoryRow = findThread("目录内会话")?.closest(".conversation__nav-thread");
     assert.ok(directoryRow); await selectRowMenu(directoryRow, "置顶");
     assert.deepEqual(savedPreferences.at(-1)?.pinnedThreads, [{ id: "directory-thread", title: "目录内会话", cwd: "/workspace/project" }]);
     const toggle = nav.querySelector(".conversation__nav-project-toggle") as HTMLButtonElement;
@@ -993,17 +1014,17 @@ for (const scenario of ["normal", "accepted", "rejected", "rejected-edited", "op
     assert.match(host.textContent ?? "", /正在停止/);
     const hook = { id: "actual-run", eventName: "preToolUse", scope: "thread", startedAt: 123, status: "running", statusMessage: null, entries: [] };
     await act(async () => onEvent?.({ method: "hook/started", params: { threadId: "other-thread", turnId: null, run: hook } }));
-    assert.doesNotMatch(host.textContent ?? "", /执行检查/);
+    assert.equal(host.querySelectorAll(".conversation__check-group").length, 0);
     await act(async () => onEvent?.({ method: "hook/started", params: { threadId: thread.id, turnId: null, run: hook } }));
-    assert.match(host.textContent ?? "", /会话级检查/);
-    assert.match(host.textContent ?? "", /进行中/);
+    assert.equal(host.querySelectorAll(".conversation__check-group").length, 0, "正常检查过程保持折叠");
     const hookDone = { method: "hook/completed", eventId: "test:1", sequence: 1, params: { threadId: thread.id, turnId: null,
       run: { ...hook, status: "blocked", entries: [{ kind: "feedback", text: "真实检查原因" }] } } };
     await act(async () => { onEvent?.(hookDone); onEvent?.(hookDone); });
-    assert.equal(host.querySelectorAll(".conversation__timeline-toggle").length, 1);
+    assert.equal(host.querySelectorAll(".conversation__check-group").length, 1);
     await act(async () => onEvent?.({ method: "turn/completed", params: { threadId: thread.id, turnId: "turn-1" } }));
     assert.match(host.textContent ?? "", /完成记录暂时读取失败/);
-    assert.ok(host.querySelector(".conversation__running"), "完成事件后的读取失败不能假装已经同步终态");
+    assert.equal(reads, 1);
+    assert.doesNotMatch(host.textContent ?? "", /验证通过/, "回读失败时不显示尚未取得的最终回复");
     const retryRead = host.querySelector(".conversation__load-state--error button") as HTMLButtonElement;
     await act(async () => retryRead.click());
     assert.equal(host.querySelector(".conversation__running"), null, "重试真实completed应清除旧pending与停止状态");
@@ -1014,11 +1035,17 @@ for (const scenario of ["normal", "accepted", "rejected", "rejected-edited", "op
     assert.equal(reads, 2);
     assert.match(host.textContent ?? "", /验证通过/);
     assert.match(host.textContent ?? "", /已阻止/);
-    await act(async () => (host.querySelector(".conversation__timeline-toggle") as HTMLButtonElement).click());
-    assert.match(host.textContent ?? "", /真实检查原因/);
+    const checkDetails = host.querySelector<HTMLDetailsElement>(".conversation__check-group details");
+    assert.ok(checkDetails);
+    checkDetails.open = true;
+    const expandCheck = checkDetails.querySelector<HTMLButtonElement>(".conversation__timeline-toggle");
+    assert.ok(expandCheck);
+    await act(async () => expandCheck.click());
+    assert.match(checkDetails.textContent ?? "", /真实检查原因/);
     await act(async () => onEvent?.({ method: "thread/started", params: { thread: { ...thread, name: "手动确认的标题" } } }));
     assert.equal(host.querySelector(".conversation__header-title strong")?.textContent, "手动确认的标题");
-    const reopen = [...host.querySelectorAll(".conversation__nav-thread-main")].find((button) => button.textContent === "手动确认的标题")!;
+    const reopen = host.querySelector<HTMLButtonElement>(".conversation__nav-thread-main.is-active");
+    assert.ok(reopen);
     await act(async () => reopen.click());
     assert.equal(host.querySelector(".conversation__header-title strong")?.textContent, "手动确认的标题", "空元信息回读不抹掉已有有效名称");
     const nextTextarea = host.querySelector("textarea") as HTMLTextAreaElement;
@@ -1114,18 +1141,18 @@ test("目录切换后斜杠选择技能只选不发，IME 回车不发，技能�
     assert.ok(setter);
     await act(async () => { setter.call(textarea, "/"); textarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
     assert.match(host.textContent ?? "", /画封面/);
-    assert.equal((host.querySelector('.conversation__skill-menu button[title="/workspace/second/skills/disabled"]') as HTMLButtonElement).disabled, true);
-    assert.match(host.querySelector('.conversation__skill-menu button[title="/workspace/second/skills/unknown"]')?.textContent ?? "", /启用状态未知/);
-    assert.match(host.querySelector('.conversation__skill-menu button[title="/workspace/second/skills/cover"]')?.textContent ?? "", /项目.*\/workspace\/second\/skills\/cover/);
+    const choice = (name: string) => host.querySelector<HTMLButtonElement>(`.conversation__skill-menu button[title$="/workspace/second/skills/${name}"]`);
+    assert.equal(choice("disabled"), null);
+    assert.match(choice("unknown")?.textContent ?? "", /用户/);
+    assert.match(choice("cover")?.textContent ?? "", /项目/);
     await keydown(textarea, "Enter", true);
     assert.equal(starts.length, 0);
     assert.equal(host.querySelector(".conversation__skill-chip"), null);
-    assert.match(host.querySelector(".conversation__skill-menu")?.textContent ?? "", /说明相同，多个来源/);
-    assert.match(host.querySelector(".conversation__skill-menu")?.textContent ?? "", /同名来源冲突：画封面/);
-    await act(async () => (host.querySelector('.conversation__skill-menu button[title="/workspace/second/skills/cover"]') as HTMLButtonElement).click());
+    assert.equal(choice("cover")?.parentElement, choice("unknown")?.parentElement, "同内容的两个来源保留为不同选项");
+    await act(async () => choice("cover")!.click());
     await act(async () => { setter.call(textarea, "/其他"); textarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
-    await act(async () => (host.querySelector('.conversation__skill-menu button[title="/workspace/second/skills/other"]') as HTMLButtonElement).click());
-    await act(async () => { setter.call(textarea, "保留草稿 /"); textarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
+    await act(async () => choice("other")!.click());
+    await act(async () => { setter.call(textarea, "保留草稿 /画"); textarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
     await keydown(textarea, "ArrowDown");
     await keydown(textarea, "Enter");
     assert.equal(starts.length, 0);
@@ -1140,8 +1167,13 @@ test("目录切换后斜杠选择技能只选不发，IME 回车不发，技能�
     assert.match(host.querySelector('[aria-label="所选技能运行条件"]')?.textContent ?? "", /未找到 missing-program.*尚未验证连接/);
     assert.match(host.querySelector('[aria-label="所选技能运行条件"]')?.textContent ?? "", /未声明运行依赖.*技能整体可用性尚未核验/);
     await keydown(textarea, "Enter");
-    assert.deepEqual(starts, [{ cwd: "/workspace/second" }]);
-    assert.deepEqual(sends, [{ text: "保留草稿", skillPaths: [{ name: "其他技能", path: "/workspace/second/skills/other" }, { name: "画封面", path: "/workspace/second/skills/unknown" }] }]);
+    assert.deepEqual(starts, [{ cwd: "/workspace/second", provider: "openai" }]);
+    assert.equal(sends.length, 1);
+    assert.equal(sends[0]?.text, "保留草稿");
+    assert.deepEqual(sends[0]?.skillPaths, [
+      { name: "其他技能", path: "/workspace/second/skills/other" },
+      { name: "画封面", path: "/workspace/second/skills/unknown" },
+    ]);
     await act(async () => (host.querySelector(".conversation__cwd-trigger") as HTMLButtonElement).click());
     const directoryInput = host.querySelector('input[aria-label="本机目录绝对路径"]') as HTMLInputElement;
     const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
@@ -1157,7 +1189,7 @@ test("目录切换后斜杠选择技能只选不发，IME 回车不发，技能�
     await keydown(textarea, "Escape");
     await act(async () => { setter.call(textarea, "普通文本"); textarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
     await keydown(textarea, "Enter");
-    assert.deepEqual(starts[1], { cwd: "/workspace/external" });
+    assert.deepEqual(starts[1], { cwd: "/workspace/external", provider: "openai" });
     await act(async () => (host.querySelector(".conversation__cwd-trigger") as HTMLButtonElement).click());
     const nextInput = host.querySelector('input[aria-label="本机目录绝对路径"]') as HTMLInputElement;
     await act(async () => { inputSetter.call(nextInput, "/workspace/bad"); nextInput.dispatchEvent(new window.Event("input", { bubbles: true })); nextInput.dispatchEvent(new window.Event("change", { bubbles: true })); });

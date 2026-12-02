@@ -64,7 +64,7 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
   try {
     await act(async () => root.render(<XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="p" onSelectProject={() => {}} onOpenSettings={() => opened++} />));
     assert.equal(host.querySelectorAll('nav[aria-label="商品功能"] button').length, 3);
-    assert.equal(host.querySelector(".conversation__nav"), null);
+    assert.ok(!host.querySelector(".conversation__nav"));
     assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
     assert.doesNotMatch(host.textContent!, /任务会话|提取码|有效期/);
     assert.equal(host.querySelector(".xhs-product__template-preview img")?.getAttribute("src"), "/reference-preview");
@@ -82,12 +82,12 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
     assert.match((host.querySelector("textarea") as HTMLTextAreaElement).value, /创建一个可复用的商品图片模板/);
     assert.match((host.querySelector("textarea") as HTMLTextAreaElement).value, /\/project\/商品\/商品名\/批次/);
     await click("网盘资料");
-    assert.equal(host.querySelector(".xhs-product__templates"), null);
+    assert.ok(!host.querySelector(".xhs-product__templates"));
     assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
     assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).placeholder, "告诉我需要上传、整理或分享哪些资料…");
     await click("商品上传");
     assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
-    assert.equal(host.querySelector(".xhs-product__main input"), null);
+    assert.equal([...host.querySelectorAll(".xhs-product__main input")].filter(input => !input.closest(".xhs-product__conversation")).length, 0);
     assert.equal(start.mock.callCount(), 1);
     for (const [index, label, binding] of [[0, "模板生成", workspace.bindings.templates], [1, "网盘资料", workspace.bindings.drive], [2, "商品上传", workspace.bindings.upload]] as const) {
       await click(label);
@@ -303,7 +303,7 @@ test("商品工作区异常保留导航并支持重试，不启用缺绑定或�
     assert.match(host.textContent!, /保存位置未返回/);
     assert.match(host.textContent!, /会话入口尚未就绪/);
     assert.equal(host.querySelector<HTMLButtonElement>(".xhs-product__link")?.disabled, true);
-    assert.equal(host.querySelector(".conversation__composer"), null);
+    assert.ok(!host.querySelector(".conversation__composer"));
   } finally { await act(async () => root.unmount()); }
 });
 
@@ -316,8 +316,9 @@ test("商品设置不回显凭据，保存后清空，检查显示服务真实�
   try {
     await act(async () => root.render(<XiaohongshuProductSettings />));
     const passwords = [...host.querySelectorAll<HTMLInputElement>('input[type="password"]')];
-    assert.equal(passwords.length, 3); assert.ok(passwords.every(input => input.value === ""));
-    const input = passwords[0]!;
+    assert.deepEqual(passwords.map(input => input.getAttribute("aria-label")), ["连接凭据", "上传凭据"]);
+    assert.ok(passwords.every(input => input.value === ""));
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="连接凭据"]')!;
     await act(async () => {
       // linkedom does not implement React's browser input value tracker.
       const propsKey = Object.keys(input).find(key => key.startsWith("__reactProps$"));

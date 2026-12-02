@@ -96,13 +96,16 @@ test("native events, history and expanded tool details hide credential fields", 
   const { service, client } = await fixture();
   const secret = "fixture-private-value";
   const item = { id: "tool", type: "mcpToolCall", output: { title: "公开结果", apiKey: secret, nested: { authorization: secret, headers: { cookie: secret }, secret, token: secret } } };
+  const { turnId } = await service.startTurn("fixture-thread", { text: "检查工具输出" });
+  const pageBefore = await service.readPage("fixture-thread");
   const events: unknown[] = [];
-  const close = service.onEvent("fixture-thread", (event) => events.push(event));
+  const close = service.onEvent("fixture-thread", (event) => events.push(event), `${pageBefore.eventEpoch}:${pageBefore.eventCursor}`);
   try {
-    client.emit("event", { method: "item/completed", params: { threadId: "fixture-thread", turnId: "tool-turn", item } });
-    client.turns = [{ id: "tool-turn", status: "completed", items: [item] }];
+    client.emit("event", { method: "item/completed", params: { threadId: "fixture-thread", turnId, item } });
+    client.active = false;
+    client.turns = [{ id: turnId, status: "completed", items: [item] }];
     const page = await service.readPage("fixture-thread");
-    const detail = await service.readItemDetail("fixture-thread", "tool-turn", "tool");
+    const detail = await service.readItemDetail("fixture-thread", turnId, "tool");
     for (const value of [JSON.stringify(events), JSON.stringify(page.turns), detail.text]) {
       assert.match(value, /公开结果/); assert.doesNotMatch(value, /fixture-private-value|apiKey|authorization|headers|secret|token/);
     }

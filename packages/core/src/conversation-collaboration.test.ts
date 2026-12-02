@@ -688,11 +688,15 @@ test("卡片未刷新且原生已经结束时，补充续做仍保存上一轮�
   });
 });
 
-async function naturalRound(f: Awaited<ReturnType<typeof fixture>>, raw: string, envelope: (intentId:string)=>Record<string,unknown>, status="completed", threadId="parent") {
- const result=await f.service.startTurn(threadId,{text:raw+"\n\n材料：引用仅供读取",composerText:raw});
+async function naturalRound(f: Awaited<ReturnType<typeof fixture>>, raw: string, envelope: (intentId:string)=>Record<string,unknown>, status="completed", threadId="parent", controllerContinuation = false) {
+ const reference = "\n\n材料：引用仅供读取";
+ const result=await f.service.startTurn(threadId,{text:raw+reference,composerText:raw});
  const call=f.calls.filter(c=>c.method==="turn/start"&&c.params.threadId===threadId).at(-1)!;
- const parts=call.params.input as {text:string}[];assert.equal(parts.length,2);
- const intentId=parts[1]!.text.match(/intentId=([a-zA-Z0-9-]+)/)![1]!;
+ const parts = call.params.input as Array<{ type: string; text: string }>;
+ assert.deepEqual(parts.slice(0, -1), controllerContinuation
+   ? [{ type: "text", text: raw + reference }]
+   : [{ type: "text", text: raw }, { type: "text", text: reference }]);
+ const intentId = parts.at(-1)!.text.match(/intentId=([a-zA-Z0-9-]+)/)![1]!;
  const turn=f.turns.get(threadId)!.find(t=>t.id===result.turnId)!;turn.status=status;
  turn.items!.push({id:"natural-final",type:"agentMessage",phase:"final_answer",text:"范围已整理\n<workbench-collaboration>"+JSON.stringify({nonce:f.client.connectionNonce,userTextSha256:collaborationHash(raw),...envelope(intentId)})+"</workbench-collaboration>"});
  f.threads.get(threadId)!.status={type:"idle"};
@@ -781,7 +785,7 @@ test("已接续主控保留来源与原权限，在同一线程整理下一次�
  if(result.kind!=="controller-handoff")throw new Error("主控未接续");
  const id=result.controllerThreadId;f.finish(id);f.client.emit("event",{method:"turn/completed",params:{threadId:id,turn:f.turns.get(id)!.at(-1)},connectionNonce:f.client.connectionNonce});
  const count=f.calls.filter(c=>c.method==="thread/start").length;
- const snap=await naturalRound(f,"请移交主控给新会话",intentId=>({intentId,action:"controller-handoff",summary:"接续进度",nextStep:"继续核对",unresolvedOperations:[]}),"completed",id);
+ const snap=await naturalRound(f,"请移交主控给新会话",intentId=>({intentId,action:"controller-handoff",summary:"接续进度",nextStep:"继续核对",unresolvedOperations:[]}),"completed",id,true);
  assert.equal(snap.pendingPreviews?.[0]?.action,"controller-handoff");assert.equal(f.calls.filter(c=>c.method==="thread/start").length,count);
  const call=f.calls.filter(c=>c.method==="turn/start"&&c.params.threadId===id).at(-1)!;assert.equal(call.params.approvalPolicy,"never");assert.equal((call.params.input as unknown[]).length,2);
  }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
@@ -808,12 +812,23 @@ test("历史展示身份独立持久保留，第21次后仍能净化第一轮",a
 test("程序预填保持参考身份，后追加的本人明确请求才整理范围",async()=>{
  const f=await fixture();try{
  const inserted="请新建一个独立会话检查材料";
- const first=await f.service.startTurn("parent",{text:inserted,composerSource:{text:inserted,userRanges:[]}});assert.equal((await f.service.readCollaboration("parent")).intents?.length,0);assert.equal((f.calls.filter(c=>c.method==="turn/start").at(-1)!.params.input as unknown[]).length,1);
+ await f.service.startTurn("parent",{text:inserted,composerSource:{text:inserted,userRanges:[]}});
+ assert.equal((await f.service.readCollaboration("parent")).intents?.length,0);
+ assert.deepEqual(f.calls.findLast(c => c.method === "turn/start")!.params.input, [
+   { type: "text", text: "（本轮仅附加资料）" },
+   { type: "text", text: inserted },
+ ]);
  f.finish("parent");f.client.emit("event",{method:"turn/completed",params:{threadId:"parent",turn:f.turns.get("parent")!.at(-1)},connectionNonce:f.client.connectionNonce});
  const manual="请新建一个独立会话只读核对",full=inserted+"\n"+manual;
  await f.service.startTurn("parent",{text:full,composerSource:{text:full,userRanges:[{start:inserted.length+1,end:full.length}]}});
  const snapshot=await f.service.readCollaboration("parent");assert.equal(snapshot.intents?.length,1);assert.equal(snapshot.display?.[0]?.userText,full);
- const call=f.calls.filter(c=>c.method==="turn/start").at(-1)!;assert.equal((call.params.input as {text:string}[]).length,2);assert.match((call.params.input as {text:string}[])[1]!.text,/本人输入原文="请新建一个独立会话只读核对"/);
+ const parts = f.calls.findLast(c => c.method === "turn/start")!.params.input as Array<{ type: string; text: string }>;
+ assert.equal(parts.length, 3);
+ assert.deepEqual(parts.slice(0, 2), [
+   { type: "text", text: manual },
+   { type: "text", text: inserted + "\n" },
+ ]);
+ assert.match(parts[2]!.text,/本人输入原文="请新建一个独立会话只读核对"/);
  }finally{await f.service.dispose();await fs.rm(f.root,{recursive:true,force:true});}
 });
 test("文本加工和过去叙述只得到可选上下文，不登记协作意图",async()=>{

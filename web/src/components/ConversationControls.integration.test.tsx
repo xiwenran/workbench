@@ -83,10 +83,18 @@ test("composer sends selected per-turn configuration and steers or queues the ow
     assert.equal(window.document.querySelector('[role="dialog"]'), null);
   };
   const input = async (value: string) => act(async () => { const element = host.querySelector("textarea")!; Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(element, value); element.dispatchEvent(new window.Event("input", { bubbles: true })); });
-  const clickSend = async () => act(async () => (host.querySelector('button[aria-label="发送"]') as unknown as HTMLButtonElement).click());
+  const clickSend = async () => act(async () => {
+    const button = host.querySelector<HTMLButtonElement>(".conversation__send");
+    assert.ok(button && !button.disabled, "输入应可发送");
+    button.click();
+  });
   try {
     await act(async () => root.render(<ConversationModule bootstrap={{ settings: { projectRoot: "/work" }, projects: [] } as unknown as BootstrapState} selectedProjectId="" />));
-    await select("会话模型", "two"); await select("审批方式", "auto"); await select("会话模式", "plan"); await input("初始任务"); await clickSend();
+    await select("会话模型", "two"); await select("审批方式", "auto");
+    await act(async () => host.querySelector<HTMLElement>('summary[aria-label="添加内容与操作"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="计划模式"]')!.click());
+    assert.equal(host.querySelector('button[aria-label="计划模式"]')?.getAttribute("aria-pressed"), "true");
+    await input("初始任务"); await clickSend();
     assert.equal((sends[0] as { model: string }).model, "two"); assert.equal((sends[0] as { effort: string }).effort, "high"); assert.equal((sends[0] as { mode: string }).mode, "plan");
     assert.equal((sends[0] as { approvalMode: string }).approvalMode, "auto"); assert.equal((sends[0] as { permissions: string }).permissions, ":workspace");
     assert.match(host.querySelector('button[aria-label="会话模型"]')!.textContent!, /第二模型/);
@@ -97,7 +105,7 @@ test("composer sends selected per-turn configuration and steers or queues the ow
     await clickSend();
     assert.equal((steers[1] as { text: string }).text, "$sample");
     assert.deepEqual((steers[1] as { skillPaths: unknown[] }).skillPaths, [{ name: "sample", path: "/work/sample/SKILL.md" }]);
-    await select("会话模型", "one"); await select("运行中输入方式", "switch"); await input("继续剩余任务"); await clickSend();
+    await select("会话模型", "one"); await input("继续剩余任务"); await select("运行中输入方式", "switch"); await clickSend();
     assert.equal((queues[0] as { input: { model: string } }).input.model, "one"); assert.deepEqual(interrupts, ["active"]); assert.equal(sends.length, 1);
     const states = {
       "new:visual:xhs:/work": { draft: "卡片草稿", attachments: [{ type: "mention" as const, path: "/work/cards.docx", name: "cards.docx" }] },
@@ -116,11 +124,13 @@ test("composer sends selected per-turn configuration and steers or queues the ow
     assert.ok(persisted.some((entry) => entry.key === "new:visual:xhs:/work" && entry.draft === "卡片草稿"));
     await clickSend();
     assert.match((sends[1] as { text: string }).text, /封面草稿/);
-    assert.equal((host.querySelector('button[aria-label="发送"]') as HTMLButtonElement).textContent, "发送消息");
-    await act(async () => root.render(<NativeWorkflowModule key="workflow" kind="visual" tool="xhs" bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="" active />));
-    assert.match(host.querySelector(".native-workflow__settings h2")!.textContent!, /封面/);
+    assert.equal(host.querySelector(".conversation__send")?.getAttribute("aria-label"), "暂停");
+    assert.match(host.querySelector(".native-workflow__continuation")?.textContent ?? "", /封面/);
     await input("改成漫画"); await clickSend();
     assert.equal((steers.at(-1) as { text: string }).text, "改成漫画");
+    await act(async () => root.render(<NativeWorkflowModule key="workflow" kind="visual" tool="xhs" bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="" active />));
+    assert.ok(!host.querySelector(".native-workflow__continuation"));
+    assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "卡片草稿");
     conversationApi.readPage = async (id) => ({ thread: { id, cwd: "/target" }, turns: [], nextCursor: null, eventEpoch: "import", eventCursor: "0" });
     await act(async () => root.render(<ConversationModule key="import" bootstrap={bootstrap} workspaceDirectories={[{ cwd: "/work", name: "旧目录", status: "missing", error: "旧目录不存在" }, { cwd: "/target", name: "导入目标", status: "available" }]} selectedProjectId="" openThreadRequest={{ requestId: "import-1", threadId: "imported", cwd: "/target" }} />));
     await input("继续导入的会话"); await clickSend();

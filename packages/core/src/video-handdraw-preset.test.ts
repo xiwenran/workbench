@@ -70,7 +70,8 @@ test('统一手绘预设拒绝竖版选择，失败后保留原横版元数据',
 test('预设缺本人参考时明确提示；规划与生图使用同一IP风格',async()=>{
  const f=await fixture();let imagePrompt='',planPrompt='';
  const service=new VideoWorkspaceService({...f.options,sessions:{hasActiveWork:()=>false,image:async input=>{imagePrompt=input.prompt;assert.ok(input.referenceImagePaths?.every(p=>p.startsWith(f.root)));return {threadId:'test',turnId:'test',requestId:'test',value:{extension:'png',mimeType:'image/png',binary:createCanvas(32,32).toBuffer('image/png')}};},text:async input=>{if(input.prompt.startsWith('为一条')){planPrompt=input.prompt;return {threadId:'test',turnId:'test',requestId:'test',value:JSON.stringify({shots:[{narration:'核对',imagePrompt:'完整场景',drawingParts:f.action.drawingParts}]})};}return {threadId:'test',turnId:'test',requestId:'test',value:JSON.stringify({drawingParts:f.action.drawingParts})};}}});
- let d=await service.update('test',f.d.id,{revision:f.d.revision,drawingStyle:f.style});await service.images('test',d.id,d.revision,d.shots[0]!.id);await service.idle();d=await service.get('test',d.id);assert.match(d.error!,/导入本人 IP 参考/);assert.equal(imagePrompt,'');
+ let d=await service.update('test',f.d.id,{revision:f.d.revision,drawingStyle:f.style});
+ await assert.rejects(service.images('test',d.id,d.revision,d.shots[0]!.id),/导入本人 IP 参考/);assert.equal(imagePrompt,'');
  d=await service.update('test',d.id,{revision:d.revision,referenceAssetIds:[d.assets[0]!.id]});await service.images('test',d.id,d.revision,d.shots[0]!.id);await service.idle();d=await service.get('test',d.id);assert.equal(d.error,undefined);assert.match(imagePrompt,/琥珀色眼镜、格纹外套与白衬衫/);assert.doesNotMatch(imagePrompt,/自然彩色/);
  await service.plan('test',d.id,d.revision);await service.idle();assert.equal((await service.get('test',d.id)).error,undefined);assert.match(planPrompt,/琥珀色眼镜、格纹外套与白衬衫/);assert.doesNotMatch(planPrompt,/自然彩色/);
  assert.match(planPrompt,/字幕区域深色且干净时/);

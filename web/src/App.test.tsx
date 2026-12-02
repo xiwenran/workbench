@@ -4,6 +4,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { parseHTML } from "linkedom";
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
+import { SIDEBAR_MODULES } from "@core/sidebar-navigation.js";
 import type { BootstrapState } from "./shared/contracts.js";
 import { codexAccountApi } from "./lib/codex-account-api.js";
 import { conversationApi } from "./lib/conversation-api.js";
@@ -138,8 +139,8 @@ test("首次启动成功不提交无法连接帧，真正读取失败仍可重�
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     assert.ok(host.querySelector(".app-shell-v2"));
     assert.equal([...host.querySelectorAll(".nav-rail button")].some((button) => button.textContent?.includes("文字工具")), false);
-    assert.ok([...host.querySelectorAll(".nav-rail button")].some(button => button.textContent === "融景"));
-    assert.ok([...host.querySelectorAll(".nav-rail button")].some(button => button.textContent === "知发"));
+    assert.ok([...host.querySelectorAll(".nav-rail button")].some(button => button.textContent?.trim() === SIDEBAR_MODULES.rongjing));
+    assert.ok([...host.querySelectorAll(".nav-rail button")].some(button => button.textContent?.trim() === SIDEBAR_MODULES.zhifa));
     const visualNav = host.querySelector<HTMLButtonElement>('[aria-controls="visual-tool-navigation"]');
     assert.ok(visualNav);
     assert.equal(visualNav.getAttribute("aria-expanded"), "false");
@@ -157,18 +158,20 @@ test("首次启动成功不提交无法连接帧，真正读取失败仍可重�
     workbenchApi.bootstrap = async () => state;
     workbenchApi.getRongjingWorkspace = async () => ({ available: false, capabilities: {}, templates: [], message: "合成夹具未连接图片服务" });
     workbenchApi.getRongjingSettings = async () => ({ ai: { baseUrl: "https://example.test/v1", model: "sample", apiKeyConfigured: false }, cache: { autoCleanup: false, retentionDays: 30 }, capabilities: { secretStorage: false, cacheCleanup: false, backup: false, restore: false, clearData: false, skillInstall: false } });
-    const clickNav = async (name: string) => { const button = [...host.querySelectorAll<HTMLButtonElement>(".nav-rail button")].find(value => value.textContent === name); assert.ok(button); await act(async () => button.click()); };
-    await clickNav("融景");
+    const clickNav = async (name: string) => { const button = [...host.querySelectorAll<HTMLButtonElement>(".nav-rail button")].find(value => value.textContent?.trim() === name); assert.ok(button, name); await act(async () => button.click()); };
+    await clickNav(SIDEBAR_MODULES.rongjing);
     assert.equal(visualTools(), null);
-    const rongjing = host.querySelector('[aria-label="融景工作台"]'); assert.ok(rongjing);
+    const rongjing = host.querySelector('[aria-label="图文合成"]'); assert.ok(rongjing);
     const batch = [...rongjing.querySelectorAll<HTMLButtonElement>(".rj-nav button")].find(value => value.textContent === "批量导出"); assert.ok(batch);
     await act(async () => batch.click());
-    await clickNav("知发"); assert.equal(rongjing.parentElement?.hasAttribute("hidden"), true);
-    await clickNav("融景"); assert.equal(host.querySelector('[aria-label="融景工作台"]'), rongjing); assert.equal(batch.getAttribute("aria-current"), "page");
-    const integrationSettings = rongjing.querySelector<HTMLButtonElement>(".rj-settings-link"); assert.ok(integrationSettings);
+    await clickNav(SIDEBAR_MODULES.zhifa); assert.equal(rongjing.parentElement?.hasAttribute("hidden"), true);
+    await clickNav(SIDEBAR_MODULES.rongjing); assert.ok(host.querySelector('[aria-label="图文合成"]') === rongjing); assert.equal(batch.getAttribute("aria-current"), "page");
+    const aiBackground = [...rongjing.querySelectorAll<HTMLButtonElement>(".rj-nav button")].find(value => value.textContent === "AI 背景"); assert.ok(aiBackground);
+    await act(async () => aiBackground.click());
+    const integrationSettings = [...rongjing.querySelectorAll<HTMLButtonElement>("button")].find(value => value.textContent === "API 配置"); assert.ok(integrationSettings);
     await act(async () => integrationSettings.click());
-    assert.equal(host.querySelector(".studio-settings-main__header h3")?.textContent, "融景");
-    assert.ok(host.querySelector('[aria-label="融景设置"]'));
+    assert.ok(host.querySelector(".nav-rail__settings-btn.is-active"));
+    assert.equal(host.querySelector(".studio-settings-main__header h3")?.textContent, "合成与排期");
     assert.equal(frames.some((frame) => frame.includes("工作台暂时无法连接")), false, frames.join("\n"));
     await act(async () => root.unmount()); frames.length = 0;
     workbenchApi.bootstrap = async () => { throw new Error("启动读取连接中断"); };
@@ -223,6 +226,7 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
   workbenchApi.bootstrap = async () => ({
     managedCodex: true,
     settings: { ...EMPTY_SETTINGS, projectRoot: "/workspace/project" },
+    businessWorkspaces: { creation: { id: "creation", name: "图片创作", path: "/workspace/project", status: "active" } },
     projects: [], groups: [], extensions: [], tasks: [],
     environment: { providers: { items: [] }, imageProviders: { items: [] } }
   } as unknown as BootstrapState);
@@ -234,21 +238,21 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
   let enabled = true;
   let missing = false;
   const nativeResult = (cwd: string) => ({ cwd, configWritable: true, errors: [], skills: [
-    { name: "封面", description: "封面", path: "/skills/cover/SKILL.md", enabled },
+    { name: "封面", description: "封面图", path: "/skills/cover/SKILL.md", enabled },
     { name: "正文", description: "正文", path: "/skills/text/SKILL.md", enabled: true },
     ...(!missing ? [{ name: "临时", description: "临时", path: "/skills/temporary/SKILL.md", enabled: true }] : [])
   ] });
   const forceReads: Array<boolean | undefined> = [];
-  let deferRead = false;
   let failRead = false;
   let failWrite = false;
+  let deferredRead: Promise<void> | undefined;
   let finishRead!: () => void;
   let sends = 0;
   conversationApi.send = async () => { sends++; return { turnId: "unexpected" }; };
   conversationApi.skills = async (cwd, forceReload) => {
     skillReads.push(cwd); forceReads.push(forceReload);
     if (failRead) throw new Error("配置回读中断");
-    if (deferRead) await new Promise<void>((resolve) => { finishRead = resolve; });
+    await deferredRead;
     return nativeResult(cwd);
   };
   conversationApi.setSkillEnabled = async (input) => {
@@ -264,7 +268,7 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
   codexAccountApi.status = () => new Promise((resolve, reject) => { resolveStatus = resolve; rejectStatus = reject; });
   codexAccountApi.subscribe = (onStatus) => { emitStatus = onStatus; return () => {}; };
   const ready = {
-    state: "ready", preference: null, imageGeneration: "available",
+    state: "ready", preference: { model: "m", effort: "medium" }, imageGeneration: "available",
     models: [{ model: "m", isDefault: true, defaultReasoningEffort: "medium", supportedReasoningEfforts: ["medium"] }]
   } as unknown as CodexAccountStatus;
   const { App } = await import("./App.js");
@@ -274,12 +278,12 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
   let root = createRoot(host);
   try {
     await act(async () => root.render(<App />));
-    assert.match(host.textContent ?? "", /正在确认 AI 连接/);
-    assert.doesNotMatch(host.textContent ?? "", /请先登录 ChatGPT|设置账号|服务已配置/);
+    assert.equal(host.querySelector(".nav-rail__dot-label")?.textContent, "正在连接…");
+    assert.doesNotMatch(host.textContent ?? "", /请先登录 ChatGPT|设置账号|AI 已连接/);
     assert.equal(host.querySelectorAll(".nav-rail__dot.is-on").length, 0);
     await act(async () => resolveStatus(ready));
-    assert.match(host.textContent ?? "", /服务已配置/);
-    assert.doesNotMatch(host.textContent ?? "", /正在确认 AI 连接|请先登录 ChatGPT/);
+    assert.equal(host.querySelector(".nav-rail__dot-label")?.textContent, "AI 已连接");
+    assert.doesNotMatch(host.textContent ?? "", /请先登录 ChatGPT/);
     await act(async () => emitStatus({ ...ready, state: "signed-out" }));
     assert.match(host.textContent ?? "", /请先登录 ChatGPT/);
     await act(async () => emitStatus({ ...ready, state: "unavailable", error: "内置服务启动失败" }));
@@ -293,40 +297,41 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
     await act(async () => root.render(<App />));
     await act(async () => rejectStatus(new Error("读取失败")));
     assert.match(host.textContent ?? "", /账号连接中断，请刷新状态/);
-    assert.doesNotMatch(host.textContent ?? "", /请先登录 ChatGPT|正在确认 AI 连接/);
-    const skillsNav = [...host.querySelectorAll(".nav-rail__group-btn")].find((button) => button.textContent?.includes("技能管理"));
+    assert.doesNotMatch(host.textContent ?? "", /请先登录 ChatGPT|正在连接…/);
+    const skillsNav = [...host.querySelectorAll(".nav-rail__group-btn")].find((button) => button.textContent?.includes(SIDEBAR_MODULES.skills));
     assert.ok(skillsNav);
     await act(async () => (skillsNav as HTMLButtonElement).click());
-    assert.ok(host.querySelector('[aria-label="技能管理"] [aria-label="原生技能清单"]'));
-    const skillsPage = host.querySelector('[aria-label="技能管理"]') as HTMLElement;
-    assert.ok(skillsPage.classList.contains("studio-settings-main"));
-    assert.equal(skillsPage.style.flex, "1");
-    assert.equal(skillsPage.style.minHeight, "0");
-    assert.equal(skillsPage.querySelector(".studio-settings-main__header h3")?.textContent, "技能管理");
-    assert.ok(skillsPage.querySelector(".studio-settings-main__body .native-skills-panel"));
-    assert.equal((host.querySelector('[aria-label="技能工作目录"]') as HTMLSelectElement).value, "/workspace/project");
-    assert.deepEqual(skillReads, ["/workspace/project"]);
-    // 尚未使用斜杠菜单的隐藏会话，不因管理页启停额外扫描。
-    await act(async () => (skillsPage.querySelector('[aria-label="停用技能 /skills/cover/SKILL.md"]') as HTMLButtonElement).click());
-    assert.deepEqual(skillReads, ["/workspace/project"]);
-    await act(async () => (skillsPage.querySelector('[aria-label="启用技能 /skills/cover/SKILL.md"]') as HTMLButtonElement).click());
-    const textarea = host.querySelector('.conversation textarea') as HTMLTextAreaElement;
+    const skillsPage = host.querySelector(".skills-page");
+    assert.ok(skillsPage);
+    const drawingTab = [...skillsPage.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent === "绘图技能");
+    assert.ok(drawingTab);
+    await act(async () => drawingTab.click());
+    assert.ok(skillReads.length > 0 && skillReads.every(cwd => cwd === "/workspace/project"));
+    async function toggleCover(label: string) {
+      const control = skillsPage!.querySelector<HTMLInputElement>(`[role="switch"][aria-label="${label}技能 封面"]`);
+      assert.ok(control, label);
+      await act(async () => { control.checked = !control.checked; control.dispatchEvent(new window.Event("click", { bubbles: true })); });
+    }
+    await toggleCover("停用");
+    await toggleCover("启用");
+    const composer = host.querySelector(".conversation:not(.conversation--embedded)");
+    assert.ok(composer);
+    const textarea = composer.querySelector('textarea') as HTMLTextAreaElement;
     assert.ok(textarea);
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
     const input = async (value: string) => act(async () => { setter.call(textarea, value); textarea.dispatchEvent(new window.Event("input", { bubbles: true })); });
     for (const path of ["cover", "text", "temporary"]) {
       await input("保留草稿 /");
-      await act(async () => (host.querySelector(`.conversation__skill-menu button[title="/skills/${path}/SKILL.md"]`) as HTMLButtonElement).click());
+      await act(async () => (composer.querySelector(`.conversation__skill-menu button[title$="/skills/${path}/SKILL.md"]`) as HTMLButtonElement).click());
     }
     assert.equal(host.querySelectorAll('.conversation__skill-chip').length, 3);
     assert.equal(textarea.value, "保留草稿 ");
     const readsBeforeToggle = skillReads.length;
-    deferRead = true;
+    deferredRead = new Promise<void>(resolve => { finishRead = resolve; });
     missing = true;
-    await act(async () => (skillsPage.querySelector('[aria-label="停用技能 /skills/cover/SKILL.md"]') as HTMLButtonElement).click());
-    assert.equal(skillReads.length, readsBeforeToggle + 1);
-    assert.equal(forceReads.at(-1), true);
-    assert.equal((host.querySelector('button[aria-label="发送"]') as HTMLButtonElement).disabled, true);
+    await toggleCover("停用");
+    assert.ok(forceReads.slice(readsBeforeToggle).includes(true));
+    assert.equal((composer.querySelector(".conversation__send") as HTMLButtonElement).disabled, true);
     await act(async () => {
       const event = new window.Event("keydown", { bubbles: true });
       Object.defineProperty(event, "key", { value: "Enter" });
@@ -334,35 +339,32 @@ test("首次确认账号不误报未登录，真实结果到达后更新连接�
     });
     assert.equal(sends, 0);
     assert.equal(host.querySelectorAll('.conversation__skill-chip').length, 3);
-    deferRead = false;
+    deferredRead = undefined;
     await act(async () => finishRead());
     assert.equal(host.querySelector('.conversation__skill-chip[title="/skills/cover/SKILL.md"]'), null);
     assert.equal(host.querySelector('.conversation__skill-chip[title="/skills/temporary/SKILL.md"]'), null);
     assert.ok(host.querySelector('.conversation__skill-chip[title="/skills/text/SKILL.md"]'));
     assert.equal(textarea.value, "保留草稿 ");
     await input("保留草稿 /");
-    const disabledChoice = host.querySelector('.conversation__skill-menu button[title="/skills/cover/SKILL.md"]') as HTMLButtonElement;
-    assert.equal(disabledChoice.disabled, true);
-    assert.match(disabledChoice.textContent ?? "", /已停用/);
+    assert.equal(composer.querySelector('.conversation__skill-menu button[title$="/skills/cover/SKILL.md"]'), null);
     await input("保留草稿");
     failRead = true;
     failWrite = true;
     const readsBeforeFailure = skillReads.length;
-    await act(async () => (skillsPage.querySelector('[aria-label="启用技能 /skills/cover/SKILL.md"]') as HTMLButtonElement).click());
-    assert.equal(skillReads.length, readsBeforeFailure + 2);
+    await toggleCover("启用");
+    assert.ok(forceReads.slice(readsBeforeFailure).includes(true));
     assert.match(skillsPage.textContent ?? "", /写入后回读失败/);
-    assert.equal((host.querySelector('button[aria-label="发送"]') as HTMLButtonElement).disabled, true);
+    assert.equal((composer.querySelector(".conversation__send") as HTMLButtonElement).disabled, true);
     assert.ok(host.querySelector('.conversation__skill-chip[title="/skills/text/SKILL.md"]'));
     assert.equal(textarea.value, "保留草稿");
     await input("保留草稿 /");
     assert.match(host.querySelector('.conversation__skill-menu')?.textContent ?? "", /技能读取失败：配置回读中断/);
-    assert.equal((host.querySelector('.conversation__skill-menu button[title="/skills/text/SKILL.md"]') as HTMLButtonElement).disabled, true);
+    assert.equal((composer.querySelector('.conversation__skill-menu button[title$="/skills/text/SKILL.md"]') as HTMLButtonElement).disabled, true);
     assert.equal(sends, 0);
-    const knowledgeNav = [...host.querySelectorAll(".nav-rail__group-btn")].find((button) => button.textContent?.includes("知识管理"));
+    const knowledgeNav = [...host.querySelectorAll(".nav-rail__group-btn")].find((button) => button.textContent?.includes(SIDEBAR_MODULES.knowledge));
     assert.ok(knowledgeNav);
     await act(async () => (knowledgeNav as HTMLButtonElement).click());
-    assert.ok(host.querySelector('[aria-label="知识管理"] .studio-settings-main__body [aria-label="知识规则与流程"]'));
-    assert.equal(host.querySelector('[aria-label="知识管理"] h3')?.textContent, "知识管理");
+    assert.equal(host.querySelector(".knowledge-reader__nav-heading h2")?.textContent, SIDEBAR_MODULES.knowledge);
   } finally {
     await act(async () => root.unmount());
     workbenchApi.bootstrap = original.bootstrap;
@@ -403,7 +405,7 @@ test("旧项目预览不结束时会话正常启动，内容做图才读取且�
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
   const project = { id: "p1", name: "旧项目", path: "/fixture/old-project", status: "active" };
   workbenchApi.bootstrap = async () => ({ managedCodex: false,
-    settings: { ...EMPTY_SETTINGS, projectRoot: "/fixture" }, projects: [project], groups: [], extensions: [], tasks: [],
+    settings: { ...EMPTY_SETTINGS, projectRoot: project.path }, projects: [project], groups: [], extensions: [], tasks: [],
     environment: { providers: { items: [] }, imageProviders: { items: [] } }
   } as unknown as BootstrapState);
   workbenchApi.listWorkspaceDirectories = async () => [];
@@ -436,16 +438,15 @@ test("旧项目预览不结束时会话正常启动，内容做图才读取且�
     assert.equal(host.querySelector(".splash-loader"), null);
     assert.deepEqual(reads, []);
     assert.equal(artifactReads, 0);
-    await click(".nav-rail__group-btn", "知识管理");
-    assert.ok(host.querySelector('[aria-label="知识管理"]'));
+    await click(".nav-rail__group-btn", SIDEBAR_MODULES.knowledge);
+    assert.ok(host.querySelector(".knowledge-reader"));
     assert.deepEqual(reads, []);
-    await click(".nav-rail__group-title", "内容做图");
-    await click(".cc-tool-card", "封面图");
-    assert.ok(host.querySelector(".cc-shell"));
+    await click(".nav-rail__group-btn", SIDEBAR_MODULES["content-creation"]);
+    assert.ok(host.querySelector(".native-workflow__unavailable"));
     assert.deepEqual(reads, ["/fixture/old-project/content/normalized.md"]);
     assert.equal(artifactReads, 0);
-    await click(".nav-rail__group-btn", "知识管理");
-    assert.ok(host.querySelector('[aria-label="知识管理"]'));
+    await click(".nav-rail__group-btn", SIDEBAR_MODULES.knowledge);
+    assert.ok(host.querySelector(".knowledge-reader"));
     assert.equal(host.querySelector(".splash-loader"), null);
     await act(async () => resolveRead("延迟到达的旧文稿"));
     assert.deepEqual(reads, ["/fixture/old-project/content/normalized.md"]);

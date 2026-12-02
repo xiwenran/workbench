@@ -11,7 +11,7 @@
     "web"
   ],
   "scripts": {
-    "test": "node --import tsx --test --test-concurrency=4 $(find packages web/src -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\))",
+    "test": "node scripts/test.mjs",
     "check": "tsc -p tsconfig.json --noEmit",
     "dev:server": "NODE_USE_ENV_PROXY=1 node --import tsx server/src/index.ts",
     "start:server": "NO_OPEN=0 node --import tsx server/src/index.ts",

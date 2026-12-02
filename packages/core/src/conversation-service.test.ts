@@ -28,6 +28,7 @@ import { GitHubRepositoryService } from "./github-repository-service.js";
 import { LarkConnectionService } from "./lark-connection-service.js";
 import { getProjectContent, listProjectContents } from "./project-content-store.js";
 import { createConversationsRouter } from "../../../server/src/routes/conversations.js";
+import { CODEX_ENGINE_VERSION } from "./codex-engine-version.js";
 
 // 登记接口只接受授权输入；运行快照中的身份和nonce由服务生成。
 test('pipeline 审阅从真实新旧会话结果重算，客户端只能交来源标识', async () => {
@@ -490,6 +491,7 @@ test("维护会话拒绝错归属/旧回合/nonce/直接tool/伪确认，失败�
   assert.equal(await fs.readFile(path.join(f.vault, "关于我/项目总览.md"), "utf8"), f.overview);
   await f.service.startTurn("thread-1", { text: "重新明确提议" });
   assert.equal((await f.call("prepare_knowledge_maintenance", { workflow: "profile", value })).success, true); await f.finish();
+  await f.service.readMaintenanceSuggestion("thread-1", f.identity);
   f.fake.connectionNonce = "fresh-connection"; await assert.rejects(f.service.readMaintenanceSuggestion("thread-1", f.identity), /过期/);
   await f.service.dispose();
 });
@@ -730,7 +732,7 @@ test("capture 草稿拒绝未完成、旧身份、摘要、源规则/连接变�
   const items = f.turn.items; f.turn.items = [{ id: "comment", type: "agentMessage", phase: "commentary", text: "仅过程" }];
   await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.turn.items = items;
   f.fake.runtimeStatus = "active"; await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.fake.runtimeStatus = "idle";
-  f.fake.runtime.version = "0.159.0"; await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.fake.runtime.version = "0.163.0";
+  f.fake.runtime.version = "0.159.0"; await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.fake.runtime.version = CODEX_ENGINE_VERSION;
   const skills = f.fake.skillsResponse; f.fake.skillsResponse = { data: [{ cwd: f.cwd, skills: [], errors: [] }] };
   await assert.rejects(f.service.saveCaptureDraft("thread-1", f.input)); f.fake.skillsResponse = skills;
   f.turn.items = [{ id: "empty", type: "agentMessage", phase: "final_answer", text: "   " }];
@@ -1079,7 +1081,7 @@ async function preparationFixture(prefix = "tuyan-preparation-") {
   await library.register({ root: vault, allowedDirectories: ["allowed"], enabled: true, readonly: true });
   const connection = (await library.status()).connection!;
   class PreparationClient extends FakeClient {
-    runtime = { version: "0.163.0" }; env: unknown = []; config: Record<string, unknown> = { mcp_servers: { fixture: {} }, plugins: { "example@market": {} } };
+    runtime: { version: string } = { version: CODEX_ENGINE_VERSION }; env: unknown = []; config: Record<string, unknown> = { mcp_servers: { fixture: {} }, plugins: { "example@market": {} } };
     paginationFailure = false;
     includeTurnsFailure = false;
     resumeFailure = false;
@@ -1555,7 +1557,7 @@ test("技能会话依赖读取只接受本机绑定与原生同目录身份，�
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-skill-mcp-")));
   const skillPath = path.join(root, "SKILL.md"); await fs.writeFile(skillPath, "fixture");
   class McpClient extends FakeClient {
-    readonly runtime = { source: "bundled" as const, platform: process.platform, arch: process.arch, executablePath: process.execPath, codexHome: path.join(root, "managed"), version: "0.163.0" };
+    readonly runtime = { source: "bundled" as const, platform: process.platform, arch: process.arch, executablePath: process.execPath, codexHome: path.join(root, "managed"), version: CODEX_ENGINE_VERSION };
     override async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
       if (method === "mcpServerStatus/list") {
         this.calls.push({ method, params });
@@ -1588,7 +1590,7 @@ test("技能启停仅写原生发现的精确来源，强制读回、禁用发�
   await fs.writeFile(skillPath, "fixture");
   class ToggleClient extends FakeClient {
     readonly runtime = { source: "bundled" as const, platform: process.platform, arch: process.arch,
-      executablePath: path.join(root, "fixture-codex"), codexHome: path.join(root, "managed"), version: "0.163.0" };
+      executablePath: path.join(root, "fixture-codex"), codexHome: path.join(root, "managed"), version: CODEX_ENGINE_VERSION };
     enabled = true; overrideState = false; wrongResponse = false; missing = false;
     sourcePath = skillPath;
     writeGate?: Promise<void>;
@@ -1654,7 +1656,7 @@ test("技能写入须为实际内置引擎且独立目录一致，伪managed选�
   const managedCodexHome = path.join(root, "managed");
   const options = { namespace: "codex-managed" as const, managedCodexHome };
   const runtime = { source: "bundled", platform: process.platform, arch: process.arch,
-    executablePath: path.join(root, "fixture-codex"), codexHome: managedCodexHome, version: "0.163.0" };
+    executablePath: path.join(root, "fixture-codex"), codexHome: managedCodexHome, version: CODEX_ENGINE_VERSION };
   for (const actual of [undefined, { ...runtime, source: "external" }, { ...runtime, codexHome: path.join(root, "other-home") },
     { ...runtime, codexHome: "relative-home" }]) {
     const fake = Object.assign(new FakeClient(), { runtime: actual });
@@ -1807,7 +1809,7 @@ test("Hook 来源fork选择当前包且来源不变；注册工作流只持久�
 });
 
 test("Echo 新会话仅启用时传developerInstructions，重启续接固定旧版本且turn不重复注入", async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-echo-thread-"));
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-echo-thread-")));
   const { manager, source } = await conversationEchoFixture(root); const client = new FakeClient();
   const disabled = new ConversationService(path.join(root, "disabled"), client as unknown as CodexConversationClient, undefined, { echoRulePackages: manager });
   assert.equal((await disabled.start({ cwd: root })).link.echo, undefined); assert.equal(client.calls.at(-1)!.params.developerInstructions, undefined);
@@ -1828,7 +1830,7 @@ test("Echo 新会话仅启用时传developerInstructions，重启续接固定旧
 });
 
 test("完整 Echo 新建与冷续接保留机制条文和版本范围", async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-full-echo-thread-"));
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-full-echo-thread-")));
   const { manager, source } = await conversationEchoFixture(root);
   await manager.readSource("codex-rules"); await manager.setEnabled(true);
   const client = new FakeClient(); client.cwd = root;
@@ -3049,7 +3051,7 @@ test("删除个人技能：目录与链接只移走个人技能目录里的条�
   await fs.mkdir(path.join(root, "elsewhere", "skills", "stray"), { recursive: true }); await fs.writeFile(path.join(root, "elsewhere", "skills", "stray", "SKILL.md"), "stray");
   await fs.mkdir(path.join(root, "system", "builtin"), { recursive: true }); await fs.writeFile(path.join(root, "system", "builtin", "SKILL.md"), "builtin");
   class TrashClient extends FakeClient {
-    readonly runtime = { source: "bundled" as const, platform: process.platform, arch: process.arch, executablePath: path.join(root, "codex"), codexHome: path.join(root, "managed"), version: "0.163.0" };
+    readonly runtime = { source: "bundled" as const, platform: process.platform, arch: process.arch, executablePath: path.join(root, "codex"), codexHome: path.join(root, "managed"), version: CODEX_ENGINE_VERSION };
     override async request<T>(method: string, params: Record<string, unknown>): Promise<T> {
       if (method === "skills/list") {
         const skills = [

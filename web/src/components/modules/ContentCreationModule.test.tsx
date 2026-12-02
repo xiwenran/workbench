@@ -357,11 +357,27 @@ test("原创目录的风格样张及小红书整套页面都存在于静态资�
   }
 });
 
-test("原生做图可点击样张选风格、翻看整套及重试失败图片，参考不进入附件", async () => {
-  const hook = registerHooks({ load(url, context, nextLoad) {
-    if (/\/ConversationModule\.(tsx|js)$/.test(url)) return { format: "module", shortCircuit: true, source: 'import React from "react"; export function ConversationModule(props) { const [draft, setDraft] = React.useState(""); return React.createElement("div", {"data-workflow": JSON.stringify(props.workflow)}, React.createElement("textarea", {"aria-label": "测试草稿", value: draft, onInput: event => setDraft(event.currentTarget.value)})); }' };
+function mockWorkflowConversation() {
+  return registerHooks({ load(url, context, nextLoad) {
+    if (/\/ConversationModule\.(tsx|js)$/.test(url)) return {
+      format: "module", shortCircuit: true, source: `
+        import React from "react";
+        export function ConversationModule({ workflow, draftHandoff, onThreadChange }) {
+          const [draft, setDraft] = React.useState("");
+          return React.createElement("div", {
+            "data-workflow": JSON.stringify(workflow), "data-handoff": JSON.stringify(draftHandoff)
+          },
+          React.createElement("button", { "data-start-thread": true, onClick: () => onThreadChange("existing-thread") }, "打开已有会话"),
+          React.createElement("textarea", { value: draft, onInput: event => setDraft(event.currentTarget.value) }));
+        }
+      `
+    };
     return nextLoad(url, context);
   } });
+}
+
+test("原生做图可点击样张选风格、翻看整套及重试失败图片，参考不进入附件", async () => {
+  const hook = mockWorkflowConversation();
   const { host, window } = setupDom();
   const root = createRoot(host);
   try {
@@ -370,7 +386,7 @@ test("原生做图可点击样张选风格、翻看整套及重试失败图片�
     await act(async () => root.render(<NativeWorkflowModule kind="visual" tool="xhs" bootstrap={{ ...createBootstrap(), managedCodex: true }} workspaceDirectories={[]} selectedProjectId="p1" active />));
     const draft = host.querySelector("textarea")!;
     await act(async () => { draft.value = "保留当前创作草稿"; draft.dispatchEvent(new window.Event("input", { bubbles: true })); });
-    assert.equal(host.querySelectorAll(".native-workflow__references article").length, 4);
+    assert.equal(host.querySelectorAll(".native-workflow__references article").length, 5);
     const ratioGroup = host.querySelector('[role="group"][aria-label="画幅比例"]')!;
     assert.ok(ratioGroup.classList.contains("native-workflow__ratios--two"));
     const ratioButtons = [...ratioGroup.querySelectorAll<HTMLButtonElement>("button")];
@@ -457,10 +473,7 @@ test("原生做图可点击样张选风格、翻看整套及重试失败图片�
 });
 
 test("图类从外部导航切换，中栏风格在上设置在下并恢复各图类选项与草稿", async () => {
-  const hook = registerHooks({ load(url, context, nextLoad) {
-    if (/\/ConversationModule\.(tsx|js)$/.test(url)) return { format: "module", shortCircuit: true, source: 'import React from "react"; export function ConversationModule(props) { const [draft, setDraft] = React.useState(""); return React.createElement("div", {"data-workflow": JSON.stringify(props.workflow), "data-handoff": JSON.stringify(props.draftHandoff)}, React.createElement("button", {"data-start-thread": true, onClick: () => props.onThreadChange("existing-thread")}, "打开已有会话"), React.createElement("textarea", {value: draft, onInput: event => setDraft(event.currentTarget.value)})); }' };
-    return nextLoad(url, context);
-  } });
+  const hook = mockWorkflowConversation();
   const { host, window } = setupDom();
   const root = createRoot(host);
   try {

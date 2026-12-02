@@ -95,5 +95,7 @@ test("profile 可选授权现有Markdown且冻结准确目标，默认个人路�
   let reads = 0; const original = f.library.snapshotAppendTarget.bind(f.library); f.library.snapshotAppendTarget = async (...args) => { reads++; return original(...args); };
   for (const invalid of ["../outside.md", "/outside.md", "Projects/../outside.md", "C:/outside.md", "Projects/Index.txt", "Projects\\Index.md", "关于我/项目总览.md"]) await assert.rejects(f.service.inspect({ path: invalid }));
   assert.equal(reads, 0, "越界及未授权路径在读取正文前拒绝");
-  const bound = await f.service.inspectBound({ ...f.connection, allowedDirectories: ["Projects"] }, target); assert.equal(bound.path, target);
+  const { connection } = await f.library.status();
+  assert.ok(connection);
+  const bound = await f.service.inspectBound(connection, target); assert.equal(bound.path, target);
 });
