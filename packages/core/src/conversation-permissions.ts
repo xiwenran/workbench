@@ -1,4 +1,5 @@
 export type ApprovalMode = "request" | "auto" | "full";
+export type DesktopApprovalMode = "request" | "auto" | "custom";
 export type ApprovalRequirements = { allowedApprovalPolicies: unknown[] | null; allowedApprovalsReviewers: string[] | null };
 export const approvalPresets = {
   request: { label: "请求批准", description: "在当前项目内工作，需额外授权时由你确认。", approvalPolicy: "on-request", approvalsReviewer: "user", permissions: ":workspace" },
@@ -8,5 +9,6 @@ export const approvalPresets = {
 export function allowedApprovalMode(mode: ApprovalMode, requirements: ApprovalRequirements): boolean {
   const preset = approvalPresets[mode];
   return (!requirements.allowedApprovalPolicies || requirements.allowedApprovalPolicies.includes(preset.approvalPolicy)) &&
-    (!requirements.allowedApprovalsReviewers || requirements.allowedApprovalsReviewers.includes(preset.approvalsReviewer));
+    (!requirements.allowedApprovalsReviewers || requirements.allowedApprovalsReviewers.includes(preset.approvalsReviewer) ||
+      mode === "auto" && requirements.allowedApprovalsReviewers.includes("guardian_subagent"));
 }

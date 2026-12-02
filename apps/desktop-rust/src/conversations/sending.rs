@@ -56,8 +56,7 @@ pub(crate) fn requested_access(input: &Value) -> Result<Access, String> {
 
 pub fn create(engine: &Engine, workspace: &Workspace, input: &Value, selected: Option<&Identity>) -> Result<Value, String> {
     require_fields(input, &["cwd", "projectId", "access", "approvalMode", "provider"])?;
-    let inherited = echo_permissions::native_config(&engine.home)?.is_some();
-    let access = if inherited { Access::ReadOnly } else { requested_access(input)? };
+    let access = requested_access(input)?;
     let cwd = input["cwd"]
         .as_str()
         .filter(|path| Path::new(path).is_absolute())
@@ -178,7 +177,7 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     let mobile_tool = history_source.as_ref().and_then(mobile_note_id).is_some();
     let inherited = if mobile_tool { None } else { echo_permissions::native_config(&engine.home)? };
     let write = if let Some(policy) = &inherited {
-        echo_permissions::allows_workspace_write(policy)
+        access != Access::ReadOnly || echo_permissions::allows_workspace_write(policy)
     } else {
         access.verify_available(engine)?;
         access != Access::ReadOnly
@@ -397,9 +396,10 @@ fn send_turn(
                 "attachments",
                 "legacyPolicy",
                 "workingMode",
+                "approvalPreset",
             ]
         } else {
-            &["text", "composerText", "submissionId", "attachments", "execution", "workingMode"]
+            &["text", "composerText", "submissionId", "attachments", "execution", "workingMode", "approvalPreset"]
         },
     )?;
     let expected = steer.then(|| expected_turn(input)).transpose()?;
@@ -407,6 +407,7 @@ fn send_turn(
         .map(|value| crate::model_choice::pair(value).ok_or("模型与思考强度无效"))
         .transpose()?;
     let mode = working_mode(input)?;
+    let preset = approval_preset(input)?;
     let attachments = match input.get("attachments") {
         None => &[][..],
         Some(value) => value
@@ -469,6 +470,29 @@ fn send_turn(
         echo_permissions::native_config(&engine.home)?
     } else { None };
     let writable = if legacy.is_none() { writable_directory(link)? } else { None };
+    if preset.is_some() && (steer || link["rustMobileTool"] == true || link["rustPublishingTool"] == true
+        || !(plain_managed(link) || legacy.is_some()) || workflow.is_some()) {
+        return Err("此会话使用已登记的审批方式".into());
+    }
+    let selected_access = match preset {
+        Some("request") => Some(Access::Request),
+        Some("auto") => Some(Access::Auto),
+        _ => None,
+    };
+    if let Some(selected) = selected_access {
+        if legacy.is_none() && writable.is_none() {
+            return Err("此会话为只读，无法切换为项目可写权限".into());
+        }
+        let requirements = super::actions::approval_requirements(engine)?;
+        let policy_allowed = requirements["allowedApprovalPolicies"].as_array()
+            .is_none_or(|policies| policies.iter().any(|policy| policy == "on-request"));
+        let reviewer_allowed = requirements["allowedApprovalsReviewers"].as_array()
+            .is_none_or(|reviewers| reviewers.iter().any(|reviewer| reviewer == selected.reviewer()
+                || selected == Access::Auto && super::actions::reviewer_is_auto(reviewer)));
+        if !policy_allowed || !reviewer_allowed {
+            return Err("原生审批要求不允许所选方式".into());
+        }
+    }
     if mode.is_some() && !plain_managed(link) && legacy.is_none() { return Err("此会话使用原有工作模式".into()); }
     let access = stored_access(link, writable.is_some())?;
     let writable = writable.filter(|_| access != Access::ReadOnly && mode != Some("plan"));
@@ -488,6 +512,9 @@ fn send_turn(
     }
     if let Some(mode) = mode {
         digest = format!("mode-v1:{mode}:{digest}");
+    }
+    if let Some(preset) = preset {
+        digest = format!("approval-v1:{preset}:{digest}");
     }
     let legacy_key = if legacy.is_some() {
         let key = legacy_policy_key(&input["legacyPolicy"])?;
@@ -604,7 +631,7 @@ fn send_turn(
             }
             if let Some(mode) = mode { policy.use_turn_mode(mode); }
             legacy_turn_params = Some(policy.prepare(engine, &server, &thread, link, inherited.as_ref())?);
-            let writable = inherited.as_ref().map(echo_permissions::allows_workspace_write);
+            let writable = selected_access.map(|_| true).or_else(|| inherited.as_ref().map(echo_permissions::allows_workspace_write));
             legacy_product = policy.product(writable).map(|(project, writable)| (project.to_owned(), writable));
             verify_legacy_policy(engine, legacy.workspace, id, policy.key())?;
         } else if chat_analysis {
@@ -619,7 +646,8 @@ fn send_turn(
             let material = knowledge_ingest::prepare_followup(engine, workspace, &server, id, link, &thread)?;
             native_input.push(json!({"type":"text","text":material,"text_elements":[]}));
         } else {
-            prepare_managed(&server, engine, id, link, access, inherited.as_ref())?;
+            let reload = preset == Some("custom") && thread["path"].is_string();
+            prepare_managed(&server, engine, id, link, access, inherited.as_ref(), reload)?;
             if let Some(source) = link["historySource"]["sourceProductThreadId"].as_str() {
                 let first_message = match latest_turn(&server, id) {
                     Ok(turn) => turn.is_null(),
@@ -727,6 +755,18 @@ fn send_turn(
             for key in ["sandboxPolicy", "approvalPolicy", "approvalsReviewer", "environments", "permissions"] {
                 fields.remove(key);
             }
+        }
+        if let Some(selected) = selected_access {
+            let cwd = thread_directory_for_preset(link, legacy.is_some())?;
+            let fields = params.as_object_mut().expect("native turn parameters");
+            fields.remove("permissions");
+            fields.remove("environments");
+            params["cwd"] = json!(cwd);
+            params["runtimeWorkspaceRoots"] = json!([cwd]);
+            params["approvalPolicy"] = selected.approval().into();
+            params["approvalsReviewer"] = selected.reviewer().into();
+            params["sandboxPolicy"] = json!({"type":"workspaceWrite","writableRoots":[cwd],
+                "networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true});
         }
         params["threadId"] = id.into();
         params["input"] = native_input.into();
@@ -891,7 +931,7 @@ pub fn compact(engine: &Engine, workspace: &Workspace, id: &str, input: &Value) 
         let access = stored_access(link, writable)?;
         let inherited = if link["rustMobileTool"] == true { None } else { echo_permissions::native_config(&engine.home)? };
         if inherited.is_none() { access.verify_available(engine)?; }
-        prepare_managed(&server, engine, id, link, access, inherited.as_ref())?;
+        prepare_managed(&server, engine, id, link, access, inherited.as_ref(), false)?;
     }
     server.compact(id)?;
     Ok(json!({"ok":true}))
@@ -909,6 +949,20 @@ fn stored_access(link: &Value, writable: bool) -> Result<Access, String> {
 fn working_mode(input: &Value) -> Result<Option<&str>, String> {
     input.get("workingMode").map(|value| value.as_str().filter(|mode| matches!(*mode, "default" | "plan"))
         .ok_or_else(|| "会话工作模式无效".into())).transpose()
+}
+
+fn approval_preset(input: &Value) -> Result<Option<&str>, String> {
+    input.get("approvalPreset").map(|value| value.as_str().filter(|mode| matches!(*mode, "request" | "auto" | "custom"))
+        .ok_or_else(|| "会话审批方式无效".into())).transpose()
+}
+
+fn thread_directory_for_preset(link: &Value, legacy: bool) -> Result<PathBuf, String> {
+    if legacy {
+        let cwd = link["cwd"].as_str().map(PathBuf::from).ok_or("原会话工作目录无效")?;
+        if dunce::canonicalize(&cwd).ok().as_ref() == Some(&cwd) && cwd.is_dir() { return Ok(cwd); }
+        return Err("原会话的工作目录已变化，请重新选择目录".into());
+    }
+    writable_directory(link)?.ok_or_else(|| "此会话的工作区写入权限不可用".into())
 }
 
 fn plain_managed(link: &Value) -> bool {
@@ -1035,8 +1089,8 @@ fn managed_instructions(engine: &Engine, link: &Value) -> Result<Option<String>,
     Ok((!text.is_empty()).then_some(text))
 }
 
-fn prepare_managed(server: &AppServer, engine: &Engine, id: &str, link: &Value, access: Access, inherited: Option<&Value>) -> Result<(), String> {
-    if link["rustConnection"] != server.connection_nonce() {
+fn prepare_managed(server: &AppServer, engine: &Engine, id: &str, link: &Value, access: Access, inherited: Option<&Value>, reload: bool) -> Result<(), String> {
+    if reload || link["rustConnection"] != server.connection_nonce() {
         let mut params = json!({"threadId":id,"excludeTurns":true,"sandbox":"read-only","approvalPolicy":access.approval(),"approvalsReviewer":access.reviewer(),"deferGoalContinuation":true,
             "config":{"features.goals":false}});
         if link["provider"].as_str() == Some("deepseek") {
@@ -1058,6 +1112,12 @@ fn prepare_managed(server: &AppServer, engine: &Engine, id: &str, link: &Value, 
             }
         }
         if let Some(policy) = inherited { echo_permissions::apply_to_thread(&mut params, policy); }
+        if reload {
+            let unloaded = server.request("thread/unsubscribe", json!({"threadId":id}))?;
+            if !matches!(unloaded["status"].as_str(), Some("unsubscribed" | "notLoaded")) {
+                return Err("无法重新加载自定义审批配置".into());
+            }
+        }
         let resumed = server.request("thread/resume", params)?;
         if inherited.is_none() { verify_thread_policy(&resumed, access)?; }
         if resumed["thread"]["id"] != id || resumed["thread"]["cwd"] != link["cwd"] {
@@ -1088,9 +1148,10 @@ pub fn queue_target(engine: &Engine, workspace: &Workspace, id: &str, previous: 
 pub fn validate_queue(input: &Value) -> Result<(), String> {
     require_fields(
         input,
-        &["text", "composerText", "submissionId", "attachments", "execution", "workingMode"],
+        &["text", "composerText", "submissionId", "attachments", "execution", "workingMode", "approvalPreset"],
     )?;
     working_mode(input)?;
+    approval_preset(input)?;
     let text = input["text"]
         .as_str()
         .filter(|text| !text.trim().is_empty() && text.encode_utf16().count() <= 250_000)

@@ -350,15 +350,37 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const { attachments } = nativeProductTurn({ text: value.draft, attachments: value.attachments }, native.files);
     return conversationApi.saveProductDraft(key, { ...value, attachments });
   }
-  function shareDesktopDraft(key: string, value: SharedDraft) {
+  function shareDesktopDraft(key: string, value: SharedDraft, saveNow = false) {
     desktopDrafts.set(key, value);
     for (const listener of desktopDraftListeners) listener();
     clearTimeout(desktopDraftTimers.get(key));
     const { source: _source, ...stored } = value;
-    desktopDraftTimers.set(key, setTimeout(() => {
+    const save = () => {
       desktopDraftTimers.delete(key);
       void persistDraft(key, stored).catch(cause => setError(`草稿未保存：${conversationError(cause)}`));
-    }, 400));
+    };
+    if (saveNow) save();
+    else desktopDraftTimers.set(key, setTimeout(save, 400));
+  }
+
+  function consumeSubmittedDraft(key: string, sent: string, sentAttachments: typeof attachments, planned: boolean) {
+    if (!isTauriRuntime()) return;
+    const shared = desktopDrafts.get(key);
+    if (!shared) return;
+    const current = currentDraftKey.current === key ? draftSource.current : undefined;
+    const source = shared.draft === sent
+      ? current && current.text !== sent ? current : undefined
+      : shared.source;
+    const value = {
+      ...shared,
+      draft: shared.draft === sent ? source?.text ?? "" : shared.draft,
+      source,
+      controls: planned && shared.controls?.mode === "plan" ? { ...shared.controls, mode: "default" as const } : shared.controls,
+      attachments: shared.attachments?.filter(file => !sentAttachments.some(sentFile =>
+        sentFile.path === file.path && sentFile.type === file.type))
+    };
+    draftCache.current[key] = value;
+    if (!sameDraft(value, shared)) shareDesktopDraft(key, value, true);
   }
   const newChatCwd=useRef(cwd);
   useEffect(()=>{if(!threadId)newChatCwd.current=cwd;},[threadId,cwd]);
@@ -372,10 +394,17 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     return () => { active = false; };
   }, []);
   const savedControls = controlsByThread[draftKey];
-  const defaultApproval = isTauriRuntime() ? undefined : readDefaultApproval();
+  const nativeDesktop = isTauriRuntime();
+  const approvalLocked = Boolean(preparation || chatAnalysis || controllerContinuation || controlledWorkflow || independentExecutor
+    || (cwd && bootstrap?.businessWorkspaces?.publishing?.path === cwd)
+    || (threadLink?.threadId === threadId && "rustReadOnly" in threadLink && threadLink.rustReadOnly === true));
+  const defaultApproval = readDefaultApproval();
+  const previousApproval = savedControls?.approvalMode;
   const controls: ConversationControls = { ...(savedControls ?? EMPTY_CONTROLS), provider: savedControls ? savedControls.provider ?? "openai" : threadId ? "openai" : defaultProvider,
-    ...(isTauriRuntime() && !controlledWorkflow && !preparation && !chatAnalysis && !controllerContinuation && !independentExecutor ? { mode: savedControls?.mode ?? "default" } : {}),
-    ...(savedControls?.approvalMode || preparation ? {} : { approvalMode: defaultApproval, ...(defaultApproval === "full" && !savedControls?.permissions ? { permissions: ":danger-full-access" } : {}) }) };
+    ...(nativeDesktop && !controlledWorkflow && !preparation && !chatAnalysis && !controllerContinuation && !independentExecutor ? { mode: savedControls?.mode ?? "default" } : {}),
+    ...(nativeDesktop ? { desktopApprovalMode: approvalLocked ? undefined : savedControls?.desktopApprovalMode ??
+      (previousApproval === "request" || previousApproval === "auto" ? previousApproval : defaultApproval === "request" ? "request" : "auto") }
+      : savedControls?.approvalMode || preparation ? {} : { approvalMode: defaultApproval, ...(defaultApproval === "full" && !savedControls?.permissions ? { permissions: ":danger-full-access" } : {}) }) };
   function matchesProductWorkspace(link: ConversationLink | null | undefined, directory: string) {
     return link?.cwd === directory && (!link.projectId || link.projectId === productConversation?.projectId);
   }
@@ -1316,7 +1345,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           if (opened.notice) setNotice(opened.notice);
           result = opened;
         } else {
+          const choice = controls.desktopApprovalMode;
           result = await conversationApi.start({ cwd, provider: controls.provider, ...(controls.model && controls.effort ? {model:controls.model,effort:controls.effort}:{}),
+            ...(choice === "request" || choice === "auto" ? { access: "workspace", approvalMode: choice } as const : {}),
             ...(associatedProject ? { projectId: associatedProject.id } : {}) });
           if (epoch === threadEpoch.current) setThreadLink(result.link ?? null);
         }
@@ -1347,7 +1378,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       const productInput = productConversation ? nativeProductTurn(input, productFiles(id)) : undefined;
       let submissionId: string | undefined = controlledWorkflow ? undefined : globalThis.crypto?.randomUUID?.();
       if (productInput && submissionId) {
-        const key = JSON.stringify([id, productInput.text, productInput.attachments, productInput.execution, productInput.workingMode]);
+        const key = JSON.stringify([id, productInput.text, productInput.attachments, productInput.execution, productInput.workingMode, productInput.approvalPreset]);
         if (productSubmission.current?.key !== key) productSubmission.current = { key, submissionId };
         submissionId = productSubmission.current.submissionId;
       }
@@ -1358,6 +1389,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           [draftKey]: { ...old[draftKey], mode: "default" }, [sentThreadId]: { ...old[sentThreadId], mode: "default" } }));
         if (productSubmission.current?.submissionId === submissionId) productSubmission.current = null;
         if (productMaterials.current?.threadId === sentThreadId) productMaterials.current = null;
+        consumeSubmittedDraft(sentThreadId, draftSnapshot, attachments, input.mode === "plan");
         if (!threadId) {
           const value = { draft: "", controls, attachments: [] };
           draftCache.current[draftKey] = value;
@@ -1367,7 +1399,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         session.dispatch({ type: "started", threadId: sentThreadId, pending: sentPending, turnId });
         if (workflow) sentWorkflowByThread.current[sentThreadId] = JSON.stringify(workflow);
         if (!session.ref.current.activeTurn) freshThreadIds.current.delete(sentThreadId);
-        if (override) setDraft((current) => current === draftSnapshot ? "" : current);
+        setDraft((current) => current === draftSnapshot ? "" : current);
         setAttachments(current => current === attachments ? [] : current.filter(file => !attachments.includes(file)));
         if (referenceSnapshot) onReferenceSent?.(referenceSnapshot.id);
         setSkillSelectionNotice("");
@@ -1451,8 +1483,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       }
       accepted = true;
       if (isTauriRuntime() && action !== "steer" && input.mode === "plan") setControlsByThread(old => ({ ...old, [id]: { ...old[id], mode: "default" } }));
+      consumeSubmittedDraft(id, draft, attachments, action !== "steer" && input.mode === "plan");
       if (referenceSnapshot) onReferenceSent?.(referenceSnapshot.id);
       if (epoch !== threadEpoch.current) return;
+      setDraft(current => current === draft ? "" : current);
       setAttachments(current => current === attachments ? [] : current.filter(file => !attachments.includes(file)));
       onClearProductTemplate?.();
 
@@ -2013,7 +2047,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         }} placeholder={chatAnalysis ? "确认聊天中的本人身份，或继续补充分析要求…" : composerPlaceholder ?? (preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? `添加内容或文件，描述${workflow.title}的主题和制作要求…` : workflow?.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "输入消息，或输入 / 选择操作与技能…")} rows={2} />
 {visualInput && <ConversationVisualInput key={`${draftKey}:${visualInput}`} kind={visualInput} onClose={() => setVisualInput(null)} onAttach={attachVisual} />}
 <div className="conversation__composer-footer conversation__composer-footer--sample">
-<ConversationControlBar value={controls} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!chatAnalysis || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={controlledWorkflow?.attachFiles ? <button type="button" disabled={controlledWorkflow.disabled} onClick={() => controlledFilePicker.current?.click()}><ComposerMenuIcon kind="file"/><span>截图或录屏</span><small>录屏提取一帧作为参考</small></button> : controlledWorkflow||chatAnalysis?null:<>
+<ConversationControlBar value={controls} approvalLocked={approvalLocked} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!chatAnalysis || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={controlledWorkflow?.attachFiles ? <button type="button" disabled={controlledWorkflow.disabled} onClick={() => controlledFilePicker.current?.click()}><ComposerMenuIcon kind="file"/><span>截图或录屏</span><small>录屏提取一帧作为参考</small></button> : controlledWorkflow||chatAnalysis?null:<>
   <button aria-label="文件和图片" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("files")}><ComposerMenuIcon kind="file"/><span>文件和图片</span><small>添加参考资料</small></button>
   <button aria-label="参考文件夹" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("folders")}><ComposerMenuIcon kind="folder"/><span>参考文件夹</span><small>引用文件夹中的资料</small></button>
   {!embedded && onPrepareKnowledge && <><button aria-label="整理资料" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("intake"); }}><ComposerMenuIcon kind="draft"/><span>整理资料</span></button><button aria-label="处理收件箱" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("ingest"); }}><ComposerMenuIcon kind="inbox"/><span>处理收件箱</span></button></>}

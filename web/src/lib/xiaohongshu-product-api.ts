@@ -75,6 +75,7 @@ export function nativeProductTurn(input: ConversationTurnInput, supplied: Produc
     ...(direct ? { composerText: input.text } : {}),
     ...(!steering && input.model && input.effort ? { execution: { model: input.model, effort: input.effort } } : {}),
     ...(!steering && input.mode ? { workingMode: input.mode } : {}),
+    ...(!steering && input.desktopApprovalMode ? { approvalPreset: input.desktopApprovalMode } : {}),
     attachments: [...new Map(files.map(file => [`${file.type}:${file.path}`, file])).values()]
   };
 }

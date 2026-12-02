@@ -1495,25 +1495,44 @@ fn native_old_product_continues_with_bound_echo_and_product_tools() {
     let ordinary_turn = format!("/api/conversations/{ordinary_id}/turns");
     let business_manifest = links.with_file_name("business-workspaces.json");
     let skill_path = links.parent().unwrap().join("codex/skills/social-research/SKILL.md");
-    let send_plain = |text, warning: bool| {
+    let send_plain = |text, warning: bool, preset: Option<&str>| {
         let events = server.subscribe();
-        let sent = post(&origin, &ordinary_turn, &session, &json!({"text":text,
-            "workingMode":"default","execution":{"model":"gpt-6-sol","effort":"medium"}}).to_string());
+        let mut input = json!({"text":text,"workingMode":"default","execution":{"model":"gpt-6-sol","effort":"medium"}});
+        if let Some(preset) = preset { input["approvalPreset"] = preset.into(); }
+        let sent = post(&origin, &ordinary_turn, &session, &input.to_string());
         assert!(sent.starts_with("HTTP/1.1 201"), "{sent}");
         let sent: Value = serde_json::from_str(sent.split_once("\r\n\r\n").unwrap().1).unwrap();
         assert_eq!(sent["warning"].is_string(), warning);
-        wait_turn(&time, events, sent["turnId"].as_str().unwrap());
+        let turn_id = sent["turnId"].as_str().unwrap();
+        wait_turn(&time, events, turn_id);
+        turn_id.to_owned()
     };
-    send_plain("没有项目技能也可普通聊天", false);
+    send_plain("没有项目技能也可普通聊天", false, None);
     fs::create_dir_all(skill_path.parent().unwrap()).unwrap();
     fs::write(&skill_path, "---\nname: social-research\ndescription: Isolated workbench project skill fixture.\n---\n\nFixture only.\n").unwrap();
     server.request("skills/config/write", json!({"path":skill_path,"enabled":false})).unwrap();
-    send_plain("项目技能停用后也可普通聊天", false);
+    send_plain("项目技能停用后也可普通聊天", false, None);
     let selected = post(&origin, &ordinary_turn, &session, &json!({"text":"显式选择已停用技能",
         "attachments":[{"type":"skill","name":"social-research","path":skill_path}]}).to_string());
     assert!(selected.starts_with("HTTP/1.1 400") && selected.contains("所选技能已停用"), "{selected}");
+    let registration = fs::read(&business_manifest).unwrap();
     fs::write(&business_manifest, "{").unwrap();
-    send_plain("项目技能登记读取失败后也可普通聊天", true);
+    send_plain("项目技能登记读取失败后也可普通聊天", true, None);
+    fs::write(&business_manifest, registration).unwrap();
+    let rollout = server.request("thread/read", json!({"threadId":ordinary_id,"includeTurns":false})).unwrap();
+    let rollout = rollout["thread"]["path"].as_str().unwrap().to_owned();
+    for (preset, reviewer, network) in [("request", "user", false), ("auto", "auto_review", false), ("custom", "auto_review", true)] {
+        let id = send_plain("在原雷达会话验证切换审批", false, Some(preset));
+        let resumed = server.request("thread/resume", json!({"threadId":ordinary_id,"excludeTurns":true})).unwrap();
+        assert_eq!(resumed["thread"]["id"], ordinary_id);
+        assert_eq!(resumed["approvalsReviewer"], reviewer, "preset={preset}");
+        let context = fs::read_to_string(&rollout).unwrap().lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|row| row["type"] == "turn_context" && row["payload"]["turn_id"] == id).unwrap();
+        assert_eq!(context["payload"]["approval_policy"], "on-request", "preset={preset}");
+        assert_eq!(context["payload"]["sandbox_policy"]["network_access"], network, "preset={preset}");
+        eprintln!("审批样本 {preset}: reviewer={reviewer}, network={network}");
+    }
 
     drop(http);
     shutdown.send(()).unwrap();

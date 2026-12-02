@@ -114,6 +114,7 @@ function toTauriTurnInput(
       ...(options.submissionId ? { submissionId: options.submissionId } : {}),
       ...(attachments.length ? { attachments } : {}),
       workingMode: input.mode ?? "default",
+      ...(input.desktopApprovalMode ? { approvalPreset: input.desktopApprovalMode } : {}),
       legacyPolicy: options.legacyPolicy
     };
   }
@@ -124,6 +125,7 @@ function toTauriTurnInput(
     ...(options.expectedTurnId ? { expectedTurnId: options.expectedTurnId } : {}),
     ...(!options.steering && input.model && input.effort ? { execution: { model: input.model, effort: input.effort } } : {}),
     ...(!options.steering && input.mode ? { workingMode: input.mode } : {}),
+    ...(!options.steering && input.desktopApprovalMode ? { approvalPreset: input.desktopApprovalMode } : {}),
     ...(attachments.length ? { attachments } : {})
   };
 }
@@ -301,6 +303,7 @@ export const conversationApi = {
           ...(submissionId ? { submissionId } : {}),
           ...(input.attachments?.length ? { attachments: input.attachments } : {}),
           workingMode: input.workingMode ?? "default",
+          ...(input.approvalPreset ? { approvalPreset: input.approvalPreset } : {}),
           legacyPolicy
         }
       : (submissionId ? { ...input, submissionId } : input);

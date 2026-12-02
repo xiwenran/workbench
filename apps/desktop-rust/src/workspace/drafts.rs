@@ -107,6 +107,7 @@ pub fn draft_input(input: Value) -> Result<(String, Value), &'static str> {
             "serviceTier",
             "permissions",
             "approvalMode",
+            "desktopApprovalMode",
             "summary",
         ];
         if fields
@@ -119,6 +120,11 @@ pub fn draft_input(input: Value) -> Result<(String, Value), &'static str> {
             !matches!(value.as_str(), Some("openai" | "deepseek"))
         }) {
             return Err("草稿中的 AI 服务无效。");
+        }
+        if fields.get("desktopApprovalMode").is_some_and(|value| {
+            !matches!(value.as_str(), Some("request" | "auto" | "custom"))
+        }) {
+            return Err("草稿中的审批方式无效");
         }
     }
     Ok((key, value.clone()))

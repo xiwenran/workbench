@@ -257,6 +257,7 @@ export interface ConversationTurnInput {
   serviceTier?: string;
   permissions?: string;
   approvalMode?: import("./conversation-permissions.js").ApprovalMode;
+  desktopApprovalMode?: import("./conversation-permissions.js").DesktopApprovalMode;
   summary?: "auto" | "concise" | "detailed" | "none";
   attachments?: Array<{ path: string; name: string; type: "localImage" | "mention"; previewGrant?: { owner: string; token: string } }>;
 }

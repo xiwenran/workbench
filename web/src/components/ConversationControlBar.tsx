@@ -7,15 +7,22 @@ import { contextLabel, type ConversationControls, type RuntimeState } from "../l
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
 import { WorkbenchSelect, requestShortPopup, SHORT_POPUP_EVENT, type ShortPopupRequest, type SelectChoice } from "./WorkbenchSelect.js";
 import { ConversationVoice } from "./ConversationVoice.js";
-import { allowedApprovalMode, approvalPresets, type ApprovalMode, type ApprovalRequirements } from "@core/conversation-permissions.js";
+import { allowedApprovalMode, approvalPresets, type ApprovalMode, type ApprovalRequirements, type DesktopApprovalMode } from "@core/conversation-permissions.js";
 import { aiProviderApi, providerPreference } from "../lib/ai-provider-client.js";
 import { isTauriRuntime } from "../lib/tauri-bridge.js";
 import type { AiProviderId, AiProvidersSnapshot } from "@core/ai-provider-types.js";
 
-export function ConversationControlBar({ value, onChange, runtime, busy, locked, onCompact, providerLocked=false, addActions, sendAction }: {
+const desktopApprovalChoices = [
+  { value: "request", label: "请求批准", description: "超出当前项目或需要联网时，由你批准。" },
+  { value: "auto", label: "帮我批准", description: "由 Codex 自动审查可自动判断的请求。" },
+  { value: "custom", label: "自定义（config.toml）", description: "使用 config.toml 中的权限设置。" }
+] as const;
+
+export function ConversationControlBar({ value, onChange, runtime, busy, locked, approvalLocked=false, onCompact, providerLocked=false, addActions, sendAction }: {
   value: ConversationControls; onChange: (value: ConversationControls) => void; runtime: RuntimeState;
   busy: boolean; locked: boolean; onCompact: () => void; onManage: () => void;
   providerLocked?: boolean;
+  approvalLocked?: boolean;
   addActions?: ReactNode; sendAction?: ReactNode;
 }) {
   const [account, setAccount] = useState<CodexAccountStatus | null>(null);
@@ -81,9 +88,9 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
     if (!isTauriRuntime()) {
       void conversationApi.native("global", "permissions").then((result) => { if (active && Array.isArray(result.data)) setProfiles(result.data as typeof profiles); })
         .catch((cause) => directoryError(cause, '权限目录不可用', setModeError));
-      void conversationApi.approvalRequirements().then((result) => { if (active) { setRequirements(result); setApprovalError(""); } })
-        .catch((cause) => { if (active) setRequirements(null); directoryError(cause, '审批方式不可用', setApprovalError); });
     }
+    void conversationApi.approvalRequirements().then((result) => { if (active) { setRequirements(result); setApprovalError(""); } })
+      .catch((cause) => { if (active) setRequirements(null); directoryError(cause, '审批方式不可用', setApprovalError); });
     const unsubscribe = codexAccountApi.subscribe((status) => { if (active) { setAccount(status); setError(status.error ?? ""); } }, () => { if (active) setError("账号连接中断，可刷新目录重试。"); });
     return () => { active = false; unsubscribe(); unsubscribeProviders(); };
   }, [revision]);
@@ -123,7 +130,14 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
       {addActions}
       <button aria-label="计划模式" disabled={locked || !modes.some(entry=>entry.mode==='plan')} aria-pressed={value.mode==='plan'} onClick={()=>onChange({...value,mode:value.mode==='plan'?'default':'plan'})}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 17c0-3-3-3-3-8a7 7 0 0 1 14 0c0 5-3 5-3 8M8 17h8M9 20h6M10 23h4"/></svg><span>计划模式</span><small>{value.mode==='plan'?(isTauriRuntime()?'仅本轮':'已开启'):'先制定计划'}</small></button>
     </div></details>
-    {isTauriRuntime() ? <small className="conversation__plan-badge">{locked ? "按流程权限" : "跟随 Echo 权限"}</small> : <WorkbenchSelect label="审批方式" variant="toolbar" icon={<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m9 12 2 2 4-4"/></svg>} displayLabel={customPermission?permissionLabel(customPermission):value.approvalMode ? approvalPresets[value.approvalMode].label : "默认权限"} value={customPermission?`permission:${customPermission}`:value.approvalMode ?? ""} disabled={locked || !requirements || !profiles.length} options={approvalChoices} onChange={(id) => {
+    {isTauriRuntime() ? locked || approvalLocked
+      ? <small className="conversation__plan-badge">按会话权限</small>
+      : <WorkbenchSelect label="审批方式" displayLabel={desktopApprovalChoices.find(choice => choice.value === value.desktopApprovalMode)?.label}
+          variant="toolbar" value={value.desktopApprovalMode ?? "auto"} title="切换后从下一轮消息生效"
+          options={desktopApprovalChoices.map(choice => ({ ...choice, disabled: choice.value !== "custom" &&
+            (!requirements || !allowedApprovalMode(choice.value, requirements)) }))}
+          onChange={id => onChange({ ...value, desktopApprovalMode: id as DesktopApprovalMode })} />
+      : <WorkbenchSelect label="审批方式" variant="toolbar" icon={<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m9 12 2 2 4-4"/></svg>} displayLabel={customPermission?permissionLabel(customPermission):value.approvalMode ? approvalPresets[value.approvalMode].label : "默认权限"} value={customPermission?`permission:${customPermission}`:value.approvalMode ?? ""} disabled={locked || !requirements || !profiles.length} options={approvalChoices} onChange={(id) => {
       if(id.startsWith("permission:")){
         const profile=profiles.find(entry=>entry.id===id.slice(11));
         if(profile?.allowed && window.confirm(`下轮使用访问范围「${permissionLabel(profile.id)}」：${profile.description??"按当前配置执行。"}`))onChange({...value,permissions:profile.id,approvalMode:value.approvalMode==="full"?"request":value.approvalMode});
