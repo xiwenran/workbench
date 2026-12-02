@@ -652,8 +652,11 @@ pub(super) fn ready_record<'a>(
         Platform::Xiaohongshu => "xiaohongshuStatus",
         Platform::Douyin => "douyinStatus",
     };
-    if remote["recordFingerprint"] != prepared.fingerprint || remote[status] != "待发布" {
-        return Err("飞书原图文、渠道或发布状态已变化，请重新核对".into());
+    if remote[status] != "待发布" {
+        return Err("飞书该条已标记发布或非待发布状态，已跳过补发".into());
+    }
+    if remote["recordFingerprint"] != prepared.fingerprint {
+        return Err("飞书原图文内容或附件已更新，请重新扫描排期".into());
     }
     Ok(remote)
 }
@@ -668,17 +671,25 @@ fn original_record<'a>(
         Platform::Xiaohongshu => "xiaohongshuAccount",
         Platform::Douyin => "douyinAccount",
     };
+    if remote["published"] == true {
+        return Err("飞书该条已标记发布，无需补发".into());
+    }
+    if remote[account] != prepared.account {
+        return Err("飞书发布账号已变更，请重新扫描排期".into());
+    }
+    if remote["title"] != prepared.title {
+        return Err("飞书标题已修改，请重新扫描排期".into());
+    }
+    if remote["publishTime"] != prepared.publish_time {
+        return Err("飞书排期时间已调整，请重新扫描排期".into());
+    }
     if remote["recordId"] != *id
         || batch.source.scope_hash(id)? != prepared.scope_hash
-        || remote[account] != prepared.account
-        || remote["publishTime"] != prepared.publish_time
-        || remote["title"] != prepared.title
-        || remote["published"] == true
         || (batch.source.platform == Platform::Xiaohongshu
             && remote["xiaohongshuPublishChannel"] != prepared.channel)
         || remote["contentType"] != "图文"
     {
-        return Err("飞书原图文、渠道或发布状态已变化，请重新核对".into());
+        return Err("飞书原图文渠道或类型已变更，请重新扫描排期".into());
     }
     Ok(remote)
 }

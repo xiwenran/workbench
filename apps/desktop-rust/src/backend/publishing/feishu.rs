@@ -789,7 +789,7 @@ fn fetch_raw_selected(
         result.push(raw.clone());
     }
     if found.len() != ids.len() {
-        return Err("部分飞书记录已不可读，请重新扫描后核对".into());
+        return Err("飞书原记录已删除或移出当前数据表，已跳过核对".into());
     }
     Ok(result)
 }

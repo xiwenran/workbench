@@ -29,12 +29,12 @@
 .conversation__prose tbody tr:nth-child(even) { background: var(--ui-sidebar, #fafafa); }
 .conversation__checks summary:focus-visible, .conversation__code-toolbar button:focus-visible { outline: 2px solid var(--studio-success); outline-offset: 3px; }
 
-/* ===== 每轮过程与回复（轻折叠过程条 + 自然流式正文，去套娃外框） ===== */
+/* ===== 每轮过程与回复（清晰轻胶囊折叠条 + 自然流式正文，去套娃外框） ===== */
 .conversation__process { margin: 6px 0 16px; border-radius: 0; background: transparent; box-shadow: none; min-width: 0; }
-.conversation__process-head { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-width: 0; min-height: 28px; padding: 3px 10px 3px 8px; border: 0; border-radius: 8px; background: transparent; text-align: left; font: inherit; color: var(--conv-meta-color); }
+.conversation__process-head { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-width: 0; min-height: 30px; padding: 4px 12px 4px 10px; border: 1px solid var(--t-line-hairline, rgba(15, 23, 42, 0.08)); border-radius: 999px; background: rgba(15, 23, 42, 0.028); text-align: left; font: inherit; color: var(--conv-meta-color); transition: background-color 140ms ease, border-color 140ms ease; }
 button.conversation__process-head { cursor: pointer; }
-button.conversation__process-head:hover { background: rgba(15, 23, 42, 0.045); }
-.conversation__process-check { flex: none; color: var(--conv-meta-color); font-size: var(--conv-meta-size); font-weight: 600; }
+button.conversation__process-head:hover { background: var(--ac-t, rgba(7, 193, 96, 0.08)); border-color: var(--t-accent-line, rgba(7, 193, 96, 0.28)); }
+.conversation__process-check { flex: none; color: var(--ac, #07C160); font-size: var(--conv-meta-size); font-weight: 600; }
 .conversation__process-title { flex: none; font-size: var(--conv-meta-size); font-weight: 500; color: var(--conv-step-color); }
 .conversation__process-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--conv-meta-size); color: var(--conv-meta-color); font-variant-numeric: tabular-nums; }
 .conversation__process-flag { flex: none; font-size: var(--conv-meta-size); color: var(--conv-danger); }

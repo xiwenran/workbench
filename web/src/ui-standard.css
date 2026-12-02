@@ -27,17 +27,13 @@
 .nav-rail__group-btn, .nav-rail__group-title, .nav-rail__settings-btn { font-size: 14px; min-height: 38px; }
 .nav-rail__settings-btn { width: 100%; gap: 7px; padding: 9px 0; }
 .nav-rail__settings-label { font-size: 14px; }
-.nav-rail .module-icon { width: 26px; height: 26px; border-radius: 6px; }
+.nav-rail .module-icon { width: 26px; height: 26px; border-radius: 7px; }
 .nav-rail .module-icon svg { width: 17px; height: 17px; }
 .nav-rail__section-label { display: none; }
-.module-icon { display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 6px; color: white; background: var(--module-color, #8E8E93); box-shadow: inset 0 0 0 1px #00000008; }
+.module-icon { display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 7px; color: var(--t-text-secondary, #5C616B); background: transparent; box-shadow: none; transition: background-color 140ms ease, color 140ms ease; }
 .module-icon svg { display: block; width: 18px; height: 18px; fill: none; }
-.module-icon--conversation { --module-color: #1C1C1E; }
-.module-icon--visual { --module-color: #FF9500; }
-.module-icon--text { --module-color: #FF3B30; }
-.module-icon--knowledge { --module-color: #1C1C1E; }
-.module-icon--skills { --module-color: #1C1C1E; }
-.module-icon--settings, .module-icon--history { --module-color: #8E8E93; }
+.nav-rail__group-btn:hover .module-icon, .nav-rail__settings-btn:hover .module-icon { color: var(--t-text-primary, #1C1C1E); }
+.nav-rail__group-btn.active .module-icon, .nav-rail__group-btn[aria-current="page"] .module-icon, .nav-rail__settings-btn.active .module-icon, .nav-rail__settings-btn[aria-current="page"] .module-icon { background: var(--ac-t, rgba(7, 193, 96, 0.12)); color: var(--ac, #07C160); }
 .cc-tool-card { border: 0; box-shadow: none; border-radius: 8px; }
 .cc-tool-card__name { font-size: 14px; }
 .cc-tool-card__desc { font-size: 13px; }
