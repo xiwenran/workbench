@@ -311,6 +311,31 @@ impl Journal {
         }
         Ok(())
     }
+
+    fn matching_batch(&self, planned: &Batch) -> Result<Option<Batch>, String> {
+        let mut found = None;
+        for entry in self.folder.entries().map_err(|_| "目录上传回执不可读取")? {
+            let name = entry.map_err(|_| "目录上传回执不可读取")?.file_name();
+            let Some(key) = name.to_str().and_then(|name| name.strip_suffix(".json"))
+                .filter(|key| hash(key, 32))
+            else {
+                continue;
+            };
+            let batch = self.load(key)?;
+            if batch.manifest_sha256 != planned.manifest_sha256
+                || batch.registration != planned.registration
+            {
+                continue;
+            }
+            if found.as_ref().is_none_or(|previous: &Batch| {
+                (batch.status != BatchStatus::Planned, batch.results.len(), &batch.id)
+                    > (previous.status != BatchStatus::Planned, previous.results.len(), &previous.id)
+            }) {
+                found = Some(batch);
+            }
+        }
+        Ok(found)
+    }
 }
 
 fn remote_path(raw: &str) -> Result<&str, String> {
@@ -528,7 +553,11 @@ pub(in crate::backend::products) fn action(
                 registration: Some(cwd),
             };
             batch.manifest_sha256 = batch.digest()?;
-            Journal::open(&backend.engine.app_data)?.save(&batch)?;
+            let journal = Journal::open(&backend.engine.app_data)?;
+            if let Some(existing) = journal.matching_batch(&batch)? {
+                return Ok(existing.view(existing.status, None));
+            }
+            journal.save(&batch)?;
             Ok(batch.view(batch.status, None))
         }
         Input::Status {
@@ -756,7 +785,15 @@ where
         }
         let found = drive.lookup(&target)?;
         if let Some(found) = found {
-            if let Some(id) = remote_identity(&found, &entry, &target) {
+            let prior = batch.results.get(&entry.relative);
+            let receipt_id = if !entry.directory
+                && prior.is_some_and(|row| row.status != ItemStatus::Conflict)
+            {
+                acknowledged_file(app, batch, &entry, &target)?
+            } else {
+                None
+            };
+            if let Some(id) = remote_identity(&found, &entry, &target, receipt_id.as_deref()) {
                 if batch
                     .results
                     .get(&entry.relative)
@@ -775,9 +812,12 @@ where
                 journal.save(batch)?;
                 continue;
             }
-            if !batch.results.contains_key(&entry.relative) {
-                item(batch, &entry.relative, target, ItemStatus::Conflict, None);
+            if let Some(prior) = prior {
+                if prior.status != ItemStatus::Conflict {
+                    return Err("已找到原目标文件，但网盘信息不足或与原回执不一致，请核对原文件".into());
+                }
             }
+            item(batch, &entry.relative, target, ItemStatus::Conflict, None);
             return Err("目标有同名的其他对象，请核对原目录".into());
         }
         if let Some(result) = batch.results.get(&entry.relative) {
@@ -829,10 +869,9 @@ where
                 &target,
                 &batch.account_id,
             );
-            match result {
-                Ok(result) if result.status == UploadStatus::Uploaded => result.fs_id,
-                _ => None,
-            }
+            result.ok().and_then(|receipt| {
+                acknowledged_id(&receipt, batch, &entry, &target).map(str::to_owned)
+            })
         } else {
             let fields = [
                 ("path".into(), target.clone()),
@@ -852,7 +891,7 @@ where
             .ok()
             .flatten()
             .as_ref()
-            .and_then(|current| remote_identity(current, &entry, &target))
+            .and_then(|current| remote_identity(current, &entry, &target, original.as_deref()))
             .filter(|actual| original.as_ref().is_none_or(|id| id == actual));
         if let Some(id) = verified {
             item(
@@ -888,20 +927,48 @@ fn item(batch: &mut Batch, key: &str, path: String, status: ItemStatus, fs_id: O
         },
     );
 }
-fn remote_identity(raw: &Value, entry: &Entry, target: &str) -> Option<String> {
-    if raw["path"] != target || number(&raw["isdir"]) != Some(u64::from(entry.directory)) {
+fn acknowledged_file(app: &Path, batch: &Batch, entry: &Entry, target: &str) -> Result<Option<String>, String> {
+    let store = SingleStore::open(app, target)?;
+    Ok(store.load(target)?.as_ref()
+        .and_then(|receipt| acknowledged_id(receipt, batch, entry, target))
+        .map(str::to_owned))
+}
+
+fn acknowledged_id<'a>(receipt: &'a super::Receipt, batch: &Batch, entry: &Entry, target: &str) -> Option<&'a str> {
+    let md5 = entry.md5.as_deref()?;
+    let source = batch.source.join(&entry.relative);
+    let key = format!("{:x}", Sha256::digest(json!([batch.project_id, source, target, md5]).to_string()));
+    (matches!(receipt.status, UploadStatus::Uploaded | UploadStatus::Unknown)
+        && receipt.key == key
+        && receipt.account_id.as_deref() == Some(batch.account_id.as_str())
+        && receipt.remote_path == target
+        && receipt.size == entry.size
+        && receipt.md5 == md5)
+        .then_some(receipt.fs_id.as_deref())
+        .flatten()
+}
+
+fn remote_identity(raw: &Value, entry: &Entry, target: &str, acknowledged_id: Option<&str>) -> Option<String> {
+    if raw["path"] != target {
         return None;
     }
-    if !entry.directory
-        && (number(&raw["size"]) != Some(entry.size)
-            || !raw["md5"]
-                .as_str()
-                .zip(entry.md5.as_deref())
-                .is_some_and(|(actual, expected)| actual.eq_ignore_ascii_case(expected)))
+    let id = id(&raw["fs_id"]).or_else(|| id(&raw["fsid"]))?;
+    let kind = number(&raw["isdir"]);
+    if entry.directory {
+        return (kind == Some(1)).then_some(id);
+    }
+    if number(&raw["size"]) != Some(entry.size)
+        || (!raw["isdir"].is_null() && kind != Some(0))
     {
         return None;
     }
-    id(&raw["fs_id"]).or_else(|| id(&raw["fsid"]))
+    let acknowledged = acknowledged_id == Some(id.as_str());
+    match raw["md5"].as_str().filter(|md5| !md5.is_empty()) {
+        Some(md5) if entry.md5.as_deref().is_some_and(|expected| md5.eq_ignore_ascii_case(expected))
+            && (kind == Some(0) || acknowledged) => Some(id),
+        None if raw["md5"].is_null() || raw["md5"] == "" => acknowledged.then_some(id),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -973,6 +1040,7 @@ fn product_directory_upload_recovers_unknown_without_remote_writes() {
     assert_eq!(journal.load(&batch.id).unwrap().entries, batch.entries);
     let created = Cell::new(false);
     let file_present = Cell::new(false);
+    let omit_md5 = Cell::new(false);
     let writes = RefCell::new(Vec::new());
     let drive = Drive {
         token: "isolated",
@@ -985,7 +1053,8 @@ fn product_directory_upload_recovers_unknown_without_remote_writes() {
                 json!([{"path":"/apps/shop/资料","isdir":1,"fs_id":1}])
             }else{json!([])}})),
                 "list" => Ok(json!({"list":if file_present.get(){
-                json!([{"path":"/apps/shop/资料/sample.txt","isdir":0,"size":6,"md5":md5,"fs_id":2}])
+                json!([{"path":"/apps/shop/资料/sample.txt","isdir":0,"size":6,
+                    "md5":if omit_md5.get() {None} else {md5.as_deref()}, "fs_id":2}])
             }else{json!([])}})),
                 "create" => {
                     assert!(
@@ -1028,4 +1097,40 @@ fn product_directory_upload_recovers_unknown_without_remote_writes() {
     assert_eq!(&*writes.borrow(), &["mkdir", "precreate"]);
     assert!(paths_overlap("/apps/shop", "/apps/shop/资料"));
     assert!(!paths_overlap("/apps/shop", "/apps/shop-east"));
+
+    let target = batch.target("sample.txt");
+    let entry = &batch.entries[1];
+    let remote = json!({"path":target,"size":6,"fs_id":2});
+    assert_eq!(remote_identity(&remote, entry, &target, None), None);
+    assert_eq!(remote_identity(&remote, entry, &target, Some("3")), None);
+    let mut conflicting = remote.clone();
+    conflicting["md5"] = "different".into();
+    assert_eq!(remote_identity(&conflicting, entry, &target, Some("2")), None);
+    let receipt = super::Receipt {
+        key: format!("{:x}", Sha256::digest(
+            json!([batch.project_id, source.join("sample.txt"), target, md5]).to_string()
+        )),
+        status: UploadStatus::Unknown,
+        remote_path: target.clone(),
+        size: 6,
+        md5: md5.clone().unwrap(),
+        fs_id: Some("2".into()),
+        account_id: Some("1234".into()),
+    };
+    let store = SingleStore::open(&app, &target).unwrap();
+    store.save(&receipt).unwrap();
+    let acknowledged = acknowledged_file(&app, &batch, entry, &target).unwrap();
+    assert_eq!(remote_identity(&remote, entry, &target, acknowledged.as_deref()), Some("2".into()));
+    let mut other_account = receipt;
+    other_account.account_id = Some("5678".into());
+    assert_eq!(acknowledged_id(&other_account, &batch, entry, &target), None);
+    assert_eq!(journal.matching_batch(&batch).unwrap().unwrap().id, batch.id);
+    file_present.set(true);
+    omit_md5.set(true);
+    item(&mut batch, "sample.txt", target, ItemStatus::Unknown, None);
+    batch.status = BatchStatus::NeedsReconcile;
+    process(&app, &drive, &journal, None, &mut batch).unwrap();
+    assert_eq!(batch.status, BatchStatus::Complete);
+    assert!(batch.verified("sample.txt"));
+    assert_eq!(&*writes.borrow(), &["mkdir", "precreate"]);
 }
