@@ -43,7 +43,10 @@ export function AuthorMonitorPanel({ account }: { account: ResearchAccount }) {
       setTopics(null);
     } catch (cause) {
       if (!signal.aborted) {
-        const problem = cause instanceof Error ? cause.message : '作品读取失败。';
+        const raw = cause instanceof Error ? cause.message : '作品读取失败。';
+        const problem = raw.includes('请求的功能不可用')
+          ? '桌面版动态监控数据接口尚未接入，可先点上方「查看主页」或切到「作品采集」粘贴链接分析。'
+          : raw;
         setError(refresh && view ? `${problem} 已保留上次保存的数据。` : problem);
       }
     } finally { if (!signal.aborted) setBusy(null); }

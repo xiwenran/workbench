@@ -87,8 +87,8 @@ import {
 // ── 导航类型 ────────────────────────────────────────────────────
 
 const SIDEBAR_GROUPS = [
-  [["content-creation", "visual"], ["video", "video"], ["rongjing", "collage"]],
-  [["zhifa", "clock"], ["mobile-douyin", "phone"]],
+  [["content-creation", "visual"], ["rongjing", "collage"]],
+  [["zhifa", "clock"]],
   [["products", "products"], ["research", "research"]],
   [["knowledge", "knowledge"], ["history", "history"], ["skills", "skills"]]
 ] as const satisfies ReadonlyArray<ReadonlyArray<readonly [SidebarModule, Parameters<typeof ModuleIcon>[0]["kind"]]>>;
