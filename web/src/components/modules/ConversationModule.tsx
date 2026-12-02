@@ -29,7 +29,7 @@ import { conversationWorkflowContext, type ConversationWorkflow } from "@core/co
 import { messageWithKnowledgeReference } from '../../lib/knowledge-reference.js';
 import { ConversationApproval, ConversationQuestion, type ApprovalRequest } from "../ConversationApproval.js";
 import { ConversationPublishingPreview } from "../ConversationPublishingPreview.js";
-import { ConversationDirectoryUpload } from "../ConversationDirectoryUpload.js";
+import { ConversationDirectoryUpload, ProductDirectoryUploadDock } from "../ConversationDirectoryUpload.js";
 import { ConversationControlBar } from "../ConversationControlBar.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { emptyRuntime, runtimeEvent, runtimeTerminalTurn, type ConversationControls } from "../../lib/conversation-controls.js";
@@ -1986,9 +1986,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
         }} />
         {followupSendingThread && followupSendingThread === threadId && <p className="conversation__process-waiting" role="status">发送中</p>}
-        {isTauriRuntime() && active && !preparation && !running && !activeTurn && lastTurn?.status === "completed"
-          && threadLink?.threadId === threadId && threadLink.projectId && threadLink.projectId === bootstrap?.businessWorkspaces?.products?.id
-          && <ConversationDirectoryUpload key={`${threadId}:${lastTurn.id}`} threadId={threadId} turnId={lastTurn.id} projectId={threadLink.projectId} />}
+        {isTauriRuntime() && active && !preparation && lastTurn?.id
+          && threadLink?.threadId === threadId && threadLink.projectId && threadLink.projectId === productWorkspace?.id
+          && <ConversationDirectoryUpload key={`${threadId}:${lastTurn.id}`} threadId={threadId} turnId={lastTurn.id} projectId={threadLink.projectId} locked={Boolean(running || activeTurn || lastTurn.status !== "completed")} />}
         {(!isTauriRuntime() || (threadLink?.threadId === threadId && 'rustPublishingTool' in threadLink && threadLink.rustPublishingTool === true))
           && !preparation && threadId && lastTurn?.status === "completed" && !running && !activeTurn &&
           <ConversationPublishingPreview key={`publishing:${threadId}:${lastTurn.id}`} threadId={threadId} />}
@@ -2012,6 +2012,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       {controllerUnavailable && <p role="status">本会话已交出主控或交接仍待核实，请从协作卡片打开接续会话。</p>}
       {pendingQuestion && <ConversationQuestion key={`${threadId}:${pendingQuestion.connectionNonce}:${pendingQuestion.requestId}`}
         active={active} approval={pendingQuestion} onRespond={input => respond(pendingQuestion, input)} />}
+      {isTauriRuntime() && active && !preparation && productWorkspace?.id
+        && (threadLink?.projectId === productWorkspace.id || cwd === productWorkspace.path)
+        && <ProductDirectoryUploadDock projectId={productWorkspace.id} />}
       {!independentExecutor && !controllerUnavailable && <div className="conversation__composer">
         <div className="conversation__workspace" ref={directoryAnchor}>
           {embedded ? <span className="conversation__workspace-label" title={cwd}>{directoryLabel(cwd)}</span>
