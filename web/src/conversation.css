@@ -106,27 +106,45 @@
 .conversation__approval-meta dd { flex: 1; min-width: 0; margin: 0; color: var(--t-text-primary, #1C1C1E); overflow-wrap: anywhere; }
 .conversation__approval-progress { margin: 0 0 12px; display: grid; gap: 6px; }
 .conversation__approval-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--t-text-secondary, #4b5563); font-variant-numeric: tabular-nums; }
-.conversation__approval-bar { height: 6px; border-radius: 999px; background: rgba(15, 23, 42, 0.08); overflow: hidden; }
-.conversation__approval-bar-fill { height: 100%; border-radius: 999px; background: var(--ac, #07C160); transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1); }
-.conversation__approval-bar-fill.is-stalled { background: #d97706; }
+.conversation__approval-bar { display: flex; height: 4px; border-radius: 999px; background: rgba(15, 23, 42, 0.07); overflow: hidden; }
+.conversation__approval-bar.is-thin { height: 3px; }
+.conversation__approval-bar-fill { height: 100%; background: var(--ac, #07C160); transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1); }
+.conversation__approval-bar-pending { height: 100%; background: rgba(217, 119, 6, 0.42); transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1); }
 .conversation__approval-files { font-size: 12px; color: var(--t-text-secondary, #4b5563); }
 .conversation__approval-files summary { cursor: pointer; padding: 2px 0; user-select: none; }
-.conversation__approval-files ul { list-style: none; margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--ui-sidebar, #f7f7f8); max-height: 160px; overflow-y: auto; display: grid; gap: 5px; }
+.conversation__approval-files ul { list-style: none; margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--ui-sidebar, #f7f7f8); max-height: 150px; overflow-y: auto; display: grid; gap: 5px; }
 .conversation__approval-files li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .conversation__approval-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t-text-primary, #1C1C1E); }
-.conversation__approval-file-state { flex: none; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: rgba(15, 23, 42, 0.06); color: var(--t-text-secondary, #4b5563); }
-.conversation__approval-file-state.is-verified, .conversation__approval-file-state.is-uploaded { background: var(--ac-t, rgba(7, 193, 96, 0.12)); color: var(--ac-tx, #05964A); }
-.conversation__approval-file-state.is-attempted, .conversation__approval-file-state.is-unknown, .conversation__approval-file-state.is-needs_reconcile { background: rgba(217, 119, 6, 0.12); color: #b45309; }
-.conversation__approval-file-state.is-failed { background: rgba(220, 38, 38, 0.10); color: #c63636; }
-.conversation__upload-dock { flex-shrink: 0; margin: 0 min(7%, 72px) 10px; display: grid; gap: 8px; }
-.conversation__upload-dock-item { border: 1px solid var(--t-line-hairline, rgba(15, 23, 42, 0.10)); background: #ffffff; border-radius: 12px; padding: 10px 14px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04); display: grid; gap: 7px; }
-.conversation__upload-dock-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.conversation__upload-dock-title { font-size: 12.5px; font-weight: 600; color: var(--t-text-primary, #1C1C1E); flex: 1; min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.conversation__upload-dock-count { font-size: 12px; color: var(--t-text-secondary, #4b5563); font-variant-numeric: tabular-nums; }
-.conversation__upload-dock-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
-.conversation__upload-dock-btn { border: 1px solid rgba(15, 23, 42, 0.12); border-radius: 7px; padding: 3px 10px; font-size: 11.5px; background: #ffffff; color: var(--t-text-primary, #1C1C1E); cursor: pointer; }
-.conversation__upload-dock-btn.is-primary { border-color: var(--ac, #07C160); background: var(--ac, #07C160); color: #ffffff; font-weight: 500; }
-.conversation__upload-dock-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.conversation__approval-file-state { flex: none; font-size: 11px; color: var(--t-text-secondary, #6b7280); }
+.conversation__approval-file-state.is-verified, .conversation__approval-file-state.is-uploaded { color: var(--ac-tx, #05964A); }
+.conversation__approval-file-state.is-attempted, .conversation__approval-file-state.is-unknown, .conversation__approval-file-state.is-needs_reconcile { color: #b45309; }
+.conversation__approval-file-state.is-failed { color: #c63636; }
+.conversation__upload-dock { flex-shrink: 0; margin: 0 min(7%, 72px) 8px; border: 1px solid rgba(15, 23, 42, 0.08); background: #ffffff; border-radius: 10px; overflow: hidden; }
+.conversation__upload-dock-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px; min-height: 34px; }
+.conversation__upload-dock-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; padding: 0; text-align: left; cursor: pointer; color: var(--t-text-primary, #1C1C1E); }
+.conversation__upload-dock-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #d97706; }
+.conversation__upload-dock-dot.is-running { background: var(--ac, #07C160); animation: workbenchPulse 1.6s ease-in-out infinite; }
+.conversation__upload-dock-summary { font-size: 12px; color: var(--t-text-secondary, #4b5563); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversation__upload-dock-bar-actions, .conversation__upload-dock-actions { flex: none; display: flex; align-items: center; gap: 8px; }
+.conversation__upload-dock-link { border: 0; background: transparent; padding: 2px 4px; font-size: 12px; color: var(--t-text-secondary, #6b7280); cursor: pointer; border-radius: 5px; }
+.conversation__upload-dock-link:hover { background: rgba(15, 23, 42, 0.05); color: var(--t-text-primary, #1C1C1E); }
+.conversation__upload-dock-link.is-accent { color: var(--ac-tx, #05964A); font-weight: 500; }
+.conversation__upload-dock-link.is-accent:hover { background: var(--ac-t, rgba(7, 193, 96, 0.10)); }
+.conversation__upload-dock-link:disabled { opacity: 0.45; cursor: not-allowed; }
+.conversation__upload-dock-panel { border-top: 1px solid rgba(15, 23, 42, 0.06); max-height: 220px; overflow-y: auto; background: #fafbfc; }
+.conversation__upload-dock-row-card { padding: 8px 12px; display: grid; gap: 6px; border-bottom: 1px solid rgba(15, 23, 42, 0.06); }
+.conversation__upload-dock-row-card:last-child { border-bottom: 0; }
+.conversation__upload-dock-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.conversation__upload-dock-state { flex: none; font-size: 11px; font-weight: 500; color: #b45309; }
+.conversation__upload-dock-state.is-running { color: var(--ac-tx, #05964A); }
+.conversation__upload-dock-title { flex: 1; min-width: 0; font-size: 12px; font-weight: 500; color: var(--t-text-primary, #1C1C1E); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversation__upload-dock-count { flex: none; font-size: 11.5px; color: var(--t-text-secondary, #6b7280); font-variant-numeric: tabular-nums; }
+.conversation__upload-dock-files { list-style: none; margin: 2px 0 0; padding: 6px 8px; border-radius: 6px; background: #ffffff; border: 1px solid rgba(15, 23, 42, 0.06); max-height: 110px; overflow-y: auto; display: grid; gap: 4px; font-size: 11.5px; }
+.conversation__upload-dock-files li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.conversation__upload-dock-file-state { flex: none; font-size: 11px; color: var(--t-text-secondary, #6b7280); }
+.conversation__upload-dock-file-state.is-verified, .conversation__upload-dock-file-state.is-uploaded { color: var(--ac-tx, #05964A); }
+.conversation__upload-dock-file-state.is-attempted, .conversation__upload-dock-file-state.is-unknown, .conversation__upload-dock-file-state.is-needs_reconcile { color: #b45309; }
+.conversation__upload-dock-file-state.is-failed { color: #c63636; }
 .conversation__approval-note { margin: 0 0 10px; font-size: 12px; color: var(--conv-meta-color, #6b7280); }
 .conversation__approval-error { margin: 0 0 10px; font-size: 12px; color: var(--conv-danger, #c63636); }
 .conversation__approval-actions { display: flex; align-items: center; gap: 8px; margin-top: 4px; }

@@ -7,7 +7,7 @@ const itemLabels: Record<string, string> = {
   running: "上传中",
   uploading: "上传中",
   pending: "排队中",
-  attempted: "已中断/待核对",
+  attempted: "中断待核对",
   needs_reconcile: "待核对",
   unknown: "待核对",
   failed: "失败",
@@ -43,14 +43,15 @@ function summarizeBatch(batch: Preview) {
   const failedCount = entries.filter(([, row]) => row?.status === "failed").length;
   const isActivelyRunning = Boolean(batch.active);
   const isStalled = batch.status === "running" && !isActivelyRunning;
-  const percent = total > 0 ? Math.min(100, Math.round(((doneCount + reconcileCount) / total) * 100)) : 0;
-  return { entries, total, doneCount, reconcileCount, failedCount, isActivelyRunning, isStalled, percent };
+  const donePercent = total > 0 ? Math.min(100, Math.round((doneCount / total) * 100)) : 0;
+  const pendingPercent = total > 0 ? Math.min(100 - donePercent, Math.round((reconcileCount / total) * 100)) : 0;
+  return { entries, total, doneCount, reconcileCount, failedCount, isActivelyRunning, isStalled, donePercent, pendingPercent };
 }
 
 function shortRemoteName(remote: string): string {
   const parts = remote.split("/").filter(Boolean);
-  if (parts.length <= 2) return remote;
-  return `…/${parts.slice(-2).join("/")}`;
+  if (parts.length <= 2) return parts.join("/") || remote;
+  return parts.slice(-2).join(" / ");
 }
 
 async function triggerRecover(batch: Preview): Promise<Preview> {
@@ -152,11 +153,11 @@ export function ConversationDirectoryUpload({ threadId, turnId, projectId, locke
   }
 
   if (!preview) return null;
-  const { entries, total, doneCount, reconcileCount, failedCount, isActivelyRunning, isStalled, percent } = summarizeBatch(preview);
+  const { entries, total, doneCount, reconcileCount, failedCount, isActivelyRunning, isStalled, donePercent, pendingPercent } = summarizeBatch(preview);
   const canConfirm = preview.status === "planned" && !preview.active && !preview.confirmationAccepted && !unconfirmed && !locked;
   const needsNewConfirmation = preview.confirmationAccepted && preview.status === "planned";
   const canRecover = !isActivelyRunning && (isStalled || preview.status === "needs_reconcile");
-  const statusLabel = isStalled ? "上传中断" : needsNewConfirmation ? "待重新确认" : labels[preview.status];
+  const statusLabel = isStalled ? "已中断" : needsNewConfirmation ? "待重新确认" : labels[preview.status];
   const showProgress = preview.status !== "planned" || entries.length > 0;
   return <section className="conversation__approval" aria-label="目录上传清单">
     <div className="conversation__approval-head">
@@ -170,14 +171,15 @@ export function ConversationDirectoryUpload({ threadId, turnId, projectId, locke
     </dl>
     {showProgress && total > 0 && <div className="conversation__approval-progress" role="status">
       <div className="conversation__approval-progress-head">
-        <span>{isActivelyRunning ? "正在上传并同步进度…" : isStalled ? "后台上传已中断，请点击回查网盘实际落盘" : preview.status === "complete" ? "全部文件已核对完成" : "批次进度"}</span>
+        <span>{isActivelyRunning ? "正在上传并同步进度…" : isStalled ? "后台上传已中断，点击回查核对网盘落盘" : preview.status === "complete" ? "全部文件已核对完成" : "上传进度"}</span>
         <span>已核对 {doneCount}/{total}{reconcileCount > 0 ? ` · 待核对 ${reconcileCount}` : ""}{failedCount > 0 ? ` · 失败 ${failedCount}` : ""}</span>
       </div>
       <div className="conversation__approval-bar" aria-hidden="true">
-        <div className={`conversation__approval-bar-fill${isStalled ? " is-stalled" : ""}`} style={{ width: `${percent}%` }} />
+        {donePercent > 0 && <div className="conversation__approval-bar-fill" style={{ width: `${donePercent}%` }} />}
+        {pendingPercent > 0 && <div className="conversation__approval-bar-pending" style={{ width: `${pendingPercent}%` }} />}
       </div>
       {entries.length > 0 && <details className="conversation__approval-files">
-        <summary>查看逐文件进度（{entries.length}）</summary>
+        <summary>查看逐文件明细（{entries.length}）</summary>
         <ul>{entries.map(([name, row]) => <li key={name}>
           <span className="conversation__approval-file-name" title={name}>{name}</span>
           <span className={`conversation__approval-file-state is-${row?.status ?? "pending"}`}>{itemLabels[row?.status ?? ""] ?? row?.status ?? "处理中"}</span>
@@ -195,8 +197,8 @@ export function ConversationDirectoryUpload({ threadId, turnId, projectId, locke
           <button type="button" className="ghost-button" disabled={busy} onClick={() => void act("DELETE")}>取消</button>
         </>
         : <>
-          {canRecover && <button type="button" className="primary-button" disabled={busy} onClick={() => void act("RECOVER")}>{busy ? "回查中…" : "回查网盘进度"}</button>}
-          <button type="button" className="ghost-button" disabled={busy} onClick={() => void act("GET")}>{busy ? "刷新中…" : "刷新状态"}</button>
+          {canRecover && <button type="button" className="primary-button" disabled={busy} onClick={() => void act("RECOVER")}>{busy ? "回查中…" : "回查进度"}</button>}
+          <button type="button" className="ghost-button" disabled={busy} onClick={() => void act("GET")}>{busy ? "刷新中…" : "刷新"}</button>
         </>}
     </div>
   </section>;
@@ -204,6 +206,8 @@ export function ConversationDirectoryUpload({ threadId, turnId, projectId, locke
 
 export function ProductDirectoryUploadDock({ projectId }: { projectId: string }) {
   const [batches, setBatches] = useState<Preview[]>([]);
+  const [expanded, setExpanded] = useState(false);
+  const [openFilesId, setOpenFilesId] = useState("");
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
   const loadingRef = useRef(false);
@@ -264,35 +268,58 @@ export function ProductDirectoryUploadDock({ projectId }: { projectId: string })
 
   if (!batches.length) return null;
 
-  return <section className="conversation__upload-dock" aria-label="进行中的网盘目录上传">
-    {batches.map(batch => {
-      const { entries, total, doneCount, reconcileCount, failedCount, isActivelyRunning, isStalled, percent } = summarizeBatch(batch);
-      const badgeText = isActivelyRunning ? "上传中" : isStalled ? "上传中断" : labels[batch.status];
-      const canRecover = !isActivelyRunning && (isStalled || batch.status === "needs_reconcile");
-      return <div className="conversation__upload-dock-item" key={batch.batchId}>
-        <div className="conversation__upload-dock-row">
-          <span className={`conversation__approval-badge${isActivelyRunning ? " is-running" : " is-stalled"}`}>{badgeText}</span>
-          <strong className="conversation__upload-dock-title" title={batch.remoteDirectory}>{shortRemoteName(batch.remoteDirectory)}</strong>
-          <span className="conversation__upload-dock-count">
-            已核对 {doneCount}/{total}{reconcileCount > 0 ? ` · 待核对 ${reconcileCount}` : ""}{failedCount > 0 ? ` · 失败 ${failedCount}` : ""}
-          </span>
-          <div className="conversation__upload-dock-actions">
-            {canRecover && <button type="button" className="conversation__upload-dock-btn is-primary" disabled={busyId === batch.batchId} onClick={() => void handleRecover(batch)}>{busyId === batch.batchId ? "回查中…" : "回查进度"}</button>}
-            <button type="button" className="conversation__upload-dock-btn" disabled={Boolean(busyId)} onClick={() => void fetchBatches()}>刷新</button>
+  const activeBatch = batches.find(item => Boolean(item.active));
+  const lead = activeBatch ?? batches[0];
+  const leadSummary = summarizeBatch(lead);
+  const summaryText = activeBatch
+    ? `正在上传「${shortRemoteName(activeBatch.remoteDirectory)}」 · ${leadSummary.doneCount}/${leadSummary.total}`
+    : batches.length === 1
+      ? `「${shortRemoteName(lead.remoteDirectory)}」${leadSummary.isStalled ? "已中断" : "待回查"} · 已核对 ${leadSummary.doneCount}/${leadSummary.total}`
+      : `${batches.length} 个网盘目录上传待回查（最近：${shortRemoteName(lead.remoteDirectory)}）`;
+
+  return <section className="conversation__upload-dock" aria-label="网盘目录上传状态">
+    <div className="conversation__upload-dock-bar">
+      <button type="button" className="conversation__upload-dock-toggle" aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
+        <span className={`conversation__upload-dock-dot${activeBatch ? " is-running" : ""}`} aria-hidden="true" />
+        <span className="conversation__upload-dock-summary">{summaryText}</span>
+      </button>
+      <div className="conversation__upload-dock-bar-actions">
+        {!activeBatch && batches.length === 1 && <button type="button" className="conversation__upload-dock-link is-accent" disabled={busyId === lead.batchId} onClick={() => void handleRecover(lead)}>{busyId === lead.batchId ? "回查中…" : "回查"}</button>}
+        <button type="button" className="conversation__upload-dock-link" onClick={() => setExpanded(open => !open)}>{expanded ? "收起" : "详情"}</button>
+      </div>
+    </div>
+    {expanded && <div className="conversation__upload-dock-panel">
+      {batches.map(batch => {
+        const { entries, total, doneCount, reconcileCount, failedCount, isActivelyRunning, isStalled, donePercent, pendingPercent } = summarizeBatch(batch);
+        const badgeText = isActivelyRunning ? "上传中" : isStalled ? "已中断" : labels[batch.status];
+        const canRecover = !isActivelyRunning && (isStalled || batch.status === "needs_reconcile");
+        const filesOpen = openFilesId === batch.batchId;
+        return <div className="conversation__upload-dock-row-card" key={batch.batchId}>
+          <div className="conversation__upload-dock-row">
+            <span className={`conversation__upload-dock-state${isActivelyRunning ? " is-running" : " is-stalled"}`}>{badgeText}</span>
+            <span className="conversation__upload-dock-title" title={batch.remoteDirectory}>{shortRemoteName(batch.remoteDirectory)}</span>
+            <span className="conversation__upload-dock-count">
+              {doneCount}/{total}{reconcileCount > 0 ? ` · 待核 ${reconcileCount}` : ""}{failedCount > 0 ? ` · 失败 ${failedCount}` : ""}
+            </span>
+            <div className="conversation__upload-dock-actions">
+              {canRecover && <button type="button" className="conversation__upload-dock-link is-accent" disabled={busyId === batch.batchId} onClick={() => void handleRecover(batch)}>{busyId === batch.batchId ? "回查中…" : "回查"}</button>}
+              <button type="button" className="conversation__upload-dock-link" disabled={Boolean(busyId)} onClick={() => void fetchBatches()}>刷新</button>
+              {entries.length > 0 && <button type="button" className="conversation__upload-dock-link" onClick={() => setOpenFilesId(current => current === batch.batchId ? "" : batch.batchId)}>{filesOpen ? "收起" : `${entries.length}项`}</button>}
+            </div>
           </div>
-        </div>
-        <div className="conversation__approval-bar" aria-hidden="true">
-          <div className={`conversation__approval-bar-fill${isStalled ? " is-stalled" : ""}`} style={{ width: `${percent}%` }} />
-        </div>
-        {entries.length > 0 && <details className="conversation__approval-files">
-          <summary>{isStalled ? "后台上传已中断，点击「回查进度」核对网盘落盘 · " : ""}查看逐文件进度（{entries.length}）</summary>
-          <ul>{entries.map(([name, row]) => <li key={name}>
-            <span className="conversation__approval-file-name" title={name}>{name}</span>
-            <span className={`conversation__approval-file-state is-${row?.status ?? "pending"}`}>{itemLabels[row?.status ?? ""] ?? row?.status ?? "处理中"}</span>
-          </li>)}</ul>
-        </details>}
-      </div>;
-    })}
-    {error && <p className="conversation__approval-error" role="alert">{error}</p>}
+          <div className="conversation__approval-bar is-thin" aria-hidden="true">
+            {donePercent > 0 && <div className="conversation__approval-bar-fill" style={{ width: `${donePercent}%` }} />}
+            {pendingPercent > 0 && <div className="conversation__approval-bar-pending" style={{ width: `${pendingPercent}%` }} />}
+          </div>
+          {filesOpen && entries.length > 0 && <ul className="conversation__upload-dock-files">
+            {entries.map(([name, row]) => <li key={name}>
+              <span className="conversation__approval-file-name" title={name}>{name}</span>
+              <span className={`conversation__upload-dock-file-state is-${row?.status ?? "pending"}`}>{itemLabels[row?.status ?? ""] ?? row?.status ?? "处理中"}</span>
+            </li>)}
+          </ul>}
+        </div>;
+      })}
+      {error && <p className="conversation__approval-error" role="alert">{error}</p>}
+    </div>}
   </section>;
 }
