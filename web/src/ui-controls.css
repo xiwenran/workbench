@@ -744,7 +744,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 
 /* ===== 图片创作页，对照原型实测：左栏 268，设置在上、风格卡片在下，卡片 232×126，缩略图 72×96，说明两行，「查看整套」固定在文字列底部 ===== */
 :root .native-workflow, :root .native-workflow--visual { grid-template-columns: 268px minmax(0, 1fr); }
-:root .native-workflow__settings { padding: 54px 14px 14px; }
+:root .native-workflow__settings { padding: 14px 14px 14px; }
 :root .native-workflow__settings > section, :root .native-workflow--visual .native-workflow__settings > section { max-width: none; width: 100%; }
 :root .native-workflow__controls { order: -1; margin-bottom: 14px; }
 :root .native-workflow__styles { order: 1; }
@@ -819,7 +819,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* 图片创作：图类选择改为中栏顶部的「用途」下拉（和原型一致），导航里的子项列表隐藏 */
 :root .cc-sidebar__tools { display: none; }
 :root .native-workflow__purpose { display: grid; gap: 6px; margin-bottom: 12px; }
-:root .native-workflow__purpose > span { color: var(--l2); font-size: 12px; line-height: 18px; text-align: center; }
+:root .native-workflow__purpose > span { color: var(--l2); font-size: 12px; font-weight: 500; line-height: 18px; text-align: left; }
 :root .native-workflow__purpose .workbench-select { width: 100%; min-height: 34px; justify-content: center; }
 /* 风格卡片：页数标签（原型没有，页数在「查看整套」里能看到）隐藏；选中卡片右上角对勾 */
 :root .native-workflow__page-count { display: none; }
