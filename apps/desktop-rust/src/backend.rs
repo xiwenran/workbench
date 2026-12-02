@@ -32,6 +32,7 @@ mod research_media;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod research_youtube;
 mod research_topics;
+mod research_author_works;
 pub(crate) mod research_conversation;
 mod knowledge;
 pub(crate) mod knowledge_sync;

@@ -19,9 +19,32 @@ pub(super) enum Action {
     View,
     Refresh,
     Comments,
+    AuthorWorks(String, String),
+    AuthorWorksRefresh(String, String),
 }
 
 pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
+    if let Some(rest) = path.strip_prefix("/api/research/projects/") {
+        let mut parts = rest.split('/');
+        let project = parts.next()?;
+        let accounts_seg = parts.next()?;
+        let account = parts.next()?;
+        let works_seg = parts.next()?;
+        let tail = parts.next();
+        if accounts_seg == "accounts"
+            && works_seg == "works"
+            && crate::conversations::is_thread_id(project)
+            && crate::conversations::is_thread_id(account)
+        {
+            return match (method, tail) {
+                (&Method::GET, None) => Some(Action::AuthorWorks(project.to_owned(), account.to_owned())),
+                (&Method::POST, Some("refresh")) if parts.next().is_none() => {
+                    Some(Action::AuthorWorksRefresh(project.to_owned(), account.to_owned()))
+                }
+                _ => None,
+            };
+        }
+    }
     match (method, path) {
         (&Method::GET, "/api/research/topics") => Some(Action::View),
         (&Method::POST, "/api/research/topics/refresh") => Some(Action::Refresh),
@@ -46,6 +69,13 @@ pub(super) async fn handle(
         })
         .await;
     }
+    if let Action::AuthorWorks(project, account) = action {
+        return state_json(backend, move |backend| {
+            super::research_author_works::read_cached(backend, &project, &account)
+                .map_err(Into::into)
+        })
+        .await;
+    }
     let bytes = match Limited::new(body, 12 * 1024).collect().await {
         Ok(body) => body.to_bytes(),
         Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "热点操作参数超出大小限制"),
@@ -54,10 +84,10 @@ pub(super) async fn handle(
         Ok(input) => input,
         Err(_) => return error(StatusCode::BAD_REQUEST, "热点操作参数无效"),
     };
-    if matches!(action, Action::Refresh)
+    if matches!(action, Action::Refresh | Action::AuthorWorksRefresh(_, _))
         && !input.as_object().is_some_and(serde_json::Map::is_empty)
     {
-        return error(StatusCode::BAD_REQUEST, "更新热点参数无效");
+        return error(StatusCode::BAD_REQUEST, "刷新参数无效");
     }
     match tokio::task::spawn_blocking(move || {
         let app = &backend.engine.app_data;
@@ -77,16 +107,21 @@ pub(super) async fn handle(
                 let reply = tool.call(&["execute","--ability","works","--params",&query.to_string()], &backend.closing)?;
                 topics::comment_page(&reply, &query["cursor"])
             }
-            Action::View => unreachable!("read-only request handled before parsing the body"),
+            Action::AuthorWorksRefresh(project, account) => {
+                super::research_author_works::refresh(&backend, &project, &account)
+            }
+            Action::View | Action::AuthorWorks(_, _) => {
+                unreachable!("read-only request handled before parsing the body")
+            }
         }
     }).await {
         Ok(Ok(value)) => json_response(StatusCode::OK, value),
         Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
-        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "热点操作结果未确认"),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "操作结果未确认"),
     }
 }
 
-struct InstalledCli {
+pub(super) struct InstalledCli {
     node: PathBuf,
     entry: PathBuf,
     #[cfg(windows)]
@@ -96,7 +131,7 @@ struct InstalledCli {
 }
 
 impl InstalledCli {
-    fn open(home: &Path) -> Result<Self, String> {
+    pub(super) fn open(home: &Path) -> Result<Self, String> {
         #[cfg(windows)]
         let roaming = {
             use windows_sys::Win32::UI::Shell::FOLDERID_RoamingAppData;
@@ -147,7 +182,7 @@ impl InstalledCli {
         Ok(entry)
     }
 
-    fn call(&self, args: &[&str], closing: &AtomicBool) -> Result<Value, String> {
+    pub(super) fn call(&self, args: &[&str], closing: &AtomicBool) -> Result<Value, String> {
         const LIMIT: usize = 1024 * 1024;
         let unavailable = "易撰暂未返回可用数据，请稍后手动重试。";
         if closing.load(Ordering::Acquire) {
