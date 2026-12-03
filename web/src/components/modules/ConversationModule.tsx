@@ -1161,7 +1161,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const referenceSnapshot = messageReference;
     const draftSnapshot = draft;
     const text = override?.text ?? (draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ") || (productTemplate ? "请使用已选商品模板制作图片。" : attachments.length ? "请查看所附文件。" : ""));
-    if (!text || pasteBusyRef.current || captureLock.current || sendLock.current || working || running || session.ref.current.activeTurn?.threadId === threadId) return;
+    if (!text || pasteBusyRef.current || sendLock.current || working || running || session.ref.current.activeTurn?.threadId === threadId) return;
     if (pinnedSkill && (skillsPending || skillsError || !pinnedSkillAvailable)) { setError("此技能当前不可用，请到设置检查安装与启用状态。"); return; }
     if (effectiveSkills.length && (skillsPending || skillsError || effectiveSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
