@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { switchWithTransition } from "./lib/motion.js";
 import { businessWorkspaceContext, keepBusinessWorkspace } from './lib/business-workspace-context.js';
 import type { KnowledgeSaveHandoff } from "./components/KnowledgeSavePanel.js";
@@ -38,19 +38,11 @@ import { useCodexAccount } from "./lib/use-codex-account.js";
 import { aiProviderApi } from './lib/ai-provider-client.js';
 import type { AiProvidersSnapshot } from '@core/ai-provider-types.js';
 import { validPreference } from "./lib/codex-account-api.js";
-import { SettingsModule } from "./components/modules/SettingsModule.js";
 import { WechatChatImportNotice } from './components/WechatChatImportNotice.js';
-import { RongjingModule } from "./components/modules/RongjingModule.js";
-import { ZhifaModule } from "./components/modules/ZhifaModule.js";
-import { ImportModule } from "./components/modules/ImportModule.js";
 import { CONTENT_CREATION_TOOLS } from "./components/modules/ContentCreationModule.js";
-import { HistoryModule } from "./components/modules/HistoryModule.js";
-import { PublishToolsModule, type PublishPlatform } from "./components/modules/PublishToolsModule.js";
-import { AiImageModule } from "./components/modules/AiImageModule.js";
+import type { PublishPlatform } from "./components/modules/PublishToolsModule.js";
 import { ConversationModule } from "./components/modules/ConversationModule.js";
-import { KnowledgeContentModule } from "./components/modules/KnowledgeContentModule.js";
 import { NativeWorkflowModule, type WorkflowHistoryHandoff } from "./components/modules/NativeWorkflowModule.js";
-import { SkillsModule } from "./components/modules/SkillsModule.js";
 import "./animation-effects.css";
 import type { KnowledgePreparationHandoff } from "./lib/conversation-api.js";
 import { WorkbenchModal } from "./components/WorkbenchModal.js";
@@ -59,11 +51,21 @@ import { RuntimeComponentsProvider } from "./components/RuntimeComponents.js";
 import "./components/RuntimeComponents.css";
 import type { KnowledgeMaintenanceHandoff } from "./lib/conversation-api.js";
 import { ModuleIcon } from "./components/ModuleIcon.js";
-import { SocialResearchModule } from "./components/modules/SocialResearchModule.js";
-import { XiaohongshuProductModule } from "./components/modules/XiaohongshuProductModule.js";
-import { MobileDouyinModule } from './components/modules/MobileDouyinModule.js';
-import { VideoModule } from './components/modules/VideoModule.js';
 import './components/modules/video.css';
+
+const SettingsModule = lazy(() => import("./components/modules/SettingsModule.js").then(m => ({ default: m.SettingsModule })));
+const RongjingModule = lazy(() => import("./components/modules/RongjingModule.js").then(m => ({ default: m.RongjingModule })));
+const ZhifaModule = lazy(() => import("./components/modules/ZhifaModule.js").then(m => ({ default: m.ZhifaModule })));
+const ImportModule = lazy(() => import("./components/modules/ImportModule.js").then(m => ({ default: m.ImportModule })));
+const HistoryModule = lazy(() => import("./components/modules/HistoryModule.js").then(m => ({ default: m.HistoryModule })));
+const PublishToolsModule = lazy(() => import("./components/modules/PublishToolsModule.js").then(m => ({ default: m.PublishToolsModule })));
+const AiImageModule = lazy(() => import("./components/modules/AiImageModule.js").then(m => ({ default: m.AiImageModule })));
+const KnowledgeContentModule = lazy(() => import("./components/modules/KnowledgeContentModule.js").then(m => ({ default: m.KnowledgeContentModule })));
+const SkillsModule = lazy(() => import("./components/modules/SkillsModule.js").then(m => ({ default: m.SkillsModule })));
+const SocialResearchModule = lazy(() => import("./components/modules/SocialResearchModule.js").then(m => ({ default: m.SocialResearchModule })));
+const XiaohongshuProductModule = lazy(() => import("./components/modules/XiaohongshuProductModule.js").then(m => ({ default: m.XiaohongshuProductModule })));
+const MobileDouyinModule = lazy(() => import('./components/modules/MobileDouyinModule.js').then(m => ({ default: m.MobileDouyinModule })));
+const VideoModule = lazy(() => import('./components/modules/VideoModule.js').then(m => ({ default: m.VideoModule })));
 import "./components/xiaohongshu-product.css";
 import "./components/social-research.css";
 import "./conversation.css";
@@ -1063,6 +1065,7 @@ export function App() {
             )}
 
         {/* ── 页面内容 ── */}
+        <Suspense fallback={null}>
         <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
           <ConversationModule onReviewPipelineTopic={value => { setPipelineKnowledgeDraft(value); setKnowledgeVisited(true); setActiveModule("knowledge"); }} onCaptureOutcome={record => { setOutcomeCapture(record); openCapture(record.markdown, record.cwd); }} onAddWorkspaceDirectory={addPickedWorkspaceDirectory} onReviewKnowledgeMaintenance={value => { setKnowledgeMaintenanceHandoff(value); setKnowledgeDialog(value.workflow); }} onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} insertTextRequest={sourceInsertRequest} openThreadRequest={openConversation} onThreadRequestConsumed={() => setOpenConversation(null)} active={activeModule === "conversation"} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} onCwdChange={onConversationCwdChange} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onPrepareKnowledge={kind => { setKnowledgeIngestHandoff(null); setKnowledgeIntakeHandoff(null); setKnowledgeDialog(kind); }} onReviewKnowledgeIntake={(value) => { setKnowledgeIntakeHandoff(value); setKnowledgeDialog("intake"); }} onReviewKnowledgeIngest={(value) => { setKnowledgeIngestHandoff(value); setKnowledgeDialog("ingest"); }} />
         </div>
@@ -1214,6 +1217,7 @@ export function App() {
             />
           )}
         </div>
+        </Suspense>
       </main>
     </div></RuntimeComponentsProvider>
   );

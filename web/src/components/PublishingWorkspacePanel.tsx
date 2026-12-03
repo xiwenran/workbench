@@ -91,8 +91,10 @@ function ProjectWorkspace({ projectId, onOpenSettings, conversation, accountSett
   }
   useEffect(() => {
     active.current = true; void refresh(); void refreshProposals();
-    const timer = setInterval(() => { void refresh(); void refreshProposals(); }, 15000);
-    return () => { active.current = false; ++generation.current; ++proposalRequest.current; clearInterval(timer); };
+    const onVisibility = () => { if (!document.hidden) { void refresh(); void refreshProposals(); } };
+    document.addEventListener('visibilitychange', onVisibility);
+    const timer = setInterval(() => { if (!document.hidden) { void refresh(); void refreshProposals(); } }, 15000);
+    return () => { active.current = false; ++generation.current; ++proposalRequest.current; clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); };
   }, [projectId]);
   async function mutate(path: string, body: object) {
     if (!view || pending.current) return;

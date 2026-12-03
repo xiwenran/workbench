@@ -15,8 +15,10 @@ export function WechatChatImportNotice({ onOpen }: { onOpen: (threadId: string, 
       catch (e) { if (active) setError(current => current || '聊天导入连接暂不可用，请在设置中查看'); }
       finally { reading = false; }
     };
-    void refresh(); const timer = setInterval(() => void refresh(), 4000);
-    return () => { active = false; clearInterval(timer); };
+    const onVisibility = () => { if (!document.hidden) void refresh(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    void refresh(); const timer = setInterval(() => { if (!document.hidden) void refresh(); }, 8000);
+    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); };
   }, []);
   const task = tasks.find(t => t.seenState !== t.state && dismissed[t.id] !== t.state);
   const target = task?.threadId ? task : tasks.find(t => t.id === task?.duplicateOf);

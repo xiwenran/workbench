@@ -20,12 +20,13 @@ export function WorkbenchMark({ size = 16, mood = "still", className = "", title
   return <span className={`workbench-mark workbench-mark--${mood}${className ? ` ${className}` : ""}`} style={{ "--mark-size": `${size}px` } as CSSProperties}
     data-mood={mood} role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true}>
     <span ref={gazeRef} className="workbench-mark__gaze"><span className="workbench-mark__eyes"><span className="workbench-mark__eye" /><span className="workbench-mark__eye" /></span></span>
+    <span className="workbench-mark__sparkle" aria-hidden="true" />
   </span>;
 }
 
 /**
- * 空状态吉祥物：沿用桌面图标的蓝紫圆球与左上细高光，眼睛改为与小助手标记同风格的两道竖直白椭圆，
- * 放在球的中上部、左右分开。平时轻轻上下浮动并偶尔眨眼；默认眼睛跟随指针向四周看（空状态一直处于可互动的 idle）。
+ * 空状态吉祥物：同步桌面图标方案 A 的深石墨微立体圆球、柔和左上高光、纯白竖眼与右上翡翠绿星芒。
+ * 平时轻轻上下浮动并偶尔眨眼；默认眼睛跟随指针向四周看（空状态一直处于可互动的 idle）。
  * 没有指针、系统或应用开启减少动态时眼睛回到正中并静止。样式见 ConversationTimeline.css。
  */
 export function WorkbenchMascot({ className = "", size = MASCOT_SIZE, follow = true }: { className?: string; size?: number; follow?: boolean }) {
@@ -37,11 +38,25 @@ export function WorkbenchMascot({ className = "", size = MASCOT_SIZE, follow = t
   }, [follow]);
   return <span className={`workbench-mascot${className ? ` ${className}` : ""}`} style={{ "--mascot-size": `${size}px` } as CSSProperties} data-follow={follow ? "pointer" : undefined} aria-hidden="true">
     <svg viewBox="0 0 100 100" focusable="false">
+      <defs>
+        <radialGradient id="wbMascotGraphite" cx="34%" cy="28%" r="68%" fx="32%" fy="24%">
+          <stop offset="0%" stopColor="#5A5A62" />
+          <stop offset="35%" stopColor="#313136" />
+          <stop offset="75%" stopColor="#1D1D20" />
+          <stop offset="100%" stopColor="#121214" />
+        </radialGradient>
+        <linearGradient id="wbMascotSparkle" x1="25%" y1="15%" x2="78%" y2="88%">
+          <stop offset="0%" stopColor="#2BE382" />
+          <stop offset="55%" stopColor="#07C160" />
+          <stop offset="100%" stopColor="#049B4B" />
+        </linearGradient>
+      </defs>
       <circle className="workbench-mascot__body" cx="50" cy="52" r="46" />
       <path className="workbench-mascot__shine" d="M7.93 53.47A42.1 42.1 0 0 1 51.47 9.93A48 48 0 0 0 7.93 53.47Z" />
       <g ref={gazeRef} className="workbench-mascot__gaze">
         {MASCOT_EYES.map((eye) => <rect key={eye.cx} className="workbench-mascot__eye" x={eye.cx - eye.rx} y={eye.cy - eye.half - eye.rx} width={eye.rx * 2} height={(eye.half + eye.rx) * 2} rx={eye.rx} />)}
       </g>
+      <path className="workbench-mascot__sparkle" d="M89 3 Q91.2 13 101 15 Q91.2 17 89 27 Q86.8 17 77 15 Q86.8 13 89 3 Z" />
     </svg>
   </span>;
 }

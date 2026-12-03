@@ -95,9 +95,11 @@ export function ResearchTopicsPanel({ active }: { active: boolean }) {
         if (!controller.signal.aborted && revision === refreshRevision.current) setError(errorText(error));
       }
     };
+    const onVisibility = () => { if (!document.hidden) void read(); };
+    document.addEventListener('visibilitychange', onVisibility);
     void read();
-    const timer = setInterval(() => void read(), 30_000);
-    return () => { clearInterval(timer); controller.abort(); };
+    const timer = setInterval(() => { if (!document.hidden) void read(); }, 30_000);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); controller.abort(); };
   }, [active]);
   async function refresh() {
     if (pending.current) return;

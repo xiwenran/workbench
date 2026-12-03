@@ -578,6 +578,6 @@ button:hover:not(:disabled) { background-color: var(--ui-hover); }
   --conv-card-bg: var(--t-bg-raised, #FFFFFF); --conv-card-hover: var(--t-gray-6, #F2F2F7); --conv-card-shadow: var(--sh1, var(--ui-shadow-card)); --conv-card-radius: 12px;
   --conv-inner-bg: #F7F7F8;
   --conv-success: var(--t-success, #34C759); --conv-live-color: var(--ac, #1C1C1E); --conv-danger: var(--t-danger, #D93025);
-  --conv-mark-bg: var(--ac, #1C1C1E); --conv-mark-eye: #FFFFFF;
-  --wb-mascot-body: #07C160; --wb-mascot-eye: #FFFFFF; --wb-mascot-shadow: rgba(7, 193, 96, 0.20); /* 微信绿主色同步 */
+  --conv-mark-bg: radial-gradient(circle at 34% 28%, #54545C 0%, #2C2C31 48%, #151517 100%); --conv-mark-eye: #FFFFFF;
+  --wb-mascot-body: #242428; --wb-mascot-eye: #FFFFFF; --wb-mascot-shadow: rgba(20, 20, 24, 0.22); /* 方案 A 深石墨主体 + 翡翠绿星芒点睛 */
 }

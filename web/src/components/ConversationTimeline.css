@@ -89,29 +89,33 @@ button.conversation__process-head:hover .conversation__process-meta { color: var
 .conversation__running { display: flex; align-items: center; gap: 8px; font-size: var(--conv-status-size); color: var(--conv-step-color); }
 .conversation__process-head:focus-visible, .conversation__thinking-toggle:focus-visible, .conversation__tool-batch-toggle:focus-visible { outline: 2px solid var(--t-accent, var(--studio-success)); outline-offset: 2px; border-radius: 6px; }
 
-/* ===== 小助手标记：蓝紫圆球 + 两道白色竖眼，移植自 Grox 的 GrokFace（tokens.css grok-face） =====
-   busy 轻跳 + 左右张望 + 眨眼，idle 只偶尔眨眼，still 静止；没有入场动画，重新渲染不重放。 */
-.workbench-mark { --mark-size: 16px; position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--mark-size); height: var(--mark-size); border-radius: 999px; background: var(--conv-mark-bg); box-shadow: inset 0 calc(var(--mark-size) * -0.06) calc(var(--mark-size) * 0.16) rgba(0,0,0,0.144); vertical-align: middle; }
+/* ===== 小助手标记：方案 A 深石墨微立体圆球 + 纯白竖眼 + 右上翡翠绿微星芒 =====
+   busy 轻跳 + 左右张望 + 眨眼 + 星芒呼吸，idle 只偶尔眨眼，still 静止；没有入场动画，重新渲染不重放。 */
+.workbench-mark { --mark-size: 16px; position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--mark-size); height: var(--mark-size); border-radius: 999px; background: var(--conv-mark-bg); box-shadow: inset 0 calc(var(--mark-size) * -0.06) calc(var(--mark-size) * 0.16) rgba(0,0,0,0.28), 0 1px 3px rgba(0,0,0,0.14); vertical-align: middle; }
 .workbench-mark__gaze { display: inline-flex; align-items: center; justify-content: center; will-change: transform; }
 .workbench-mark__eyes { display: flex; align-items: center; gap: calc(var(--mark-size) * 0.14); transform: translateY(calc(var(--mark-size) * -0.02)); }
 .workbench-mark__eye { display: block; width: max(1.5px, calc(var(--mark-size) * 0.1)); height: max(3px, calc(var(--mark-size) * 0.3)); border-radius: 999px; background: var(--conv-mark-eye); transform-origin: 50% 50%; }
+.workbench-mark__sparkle { position: absolute; top: calc(var(--mark-size) * -0.14); right: calc(var(--mark-size) * -0.16); width: max(6px, calc(var(--mark-size) * 0.36)); height: max(6px, calc(var(--mark-size) * 0.36)); background: linear-gradient(135deg, #2BE382 0%, #07C160 65%, #05964A 100%); clip-path: polygon(50% 0%, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0% 50%, 38% 38%); filter: drop-shadow(0 0 2px rgba(7, 193, 96, 0.5)); pointer-events: none; }
 .workbench-mark--idle .workbench-mark__eye { animation: workbenchMarkBlink 4.8s ease-in-out infinite; }
 .workbench-mark--busy { animation: workbenchMarkHop 1.6s ease-in-out infinite; }
 .workbench-mark--busy .workbench-mark__eyes { animation: workbenchMarkLook 2.4s ease-in-out infinite; }
 .workbench-mark--busy .workbench-mark__eye { animation: workbenchMarkBlink 3.2s ease-in-out infinite; }
+.workbench-mark--busy .workbench-mark__sparkle { animation: workbenchSparklePulse 1.6s ease-in-out infinite; }
+@keyframes workbenchSparklePulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.22); opacity: 0.78; } }
 @keyframes workbenchMarkBlink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.12); } }
 @keyframes workbenchMarkLook { 0%, 100% { transform: translate(0, 0); } 20%, 35% { transform: translate(calc(var(--mark-size) * -0.1), 0); } 55%, 70% { transform: translate(calc(var(--mark-size) * 0.1), 0); } 85% { transform: translate(0, calc(var(--mark-size) * -0.04)); } }
 @keyframes workbenchMarkHop { 0%, 60%, 100% { transform: translateY(0); } 70% { transform: translateY(calc(var(--mark-size) * -0.07)); } 80% { transform: translateY(0); } }
 .reduce-motion .workbench-mark, .reduce-motion .workbench-mark * { animation: none !important; }
 @media (prefers-reduced-motion: reduce) { .workbench-mark, .workbench-mark * { animation: none !important; } .conversation__fold-chevron { transition: none; } }
-/* 空状态吉祥物：120px（--mascot-size），自身负责浮动、眨眼与视线跟随，不叠加原呼吸动画；蓝紫投影覆盖 ui-apple 旧的绿色投影。 */
+/* 空状态吉祥物：120px（--mascot-size），同步方案 A 深石墨立体球 + 翡翠绿星芒，保留浮动、眨眼与视线跟随。 */
 .workbench-mascot { --mascot-size: 120px; display: block; width: var(--mascot-size); height: var(--mascot-size); }
 :root .conversation__empty span.workbench-mascot { width: var(--mascot-size); height: var(--mascot-size); margin: 0 auto; color: inherit; animation: none; filter: drop-shadow(0 12px 22px var(--wb-mascot-shadow)); }
 .workbench-mascot__gaze { will-change: transform; }
 .workbench-mascot svg { display: block; width: 100%; height: 100%; overflow: visible; animation: workbenchMascotFloat 4.2s ease-in-out infinite; }
-.workbench-mascot__body { fill: var(--wb-mascot-body); }
-.workbench-mascot__shine { fill: var(--wb-mascot-eye); fill-opacity: .6; }
+.workbench-mascot__body { fill: url(#wbMascotGraphite) var(--wb-mascot-body); }
+.workbench-mascot__shine { fill: var(--wb-mascot-eye); fill-opacity: .18; }
 .workbench-mascot__eye { fill: var(--wb-mascot-eye); transform-box: fill-box; transform-origin: 50% 50%; animation: workbenchMarkBlink 5.6s ease-in-out infinite; }
+.workbench-mascot__sparkle { fill: url(#wbMascotSparkle) #07C160; filter: drop-shadow(0 1px 4px rgba(7, 193, 96, 0.42)); transform-box: fill-box; transform-origin: 50% 50%; animation: workbenchSparklePulse 3.6s ease-in-out infinite; }
 @keyframes workbenchMascotFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
 .reduce-motion .workbench-mascot, .reduce-motion .workbench-mascot * { animation: none !important; }
 @media (prefers-reduced-motion: reduce) { .workbench-mascot, .workbench-mascot * { animation: none !important; } }
