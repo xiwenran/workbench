@@ -682,7 +682,6 @@ fn upload_chat_file(backend: &Backend, upload: AuthorizedChatFile<'_>) -> Result
     let _lease = claim_named(backend, &target, None)?;
     let app = &backend.engine.app_data;
     let journal = Journal::open(app)?;
-    journal.check_overlaps(&target, upload.account_id, None)?;
     let credential = token(backend)?;
     let (source_path, source_directory) = source_dir(&cwd, parent, None)?;
     let source = Source::open(source_directory, file_name.into(), source_path.join(file_name))?;

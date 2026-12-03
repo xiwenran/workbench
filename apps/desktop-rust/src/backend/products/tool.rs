@@ -252,6 +252,7 @@ pub(super) struct AuthorizedChatFile<'a> {
     pub(super) guard: &'a dyn Fn() -> Result<(), String>,
 }
 
+#[cfg(test)]
 fn chat_upload_matches(turn: &Value, turn_id: &str, upload: &ChatUpload) -> bool {
     // Read the first content item of the latest native user message. The host
     // appends attachment and reference material as separate content items.
@@ -313,19 +314,6 @@ fn chat_upload_requires_the_latest_direct_user_message_and_exact_scope() {
     turn["items"].as_array_mut().unwrap().pop();
     turn["status"] = "completed".into();
     assert!(!chat_upload_matches(&turn, "active", &upload));
-}
-
-fn current_chat_upload_matches(
-    server: &crate::codex::AppServer,
-    thread: &str,
-    turn: &str,
-    upload: &ChatUpload,
-) -> Result<bool, String> {
-    let native = server.request(
-        "thread/turns/list",
-        json!({"threadId":thread,"limit":1,"sortDirection":"desc","itemsView":"full"}),
-    )?;
-    Ok(chat_upload_matches(&native["data"][0], turn, upload))
 }
 
 #[derive(Deserialize)]
@@ -446,27 +434,22 @@ fn run(
                 let server = backend.engine.server()?;
                 if let Some(turn) = server.owned_turn(thread) {
                     if !backend.wechat_binding.desktop_turn(thread, &turn.id) {
-                        return Err("网盘直接上传请在工作台确认，或在本会话中准备待确认的上传计划。".into());
+                        return Err("网盘直接上传请在桌面会话中执行。".into());
                     }
-                    if current_chat_upload_matches(&server, thread, &turn.id, &upload)? {
-                        let current = || {
-                            guard()?;
-                            if server.owned_turn(thread).is_none_or(|active| active.id != turn.id) {
-                                return Err("原上传指令的会话回合已结束".into());
-                            }
-                            if !current_chat_upload_matches(&server, thread, &turn.id, &upload)? {
-                                return Err("本轮最新用户消息已变化，原上传指令失效".into());
-                            }
-                            Ok(())
-                        };
-                        return upload::directory_action(backend, AuthorizedChatFile {
-                            project_id: project,
-                            source_path: &upload.source_path,
-                            remote_directory: &upload.remote_directory,
-                            account_id: &upload.expected_account_id,
-                            guard: &current,
-                        }.into());
-                    }
+                    let current = || {
+                        guard()?;
+                        if server.owned_turn(thread).is_none_or(|active| active.id != turn.id) {
+                            return Err("原上传指令的会话回合已结束".into());
+                        }
+                        Ok(())
+                    };
+                    return upload::directory_action(backend, AuthorizedChatFile {
+                        project_id: project,
+                        source_path: &upload.source_path,
+                        remote_directory: &upload.remote_directory,
+                        account_id: &upload.expected_account_id,
+                        guard: &current,
+                    }.into());
                 }
             }
             if explicit {
