@@ -2117,7 +2117,8 @@ html body .app-shell-v2 {
 }
 
 /* 5. 全站视觉收口（2026-12-03）：中性灰气泡、去发虚浅绿、中栏去药片框、高对比正文与细腻微动效 */
-:root .conversation__item--user {
+:root .conversation__item--user,
+:root .conversation__timeline-row--user {
   background: #EFEFF4 !important;
   color: #1C1C1E !important;
   border: 0 !important;
@@ -2218,7 +2219,11 @@ html body .app-shell-v2 {
   font-weight: 500 !important;
 }
 
-/* 全站微动效：按钮点击按压回弹、浮层弹入、模块切换淡入上浮 */
+/* 全站微动效与弹窗统一：按钮点击按压回弹、遮罩淡入、浮层弹入、模块切换淡入上浮 */
+@keyframes workbenchBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 @keyframes workbenchPopoverIn {
   from { opacity: 0; transform: translateY(4px) scale(0.97); }
   to { opacity: 1; transform: translateY(0) scale(1); }
@@ -2227,18 +2232,61 @@ html body .app-shell-v2 {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
-:root .workbench-modal__panel,
+:root .workbench-modal {
+  animation: workbenchBackdropIn 150ms ease !important;
+}
+:root .workbench-modal__panel {
+  border: 1px solid rgba(0, 0, 0, 0.08) !important;
+  border-radius: 14px !important;
+  background: #FFFFFF !important;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05) !important;
+  animation: workbenchPopoverIn 170ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
 :root .workbench-select__menu,
-:root .workbench-context-menu {
+:root .workbench-context-menu,
+:root .conversation__cwd-menu,
+:root .conversation__skill-menu,
+:root .workspace-env {
+  border: 1px solid rgba(0, 0, 0, 0.08) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.05) !important;
   animation: workbenchPopoverIn 160ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 :root .module-stage > * {
   animation: workbenchPageIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-:root :is(.primary-button, .ghost-button, .rj-primary, .zf-primary, .conversation__send, .conversation__new-chat, .module-rail__item):not(:disabled) {
-  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease !important;
+:root :is(
+  button,
+  .primary-button,
+  .ghost-button,
+  .rj-primary,
+  .rj-secondary,
+  .zf-primary,
+  .zf-secondary,
+  .conversation__send,
+  .conversation__new-chat,
+  .conversation__cwd-trigger,
+  .workbench-select__trigger,
+  .module-rail__item
+):not(:disabled) {
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
-:root :is(.primary-button, .ghost-button, .rj-primary, .zf-primary, .conversation__send, .conversation__new-chat, .module-rail__item):not(:disabled):active {
+:root :is(
+  .primary-button,
+  .ghost-button,
+  .rj-primary,
+  .rj-secondary,
+  .zf-primary,
+  .zf-secondary,
+  .conversation__send,
+  .conversation__new-chat,
+  .conversation__header button,
+  .conversation__cwd-trigger,
+  .workbench-select__trigger,
+  .workbench-modal__panel button,
+  .workbench-context-menu button,
+  .module-rail__item
+):not(:disabled):active {
   transform: scale(0.97) !important;
 }
 @media (prefers-reduced-motion: reduce) {
