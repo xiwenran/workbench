@@ -1,10 +1,9 @@
 use super::{
-    account_slot, ambient, claim_named, directory_current, ensure_dir, fail, hash, id, identify,
+    account_slot, ambient, claim_named, directory_current, ensure_dir, hash, id, identify,
     number, paths_overlap, private_new_file, product_scope, project_directory, read_limited,
     read_settings_root, transfer, valid_id, valid_name, wire, Backend, Drive, Payload, Source,
     Status as UploadStatus, Store as SingleStore, FILE_API,
 };
-use super::draft::DirectoryDraft;
 use crate::backend::products::tool::AuthorizedChatFile;
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
@@ -620,13 +619,13 @@ pub(in crate::backend::products) fn action(
             if !confirmed {
                 return Err("请确认原账号、源目录和目标路径后执行".into());
             }
-            run(backend, &project_id, &batch_id, &manifest_sha256, false, None)
+            run(backend, &project_id, &batch_id, &manifest_sha256, false)
         }
         Input::Recover {
             project_id,
             batch_id,
             manifest_sha256,
-        } => run(backend, &project_id, &batch_id, &manifest_sha256, true, None),
+        } => run(backend, &project_id, &batch_id, &manifest_sha256, true),
         Input::ChatFile(upload) => upload_chat_file(backend, upload),
     }
 }
@@ -666,71 +665,6 @@ pub(in crate::backend::products) fn list(
     }
     product_scope(backend, project, &cwd, &root)?;
     Ok(json!({"batches":items,"total":total}))
-}
-
-pub(in crate::backend::products) fn remember_preview(
-    backend: &Backend, thread: &str, turn: &str, project: &str, batch: &Value,
-) -> Result<(), String> {
-    if batch["status"] == "planned" && batch["active"] != true {
-        backend.product_upload_drafts.remember_directory(thread, turn, project,
-            batch["batchId"].as_str().ok_or("目录清单编号无效")?,
-            batch["manifestSha256"].as_str().ok_or("目录清单摘要无效")?)?;
-    }
-    Ok(())
-}
-
-pub(in crate::backend::products) fn chat_preview(
-    backend: &Arc<Backend>, thread: &str, turn: &str,
-) -> Result<Value, String> {
-    let Some(preview) = backend.product_upload_drafts.directory(thread, turn)? else {
-        return Ok(Value::Null);
-    };
-    if !preview.accepted && !latest_completed(backend, thread, turn)? {
-        return Ok(Value::Null);
-    }
-    preview_status(backend, preview)
-}
-
-fn preview_status(backend: &Arc<Backend>, preview: DirectoryDraft) -> Result<Value, String> {
-    let mut view = action(backend, Input::Status { project_id: preview.project, batch_id: preview.batch })?;
-    view["confirmationAccepted"] = preview.accepted.into();
-    Ok(view)
-}
-
-fn latest_completed(backend: &Backend, thread: &str, turn: &str) -> Result<bool, String> {
-    let server = backend.engine.server()?;
-    let latest = crate::conversations::sending::latest_turn(&server, thread)?;
-    Ok(latest["id"] == turn && latest["status"] == "completed" && server.owned_turn(thread).is_none())
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(in crate::backend::products) struct PreviewConfirmation {
-    batch_id: String,
-    manifest_sha256: String,
-    confirmed: bool,
-}
-
-pub(in crate::backend::products) fn confirm_preview(
-    backend: &Arc<Backend>, thread: &str, turn: &str, input: PreviewConfirmation,
-) -> Result<Value, String> {
-    let original = backend.product_upload_drafts.directory(thread, turn)?
-        .filter(|preview| input.confirmed && preview.batch == input.batch_id && preview.manifest == input.manifest_sha256)
-        .ok_or("原会话的上传确认已失效")?;
-    if !latest_completed(backend, thread, turn)? {
-        return Err("会话已进入新的回合，请重新核对上传清单".into());
-    }
-    if original.accepted {
-        return preview_status(backend, original);
-    }
-    run(backend, &original.project, &original.batch, &original.manifest, false, Some(&original))
-}
-
-pub(in crate::backend::products) fn dismiss_preview(
-    backend: &Backend, thread: &str, turn: &str,
-) -> Result<Value, String> {
-    backend.product_upload_drafts.dismiss_directory(thread, turn)?;
-    Ok(Value::Null)
 }
 
 fn upload_chat_file(backend: &Backend, upload: AuthorizedChatFile<'_>) -> Result<Value, String> {
@@ -790,7 +724,6 @@ fn run(
     key: &str,
     expected: &str,
     read_only: bool,
-    preview: Option<&DirectoryDraft>,
 ) -> Result<Value, String> {
     let (cwd, root) = project_directory(backend, project)?;
     let app = &backend.engine.app_data;
@@ -835,15 +768,7 @@ fn run(
     batch.error = None;
     if !read_only {
         batch.status = BatchStatus::Running;
-        if let Some(preview) = preview {
-            let _session = backend.native_mutation.lock().map_err(|_| "会话操作暂不可用")?;
-            if !latest_completed(backend, &preview.thread, &preview.turn)? {
-                return Err("会话已进入新的回合，请重新核对上传清单".into());
-            }
-            backend.product_upload_drafts.accept_directory(preview, &|| journal.save(&batch))?;
-        } else {
-            journal.save(&batch)?;
-        }
+        journal.save(&batch)?;
     }
     let mut initial = batch.view(batch.status, None);
     initial["active"] = true.into();

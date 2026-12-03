@@ -1,9 +1,6 @@
-import { larkApi } from "../../lib/lark-api.js";
 import { ModuleConversationHistory } from "../ModuleConversationHistory.js";
 import { notifyTurnCompleted, readDefaultApproval } from "../../lib/ui-preferences.js";
 import { knowledgeChatRequest, type KnowledgeChatRequest } from '../../lib/knowledge-chat-request.js';
-import { LarkDocumentMessage } from "../LarkDocumentMessage.js";
-import { KnowledgePipelineReviewPanel } from "../KnowledgePipelineReviewPanel.js";
 import { AuxWorkerTaskPanel } from "../AuxWorkerConnectionPanel.js";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type KeyboardEvent, type ClipboardEvent, type CSSProperties, type ReactNode } from "react";
 import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, ConversationTurnInput, ConversationTurnResult, NativeSkill } from "@core/conversation-types.js";
@@ -28,7 +25,6 @@ import { WorkbenchContextMenu, type ContextMenuAction } from "../WorkbenchContex
 import { conversationWorkflowContext, type ConversationWorkflow } from "@core/conversation-workflow.js";
 import { messageWithKnowledgeReference } from '../../lib/knowledge-reference.js';
 import { ConversationApproval, ConversationQuestion, type ApprovalRequest } from "../ConversationApproval.js";
-import { ConversationPublishingPreview } from "../ConversationPublishingPreview.js";
 import { ConversationControlBar } from "../ConversationControlBar.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { emptyRuntime, runtimeEvent, runtimeTerminalTurn, type ConversationControls } from "../../lib/conversation-controls.js";
@@ -226,8 +222,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [threadsLoading, setThreadsLoading] = useState(false);
   const [threadsError, setThreadsError] = useState("");
   const [searchInput, setSearchInput] = useState("");
-  const [pipelineSource, setPipelineSource] = useState<import("@core/echo-pipeline-review.js").PipelineSource | null>(null);
-  const [pipelineNotice, setPipelineNotice] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const queryIdentity = useRef("");
   const autoLoadedDirectories = useRef(new Set<string>());
@@ -298,12 +292,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     draftSource.current=cached?.text===text?cached:{text,mask:"0".repeat(text.length)};
     setDraftState(text);
   }
-  const [larkMessages, setLarkMessages] = useState<import("@core/lark-document-types.js").LarkDocumentMessage[]>([]);
-  useEffect(()=>{
-    let active=true;setLarkMessages([]);
-    if(threadId && !isTauriRuntime()) void larkApi.documentMessages(threadId).then(messages=>{if(active)setLarkMessages(current=>[...messages.filter(message=>!current.some(value=>value.request?.id === message.request?.id)),...current]);}).catch(cause=>{if(active)setLarkMessages([{kind:"result",message:cause instanceof Error?cause.message:"飞书记录未能读取，请稍后刷新"}]);});
-    return ()=>{active=false;};
-  },[threadId]);
   const [researchAuthorizationMessage, setResearchAuthorizationMessage] = useState("");
   const [researchAuthorizationPending, setResearchAuthorizationPending] = useState(false);
   const composerTextarea = useRef<HTMLTextAreaElement>(null);
@@ -1076,11 +1064,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       if (metadata?.id === threadId && (typeof metadata.name === "string" || typeof metadata.preview === "string")) {
         setThreads((current) => [mergeThreadMetadata(current.find((thread) => thread.id === threadId), metadata), ...current.filter((thread) => thread.id !== threadId)]);
       }
-      if (event.method === "conversation/larkDocument") {
-        const message = params.message as import("@core/lark-document-types.js").LarkDocumentMessage;
-        if (message && ["source", "preview", "result"].includes(message.kind)) setLarkMessages(current => [...current.filter(value => !message.request || value.request?.id !== message.request.id), message]);
-        return;
-      }
       if (event.method === "conversation/researchAuthorization") {
         setResearchAuthorizationMessage(typeof params.message === "string" ? params.message : "");
         setResearchAuthorizationPending(params.pending === true);
@@ -1136,7 +1119,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       },
         isTauriRuntime() ? undefined : eventAfterRef.current || undefined);
     })();
-    return () => { disposed = true; if (reconnectTimer) clearTimeout(reconnectTimer); close(); setLarkMessages([]); setResearchAuthorizationMessage(""); setResearchAuthorizationPending(false); ++readSeq.current; readAbort.current?.abort(); olderAbort.current?.abort(); setApprovals([]); };
+    return () => { disposed = true; if (reconnectTimer) clearTimeout(reconnectTimer); close(); setResearchAuthorizationMessage(""); setResearchAuthorizationPending(false); ++readSeq.current; readAbort.current?.abort(); olderAbort.current?.abort(); setApprovals([]); };
   }, [threadId]);
 
   useEffect(() => () => { ++productHistoryRequest.current; }, [active]);
@@ -1985,19 +1968,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
         }} />
         {followupSendingThread && followupSendingThread === threadId && <p className="conversation__process-waiting" role="status">发送中</p>}
-        {(!isTauriRuntime() || (threadLink?.threadId === threadId && 'rustPublishingTool' in threadLink && threadLink.rustPublishingTool === true))
-          && !preparation && threadId && lastTurn?.status === "completed" && !running && !activeTurn &&
-          <ConversationPublishingPreview key={`publishing:${threadId}:${lastTurn.id}`} threadId={threadId} />}
-        {!preparation && threadId && !running && !activeTurn && <section aria-label="管线结果入口">{items.filter(({ item }) => item.id && (item.type === 'dynamicToolCall' && item.tool === 'echo_pipeline_preview' || item.type === 'commandExecution' && String(item.command ?? '').includes('bridge.py') && String(item.command ?? '').includes('--bound-context'))).map(entry => <button className="ghost-button" key={entry.key} onClick={() => { setPipelineNotice(''); setPipelineSource({ threadId, turnId: entry.turnId, itemId: String(entry.item.id) }); }}>审阅管线成品</button>)}</section>}
         {controlledWorkflow?.results}
-        {pipelineSource && pipelineSource.threadId === threadId && <KnowledgePipelineReviewPanel source={pipelineSource} onClose={() => setPipelineSource(null)} onHandoff={value => {
-          if (value.kind === 'topic') { if (!onReviewPipelineTopic) { setPipelineNotice('知识页导航入口不可用，请先保存当前工作再重试。'); return; } onReviewPipelineTopic(value); }
-          else if (value.kind === 'knowledge') { if (!onContinueKnowledgeSave) { setPipelineNotice('知识页保存入口不可用，项目稿件已保留。'); return; } onContinueKnowledgeSave(value); }
-          else setPipelineNotice('管线成品已保存到当前项目的文稿列表。');
-          setPipelineSource(null);
-        }} />}
-        {pipelineNotice && <p role="status">{pipelineNotice}</p>}
-        {larkMessages.map((message, index) => <LarkDocumentMessage key={message.request?.id ?? index} value={message} threadId={threadId ?? ""} />)}
         {researchAuthorizationMessage && <div className="conversation__notice" role="status" aria-label="内容雷达操作确认">{researchAuthorizationMessage}</div>}
         {approvals.filter(approval => approval.method !== "item/tool/requestUserInput").map((approval) => <ConversationApproval key={`${approval.connectionNonce}:${approval.requestId}`} approval={approval} onRespond={(input) => respond(approval, input)} />)}
         {collaborationSupported && threadId && !preparation && !chatAnalysis && !ordinaryHostTask && <ConversationCollaboration key={`collaboration:${threadId}`} active={active} threadId={threadId} snapshot={collaboration.snapshot} loading={collaboration.loading} error={collaboration.error} executor={independentExecutor} onCaptureOutcome={onCaptureOutcome} onRefresh={collaboration.refresh} onOpen={(id, directory) => selectDirectoryThread(directory, id)} />}
