@@ -1928,7 +1928,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       }} />}
       {(error || session.state.failure) && <div className="conversation__error" role="alert">{error || session.state.failure}<button onClick={() => { setError(""); session.dispatch({ type: "dismissFailure", threadId }); }}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
-      {canContinueProduct && <div className="conversation__notice"><span>用商品工具接续时，新会话会带入原会话近期对话。</span><button onClick={() => void continueProduct()} disabled={working || running || !!activeTurn}>接续商品会话</button></div>}
       <div ref={messagesRef} className="conversation__messages" aria-live="polite" onScroll={event => scrollMessages(event.currentTarget)}>
         <div className="conversation__message-column">
         {threadLoading && <p className="conversation__load-state" role="status">正在读取会话…</p>}
@@ -1948,7 +1947,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         } : undefined}
           onSubtask={(childId) => { setManageOpen(false); setSubtaskView({ parentId: threadId, childId }); setPreviewOpen(false); }}
           running={timelineRunning} runningStatus={status} sessionKey={threadId} localImageUrl={path => attachmentUrl({ path })}
-          onRetryMissingReply={threadId && !running && !working && !activeTurn && !preparation ? () => void send("继续") : undefined}
           onArtifact={showArtifact} onFileLink={threadId ? path=>void showFile(path) : undefined} onLoadDetail={({ turnId, item }, offset) => {
           if (!item.id || !threadId) throw new Error("这条记录没有可读取的详情标识。");
           return conversationApi.readItemDetail(threadId, turnId, item.id, offset);
