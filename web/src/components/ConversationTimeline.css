@@ -58,24 +58,22 @@ button.conversation__process-head:hover .conversation__process-meta { color: var
 .conversation__fold-chevron { flex: none; width: 7px; height: 7px; margin: 0 2px 0 auto; border-right: 1.5px solid var(--conv-meta-color); border-bottom: 1.5px solid var(--conv-meta-color); transform: rotate(-45deg); transition: transform var(--dur-fast, 120ms) ease; }
 .conversation__fold-chevron[data-open="true"] { transform: rotate(45deg); }
 
-/* 思考：一行「思考 + 灰色预览」，展开看完整摘要 */
+/* 思考：扁平极简，无套娃折叠与多余绿球 */
 .conversation__thinking { margin: 2px 0 6px; min-width: 0; }
-.conversation__thinking-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 28px; padding: 0; border: 0; background: transparent; text-align: left; font: inherit; cursor: pointer; }
-.conversation__thinking-label { flex: none; font-size: var(--conv-step-size); font-weight: var(--conv-status-weight); color: var(--conv-step-color); }
-.conversation__thinking-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--conv-preview-size); color: var(--conv-preview-color); }
-.conversation__thinking-body { max-height: 300px; overflow-y: auto; margin: 2px 0 4px 22px; color: var(--conv-step-color); }
-.conversation__thinking-body .conversation__prose { font-size: var(--conv-step-size); line-height: 1.7; color: var(--conv-step-color); }
+.conversation__thinking-head { display: flex; align-items: center; gap: 6px; min-height: 22px; }
+.conversation__thinking-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--conv-meta-color, #9ca3af); }
+.conversation__thinking-dot.is-live { background: #07C160; animation: workbenchPulse 1.6s ease-in-out infinite; }
+.conversation__thinking-label { flex: none; font-size: 12px; font-weight: 500; color: var(--conv-meta-color, #8E8E93); }
+.conversation__thinking-body { max-height: 260px; overflow-y: auto; margin: 2px 0 4px 12px; color: var(--conv-meta-color, #6E6E73); }
+.conversation__thinking-body .conversation__prose { font-size: 12.5px; line-height: 1.65; color: var(--conv-meta-color, #6E6E73); }
 
-/* 中间文字：柔和中性浅灰底，与最终回答区分 */
-.conversation__process-text { margin: 4px 0 8px; padding: 9px 12px; border-radius: 10px; background: var(--conv-inner-bg, #F7F7F8); border: 1px solid rgba(15, 23, 42, 0.05); }
-:root .conversation .conversation__process-text .conversation__prose { font-size: var(--conv-step-size); line-height: 1.7; color: var(--conv-step-color); }
+/* 中间文字：纯文字流，去灰底卡片框 */
+.conversation__process-text { margin: 2px 0 6px; padding: 0; border-radius: 0; background: transparent; border: 0; }
+:root .conversation .conversation__process-text .conversation__prose { font-size: 12.5px; line-height: 1.65; color: var(--conv-step-color, #6E6E73); }
 
-/* 工具组：标题按类型汇总，组内每项一行 */
-.conversation__tool-batch { margin: 2px 0 8px; min-width: 0; }
-.conversation__tool-batch-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 0; border: 0; background: transparent; text-align: left; font: inherit; cursor: pointer; }
-.conversation__tool-batch-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--conv-step-size); font-weight: var(--conv-status-weight); color: var(--conv-step-color); }
-.conversation__tool-batch-live { flex: none; font-size: var(--conv-meta-size); color: var(--conv-live-color); }
-.conversation__tool-batch-body { max-height: 224px; overflow-y: auto; margin-left: 4px; padding-left: 12px; }
+/* 工具组：扁平单行日志，不再套第二层折叠 */
+.conversation__tool-batch { margin: 2px 0 6px; min-width: 0; }
+.conversation__tool-batch-body { max-height: 240px; overflow-y: auto; margin-left: 0; padding-left: 0; }
 .conversation__tool-batch-body > .conversation__timeline-row, .conversation__tool-batch-body > details > .conversation__timeline-row { margin: 0; }
 .conversation__tool-batch-body .conversation__timeline-toggle { min-height: 28px; padding: 2px 0; gap: 6px; }
 .conversation__tool-batch-body .conversation__timeline-name strong { font-size: var(--conv-step-size); font-weight: var(--conv-status-weight); color: var(--conv-step-color); }

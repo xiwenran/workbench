@@ -337,37 +337,24 @@ function plainPreview(value: string): string {
 }
 
 /** 同组的公开思考摘要随本轮过程一起展开，可单独收起。 */
-function ThinkingRow({ entries, live, focusedEntryKey, focusRequest, onFileLink }: { entries: TimelineEntry[]; live: boolean; focusedEntryKey: string; focusRequest: number; onFileLink?: (path: string) => void }) {
-  const [expanded, setExpanded] = useState(true);
-  const focused = entries.some((entry) => entry.key === focusedEntryKey);
-  useEffect(() => { if (focused && focusRequest > 0) setExpanded(true); }, [focused, focusRequest]);
+function ThinkingRow({ entries, live, onFileLink }: { entries: TimelineEntry[]; live: boolean; onFileLink?: (path: string) => void }) {
   const bodies = entries.map((entry) => ({ entry, body: timelineItemText(entry.item) })).filter(({ body }) => body.trim());
-  const preview = plainPreview(bodies[bodies.length - 1]?.body ?? "");
+  if (!bodies.length && !live) return null;
   return <div className="conversation__thinking">
-    <button type="button" className="conversation__thinking-toggle" aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
-      <WorkbenchMark size={14} mood={live ? "busy" : "still"} />
-      <span className="conversation__thinking-label">{live ? "思考中" : "思考"}</span>
-      <span className="conversation__thinking-preview" hidden={expanded}>{preview}</span>
-      <span className="conversation__fold-chevron" data-open={expanded} aria-hidden="true" />
-    </button>
-    <div className="conversation__thinking-body" hidden={!expanded}>
-      {bodies.map(({ entry, body }) => <div key={entry.key} data-entry-key={entry.key}><TruncatedText value={body} prose onFileLink={onFileLink} /></div>)}
+    <div className="conversation__thinking-head">
+      <span className={`conversation__thinking-dot${live ? " is-live" : ""}`} aria-hidden="true" />
+      <span className="conversation__thinking-label">{live ? "思考中…" : "思考"}</span>
     </div>
+    {bodies.length > 0 && <div className="conversation__thinking-body">
+      {bodies.map(({ entry, body }) => <div key={entry.key} data-entry-key={entry.key}><TruncatedText value={body} prose onFileLink={onFileLink} /></div>)}
+    </div>}
   </div>;
 }
 
-/** 连续工具成组：标题按类型汇总，组内每个工具一行，可逐项展开命令与输出。 */
-function ToolBatch({ entries, focusedEntryKey, children }: { entries: TimelineEntry[]; focusedEntryKey: string; children: ReactNode }) {
-  const [open, setOpen] = useState(true);
-  const busy = entries.some((entry) => liveStatus(entry.item));
-  const shown = open || entries.some((entry) => entry.key === focusedEntryKey);
+/** 连续工具扁平展示，与终端单行日志一致，不再嵌套第二层折叠。 */
+function ToolBatch({ children }: { children: ReactNode }) {
   return <div className="conversation__tool-batch">
-    <button type="button" className="conversation__tool-batch-toggle" aria-expanded={shown} onClick={() => setOpen(!shown)}>
-      <span className="conversation__tool-batch-title">{toolBatchTitle(entries)}</span>
-      {busy && <span className="conversation__tool-batch-live">执行中</span>}
-      <span className="conversation__fold-chevron" data-open={shown} aria-hidden="true" />
-    </button>
-    <div className="conversation__tool-batch-body" hidden={!shown}>{children}</div>
+    <div className="conversation__tool-batch-body">{children}</div>
   </div>;
 }
 
@@ -419,12 +406,10 @@ function TurnView({ entries, running, waiting, runningStatus, sessionKey, focuse
   const showCard = turn.process.length > 0 || running && waiting;
   const body = processSegments(turn.process).map((segment) => {
     const first = segment.entries[0];
-    if (segment.kind === "thinking") return <ThinkingRow key={first.key} entries={segment.entries} live={running && segment.entries.some((entry) => liveStatus(entry.item))}
-      focusedEntryKey={focusedEntryKey} focusRequest={focusRequest} onFileLink={onFileLink} />;
+    if (segment.kind === "thinking") return <ThinkingRow key={first.key} entries={segment.entries} live={running && segment.entries.some((entry) => liveStatus(entry.item))} onFileLink={onFileLink} />;
     if (segment.kind === "text") return <div key={first.key} className="conversation__process-text">{row(first)}</div>;
-    return <ToolBatch key={first.key} entries={segment.entries} focusedEntryKey={focusedEntryKey}>
-      {segment.entries.map((entry) => taskTurnId && entry.turnId === taskTurnId && ["plan", "turnPlan"].includes(entry.item.type)
-        ? <details key={entry.key} className="conversation__plan-history"><summary>查看完整计划记录</summary>{row(entry)}</details> : row(entry))}
+    return <ToolBatch key={first.key}>
+      {segment.entries.map((entry) => row(entry))}
     </ToolBatch>;
   });
   return <>
@@ -448,16 +433,6 @@ function TurnView({ entries, running, waiting, runningStatus, sessionKey, focuse
           {body.length ? body : runningStatus !== "发送中" && <p className="conversation__process-waiting">等待第一个事件…</p>}
         </div>
       </>}
-      {turn.attention.length > 0 && <details className="conversation__process-attention">
-        <summary><span role="status">有 {turn.attention.length} 项操作需要留意</span><span className="conversation__attention-hint">查看记录</span></summary>
-        <ul>{turn.attention.map((entry, index) => <li key={entry.key}>
-          <button type="button" onClick={() => onInspectEntry(entry.key)}>
-            <span className="conversation__attention-title">{index + 1}. {label(entry.item)} · {title(entry.item)}</span>
-            <span className="conversation__attention-reason">{failureReason(entry.item) || status(entry.item)}</span>
-            <span className="conversation__attention-locate">定位</span>
-          </button>
-        </li>)}</ul>
-      </details>}
       {turn.final && <div className="conversation__answer">
         <WorkbenchMark size={22} mood={streaming ? "busy" : waiting ? "idle" : "still"} className="conversation__answer-mark" />
         <div className="conversation__answer-body">
