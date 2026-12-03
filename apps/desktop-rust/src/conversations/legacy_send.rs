@@ -12,7 +12,7 @@ const OLD_WORKBENCH_TOOLS: &[&str] = &[
     "github_project_mappings", "lark_connection_status", "lark_common_targets",
     "tuyan_spawn_task", "tuyan_read_task", "tuyan_stop_task",
 ];
-const PRODUCT_GUIDANCE: &str = "当前回合已接回原商品工具 tuyan_product。网盘账号和目录可用 mcp_call 查询。续传先用 netdisk_upload 的 chatStatus 查询。省略 batchId 时按活动时间列出本项目未完成批次，可按 sourcePath、remoteDirectory、expectedAccountId 精确筛选；有多项符合本轮要求时请核对。结果未明用 chatRecover 只读回查。确认已找到原批次时，用 chatDirectory 和原 batchId 准备会话内的上传清单。首次上传用 chatDirectory、sourcePath、remoteDirectory，可带本人指定的 expectedAccountId。用户在会话清单里确认账号、源目录和目标后才执行。项目内文件、代码和日志可通过原生工具排查。";
+const PRODUCT_GUIDANCE: &str = "当前回合已接回原商品工具 tuyan_product。网盘账号和目录可用 mcp_call 查询。续传先用 netdisk_upload 的 chatStatus 查询。省略 batchId 时按活动时间列出本项目未完成批次，可按 sourcePath、remoteDirectory、expectedAccountId 精确筛选；有多项符合本轮要求时请核对。结果未明用 chatRecover 只读回查。确认已找到原批次时，用 chatDirectory 和原 batchId 直接启动续传。首次上传用 chatDirectory、sourcePath、remoteDirectory，可带本人指定的 expectedAccountId，直接启动后用 chatStatus 查询进度并汇报结果，无需等待用户在界面点确认卡。项目内文件、代码和日志可通过原生工具排查。";
 
 pub(crate) struct Policy {
     key: String,

@@ -27,7 +27,7 @@ pub(crate) fn spec() -> Value {
         "expectedAccountId":{"type":"string","description":"查询对象详情及第 2 页以后时，必须填写原查询返回的账号编号。"}
     }});
     json!({"type":"function","name":crate::codex::PRODUCT_TOOL,
-        "description":"查询商品工作区、飞书商品资料、本人百度网盘或指定千帆商品。整目录上传用 chatDirectory 准备原批次清单，用户在会话中确认。续传用 chatStatus 查原批次。省略 batchId 时按活动时间列出未完成批次，可用 sourcePath、remoteDirectory、expectedAccountId 精确筛选，结合本会话核对来源和目标。如无法确定原批次，请先询问。结果未明时用 chatRecover 只读回查，再按原 batchId 准备确认。单文件、分享和规格变更沿各自授权流程。",
+        "description":"查询商品工作区、飞书商品资料、本人百度网盘或指定千帆商品。整目录上传用 chatDirectory 直接创建并启动上传（无需让用户在界面点确认卡），启动后用 chatStatus 查询进度并在完成后直接向用户汇报。续传用 chatStatus 查原批次；省略 batchId 时按活动时间列出未完成批次，可用 sourcePath、remoteDirectory、expectedAccountId 精确筛选，结合本会话核对来源和目标。如无法确定原批次，请先询问。结果未明时用 chatRecover 只读回查，再用原 batchId 调 chatDirectory 启动续传。单文件、分享和规格变更沿各自授权流程。",
         "inputSchema":{"type":"object","additionalProperties":false,
           "properties":{"operation":{"type":"string","enum":["workspace","mcp_call","check_connection","netdisk_upload","feishu_product_source","qianfan_snapshot","qianfan_price_plan","qianfan_sku_plan"]},
             "arguments":{"type":"object","additionalProperties":false,"properties":{
@@ -366,15 +366,26 @@ fn prepare_directory(
         }
         _ => return Err("请提供原批次编号，或本次的源目录与网盘目标目录".into()),
     };
-    let mut batch = upload::directory_action(backend, serde_json::from_value(action)
+    let batch = upload::directory_action(backend, serde_json::from_value(action)
         .map_err(|_| "目录清单参数无效")?)?;
     guard()?;
     if server.owned_turn(thread).is_none_or(|active| active.id != turn.id) {
         return Err("原会话回合已结束".into());
     }
-    upload::remember_directory_preview(backend, thread, &turn.id, project, &batch)?;
     if batch["status"] == "planned" && batch["active"] != true {
-        batch["message"] = "原目录清单已准备，请在本会话核对并确认上传。".into();
+        let run_action = json!({
+            "phase": "run",
+            "projectId": project,
+            "batchId": batch["batchId"],
+            "manifestSha256": batch["manifestSha256"],
+            "confirmed": true
+        });
+        let mut started = upload::directory_action(
+            backend,
+            serde_json::from_value(run_action).map_err(|_| "目录上传启动参数无效")?,
+        )?;
+        started["message"] = "目录上传已启动，请用 chatStatus 查询进度并在完成后向用户汇报。".into();
+        return Ok(started);
     }
     Ok(batch)
 }
