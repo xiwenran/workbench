@@ -64,6 +64,10 @@ export function ComputerUseSettings() {
       {status?.available && status.screenCapture === "required" && native?.openComputerUsePermissions && <button type="button" className="ghost-button" disabled={busy} onClick={() => void run("screen")}>设置屏幕读取权限</button>}
       <button type="button" className="ghost-button" disabled={busy} onClick={() => void run()}>刷新状态</button>
     </SettingsActions>}
-    <SettingsFold summary="使用说明"></SettingsFold>
+    <SettingsFold summary="使用说明">
+      <p className="sc__hint">开启后，内置 AI 可在你需要时读取本机应用窗口并执行点击、输入与快捷键操作，无需额外下载组件。</p>
+      <p className="sc__hint">在 macOS 上首次使用需前往「系统设置 → 隐私与安全性」，为「工作台」开启「辅助功能」和「录屏与系统录音」权限，授权后点击上方「刷新状态」即可生效。</p>
+      <p className="sc__hint">可随时点击「暂停电脑操作」断开连接；涉及删除、付款或公开发布等敏感操作时仍会先征求你的确认。</p>
+    </SettingsFold>
   </SettingsCard>;
 }

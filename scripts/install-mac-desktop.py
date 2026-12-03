@@ -161,6 +161,15 @@ def main():
     brand_icns = repo / "web/public/branding/app-icon.icns"
     if brand_icns.is_file():
         shutil.copy2(brand_icns, candidate / resources_rel / "app-icon.icns")
+    cua_src = repo / "vendor/computer-use/0.37.0/prepared/computer-use/darwin-arm64"
+    cua_dst = candidate / resources_rel / "computer-use/darwin-arm64"
+    if (cua_src / "bin/cua-driver").is_file() and not (cua_dst / "bin/cua-driver").is_file():
+        cua_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(cua_src, cua_dst)
+        subprocess.run(
+            ["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", str(cua_dst / "bin/cua-driver")],
+            check=True,
+        )
     (candidate / manifest_rel).write_text(
         json.dumps({**old_manifest, "version": new_version, "sourceModified": False}, ensure_ascii=False, indent=2) + "\n"
     )

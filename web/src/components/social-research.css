@@ -203,7 +203,7 @@
 .ops-feedback__pagination { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin:12px 0; color:var(--t-text-secondary); }
 .ops-feedback__pagination > div { display:flex; gap:8px; }
 
-/* 内容雷达底部内嵌聊天框：精巧居中悬浮 + 上方内容通底可滚不被遮挡 */
+/* 内容雷达底部内嵌聊天框：按所在主内容区居中悬浮 + 上方内容通底可滚不被遮挡 */
 .research-main { position: relative; }
 .research-main .research-workspace { padding-bottom: 0 !important; }
 .research-main .research-workspace > .research-history,
@@ -221,6 +221,42 @@
   z-index: 12;
   background: transparent;
   pointer-events: none;
+}
+/* 左右分栏页面（动态监控 / 作品采集）：底部 AI 输入框对齐右侧主内容区居中，不横跨左侧列表 */
+.research-main--monitor > .research-conversation {
+  left: calc(var(--monitor-rail) + 2 * var(--monitor-gutter) + min(960px, 100% - var(--monitor-rail) - 3 * var(--monitor-gutter)) / 2);
+  width: min(calc(min(960px, 100% - var(--monitor-rail) - 3 * var(--monitor-gutter)) - 32px), 680px);
+}
+@container (max-width:560px) {
+  .research-main--monitor > .research-conversation {
+    left: 50%;
+    width: min(calc(100% - 32px), 680px);
+  }
+}
+.research-main:not(.research-main--monitor):has(.research-collection-history) {
+  --collection-rail: clamp(250px, 28%, 350px);
+  --collection-gutter: 24px;
+}
+.research-main:not(.research-main--monitor):has(.research-collection-history) .research-workspace {
+  grid-template-columns: var(--collection-rail) minmax(0, 1fr);
+  gap: var(--collection-gutter);
+  padding: var(--collection-gutter);
+}
+.research-main:not(.research-main--monitor):has(.research-collection-history) > .research-conversation {
+  left: calc(var(--collection-rail) + 2 * var(--collection-gutter) + (100% - var(--collection-rail) - 3 * var(--collection-gutter)) / 2);
+  width: min(calc(100% - var(--collection-rail) - 3 * var(--collection-gutter) - 32px), 680px);
+}
+@media (max-width: 1100px) {
+  .research-main:not(.research-main--monitor):has(.research-collection-history) {
+    --collection-rail: clamp(210px, 40%, 320px);
+    --collection-gutter: 16px;
+  }
+}
+@media (max-width: 700px) {
+  .research-main:not(.research-main--monitor):has(.research-collection-history) > .research-conversation {
+    left: 50%;
+    width: min(calc(100% - 32px), 680px);
+  }
 }
 .research-main > .research-conversation > .conversation {
   width: 100%;

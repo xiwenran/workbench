@@ -1301,3 +1301,50 @@ fn verify_origin(window: &WebviewWindow, origin: &TrustedOrigin) -> Result<(), S
     }
     Ok(())
 }
+
+#[tauri::command]
+pub async fn workbench_computer_use_status(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+) -> Result<Value, String> {
+    verify_origin(&window, &origin)?;
+    let action = {
+        let guard = host.lock().map_err(|_| "服务状态不可用")?;
+        let server = guard.as_ref().ok_or("工作台服务未就绪")?;
+        server.computer_use_status_action()
+    };
+    tauri::async_runtime::spawn_blocking(action)
+        .await
+        .map_err(|_| "无法读取电脑操作状态")?
+}
+
+#[tauri::command]
+pub async fn workbench_computer_use_set_enabled(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    enabled: bool,
+) -> Result<Value, String> {
+    verify_origin(&window, &origin)?;
+    let action = {
+        let guard = host.lock().map_err(|_| "服务状态不可用")?;
+        let server = guard.as_ref().ok_or("工作台服务未就绪")?;
+        server.computer_use_set_enabled_action(enabled)
+    };
+    tauri::async_runtime::spawn_blocking(action)
+        .await
+        .map_err(|_| "无法更新电脑操作开关")?
+}
+
+#[tauri::command]
+pub async fn workbench_computer_use_open_permissions(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    kind: String,
+) -> Result<(), String> {
+    verify_origin(&window, &origin)?;
+    tauri::async_runtime::spawn_blocking(move || crate::backend::computer_use::open_permissions(&kind))
+        .await
+        .map_err(|_| "无法打开权限设置")?
+}

@@ -39,6 +39,7 @@ pub(crate) mod knowledge_sync;
 pub(crate) mod collaboration;
 pub(crate) mod knowledge_initialize;
 pub(crate) mod browser_automation;
+pub(crate) mod computer_use;
 pub(crate) mod knowledge_ingest;
 pub(crate) mod knowledge_intake;
 mod knowledge_save;
@@ -460,6 +461,19 @@ impl Server {
             let _guard = backend.wechat_scan.try_lock().map_err(|_| "正在检查微信接收目录")?;
             wechat_chat_import::configure(&backend.engine.app_data, &backend.engine.home, backend.production, enabled)
                 .map_err(|error| error.to_string())
+        }
+    }
+
+    pub(crate) fn computer_use_status_action(&self) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || Ok(computer_use::status(&backend.engine))
+    }
+
+    pub(crate) fn computer_use_set_enabled_action(&self, enabled: bool) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || {
+            let _guard = backend.native_mutation.lock().map_err(|_| "电脑操作状态锁不可用")?;
+            computer_use::set_enabled(&backend.engine, enabled)
         }
     }
 
@@ -1150,7 +1164,9 @@ async fn route(
             }
             (&Method::GET, "/api/bootstrap") => {
                 state_json(backend.clone(), |state| {
-                    let mut data = state.workspace.bootstrap()?;
+                    let mut data = state
+                        .workspace
+                        .bootstrap_with_resources(Some(state.engine.runtime.resources()))?;
                     data["bitbrowserPublishing"] = (!state.production).into();
                     Ok(data)
                 }).await

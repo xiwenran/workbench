@@ -456,6 +456,7 @@
   position: relative; border: 0; border-radius: 10px; background: var(--t-bg-raised);
   color: var(--l1); box-shadow: var(--sh3); transform: none;
 }
+/* 大选项选中态采用静态层次，不再叠加灰色旋转流光边框 */
 :root :is(.studio-settings-nav__item.is-active, .conversation__nav-thread:has(.is-active),
   .conversation__nav-project-toggle.is-current, .native-workflow__references article.is-selected,
   .native-workflow__preview-pages > div.is-selected, .cc-tool-card.is-active,
@@ -464,13 +465,7 @@
   .zf-nav-list > button.selected, .history-row.is-selected,
   .studio-settings-tabs button.is-active, .knowledge-settings__tabs [aria-selected="true"],
   .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active)::after {
-  content: ""; position: absolute; inset: 0; width: auto; height: auto; margin: 0;
-  border: 0; border-radius: inherit; padding: 2px; pointer-events: none; transform: none;
-  background: conic-gradient(from var(--rot), transparent 0 55%, rgba(0,0,0,.28) 72%, rgba(0,0,0,.16) 86%, rgba(0,0,0,.06) 96%, transparent);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor; mask-composite: exclude;
-  animation: workbench-ring-spin 3.2s linear infinite;
+  content: none;
 }
 :root :is(.workbench-modal, .workbench-choice) :is([aria-selected="true"], .is-selected)::after { content: none; }
 :root .conversation__nav-thread-main.is-active {
@@ -1677,17 +1672,9 @@ html:root .app-shell-v2 {
   background: #FFFFFF;
   box-shadow: var(--sh3);
 }
-/* 选中柔光环：减弱并确保无色相（仅黑透明度） */
-:root .conversation__nav--sample .conversation__nav-thread:has(.is-active)::after,
-:root :is(.studio-settings-nav__item.is-active, .conversation__nav-thread:has(.is-active),
-  .conversation__nav-project-toggle.is-current, .native-workflow__references article.is-selected,
-  .native-workflow__preview-pages > div.is-selected, .cc-tool-card.is-active,
-  .rj-template-list button[aria-selected="true"], .rj-nav button[aria-current="page"],
-  .research-nav__items button.is-active,
-  .zf-nav-list > button.selected, .history-row.is-selected,
-  .studio-settings-tabs button.is-active, .knowledge-settings__tabs [aria-selected="true"],
-  .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active)::after {
-  background: conic-gradient(from var(--rot), transparent 0 58%, rgba(0,0,0,.18) 74%, rgba(0,0,0,.10) 88%, rgba(0,0,0,.04) 96%, transparent);
+/* 选中态已移除旋转流光边框，保留清晰静态白卡层级 */
+:root .conversation__nav--sample .conversation__nav-thread:has(.is-active)::after {
+  content: none;
 }
 
 /* 设置页项目列表：单层行，去掉灰托盘+内白卡双层嵌套 */
@@ -2166,8 +2153,8 @@ html body .app-shell-v2 {
 }
 :root .conversation__nav--sample .conversation__nav-thread:has(.is-active),
 :root .conversation__nav--sample .conversation__nav-thread:has(.is-active):hover {
-  background: #E9EBEF !important;
-  box-shadow: none !important;
+  background: #FFFFFF !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.04) !important;
 }
 :root .conversation__nav--sample .conversation__nav-thread-main {
   font-size: 13px !important;

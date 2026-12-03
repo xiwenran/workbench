@@ -60,12 +60,16 @@ impl Workspace {
     }
 
     pub fn bootstrap(&self) -> Result<Value, Box<dyn Error>> {
+        self.bootstrap_with_resources(None)
+    }
+
+    pub fn bootstrap_with_resources(&self, resources: Option<&Path>) -> Result<Value, Box<dyn Error>> {
         let settings = self.load_settings()?;
         let projects = self.projects()?;
         let mut output = json!({
             "settings":public_settings(&settings),
             "managedCodex":true,
-            "environment":environment(),
+            "environment":environment(resources),
             "projects":projects,
             "groups":self.groups()?,
             "tasks":[],
@@ -397,7 +401,7 @@ fn public_settings(settings: &Value) -> Value {
     result
 }
 
-fn environment() -> Value {
+fn environment(resources: Option<&Path>) -> Value {
     let chrome = if cfg!(target_os = "macos") {
         [
             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -410,12 +414,24 @@ fn environment() -> Value {
         ]
     }
     .into_iter()
-    .find(|path| Path::new(path).is_file());
+    .find(|path| !path.is_empty() && Path::new(path).is_file());
     let chrome = chrome.map_or_else(
         || json!({"installed":false}),
         |path| json!({"installed":true,"path":path}),
     );
-    json!({"tools":{"bun":{"installed":false},"node":{"installed":false},"chrome":chrome},
+    let bundled_node_rel = if cfg!(target_os = "windows") {
+        "wechat-runtime/bin/node.exe"
+    } else {
+        "wechat-runtime/bin/node"
+    };
+    let node_path = resources
+        .map(|root| root.join(bundled_node_rel))
+        .filter(|path| path.is_file());
+    let node = node_path.map_or_else(
+        || json!({"installed":false}),
+        |path| json!({"installed":true,"path":path.to_string_lossy()}),
+    );
+    json!({"tools":{"bun":{"installed":false},"node":node,"chrome":chrome},
         "providers":{"readyCount":0,"totalCount":1,"items":[{"id":"provider-codex","kind":"codex-cli","hasCredential":false}]},
         "imageProviders":{"readyCount":0,"totalCount":1,"items":[{"id":"image-provider-codex","kind":"codex-cli","hasCredential":false}]},
         "overall":{"readyForOnboarding":false}})

@@ -37,6 +37,9 @@ pub const COMMANDS: &[&str] = &[
     "workbench_copy_research_text",
     "workbench_open_research_source",
     "workbench_restore_github_backup",
+    "workbench_computer_use_status",
+    "workbench_computer_use_set_enabled",
+    "workbench_computer_use_open_permissions",
 ];
 
 #[cfg(test)]

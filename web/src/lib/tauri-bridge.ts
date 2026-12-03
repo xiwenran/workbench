@@ -79,6 +79,15 @@ export function installTauriBridge(): void {
   }
   const bridge: TuyanDesktopBridge = {
     platform,
+    computerUseStatus() {
+      return tauriInvoke("workbench_computer_use_status");
+    },
+    setComputerUseEnabled(enabled: boolean) {
+      return tauriInvoke("workbench_computer_use_set_enabled", { enabled });
+    },
+    openComputerUsePermissions(kind: "accessibility" | "screen") {
+      return tauriInvoke("workbench_computer_use_open_permissions", { kind });
+    },
     confirmCollaboration(threadId, input) {
       return tauriInvoke("workbench_confirm_collaboration", { threadId, input });
     },

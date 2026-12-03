@@ -73,10 +73,22 @@
 }
 :root :is(.xhs-product__link, .skill-row__link, .third-party-skills__link, .settings-link):hover:not(:disabled) { background-size: 100% 1px; }
 
+/* 内容显示进场：对话消息与右侧卡片切换轻淡入（180–200ms，不打断滚动阅读） */
+@keyframes wb-content-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+:root .conversation__message-column > :is(article, section) {
+  animation: wb-content-in 180ms var(--m-out) both;
+}
+:root :is(.settings-page-stack > .sc, .research-monitor, .research-result, .knowledge-reader__article) {
+  animation: wb-content-in 200ms var(--m-out) both;
+}
+
 /* 减少动态效果：关闭全部新增动效 */
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
-  .wb-ripple, .workbench-modal, :root :is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button) { animation: none; }
+  .wb-ripple, .workbench-modal,
+  :root .conversation__message-column > :is(article, section),
+  :root :is(.settings-page-stack > .sc, .research-monitor, .research-result, .knowledge-reader__article),
+  :root :is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button) { animation: none; }
   .wb-slider { transition: none; }
 }
 :root.reduce-motion .wb-slider { transition: none; }
