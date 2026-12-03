@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     path::Path,
-    sync::{atomic::Ordering, Arc, LazyLock},
+    sync::{atomic::Ordering, Arc},
 };
 
 pub(crate) fn spec() -> Value {
@@ -254,6 +254,7 @@ pub(super) struct AuthorizedChatFile<'a> {
 
 #[cfg(test)]
 fn chat_upload_matches(turn: &Value, turn_id: &str, upload: &ChatUpload) -> bool {
+    use std::sync::LazyLock;
     // Read the first content item of the latest native user message. The host
     // appends attachment and reference material as separate content items.
     let text = (turn["id"] == turn_id && turn["status"] == "inProgress")

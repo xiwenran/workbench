@@ -26,6 +26,7 @@ import { conversationWorkflowContext, type ConversationWorkflow } from "@core/co
 import { messageWithKnowledgeReference } from '../../lib/knowledge-reference.js';
 import { ConversationApproval, ConversationQuestion, type ApprovalRequest } from "../ConversationApproval.js";
 import { ConversationControlBar } from "../ConversationControlBar.js";
+import { ConversationSidebar } from "../ConversationSidebar.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { emptyRuntime, runtimeEvent, runtimeTerminalTurn, type ConversationControls } from "../../lib/conversation-controls.js";
 import { aiProviderApi } from "../../lib/ai-provider-client.js";
@@ -1764,65 +1765,53 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const relatedTasks = (controllerId: string) => [...new Map(collaboration.snapshot.tasks
     .filter(task => task.controllerThreadId === controllerId && task.executorThreadId)
     .map(task => [task.executorThreadId, task])).values()];
-  const nav = <aside className="conversation__nav conversation__nav--sample" aria-label="项目与会话">
-    <form className="conversation__search" onSubmit={(event) => { event.preventDefault(); setDirectoryPages({}); setSearchTerm(searchInput.trim()); }}><input aria-label="搜索会话" placeholder="搜索会话…" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} /><button type="submit" aria-label="搜索">⌕</button></form>
-    <button className="conversation__new-chat" type="button" aria-label="新聊天" onClick={() => { void chooseThread(""); setThreadLoading(false); setThreadError(""); setOlderCursor(null); setOlderError(""); setDirectoryMenuOpen(false); }}><span aria-hidden="true">＋</span><span>新聊天</span></button>
-    {preferencesError && <p className="conversation__load-state conversation__load-state--error" role="alert">{preferencesError}<button onClick={() => preferencesLoaded ? setPreferencesSaveRetry((value) => value + 1) : setPreferencesReload((value) => value + 1)}>重试</button></p>}
-    <div className="conversation__nav-heading"><span>置顶</span></div>
-    {Object.entries(pinnedThreads).filter(([id, pinned]) => {
-      if (executorThreadIds.has(id)) return false;
-      const entry = allKnownThreads.find((thread) => thread.id === id) ?? { id, preview: pinned.title };
-      return !isHiddenInternalThread(id, originalThreadTitle(entry));
-    }).map(([id, pinned]) => {
-      const entry = allKnownThreads.find((thread) => thread.id === id) ?? { id, preview: pinned.title };
-      const displayTitle = threadTitle(entry);
-      return <div className="conversation__nav-thread" key={id} onContextMenu={(event) => openConversationMenu(event, id, pinned.cwd, originalThreadTitle(entry))} onKeyDown={(event) => rowMenuKey(event, id, pinned.cwd, originalThreadTitle(entry))}>
-        <button className={`conversation__nav-thread-main${threadId === id ? " is-active" : ""}`} title={originalThreadTitle(entry)} onClick={() => selectDirectoryThread(pinned.cwd, id)}>{displayTitle}</button>
-        <button type="button" className="conversation__nav-thread-options" aria-label={`更多操作 ${displayTitle}`} title="会话操作"
-          onClick={event => openConversationMenu(event, id, pinned.cwd, originalThreadTitle(entry))}>⋯</button>
-        {relatedTasks(id).map(task => <button key={task.taskId} className="conversation__collaboration-related" aria-label={`打开协作任务：${task.contract.name}`} onClick={() => selectDirectoryThread(task.cwd, task.executorThreadId!)}>↳ {task.contract.name}</button>)}
-        <span className="conversation__pinned-indicator" aria-label="已置顶">◆</span>
-      </div>;
-    })}
-    <div className="conversation__nav-heading"><span>项目</span></div>
-    {threadsLoading && <p className="conversation__load-state" role="status">正在读取最近会话…</p>}
-    {threadsError && <p className="conversation__load-state conversation__load-state--error" role="alert">会话读取失败：{threadsError}<button onClick={() => setReloadKey((value) => value + 1)}>重试</button></p>}
-    {directories.map((directory) => {
-      const unavailable = workspaceDirectories.find((entry) => entry.cwd === directory && entry.status !== "available");
-      const page = directoryPages[directory];
-      const directoryRecent = recentThreads.filter((entry) => listDirectory(entry) === directory);
-      const baseThreads = page
-        ? [...page.threads, ...directoryRecent.filter((entry) => !page.threads.some((loaded) => loaded.id === entry.id))]
-        : directoryRecent;
-      const visibleCandidates = sessionThreads([
-        ...baseThreads, ...(!searchTerm ? threads.filter((entry) => listDirectory(entry) === directory) : [])
-      ], threadId, items);
-      const visible = sortSessionThreads(visibleCandidates.filter(entry => listDirectory(entry) === directory
-        && !executorThreadIds.has(entry.id) && !pinnedThreads[entry.id]
-        && !isHiddenInternalThread(entry.id, originalThreadTitle(entry))), sentAt);
-      return <div className="conversation__nav-project" key={directory}>
-        <button className={`conversation__nav-project-toggle${cwd === directory ? " is-current" : ""}`} disabled={!preferencesLoaded || Boolean(unavailable)} title={directory} aria-expanded={openDirectories[directory] !== false} onClick={() => { applyCwd(directory); toggleDirectory(directory); }}><span className="conversation__chevron" aria-hidden="true">{openDirectories[directory] !== false ? "⌄" : "›"}</span><svg className="conversation__project-folder" viewBox="0 0 24 24" aria-hidden="true"><path fill="#E4A62D" d="M2 6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/><path fill="#F5C451" d="M2 10a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/></svg><span className="conversation__project-name">{directoryLabel(directory)}{unavailable ? " · 目录不可用" : ""}</span></button>
-        {unavailable && <p className="conversation__load-state conversation__load-state--error">{unavailable.error || "目录不可用，请检查文件夹位置"}</p>}
-        {!unavailable && openDirectories[directory] !== false && <div className="conversation__nav-project-threads">
-          {visible.map((entry) => {
-            const title = threadTitle(entry);
-            const originalCwd = entry.cwd ?? directory;
-            return <div className="conversation__nav-thread" key={entry.id} onContextMenu={(event) => openConversationMenu(event, entry.id, originalCwd, originalThreadTitle(entry))} onKeyDown={(event) => rowMenuKey(event, entry.id, originalCwd, originalThreadTitle(entry))}>
-              <button className={`conversation__nav-thread-main${threadId === entry.id ? " is-active" : ""}`} title={originalThreadTitle(entry)} onClick={() => selectDirectoryThread(originalCwd, entry.id)}>{title}</button>
-              <button type="button" className="conversation__nav-thread-options" aria-label={`更多操作 ${title}`} title="会话操作"
-                onClick={event => openConversationMenu(event, entry.id, originalCwd, originalThreadTitle(entry))}>⋯</button>
-              {relatedTasks(entry.id).map(task => <button key={task.taskId} className="conversation__collaboration-related" aria-label={`打开协作任务：${task.contract.name}`} onClick={() => selectDirectoryThread(task.cwd, task.executorThreadId!)}>↳ {task.contract.name}</button>)}
-            </div>;
-          })}
-          {page?.loading && <p className="conversation__load-state" role="status">正在读取…</p>}
-          {page?.error && <p className="conversation__load-state conversation__load-state--error" role="alert">{page.error}<button onClick={() => void loadDirectory(directory)}>重试</button></p>}
-          {!page?.loading && !page?.error && visible.length === 0 && <p className="conversation__load-state">此目录暂无会话。</p>}
-          {page?.nextCursor && <button className="conversation__more" onClick={() => void loadDirectory(directory, page.nextCursor!)}>加载更多</button>}
-        </div>}
-      </div>;
-    })}
-    {recentCursor && <button className="conversation__more" onClick={() => void loadMore()}>加载更多最近会话</button>}
-  </aside>;
+  const visibleThreadsForDirectory = (directory: string) => {
+    const page = directoryPages[directory];
+    const directoryRecent = recentThreads.filter((entry) => listDirectory(entry) === directory);
+    const baseThreads = page
+      ? [...page.threads, ...directoryRecent.filter((entry) => !page.threads.some((loaded) => loaded.id === entry.id))]
+      : directoryRecent;
+    const visibleCandidates = sessionThreads([
+      ...baseThreads, ...(!searchTerm ? threads.filter((entry) => listDirectory(entry) === directory) : [])
+    ], threadId, items);
+    return sortSessionThreads(visibleCandidates.filter(entry => listDirectory(entry) === directory
+      && !executorThreadIds.has(entry.id) && !pinnedThreads[entry.id]
+      && !isHiddenInternalThread(entry.id, originalThreadTitle(entry))), sentAt);
+  };
+  const nav = <ConversationSidebar
+    searchInput={searchInput}
+    onSearchInputChange={setSearchInput}
+    onSearchSubmit={() => { setDirectoryPages({}); setSearchTerm(searchInput.trim()); }}
+    onNewChat={() => { void chooseThread(""); setThreadLoading(false); setThreadError(""); setOlderCursor(null); setOlderError(""); setDirectoryMenuOpen(false); }}
+    preferencesError={preferencesError}
+    preferencesLoaded={preferencesLoaded}
+    onRetryPreferences={() => preferencesLoaded ? setPreferencesSaveRetry((value) => value + 1) : setPreferencesReload((value) => value + 1)}
+    pinnedThreads={pinnedThreads}
+    allKnownThreads={allKnownThreads}
+    executorThreadIds={executorThreadIds}
+    isHiddenInternalThread={isHiddenInternalThread}
+    originalThreadTitle={originalThreadTitle}
+    threadTitle={threadTitle}
+    threadId={threadId}
+    cwd={cwd}
+    onSelectThread={selectDirectoryThread}
+    onOpenMenu={openConversationMenu}
+    onRowMenuKey={rowMenuKey}
+    relatedTasks={relatedTasks}
+    threadsLoading={threadsLoading}
+    threadsError={threadsError}
+    onRetryThreads={() => setReloadKey((value) => value + 1)}
+    directories={directories}
+    workspaceDirectories={workspaceDirectories}
+    directoryPages={directoryPages}
+    openDirectories={openDirectories}
+    directoryLabel={directoryLabel}
+    visibleThreadsForDirectory={visibleThreadsForDirectory}
+    onToggleDirectory={(directory) => { applyCwd(directory); toggleDirectory(directory); }}
+    onLoadDirectory={(directory, cursor) => void loadDirectory(directory, cursor)}
+    recentCursor={recentCursor}
+    onLoadMoreRecent={() => void loadMore()}
+  />;
 
   const headerThread = allKnownThreads.find((entry) => entry.id === threadId) ?? { id: threadId };
   const contextActions: ContextMenuAction[] = conversationMenu ? [
@@ -1880,25 +1869,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
   const businessHistoryId = isTauriRuntime() && businessDirectory(cwd)?.id === selectedProjectId
     ? selectedProjectId : undefined;
-  const productWorkspace = bootstrap?.businessWorkspaces?.products;
-  const canContinueProduct = isTauriRuntime() && !embedded && !!threadId && threadLink?.threadId === threadId
-    && !!productWorkspace && threadLink.projectId === productWorkspace.id && threadLink.cwd !== productWorkspace.path;
-  async function continueProduct() {
-    if (!canContinueProduct || !productWorkspace || sendLock.current) return;
-    const epoch = threadEpoch.current;
-    const key = `handoff:${threadId}`;
-    if (productLaunch.current?.key !== key) productLaunch.current = { key, requestId: crypto.randomUUID() };
-    sendLock.current = true;
-    setWorking(true);
-    setError("");
-    try {
-      const result = await xiaohongshuProductApi.startConversation(productWorkspace.id, "upload", productWorkspace.path, productLaunch.current.requestId, [], threadId);
-      if (epoch === threadEpoch.current) {
-        window.dispatchEvent(new CustomEvent(OPEN_LINKED_CONVERSATION, { detail: { threadId: result.thread.id, cwd: result.thread.cwd } }));
-      }
-    } catch (cause) { if (epoch === threadEpoch.current) setError(conversationError(cause)); }
-    finally { sendLock.current = false; setWorking(false); }
-  }
   async function openModuleHistory(thread: CodexThread) {
     const request = ++productHistoryRequest.current;
     if (thread.cwd === cwd) { await chooseThread(thread.id); return; }
