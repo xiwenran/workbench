@@ -2165,15 +2165,65 @@ html body .app-shell-v2 {
   color: #1C1C1E !important;
   font-weight: 600 !important;
 }
+:root .conversation__nav--sample .conversation__nav-project-head {
+  display: flex;
+  align-items: center;
+  margin: 4px 6px 2px;
+  border-radius: 7px;
+  transition: background-color 140ms ease;
+}
+:root .conversation__nav--sample .conversation__nav-project-head:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
 :root .conversation__nav--sample .conversation__nav-project-toggle {
-  padding: 6px 10px !important;
-  margin: 4px 6px 2px !important;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px 6px 10px !important;
+  margin: 0 !important;
   border-radius: 7px !important;
   background: transparent !important;
   box-shadow: none !important;
 }
 :root .conversation__nav--sample .conversation__nav-project-toggle:hover {
-  background: rgba(0, 0, 0, 0.04) !important;
+  background: transparent !important;
+}
+:root .conversation__nav--sample .conversation__nav-project-options {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #6E6E73;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+:root .conversation__nav--sample .conversation__nav-project-head:is(:hover, :focus-within) .conversation__nav-project-options {
+  opacity: 1;
+}
+:root .conversation__nav--sample .conversation__nav-project-options:hover {
+  background: rgba(0, 0, 0, 0.06);
+  color: #1C1C1E;
+}
+:root .conversation__nav--sample .conversation__load-state--error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 4px 12px 6px;
+}
+:root .conversation__nav--sample .conversation__load-state--error button {
+  padding: 3px 10px !important;
+  min-height: 24px !important;
+  height: auto !important;
+  line-height: 1.3 !important;
+  font-size: 12px !important;
+  border-radius: 6px !important;
 }
 :root .conversation__nav--sample .conversation__project-name {
   font-size: 12px !important;

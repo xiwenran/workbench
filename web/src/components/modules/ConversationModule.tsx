@@ -430,7 +430,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [manageAction, setManageAction] = useState("rename");
   const [manageTarget, setManageTarget] = useState<{ id: string; cwd: string } | null>(null);
   const [conversationMenu, setConversationMenu] = useState<{ id: string; cwd: string; title: string; header: boolean; x: number; y: number; trigger?: HTMLElement } | null>(null);
-  useEffect(() => { setConversationMenu(null); }, [threadId, cwd, active, manageOpen]);
+  const [directoryContextMenu, setDirectoryContextMenu] = useState<{ directory: string; x: number; y: number; trigger?: HTMLElement } | null>(null);
+  useEffect(() => { setConversationMenu(null); setDirectoryContextMenu(null); }, [threadId, cwd, active, manageOpen]);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   useEffect(()=>{if(!skillMenuOpen)return;const close=(event:globalThis.MouseEvent)=>{const node=event.target as HTMLElement;if(!node.closest('.conversation__skill-menu,.conversation__composer textarea'))setSkillMenuOpen(false);};document.addEventListener('mousedown',close);return()=>document.removeEventListener('mousedown',close);},[skillMenuOpen]);
   useEffect(() => { if (conversationMenu || skillMenuOpen || manageOpen || !active) setDirectoryMenuOpen(false); }, [conversationMenu, skillMenuOpen, manageOpen, active]);
@@ -1682,6 +1683,16 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     directoryLabel={directoryLabel}
     visibleThreadsForDirectory={visibleThreadsForDirectory}
     onToggleDirectory={(directory) => { applyCwd(directory); toggleDirectory(directory); }}
+    onOpenDirectoryMenu={(event, directory) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setConversationMenu(null);
+      setDirectoryMenuOpen(false);
+      const rect = event.currentTarget.getBoundingClientRect();
+      const x = event.type === "contextmenu" ? event.clientX : rect.right;
+      const y = event.type === "contextmenu" ? event.clientY : rect.bottom + 4;
+      setDirectoryContextMenu({ directory, x, y, trigger: event.currentTarget });
+    }}
     onLoadDirectory={(directory, cursor) => void loadDirectory(directory, cursor)}
     recentCursor={recentCursor}
     onLoadMoreRecent={() => void loadMore()}
@@ -1770,6 +1781,37 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         if (action === "pin") { setPinnedThreads((current) => { const next = { ...current }; if (next[conversationMenu.id]) delete next[conversationMenu.id]; else next[conversationMenu.id] = { cwd: conversationMenu.cwd, title: conversationMenu.title }; return next; }); return; }
         setManageTarget(conversationMenu.header ? null : { id: conversationMenu.id, cwd: conversationMenu.cwd }); setManageAction(action); setManageOpen(true);
       }} />}
+      {directoryContextMenu && <WorkbenchContextMenu
+        anchor={{ x: directoryContextMenu.x, y: directoryContextMenu.y }}
+        trigger={directoryContextMenu.trigger}
+        actions={[
+          { id: "new-chat", label: "在此新建聊天" },
+          { id: "toggle", label: openDirectories[directoryContextMenu.directory] !== false ? "收起会话列表" : "展开会话列表" },
+          { id: "refresh", label: "刷新会话列表" },
+          ...(getNativeBridge()?.revealPath ? [{ id: "reveal", label: "在访达中打开", separatorBefore: true }] : []),
+          { id: "copy-path", label: "复制文件夹路径", separatorBefore: !getNativeBridge()?.revealPath },
+        ]}
+        onClose={() => setDirectoryContextMenu(null)}
+        onSelect={(action) => {
+          const targetDir = directoryContextMenu.directory;
+          if (action === "new-chat") {
+            applyCwd(targetDir);
+            void chooseThread("");
+            setThreadLoading(false); setThreadError(""); setOlderCursor(null); setOlderError(""); setDirectoryMenuOpen(false);
+          } else if (action === "toggle") {
+            toggleDirectory(targetDir);
+          } else if (action === "refresh") {
+            setOpenDirectories((old) => ({ ...old, [targetDir]: true }));
+            void loadDirectory(targetDir);
+          } else if (action === "reveal") {
+            void getNativeBridge()?.revealPath(targetDir).catch(() => setError("无法在访达中打开该文件夹。"));
+          } else if (action === "copy-path") {
+            const bridge = getNativeBridge();
+            const runCopy = bridge?.copyText ? bridge.copyText(targetDir) : navigator.clipboard.writeText(targetDir);
+            void runCopy.then(() => setNotice("已复制文件夹路径")).catch(() => setError("复制文件夹路径失败。"));
+          }
+        }}
+      />}
       {(error || session.state.failure) && <div className="conversation__error" role="alert">{error || session.state.failure}<button onClick={() => { setError(""); session.dispatch({ type: "dismissFailure", threadId }); }}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
       <div ref={messagesRef} className="conversation__messages" aria-live="polite" onScroll={event => scrollMessages(event.currentTarget)}>

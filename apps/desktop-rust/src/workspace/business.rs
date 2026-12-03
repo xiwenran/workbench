@@ -32,7 +32,7 @@ impl Workspace {
             let Some(id) = row["id"].as_str().filter(|id| project_id.is_none_or(|expected| expected == *id)) else { continue; };
             if row["path"].as_str().map(Path::new) != Some(cwd) { continue; }
             let Some(verified) = self.registered_business(key, id)? else { return Err("业务工作区登记已变化".into()); };
-            if verified["status"] != "active" || verified["path"] != json!(cwd) {
+            if verified["status"] == "missing" || verified["path"] != json!(cwd) {
                 return Err("业务工作区目录不可用".into());
             }
             return Ok(Some((key, id.to_owned())));
@@ -46,7 +46,7 @@ impl Workspace {
         };
         let (result, _, _) = validate(raw, None)?;
         Ok(result.as_object().ok_or("业务资料登记格式有误")?.values()
-            .filter(|row| row["status"] == "active")
+            .filter(|row| row["status"] != "missing")
             .filter_map(|row| row["path"].as_str().map(PathBuf::from))
             .collect())
     }

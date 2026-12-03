@@ -46,6 +46,7 @@ export interface ConversationSidebarProps {
   directoryLabel: (directory: string) => string;
   visibleThreadsForDirectory: (directory: string) => CodexThread[];
   onToggleDirectory: (directory: string) => void;
+  onOpenDirectoryMenu?: (event: MouseEvent<HTMLElement>, directory: string) => void;
   onLoadDirectory: (directory: string, cursor?: string) => void;
   recentCursor: string | null;
   onLoadMoreRecent: () => void;
@@ -81,6 +82,7 @@ export function ConversationSidebar({
   directoryLabel,
   visibleThreadsForDirectory,
   onToggleDirectory,
+  onOpenDirectoryMenu,
   onLoadDirectory,
   recentCursor,
   onLoadMoreRecent,
@@ -122,10 +124,13 @@ export function ConversationSidebar({
       const page = directoryPages[directory];
       const visible = visibleThreadsForDirectory(directory);
       return <div className="conversation__nav-project" key={directory}>
-        <button className={`conversation__nav-project-toggle${cwd === directory ? " is-current" : ""}`} disabled={!preferencesLoaded || Boolean(unavailable)} title={directory} aria-expanded={openDirectories[directory] !== false} onClick={() => onToggleDirectory(directory)}>
-          <span className="conversation__chevron" aria-hidden="true">{openDirectories[directory] !== false ? "⌄" : "›"}</span>
-          <span className="conversation__project-name">{directoryLabel(directory)}{unavailable ? " · 目录不可用" : ""}</span>
-        </button>
+        <div className="conversation__nav-project-head" onContextMenu={(event) => onOpenDirectoryMenu?.(event, directory)}>
+          <button className={`conversation__nav-project-toggle${cwd === directory ? " is-current" : ""}`} disabled={!preferencesLoaded || Boolean(unavailable)} title={directory} aria-expanded={openDirectories[directory] !== false} onClick={() => onToggleDirectory(directory)}>
+            <span className="conversation__chevron" aria-hidden="true">{openDirectories[directory] !== false ? "⌄" : "›"}</span>
+            <span className="conversation__project-name">{directoryLabel(directory)}{unavailable ? " · 目录不可用" : ""}</span>
+          </button>
+          {onOpenDirectoryMenu && <button type="button" className="conversation__nav-project-options" aria-label={`更多操作 ${directoryLabel(directory)}`} title="文件夹操作" onClick={(event) => onOpenDirectoryMenu(event, directory)}>⋯</button>}
+        </div>
         {unavailable && <p className="conversation__load-state conversation__load-state--error">{unavailable.error || "目录不可用，请检查文件夹位置"}</p>}
         {!unavailable && openDirectories[directory] !== false && <div className="conversation__nav-project-threads">
           {visible.map((entry) => {
