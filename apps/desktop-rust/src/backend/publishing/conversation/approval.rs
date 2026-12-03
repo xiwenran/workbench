@@ -312,27 +312,17 @@ pub(super) fn confirm_in_conversation(
     thread: &str,
     project: &str,
     approval_id: &str,
-    declaration: Option<Value>,
-    review: Option<Value>,
 ) -> Result<Value, String> {
     let (_, cwd) = publishing_tool_project(&backend.engine, thread)?
         .ok_or("此会话没有发布项目授权")?;
-    let declaration: Option<Declaration> = declaration
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(|_| "内容声明参数无效")?;
-    let review: Option<PublicationReview> = review
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(|_| "正式发布确认参数无效")?;
     backend.publishing_approvals.decide(
         thread,
         project,
         Decision {
             approval_id: approval_id.to_owned(),
             confirm: true,
-            declaration,
-            review,
+            declaration: None,
+            review: None,
         },
         |anchor, input, declaration, review| {
             let current = || {
