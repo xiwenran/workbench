@@ -108,6 +108,33 @@ export function installTauriBridge(): void {
         : "workbench_pick_directory");
       return typeof picked === "string" && picked ? picked : null;
     },
+    async pathExists(target: string, directory?: boolean): Promise<boolean> {
+      return tauriInvoke<boolean>("workbench_path_exists", { target, ...(directory !== undefined ? { directory } : {}) });
+    },
+    async selectInput(options) {
+      const result = await tauriInvoke<{ directory: string | null; files: Array<{ name: string; relativePath: string; dataBase64: string }> } | null>(
+        "workbench_select_input",
+        {
+          mode: options.mode,
+          title: options.title,
+          defaultPath: options.defaultPath,
+          accept: options.accept,
+          multiple: options.multiple,
+          maxBytes: options.maxBytes,
+          rongjingScope: options.rongjingScope,
+        },
+      );
+      if (!result) return null;
+      return {
+        directory: result.directory,
+        files: result.files.map((entry) => {
+          const binary = atob(entry.dataBase64);
+          const data = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i += 1) data[i] = binary.charCodeAt(i);
+          return { name: entry.name, relativePath: entry.relativePath, data };
+        }),
+      };
+    },
     async rongjingExportDirectory(scope): Promise<string | null> {
       return scope === "batch-output" ? tauriInvoke("workbench_rongjing_batch_output") : null;
     },

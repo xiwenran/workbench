@@ -40,6 +40,8 @@ pub const COMMANDS: &[&str] = &[
     "workbench_computer_use_status",
     "workbench_computer_use_set_enabled",
     "workbench_computer_use_open_permissions",
+    "workbench_path_exists",
+    "workbench_select_input",
 ];
 
 #[cfg(test)]

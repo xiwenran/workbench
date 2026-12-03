@@ -1,19 +1,17 @@
-import { KnowledgeRadarPanel } from '../KnowledgeRadarPanel.js';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { knowledgeApi, type KnowledgeAnnotation, type KnowledgeStatus } from '../../lib/knowledge-api.js';
 import { renderKnowledgeMarkdown, knowledgeHeadingTarget } from '../../lib/knowledge-renderer.js';
 import { paintAnnotations } from '../../lib/knowledge-annotations.js';
-import { messageWithKnowledgeReference, type KnowledgeMessageReference } from '../../lib/knowledge-reference.js';
+import { type KnowledgeMessageReference } from '../../lib/knowledge-reference.js';
 import { ConversationModule } from './ConversationModule.js';
 import { WorkbenchModal } from '../WorkbenchModal.js';
 import { WorkbenchSelect } from '../WorkbenchSelect.js';
 import { registerKnowledgeConnectionGuard } from '../../lib/knowledge-connection-guard.js';
 import { sortKnowledgeEntries, type KnowledgeSort } from '@core/knowledge-sort.js';
-import { isTauriRuntime } from '../../lib/tauri-bridge.js';
 
 type Snapshot = Awaited<ReturnType<typeof knowledgeApi.readerDocument>>;
 type Entry = Awaited<ReturnType<typeof knowledgeApi.list>>['entries'][number];
-type ChatProps = Partial<Pick<ComponentProps<typeof ConversationModule>, 'bootstrap' | 'workspaceDirectories' | 'selectedProjectId' | 'skillConfigurationRevision' | 'onSelectProject' | 'onAddWorkspaceDirectory' | 'onReviewPipelineTopic' | 'onContinueKnowledgeSave' | 'onKnowledgeRequest'>>;
+type ChatProps = Partial<Pick<ComponentProps<typeof ConversationModule>, 'bootstrap' | 'workspaceDirectories' | 'selectedProjectId' | 'skillConfigurationRevision' | 'onSelectProject' | 'onAddWorkspaceDirectory' | 'onReviewPipelineTopic'>>;
 const message = (cause: unknown) => cause instanceof Error ? cause.message : '操作失败，请重试。';
 
 function Directory({ entry, selected, onOpen, report, order, activationNonce }: { order: KnowledgeSort; activationNonce?: string; entry: Entry; selected: string; onOpen: (path: string) => void; report: (error: string) => void }) {
@@ -201,8 +199,7 @@ function KnowledgePage({ projectId, path, fragment, onNavigate, onQuote, report,
   </section>;
 }
 
-export function KnowledgeContentModule({ onKnowledgeRequest, onRadarPreparation, onSettings, onCapture, onMaintenance, onSourceHandoff, pipelineDraft, onPipelineDraftConsumed, active = true, bootstrap = null, selectedProjectId = '', ...chat }: ChatProps & { pipelineDraft?: Extract<import('@core/echo-pipeline-review.js').PipelineReviewHandoff, { kind: 'topic' }> | null; onPipelineDraftConsumed?: (requestId: string) => void; onRadarPreparation?: (value: import('../../lib/conversation-api.js').KnowledgePreparationHandoff) => void; onSettings: () => void; onCapture?: () => void; onMaintenance?: (workflow: 'publication' | 'profile') => void; onSourceHandoff?: (input: {root: string; prompt: string; planId: string}) => Promise<void>; active?: boolean }) {
-  const [radarOpen, setRadarOpen] = useState(false);
+export function KnowledgeContentModule({ pipelineDraft, onPipelineDraftConsumed, active = true, bootstrap = null, selectedProjectId = '', ...chat }: ChatProps & { pipelineDraft?: Extract<import('@core/echo-pipeline-review.js').PipelineReviewHandoff, { kind: 'topic' }> | null; onPipelineDraftConsumed?: (requestId: string) => void; active?: boolean }) {
   const [relationsReviewPath, setRelationsReviewPath] = useState('');
   const [registry, setRegistry] = useState<Awaited<ReturnType<typeof knowledgeApi.libraries>> | null>(null);
   const [status, setStatus] = useState<KnowledgeStatus | null>(null), [path, setPath] = useState(''), [error, setError] = useState('');
@@ -268,7 +265,7 @@ export function KnowledgeContentModule({ onKnowledgeRequest, onRadarPreparation,
     if (doc.sha256 !== value.sourceSha256) throw new Error('引用来源正文已变化，请重新选择文字。');
   }
 
-  return <div className="knowledge-reader">{radarOpen && <WorkbenchModal label="发现知识资料" onClose={() => setRadarOpen(false)}><KnowledgeRadarPanel key={status?.connection?.activationNonce ?? 'disconnected'} projectId={selectedProjectId} cwd={bootstrap?.projects.find(project => project.id === selectedProjectId)?.path ?? ''} selectedPath={path} onPreparation={onRadarPreparation ? value => { setRadarOpen(false); onRadarPreparation(value); } : undefined} /></WorkbenchModal>}<nav className="knowledge-reader__nav knowledge-content-nav" aria-label="知识管理">
+  return <div className="knowledge-reader"><nav className="knowledge-reader__nav knowledge-content-nav" aria-label="知识管理">
     <div className="knowledge-reader__nav-heading"><h2 className="workbench-section-heading">知识库</h2><button className="ghost-button knowledge-reader__refresh" onClick={() => void refresh()}>刷新</button></div>
     <div className="knowledge-reader__nav-tools">{registry && registry.libraries.length > 0 && <WorkbenchSelect label="当前知识库" value={registry.activeId ?? ''} options={registry.libraries.map(value => { const raw = value.root || (value as { name?: string }).name || value.id || '知识库'; return { value: value.id!, label: raw.split(/[\\/]/).filter(Boolean).pop() || raw }; })} onChange={id => void switchLibrary(id)} />}
     <input type="search" placeholder="搜索" aria-label="搜索知识库" value={query} onChange={event => setQuery(event.target.value)} />
@@ -280,7 +277,7 @@ export function KnowledgeContentModule({ onKnowledgeRequest, onRadarPreparation,
       {error && <div className="knowledge-reader__error" role="alert"><span>{error}</span><button onClick={() => setError('')} aria-label="关闭提示">×</button></div>}
       <div className="knowledge-reader__reading">{path && status?.connection?.enabled && status?.health?.ok ? <KnowledgePage reviewRelations={relationsReviewPath === path} onRelationsReview={target => { setRelationsReviewPath(target); void openPage(target).then(() => setTreeVersion(n => n + 1)); }} projectId={selectedProjectId} key={`${treeVersion}:${path}`} path={path} fragment={fragment} onNavigate={(next, anchor) => void openPage(next, anchor)} beforeNavigate={beforeNavigate} onQuote={setReference} report={setError} /> : <div className="knowledge-reader__empty"><h3>知识库阅读</h3><p>{status?.health?.error || '在左侧展开真实目录，选择一篇知识页开始阅读。'}</p></div>}</div>
       <div className="knowledge-reader__chat-dock">
-      <div className="knowledge-reader__chat">{bootstrap && <ConversationModule {...chat} onKnowledgeRequest={request => { if (request.kind === 'radar') { if (isTauriRuntime()) throw new Error('知识雷达尚未接入 Mac 版。'); setRadarOpen(true); return; } return onKnowledgeRequest?.({ ...request, text: request.kind === 'capture' ? messageWithKnowledgeReference(request.text, reference) : request.text }); }} bootstrap={bootstrap} selectedProjectId={selectedProjectId} embedded draftScope="knowledge" active={active} composerPlaceholder="针对选文提问，或让 AI 帮助总结…" messageReference={reference} onValidateReference={validateReference} onClearMessageReference={() => setReference(null)} onReferenceSent={id => setReference(value => value?.id === id ? null : value)} />}</div>
+      <div className="knowledge-reader__chat">{bootstrap && <ConversationModule {...chat} bootstrap={bootstrap} selectedProjectId={selectedProjectId} embedded draftScope="knowledge" active={active} composerPlaceholder="针对选文提问，或让 AI 帮助总结…" messageReference={reference} onValidateReference={validateReference} onClearMessageReference={() => setReference(null)} onReferenceSent={id => setReference(value => value?.id === id ? null : value)} />}</div>
       </div>
     </main>
   </div>;

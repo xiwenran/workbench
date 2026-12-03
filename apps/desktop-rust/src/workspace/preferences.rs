@@ -17,6 +17,8 @@ const LIMIT: usize = 500;
 pub(crate) enum RongjingOutputSlot {
     Batch,
     Office,
+    BatchInput,
+    OfficeInput,
 }
 
 impl RongjingOutputSlot {
@@ -24,6 +26,8 @@ impl RongjingOutputSlot {
         match self {
             Self::Batch => "batch-output",
             Self::Office => "office-output",
+            Self::BatchInput => "batch-input",
+            Self::OfficeInput => "office-input",
         }
     }
 }

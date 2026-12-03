@@ -1,6 +1,5 @@
 import { ModuleConversationHistory } from "../ModuleConversationHistory.js";
 import { notifyTurnCompleted, readDefaultApproval } from "../../lib/ui-preferences.js";
-import { knowledgeChatRequest, type KnowledgeChatRequest } from '../../lib/knowledge-chat-request.js';
 import { AuxWorkerTaskPanel } from "../AuxWorkerConnectionPanel.js";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type KeyboardEvent, type ClipboardEvent, type CSSProperties, type ReactNode } from "react";
 import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, ConversationTurnInput, ConversationTurnResult, NativeSkill } from "@core/conversation-types.js";
@@ -152,7 +151,7 @@ function sameDraft(left: ConversationDraft, right: ConversationDraft) {
     && JSON.stringify(left.attachments ?? []) === JSON.stringify(right.attachments ?? []);
 }
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, onReviewPipelineTopic, onKnowledgeRequest, embedded = false, reopenUnfinishedOnEntry = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplates = [], onClearProductTemplate, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow, productConversation, researchJobId }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, onReviewPipelineTopic, embedded = false, reopenUnfinishedOnEntry = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplates = [], onClearProductTemplate, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow, productConversation, researchJobId }: {
   controlledWorkflow?: { threadId:string;disabled:boolean;start?:(text:string)=>Promise<void>;send:(text:string)=>Promise<{turnId:string}>;stop:()=>Promise<unknown>;formatEntries?:(entries:import('../../lib/conversation-timeline.js').TimelineEntry[])=>import('../../lib/conversation-timeline.js').TimelineEntry[];results?:ReactNode;attachmentPreview?:ReactNode;attachFiles?:(files:File[])=>void };
   bootstrap: BootstrapState | null;
   embedded?: boolean;
@@ -173,7 +172,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   attachmentLimit?: 16 | 18;
   messageReference?: import('../../lib/knowledge-reference.js').KnowledgeMessageReference | null;
   draftScope?: 'knowledge';
-  onKnowledgeRequest?: (request: KnowledgeChatRequest) => void | Promise<void>;
   onValidateReference?: (reference: import('../../lib/knowledge-reference.js').KnowledgeMessageReference) => Promise<void>;
   onClearMessageReference?: () => void;
   onReferenceSent?: (id: string) => void;
@@ -1170,16 +1168,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (!startWorkflow && !isAbsoluteDirectory(cwd)) { setError("工作目录请输入绝对路径。"); return; }
     const unavailable = workspaceDirectories.find((entry) => entry.cwd === cwd && entry.status !== "available");
     if (unavailable) { setError(unavailable.error || "目录不可用，请检查文件夹位置。"); return; }
-    if (draftScope === 'knowledge' && onKnowledgeRequest && !preparation && !override && !workflow && !controlledWorkflow && !chatAnalysis && !attachments.length && !effectiveSkills.length && !productTemplate) {
-      const kind = knowledgeChatRequest(composerSource(editComposerDraft(draftSource.current, text, false)));
-      if (kind) {
-        sendLock.current = true;
-        try { if (referenceSnapshot) { if (!onValidateReference) throw new Error('引用来源尚未核验，请重新选择文字。'); await onValidateReference(referenceSnapshot); } await onKnowledgeRequest({ kind, text, cwd }); }
-        catch (cause) { setError(conversationError(cause)); }
-        finally { sendLock.current = false; }
-        return;
-      }
-    }
     sendLock.current = true;
     setWorking(true);
     setError("");

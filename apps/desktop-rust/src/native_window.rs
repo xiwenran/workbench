@@ -124,7 +124,9 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
             crate::native_commands::workbench_register_knowledge,
             crate::native_commands::workbench_computer_use_status,
             crate::native_commands::workbench_computer_use_set_enabled,
-            crate::native_commands::workbench_computer_use_open_permissions
+            crate::native_commands::workbench_computer_use_open_permissions,
+            crate::native_commands::workbench_path_exists,
+            crate::native_commands::workbench_select_input
         ])
         .setup(move |app| {
             let mut capability = tauri::ipc::CapabilityBuilder::new("workbench-files")

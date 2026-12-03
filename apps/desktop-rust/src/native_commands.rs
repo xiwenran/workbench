@@ -1348,3 +1348,231 @@ pub async fn workbench_computer_use_open_permissions(
         .await
         .map_err(|_| "无法打开权限设置")?
 }
+
+#[tauri::command]
+pub async fn workbench_path_exists(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    target: String,
+    directory: Option<bool>,
+) -> Result<bool, String> {
+    verify_origin(&window, &origin)?;
+    let path = std::path::PathBuf::from(target);
+    if !path.is_absolute() {
+        return Ok(false);
+    }
+    tauri::async_runtime::spawn_blocking(move || match std::fs::metadata(&path) {
+        Ok(meta) => directory != Some(true) || meta.is_dir(),
+        Err(_) => false,
+    })
+    .await
+    .map_err(|_| "无法检查路径状态".to_owned())
+}
+
+#[tauri::command]
+pub async fn workbench_select_input(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    mode: String,
+    title: Option<String>,
+    default_path: Option<String>,
+    accept: Option<String>,
+    multiple: Option<bool>,
+    max_bytes: Option<u64>,
+    rongjing_scope: Option<String>,
+) -> Result<Option<Value>, String> {
+    verify_origin(&window, &origin)?;
+    if mode != "files" && mode != "directory" {
+        return Err("选择类型无效".into());
+    }
+    let slot = match rongjing_scope.as_deref() {
+        None | Some("") => None,
+        Some("batch-input") => Some(RongjingOutputSlot::BatchInput),
+        Some("office-input") => Some(RongjingOutputSlot::OfficeInput),
+        Some(_) => return Err("导入路径类型无效".into()),
+    };
+    let remembered = if let Some(slot) = slot {
+        let guard = host.lock().map_err(|_| "服务状态不可用")?;
+        guard
+            .as_ref()
+            .and_then(|server| server.rongjing_output_directory(slot).ok())
+            .flatten()
+            .filter(|dir| dir.is_dir())
+    } else {
+        None
+    };
+    let fallback_dir = default_path
+        .as_deref()
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute() && path.is_dir());
+    let start_dir = remembered.or(fallback_dir);
+
+    let max_limit = max_bytes
+        .filter(|&n| n > 0)
+        .map(|n| n.min(512 * 1024 * 1024))
+        .unwrap_or(20 * 1024 * 1024);
+    let dialog_title = title
+        .filter(|t| !t.is_empty() && t.chars().count() <= 40)
+        .unwrap_or_else(|| if mode == "directory" { "选择文件夹".into() } else { "选择文件".into() });
+
+    let mut extensions: Vec<String> = accept
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(|part| part.trim().trim_start_matches('.').to_ascii_lowercase())
+        .filter(|part| !part.is_empty() && part.len() <= 8 && part.chars().all(|c| c.is_ascii_alphanumeric()))
+        .collect();
+    extensions.sort();
+    extensions.dedup();
+
+    let mut dialog = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_title(&dialog_title);
+    if let Some(dir) = start_dir {
+        dialog = dialog.set_directory(dir);
+    }
+    if mode == "files" && !extensions.is_empty() {
+        let refs: Vec<&str> = extensions.iter().map(String::as_str).collect();
+        dialog = dialog.add_filter("文件", &refs);
+    }
+
+    let selected: Vec<std::path::PathBuf> = if mode == "directory" {
+        match dialog.pick_folder().await {
+            Some(handle) => vec![handle.path().to_path_buf()],
+            None => return Ok(None),
+        }
+    } else if multiple == Some(false) {
+        match dialog.pick_file().await {
+            Some(handle) => vec![handle.path().to_path_buf()],
+            None => return Ok(None),
+        }
+    } else {
+        match dialog.pick_files().await {
+            Some(handles) if !handles.is_empty() => {
+                handles.into_iter().map(|h| h.path().to_path_buf()).collect()
+            }
+            _ => return Ok(None),
+        }
+    };
+
+    let mode_clone = mode.clone();
+    let office_scope = matches!(slot, Some(RongjingOutputSlot::OfficeInput));
+    let (directory, files) = tauri::async_runtime::spawn_blocking(move || -> Result<(std::path::PathBuf, Vec<Value>), String> {
+        use base64::Engine as _;
+        let is_image_ext = |ext: &str| matches!(ext, "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff");
+        let matches_ext = |path: &std::path::Path| -> bool {
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            if extensions.is_empty() {
+                is_image_ext(&ext)
+            } else {
+                extensions.iter().any(|allowed| allowed == &ext)
+            }
+        };
+
+        let mut listed: Vec<(String, String, std::path::PathBuf)> = Vec::new();
+        if mode_clone == "directory" {
+            let root = &selected[0];
+            let root_name = root.file_name().and_then(|n| n.to_str()).unwrap_or("").to_owned();
+            let walk = |dir: &std::path::Path, rel_prefix: &str, depth: usize, out: &mut Vec<(String, String, std::path::PathBuf)>| -> Result<(), String> {
+                let mut entries: Vec<_> = std::fs::read_dir(dir)
+                    .map_err(|_| "无法读取所选文件夹，请检查访问权限后重试。".to_owned())?
+                    .filter_map(Result::ok)
+                    .collect();
+                entries.sort_by_key(|e| e.file_name());
+                for entry in entries {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.starts_with('.') || name.starts_with("~$") {
+                        continue;
+                    }
+                    let path = entry.path();
+                    let Ok(ft) = entry.file_type() else { continue };
+                    if ft.is_dir() && depth == 0 {
+                        let Ok(sub_entries) = std::fs::read_dir(&path) else { continue };
+                        let mut sub_list: Vec<_> = sub_entries.filter_map(Result::ok).collect();
+                        sub_list.sort_by_key(|e| e.file_name());
+                        for sub in sub_list {
+                            let sub_name = sub.file_name().to_string_lossy().into_owned();
+                            if sub_name.starts_with('.') || sub_name.starts_with("~$") {
+                                continue;
+                            }
+                            let sub_path = sub.path();
+                            if sub.file_type().is_ok_and(|t| t.is_file()) && matches_ext(&sub_path) {
+                                out.push((sub_name.clone(), format!("{name}/{sub_name}"), sub_path));
+                            }
+                        }
+                    } else if ft.is_file() && matches_ext(&path) {
+                        let rel = if rel_prefix.is_empty() { name.clone() } else { format!("{rel_prefix}/{name}") };
+                        out.push((name, rel, path));
+                    }
+                }
+                Ok(())
+            };
+            walk(root, &root_name, 0, &mut listed)?;
+            if !office_scope {
+                let grouped: Vec<_> = listed
+                    .iter()
+                    .filter(|(_, _, p)| p.parent() != Some(root.as_path()))
+                    .cloned()
+                    .collect();
+                if !grouped.is_empty() {
+                    listed = grouped;
+                }
+            }
+        } else {
+            for path in &selected {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_owned();
+                listed.push((name.clone(), name, path.clone()));
+            }
+        }
+
+        let mut payload = Vec::with_capacity(listed.len());
+        for (name, relative_path, path) in listed {
+            let meta = std::fs::metadata(&path).map_err(|_| "无法读取所选文件，请重新选择。".to_owned())?;
+            if !meta.is_file() {
+                continue;
+            }
+            if meta.len() > max_limit {
+                return Err(if max_limit > 20 * 1024 * 1024 {
+                    "单个素材最多 512 MB".into()
+                } else {
+                    "请选择 20 MB 以内的图片".into()
+                });
+            }
+            let bytes = std::fs::read(&path).map_err(|_| "无法读取所选文件，请重新选择。".to_owned())?;
+            let data_base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            payload.push(json!({
+                "name": name,
+                "relativePath": relative_path,
+                "dataBase64": data_base64,
+            }));
+        }
+        let dir = if mode_clone == "directory" {
+            selected[0].clone()
+        } else {
+            selected[0].parent().unwrap_or(&selected[0]).to_path_buf()
+        };
+        Ok((dir, payload))
+    })
+    .await
+    .map_err(|_| "无法读取所选文件，请重新选择。")??;
+
+    if let Some(slot) = slot {
+        if !files.is_empty() {
+            if let Ok(guard) = host.lock() {
+                if let Some(server) = guard.as_ref() {
+                    let _ = server.remember_rongjing_output_directory(slot, &directory);
+                }
+            }
+        }
+    }
+
+    Ok(Some(json!({
+        "directory": directory.to_string_lossy(),
+        "files": files,
+    })))
+}
