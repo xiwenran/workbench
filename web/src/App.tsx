@@ -57,11 +57,6 @@ import { WorkbenchModal } from "./components/WorkbenchModal.js";
 import { ConversationRecovery } from "./components/ConversationRecovery.js";
 import { RuntimeComponentsProvider } from "./components/RuntimeComponents.js";
 import "./components/RuntimeComponents.css";
-import { KnowledgeIntakePanel } from "./components/KnowledgeIntakePanel.js";
-import { KnowledgeIngestPanel } from "./components/KnowledgeIngestPanel.js";
-import { KnowledgeSavePanel } from "./components/KnowledgeSavePanel.js";
-import { KnowledgePublicationPanel } from "./components/KnowledgePublicationPanel.js";
-import { KnowledgeProfilePanel } from "./components/KnowledgeProfilePanel.js";
 import type { KnowledgeMaintenanceHandoff } from "./lib/conversation-api.js";
 import { ModuleIcon } from "./components/ModuleIcon.js";
 import { SocialResearchModule } from "./components/modules/SocialResearchModule.js";
@@ -1047,13 +1042,8 @@ export function App() {
         </div>
       </nav>
 
-      {knowledgeDialog && <WorkbenchModal label={knowledgeDialog === "capture" ? "记录信息" : knowledgeDialog === "save" ? "保存到知识库" : "审阅知识整理建议"} onClose={() => { setKnowledgeDialog(null); setKnowledgeMaintenanceHandoff(null); setKnowledgeCaptureSeed(null); }}>
-        {knowledgeDialog === "capture" && <KnowledgeCapturePanel key={knowledgeCaptureSeed?.id ?? outcomeCapture?.id ?? "manual"} initialText={knowledgeCaptureSeed?.text ?? outcomeCapture?.markdown} initialSource={knowledgeCaptureSeed ? '知识库阅读会话；引用选文仅作资料' : outcomeCapture ? `任务 ${outcomeCapture.taskId}，执行轮次 ${outcomeCapture.generation}，成品 ${outcomeCapture.contentId}` : undefined} initialCwd={knowledgeCaptureSeed?.cwd ?? outcomeCapture?.cwd} directories={[...new Set([...workspaceDirectories.map(value => value.cwd), ...(bootstrap?.projects.filter(value => value.status !== "missing").map(value => value.path) ?? []), ...(knowledgeCaptureSeed ? [knowledgeCaptureSeed.cwd] : [])])]} onPreparation={value => { setKnowledgePreparation(value); setKnowledgeDialog(null); setKnowledgeCaptureSeed(null); setActiveModule("conversation"); }} />}
-        {knowledgeDialog === "intake" && <KnowledgeIntakePanel key={knowledgeCaptureSeed?.id ?? "intake"} initialText={knowledgeCaptureSeed?.text} projectId={(knowledgeIntakeHandoff?.projectId ?? business.knowledge.projectId)} cwd={[...(bootstrap?.projects ?? []), ...Object.values(bootstrap?.businessWorkspaces ?? {})].find((project) => project.id === (knowledgeIntakeHandoff?.projectId ?? business.knowledge.projectId))?.path ?? ""} handoff={knowledgeIntakeHandoff} onHandoffConsumed={() => setKnowledgeIntakeHandoff(null)} onPreparation={value => { setKnowledgePreparation(value); setKnowledgeCaptureSeed(null); setKnowledgeDialog(null); setActiveModule("conversation"); }} onContinueSave={(value) => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} />}
-        {knowledgeDialog === "ingest" && <KnowledgeIngestPanel projectId={(knowledgeIngestHandoff?.projectId ?? business.knowledge.projectId)} cwd={[...(bootstrap?.projects ?? []), ...Object.values(bootstrap?.businessWorkspaces ?? {})].find((project) => project.id === (knowledgeIngestHandoff?.projectId ?? business.knowledge.projectId))?.path ?? ""} handoff={knowledgeIngestHandoff} onHandoffConsumed={() => setKnowledgeIngestHandoff(null)} onPreparation={value => { setKnowledgePreparation(value); setKnowledgeDialog(null); setActiveModule("conversation"); }} />}
-        {knowledgeDialog === "publication" && <KnowledgePublicationPanel projectId={knowledgeMaintenanceHandoff?.projectId ?? business.knowledge.projectId} preparedPreview={knowledgeMaintenanceHandoff?.preview} onReturnRevision={() => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(null); setActiveModule("conversation"); }} />}
-        {knowledgeDialog === "profile" && <KnowledgeProfilePanel projectId={knowledgeMaintenanceHandoff?.projectId ?? business.knowledge.projectId} preparedPreview={knowledgeMaintenanceHandoff?.preview} onReturnRevision={() => { setKnowledgeMaintenanceHandoff(null); setKnowledgeDialog(null); setActiveModule("conversation"); }} />}
-        {knowledgeDialog === "save" && <KnowledgeSavePanel projectId={knowledgeSaveHandoff?.projectId ?? business.knowledge.projectId} handoff={knowledgeSaveHandoff} onHandoffConsumed={() => setKnowledgeSaveHandoff(null)} onPreparation={value => { setKnowledgePreparation(value); setKnowledgeDialog(null); setActiveModule("conversation"); }} />}
+      {knowledgeDialog === "capture" && <WorkbenchModal label="记录信息" onClose={() => { setKnowledgeDialog(null); setKnowledgeMaintenanceHandoff(null); setKnowledgeCaptureSeed(null); }}>
+        <KnowledgeCapturePanel key={knowledgeCaptureSeed?.id ?? outcomeCapture?.id ?? "manual"} initialText={knowledgeCaptureSeed?.text ?? outcomeCapture?.markdown} initialSource={knowledgeCaptureSeed ? '知识库阅读会话；引用选文仅作资料' : outcomeCapture ? `任务 ${outcomeCapture.taskId}，执行轮次 ${outcomeCapture.generation}，成品 ${outcomeCapture.contentId}` : undefined} initialCwd={knowledgeCaptureSeed?.cwd ?? outcomeCapture?.cwd} directories={[...new Set([...workspaceDirectories.map(value => value.cwd), ...(bootstrap?.projects.filter(value => value.status !== "missing").map(value => value.path) ?? []), ...(knowledgeCaptureSeed ? [knowledgeCaptureSeed.cwd] : [])])]} onPreparation={value => { setKnowledgePreparation(value); setKnowledgeDialog(null); setKnowledgeCaptureSeed(null); setActiveModule("conversation"); }} />
       </WorkbenchModal>}
 
       {/* ── 主内容区 ── */}
