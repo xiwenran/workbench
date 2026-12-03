@@ -84,7 +84,7 @@ pub(super) fn send(app: &Path, url: &Url, payload: Payload<'_>) -> Result<Value,
     drop(spool);
     let data = receive?;
     if !status.success() {
-        return Err(fail());
+        return Err(format!("百度网盘请求执行失败（curl 退出码 {:?}），可稍后重试", status.code()));
     }
     let break_at = data
         .iter()
@@ -95,15 +95,17 @@ pub(super) fn send(app: &Path, url: &Url, payload: Payload<'_>) -> Result<Value,
         .and_then(|value| value.parse::<u16>().ok())
         .ok_or_else(fail)?;
     if !(200..300).contains(&code) {
-        return Err(fail());
+        return Err(format!("百度网盘接口返回 HTTP {code}"));
     }
     let result: Value = serde_json::from_slice(&data[..break_at]).map_err(|_| fail())?;
-    if !result.is_object()
-        || ["errno", "error_code"]
-            .into_iter()
-            .any(|key| result.get(key).is_some_and(|code| code != 0))
-    {
-        return Err(fail());
+    if !result.is_object() {
+        return Err("百度网盘接口返回格式异常".into());
+    }
+    for key in ["errno", "error_code"] {
+        if let Some(err_code) = result.get(key).filter(|c| *c != 0) {
+            let msg = result.get("errmsg").or_else(|| result.get("error_msg")).and_then(Value::as_str).unwrap_or("");
+            return Err(format!("百度网盘返回错误 {key}={err_code}{}", if msg.is_empty() { String::new() } else { format!("（{msg}）") }));
+        }
     }
     Ok(result)
 }

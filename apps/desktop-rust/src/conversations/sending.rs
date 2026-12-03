@@ -74,8 +74,6 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value, selected: O
     };
     let requested_project = input.get("projectId").map(|value| value.as_str().ok_or("项目编号无效")).transpose()?;
     let business = workspace.conversation_business(&cwd, requested_project).map_err(|error| error.to_string())?;
-    let publishing = business.as_ref().is_some_and(|(kind, _)| *kind == "publishing");
-    let research = business.as_ref().is_some_and(|(kind, _)| *kind == "research");
     if let Some(project) = input.get("projectId") {
         if !project.is_string()
             || (business.is_none() && !workspace
@@ -103,15 +101,10 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value, selected: O
             }
         }
     }
-    if access != Access::ReadOnly && publishing {
-        return Err("业务会话使用已登记的权限".into());
-    }
     let project = business.as_ref().map(|(_, id)| id.as_str()).or(requested_project);
-    let product_source = business.as_ref().filter(|(kind, _)| *kind == "products")
-        .map(|(_, id)| json!({"projectId":id,"productWorkspace":{"task":"upload","templateImages":[]}}));
     let provider = input.get("provider").map(|value| value.as_str().filter(|provider| matches!(*provider, "openai" | "deepseek"))
         .ok_or("AI 服务选择无效")).transpose()?;
-    create_resolved(engine, &cwd, project, product_source, publishing, research, access, selected, provider)
+    create_resolved(engine, &cwd, project, None, false, false, access, selected, provider)
 }
 
 pub(crate) fn continue_from_history(
@@ -180,7 +173,7 @@ pub(crate) fn open_project_workflow(
     }
 }
 
-fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>, publishing: bool, research: bool, access: Access, selected: Option<&Identity>, provider: Option<&str>) -> Result<Value, String> {
+fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_source: Option<Value>, _publishing: bool, _research: bool, access: Access, selected: Option<&Identity>, provider: Option<&str>) -> Result<Value, String> {
     let mobile_tool = history_source.as_ref().and_then(mobile_note_id).is_some();
     let inherited = if mobile_tool { None } else { echo_permissions::native_config(&engine.home)? };
     let write = if let Some(policy) = &inherited {
@@ -226,17 +219,10 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
         json!({"cwd":cwd,"approvalPolicy":access.approval(),"approvalsReviewer":access.reviewer(),
             "sandbox":"read-only","historyMode":"legacy","config":{"features.goals":false}})
     };
-    let product_tool = history_source.as_ref().is_some_and(|source|
-        matches!(source["productWorkspace"]["task"].as_str(),Some("drive"|"upload")));
-    let browser = product_tool || (!publishing && history_source.is_none());
     let mut tools = Vec::new();
-    if browser { tools.push(crate::backend::browser_automation::tool_spec()); }
-    if product_tool { tools.push(crate::backend::product_tool_spec()); }
-    if research { tools.push(crate::backend::research_conversation::spec()); }
-    if publishing { tools.push(crate::backend::conversation_tool_spec()); }
     if mobile_tool { tools.push(crate::backend::mobile_tool_spec()); }
     if !tools.is_empty() { input["dynamicTools"] = json!(tools); }
-    if write && (product_tool || research) {
+    if write {
         input["config"]["features.request_permissions_tool"] = true.into();
     }
     let rules = echo_rules::binding_for_new(engine)?;
@@ -280,15 +266,9 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     if let Some(project) = project {
         link["projectId"] = project.into();
     }
-    if publishing {
-        link["rustPublishingTool"] = Value::Bool(true);
-    } else if product_tool {
-        link["rustProductTool"] = Value::Bool(true);
-    } else if mobile_tool {
+    if mobile_tool {
         link["rustMobileTool"] = Value::Bool(true);
     }
-    if browser { link["rustBrowserTool"] = true.into(); }
-    if research { link["rustResearchTool"] = true.into(); }
     if let Some(source) = history_source {
         link["historySource"] = source;
     }
@@ -775,7 +755,7 @@ fn send_turn(
             params["approvalPolicy"] = "on-request".into();
             params["approvalsReviewer"] = access.reviewer().into();
             params["sandboxPolicy"] = json!({"type":"workspaceWrite","writableRoots":[cwd],
-                "networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true});
+                "networkAccess":true,"excludeTmpdirEnvVar":false,"excludeSlashTmp":false});
         }
         if inherited.is_some() {
             let fields = params.as_object_mut().expect("native turn parameters");
@@ -793,7 +773,7 @@ fn send_turn(
             params["approvalPolicy"] = selected.approval().into();
             params["approvalsReviewer"] = selected.reviewer().into();
             params["sandboxPolicy"] = json!({"type":"workspaceWrite","writableRoots":[cwd],
-                "networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true});
+                "networkAccess":true,"excludeTmpdirEnvVar":false,"excludeSlashTmp":false});
         }
         params["threadId"] = id.into();
         params["input"] = native_input.into();

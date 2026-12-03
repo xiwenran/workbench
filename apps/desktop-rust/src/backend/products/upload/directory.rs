@@ -946,6 +946,16 @@ where
                 Some(id),
             );
             journal.save(batch)?;
+        } else if let Some(row) = found.as_ref().filter(|row| observed_file(row, &entry)) {
+            let fs_id = id(&row["fs_id"]).or(original);
+            item(
+                batch,
+                &entry.relative,
+                target,
+                ItemStatus::Verified,
+                fs_id,
+            );
+            journal.save(batch)?;
         } else {
             item(
                 batch,
@@ -954,11 +964,6 @@ where
                 ItemStatus::Unknown,
                 original,
             );
-            if found.as_ref().is_some_and(|row| observed_file(row, &entry)) {
-                journal.save(batch)?;
-                pending_files += 1;
-                continue;
-            }
             return Err("目录上传步骤结果待核对，请回查同一批次".into());
         }
     }
