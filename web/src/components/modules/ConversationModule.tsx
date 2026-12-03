@@ -292,8 +292,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     draftSource.current=cached?.text===text?cached:{text,mask:"0".repeat(text.length)};
     setDraftState(text);
   }
-  const [researchAuthorizationMessage, setResearchAuthorizationMessage] = useState("");
-  const [researchAuthorizationPending, setResearchAuthorizationPending] = useState(false);
   const composerTextarea = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { if (active && messageReference) composerTextarea.current?.focus(); }, [active, messageReference?.id]);
   useLayoutEffect(() => {
@@ -315,7 +313,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [runtime, setRuntime] = useState(() => emptyRuntime());
   const [manageOpen, setManageOpen] = useState(false);
   const [inputAction, setInputAction] = useState<"steer" | "queue" | "switch">("steer");
-  const runningInputAction = researchAuthorizationPending && inputAction === "steer" ? "queue" : inputAction;
+  const runningInputAction = inputAction;
   const [queuedMessage, setQueuedMessage] = useState<ConversationTurnInput | null>(null);
   const [followupSendingThread, setFollowupSendingThread] = useState("");
   const [lastExecution, setLastExecution] = useState<NonNullable<import("@core/conversation-types.js").ConversationTurnResult["execution"]> | null>(null);
@@ -1064,11 +1062,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       if (metadata?.id === threadId && (typeof metadata.name === "string" || typeof metadata.preview === "string")) {
         setThreads((current) => [mergeThreadMetadata(current.find((thread) => thread.id === threadId), metadata), ...current.filter((thread) => thread.id !== threadId)]);
       }
-      if (event.method === "conversation/researchAuthorization") {
-        setResearchAuthorizationMessage(typeof params.message === "string" ? params.message : "");
-        setResearchAuthorizationPending(params.pending === true);
-        return;
-      }
       if (event.method === "conversation/approvalSnapshot") {
         if (Array.isArray(params.requests)) setApprovals(params.requests as ApprovalRequest[]);
         return;
@@ -1119,7 +1112,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       },
         isTauriRuntime() ? undefined : eventAfterRef.current || undefined);
     })();
-    return () => { disposed = true; if (reconnectTimer) clearTimeout(reconnectTimer); close(); setResearchAuthorizationMessage(""); setResearchAuthorizationPending(false); ++readSeq.current; readAbort.current?.abort(); olderAbort.current?.abort(); setApprovals([]); };
+    return () => { disposed = true; if (reconnectTimer) clearTimeout(reconnectTimer); close(); ++readSeq.current; readAbort.current?.abort(); olderAbort.current?.abort(); setApprovals([]); };
   }, [threadId]);
 
   useEffect(() => () => { ++productHistoryRequest.current; }, [active]);
@@ -1935,11 +1928,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       {(error || session.state.failure) && <div className="conversation__error" role="alert">{error || session.state.failure}<button onClick={() => { setError(""); session.dispatch({ type: "dismissFailure", threadId }); }}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
       {canContinueProduct && <div className="conversation__notice"><span>用商品工具接续时，新会话会带入原会话近期对话。</span><button onClick={() => void continueProduct()} disabled={working || running || !!activeTurn}>接续商品会话</button></div>}
-      {syncAudit?.threadId === threadId && syncAudit.turnId === lastTurn?.id && !activeTurn && syncAudit.checks.some(check => check.id === "write-closeout" && check.state !== "passed") && <div className="conversation__notice" role="status" aria-label="保存结果核对">本次保存记录需要核对，请查看任务结果。<button onClick={() => setSyncAudit(null)}>关闭</button></div>}
-      {preparation && <div className="conversation__notice" aria-label="只读准备"><span>此会话仅做只读准备。</span></div>}
-      {preparation?.ingest && !preparation.intake && onReviewKnowledgeIngest && <div className="conversation__notice">{preparation.ingest.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目审阅沉淀建议。</span> : <button className="ghost-button" disabled={running || !!activeTurn || threadLoading || !lastTurn || lastTurn.status !== "completed"} onClick={() => onReviewKnowledgeIngest({ ...preparation.ingest!, threadId })}>审阅沉淀建议</button>}</div>}
-      {syncPreparation && onContinueKnowledgeSave && <div className="conversation__notice"><button className="ghost-button" disabled={!captureKey} onClick={() => { setInspectorTab("preview"); setPreviewOpen(true); }}>审阅同步终稿</button></div>}
-      {preparation?.intake && !preparation.ingest && onReviewKnowledgeIntake && <div className="conversation__notice">{preparation.intake.projectId !== selectedProjectId ? <span>项目已切换，请回到原项目审阅资料分流。</span> : <button className="ghost-button" disabled={running || !!activeTurn || threadLoading || !lastTurn || lastTurn.status !== "completed"} onClick={() => onReviewKnowledgeIntake({ ...preparation.intake!, threadId })}>审阅资料分流</button>}</div>}
       <div ref={messagesRef} className="conversation__messages" aria-live="polite" onScroll={event => scrollMessages(event.currentTarget)}>
         <div className="conversation__message-column">
         {threadLoading && <p className="conversation__load-state" role="status">正在读取会话…</p>}
@@ -1969,7 +1957,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         }} />
         {followupSendingThread && followupSendingThread === threadId && <p className="conversation__process-waiting" role="status">发送中</p>}
         {controlledWorkflow?.results}
-        {researchAuthorizationMessage && <div className="conversation__notice" role="status" aria-label="内容雷达操作确认">{researchAuthorizationMessage}</div>}
         {approvals.filter(approval => approval.method !== "item/tool/requestUserInput").map((approval) => <ConversationApproval key={`${approval.connectionNonce}:${approval.requestId}`} approval={approval} onRespond={(input) => respond(approval, input)} />)}
         {collaborationSupported && threadId && !preparation && !chatAnalysis && !ordinaryHostTask && <ConversationCollaboration key={`collaboration:${threadId}`} active={active} threadId={threadId} snapshot={collaboration.snapshot} loading={collaboration.loading} error={collaboration.error} executor={independentExecutor} onCaptureOutcome={onCaptureOutcome} onRefresh={collaboration.refresh} onOpen={(id, directory) => selectDirectoryThread(directory, id)} />}
         {(timelineRunning ? !items.length : !!status) && <div className="conversation__running" role="status"><WorkbenchMark size={16} mood={timelineRunning ? "busy" : "still"} />{status || "正在处理"}</div>}
@@ -2041,13 +2028,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 <ConversationControlBar value={controls} approvalLocked={approvalLocked} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!chatAnalysis || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={controlledWorkflow?.attachFiles ? <button type="button" disabled={controlledWorkflow.disabled} onClick={() => controlledFilePicker.current?.click()}><ComposerMenuIcon kind="file"/><span>截图或录屏</span><small>录屏提取一帧作为参考</small></button> : controlledWorkflow||chatAnalysis?null:<>
   <button aria-label="文件和图片" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("files")}><ComposerMenuIcon kind="file"/><span>文件和图片</span><small>添加参考资料</small></button>
   <button aria-label="参考文件夹" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("folders")}><ComposerMenuIcon kind="folder"/><span>参考文件夹</span><small>引用文件夹中的资料</small></button>
-  {!embedded && onPrepareKnowledge && <><button aria-label="整理资料" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("intake"); }}><ComposerMenuIcon kind="draft"/><span>整理资料</span></button><button aria-label="处理收件箱" disabled={!project || !!preparation || running} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onPrepareKnowledge("ingest"); }}><ComposerMenuIcon kind="inbox"/><span>处理收件箱</span></button></>}
   {project && <button aria-label="引用项目正文" onClick={() => setSelectedSource(`${project.path}/content/normalized.md`)}><ComposerMenuIcon kind="quote"/><span>引用项目正文</span></button>}
   <button aria-label="绘制草图" disabled={!!preparation} onClick={() => setVisualInput("sketch")}><ComposerMenuIcon kind="sketch"/><span>绘图</span><small>绘制草图</small></button>
   <button aria-label="附加应用快照" disabled={!!preparation} onClick={() => setVisualInput("snapshot")}><ComposerMenuIcon kind="snapshot"/><span>应用快照</span><small>选择窗口并预览</small></button>
   {!isTauriRuntime() && <button aria-label="持续目标" disabled={!threadId || !!preparation || running} title="选择空闲会话后设置持续目标" onClick={() => { setManageTarget(null); setManageAction("goal-set"); setManageOpen(true); }}><ComposerMenuIcon kind="goal"/><span>目标</span><small>设置要持续推进的目标</small></button>}
   <button aria-label="选择技能" disabled={!!preparation} onClick={()=>{setSkillsRequested(true);setSkillMenuOpen(true);setSlashStart(null);}}><ComposerMenuIcon kind="skill"/><span>技能</span><small>选择已接入的技能</small></button>
-</>} sendAction={<>{(running || ownActiveTurn) && hasComposerInput && <WorkbenchSelect label="运行中输入方式" value={runningInputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={researchAuthorizationPending ? [{ value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }] : [{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<button className="conversation__send" disabled={showComposerStop ? working || stopPending || !threadId || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId) : controlledWorkflow?.disabled || pasteBusy || !hasComposerInput || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId)} onClick={() => showComposerStop ? stopCurrentTurn() : void submitInput()} aria-label={sendLabel} title={showComposerStop ? sendLabel : `${sendLabel} · Enter 发送，Shift+Enter 换行`}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{showComposerStop ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" /> : <path d="M12 19V5m-6 6 6-6 6 6"/>}</svg></button></>} />
+</>} sendAction={<>{(running || ownActiveTurn) && hasComposerInput && <WorkbenchSelect label="运行中输入方式" value={runningInputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={[{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<button className="conversation__send" disabled={showComposerStop ? working || stopPending || !threadId || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId) : controlledWorkflow?.disabled || pasteBusy || !hasComposerInput || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId)} onClick={() => showComposerStop ? stopCurrentTurn() : void submitInput()} aria-label={sendLabel} title={showComposerStop ? sendLabel : `${sendLabel} · Enter 发送，Shift+Enter 换行`}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{showComposerStop ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" /> : <path d="M12 19V5m-6 6 6-6 6 6"/>}</svg></button></>} />
 </div>
       </div>}
 {manageOpen && !independentExecutor && <WorkbenchModal compact label={({ rename: "重命名会话", fork: "创建会话分支", archive: "归档会话", restore: "恢复会话", "goal-set": "持续目标", review: "代码审查" } as Record<string, string>)[manageAction] ?? "会话操作"} onClose={() => setManageOpen(false)}><ConversationNativePanel key={`${manageTarget?.id ?? threadId}:${manageAction}`} initialAction={manageAction} onlyActions={[manageAction]} reviewOnly={manageAction === "review"} threadId={manageTarget?.id ?? threadId} onClose={() => setManageOpen(false)} onThread={(id) => { if (manageTarget) selectDirectoryThread(manageTarget.cwd, id); else void chooseThread(id); }} onRefresh={(action) => { const targetId = manageTarget?.id ?? threadId; if (action === "delete" || action === "archive") { setThreads((old) => old.filter((entry) => entry.id !== targetId)); setRecentThreads((old) => old.filter((entry) => entry.id !== targetId)); setPinnedThreads((old) => { const next = { ...old }; delete next[targetId]; return next; }); if (targetId === threadId) void chooseThread(""); } else if (targetId === threadId) void refresh(threadId, action === "revert"); setDirectoryPages({}); setReloadKey((value) => value + 1); setManageOpen(false); }} onReview={async (target) => { const result = await conversationApi.review(threadId, target); setRuntime((state) => ({ ...state, busy: state.turnId === result.turn.id ? state.busy : true, turnId: result.turn.id })); void refresh(threadId); }} /></WorkbenchModal>}
