@@ -78,6 +78,15 @@ struct Receipt {
     account_id: Option<String>,
 }
 
+impl Receipt {
+    fn can_retry_missing(&self, key: &str, account: &str) -> bool {
+        self.key == key
+            && self.account_id.as_deref() == Some(account)
+            && self.status != Status::Uploaded
+            && self.fs_id.is_none()
+    }
+}
+
 pub(super) fn account(backend: &Backend, project: &str) -> Result<Value, String> {
     let (cwd, root) = project_directory(backend, project)?;
     let app = &backend.engine.app_data;
@@ -147,7 +156,7 @@ fn execute(
     if drive.account()? != expected {
         return Err("上传凭据的网盘账号已变化，请重新核对".into());
     }
-    let receipt = transfer(&drive, &store, source, project, remote, expected)?;
+    let receipt = transfer(&drive, &store, source, project, remote, expected, false)?;
     (drive.current)()?;
     serde_json::to_value(receipt).map_err(|_| "上传回执无法显示".into())
 }
@@ -535,6 +544,10 @@ where
     }
 }
 
+fn upload_key(project: &str, source: &Path, remote: &str, md5: &str) -> String {
+    format!("{:x}", Sha256::digest(json!([project, source, remote, md5]).to_string()))
+}
+
 fn transfer<F, G>(
     drive: &Drive<'_, F, G>,
     store: &Store,
@@ -542,15 +555,13 @@ fn transfer<F, G>(
     project: &str,
     remote: &str,
     account: &str,
+    retry_missing: bool,
 ) -> Result<Receipt, String>
 where
     F: Fn(&Url, Payload<'_>) -> Result<Value, String>,
     G: Fn() -> Result<(), String>,
 {
-    let key = format!(
-        "{:x}",
-        Sha256::digest(json!([project, source.path, remote, source.md5]).to_string())
-    );
+    let key = upload_key(project, &source.path, remote, &source.md5);
     if let Some(mut previous) = store.load(remote)? {
         if previous
             .account_id
@@ -577,9 +588,13 @@ where
             if previous.status == Status::Uploaded {
                 return Err("原上传回执与网盘目标不一致，请先核对".into());
             }
-            previous.status = Status::Unknown;
-            store.save(&previous)?;
-            return Ok(previous);
+            if !retry_missing || found.is_some() || !previous.can_retry_missing(&key, account) {
+                previous.status = Status::Unknown;
+                store.save(&previous)?;
+                return Ok(previous);
+            }
+        } else if retry_missing && !previous.can_retry_missing(&key, account) {
+            return Err("原上传回执与本次文件不一致，请核对原清单".into());
         }
     }
     if drive.lookup(remote)?.is_some() {
@@ -829,7 +844,7 @@ fn product_upload_rechecks_unknown_create_and_never_resends_it() {
         },
     };
     assert_eq!(drive.account().unwrap(), "1234");
-    let first = transfer(&drive, &store, &source, "project", path, "1234").unwrap();
+    let first = transfer(&drive, &store, &source, "project", path, "1234", false).unwrap();
     assert!(first.status == Status::Unknown);
     assert_eq!(
         requests
@@ -849,13 +864,13 @@ fn product_upload_rechecks_unknown_create_and_never_resends_it() {
     );
     let before = requests.borrow().len();
     assert!(
-        transfer(&drive, &store, &source, "project", path, "1234")
+        transfer(&drive, &store, &source, "project", path, "1234", false)
             .unwrap()
             .status
             == Status::Unknown
     );
     found.set(true);
-    let recovered = transfer(&drive, &store, &source, "project", path, "1234").unwrap();
+    let recovered = transfer(&drive, &store, &source, "project", path, "1234", false).unwrap();
     assert!(recovered.status == Status::Uploaded);
     assert_eq!(recovered.fs_id.as_deref(), Some("123"));
     assert_eq!(&requests.borrow()[before..], ["list", "list"]);

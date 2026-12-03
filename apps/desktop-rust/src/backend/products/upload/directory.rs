@@ -1,7 +1,7 @@
 use super::{
     account_slot, ambient, claim_named, directory_current, ensure_dir, hash, id, identify,
-    number, paths_overlap, private_new_file, product_scope, project_directory, read_limited,
-    read_settings_root, transfer, valid_id, valid_name, wire, Backend, Drive, Payload, Source,
+    number, private_new_file, product_scope, project_directory, read_limited,
+    read_settings_root, transfer, upload_key, valid_id, valid_name, wire, Backend, Drive, Payload, Source,
     Status as UploadStatus, Store as SingleStore, FILE_API,
 };
 use crate::backend::products::tool::AuthorizedChatFile;
@@ -296,25 +296,6 @@ impl Journal {
             .try_clone()
             .and_then(|dir| dir.into_std_file().sync_all())
             .map_err(|_| "目录上传记录无法同步")?;
-        Ok(())
-    }
-
-    fn check_overlaps(&self, remote: &str, account: &str, exclude: Option<&str>) -> Result<(), String> {
-        for key in self.keys()? {
-            if Some(key.as_str()) == exclude {
-                continue;
-            }
-            let old = self.load(&key)?;
-            if old.account_id == account
-                && paths_overlap(&old.remote, remote)
-                && matches!(
-                    old.status,
-                    BatchStatus::Running | BatchStatus::NeedsReconcile
-                )
-            {
-                return Err("重叠目录存在原上传断点，请先回查原批次".into());
-            }
-        }
         Ok(())
     }
 
@@ -700,7 +681,7 @@ fn upload_chat_file(backend: &Backend, upload: AuthorizedChatFile<'_>) -> Result
     if drive.account()? != upload.account_id {
         return Err("网盘账号已变化，原上传指令失效".into());
     }
-    let receipt = transfer(&drive, &store, &source, upload.project_id, &target, upload.account_id)?;
+    let receipt = transfer(&drive, &store, &source, upload.project_id, &target, upload.account_id, true)?;
     serde_json::to_value(receipt).map_err(|_| "上传回执无法显示".into())
 }
 
@@ -739,7 +720,6 @@ fn run(
     if !read_only && batch.status != BatchStatus::Planned {
         return Err("已有执行断点，请先只读回查".into());
     }
-    journal.check_overlaps(&batch.remote, &batch.account_id, Some(&batch.id))?;
     let token = token(backend)?;
     let guard = || {
         still_current(backend, &cwd, &root, project, &token)?;
@@ -813,6 +793,7 @@ where
     G: Fn() -> Result<(), String>,
 {
     let mut pending_files = 0;
+    let mut missing_files = false;
     for index in 0..batch.entries.len() {
         let entry = batch.entries[index].clone();
         if drive.account()? != batch.account_id {
@@ -827,22 +808,15 @@ where
         let found = drive.lookup(&target)?;
         if let Some(found) = found {
             let prior = batch.results.get(&entry.relative);
-            let receipt_id = if !entry.directory
-                && prior.is_some_and(|row| row.status != ItemStatus::Conflict)
-            {
+            let receipt_id = if !entry.directory {
                 acknowledged_file(app, batch, &entry, &target)?
             } else {
                 None
             };
-            if let Some(id) = remote_identity(&found, &entry, &target, receipt_id.as_deref()) {
-                if batch
-                    .results
-                    .get(&entry.relative)
-                    .and_then(|row| row.fs_id.as_ref())
-                    .is_some_and(|previous| previous != &id)
-                {
-                    return Err("原网盘对象编号有变化，请核对".into());
-                }
+            let known_id = prior.and_then(|row| row.fs_id.as_deref());
+            if let Some(id) = remote_identity(&found, &entry, &target, receipt_id.as_deref())
+                .filter(|id| known_id.is_none_or(|previous| previous == id))
+            {
                 item(
                     batch,
                     &entry.relative,
@@ -853,34 +827,58 @@ where
                 journal.save(batch)?;
                 continue;
             }
-            if let Some(prior) = prior {
-                if observed_file(&found, &entry)
-                    && matches!(prior.status, ItemStatus::Attempted | ItemStatus::Unknown)
-                {
+            if entry.directory {
+                return Err("原目标目录与清单不一致，请核对".into());
+            }
+            let awaiting_identity = prior.is_some_and(|row| {
+                matches!(row.status, ItemStatus::Attempted | ItemStatus::Unknown)
+                    && observed_file(&found, &entry, known_id)
+            });
+            if !awaiting_identity {
+                let known_id = known_id.map(str::to_owned);
+                item(batch, &entry.relative, target, ItemStatus::Conflict, known_id);
+                journal.save(batch)?;
+            }
+            pending_files += 1;
+            continue;
+        }
+        if let Some(result) = batch.results.get(&entry.relative) {
+            if result.fs_id.is_some() || result.status == ItemStatus::Verified {
+                if entry.directory {
+                    return Err("原目录提交结果待核对，保留原断点".into());
+                }
+                pending_files += 1;
+                continue;
+            }
+            if result.status == ItemStatus::Conflict {
+                batch.results.remove(&entry.relative);
+            }
+        }
+        let store = if entry.directory {
+            None
+        } else {
+            let store = SingleStore::open(app, &target)?;
+            if let Some(receipt) = store.load(&target)? {
+                let key = upload_key(
+                    &batch.project_id, &batch.source.join(&entry.relative), &target,
+                    entry.md5.as_deref().ok_or("原文件清单缺少内容校验值")?,
+                );
+                if !receipt.can_retry_missing(&key, &batch.account_id) {
                     pending_files += 1;
                     continue;
                 }
-                if prior.status != ItemStatus::Conflict {
-                    return Err("已找到原目标文件，但网盘信息不足或与原回执不一致，请核对原文件".into());
-                }
             }
-            item(batch, &entry.relative, target, ItemStatus::Conflict, None);
-            return Err("目标有同名的其他对象，请核对原目录".into());
-        }
-        if let Some(result) = batch.results.get(&entry.relative) {
-            if result.status != ItemStatus::Conflict {
-                return Err("原目录提交结果待核对，保留原断点".into());
-            }
-            batch.results.remove(&entry.relative);
-        }
-        let Some((source, folder)) = local else {
-            batch.status = BatchStatus::Planned;
-            journal.save(batch)?;
-            return Ok(());
+            Some(store)
         };
-        let local = if entry.directory {
-            None
-        } else {
+        let Some((source, folder)) = local else {
+            if entry.directory {
+                batch.status = BatchStatus::Planned;
+                return journal.save(batch);
+            }
+            missing_files = true;
+            continue;
+        };
+        let local = if let Some(store) = store {
             let parts = entry.relative.split('/').collect::<Vec<_>>();
             let (name, parents) = parts.split_last().ok_or("目录文件名无效")?;
             let mut parent = folder.try_clone().map_err(|_| "原目录文件不可读取")?;
@@ -896,7 +894,9 @@ where
             {
                 return Err("源文件在执行前已发生变化".into());
             }
-            Some(current)
+            Some((current, store))
+        } else {
+            None
         };
         item(
             batch,
@@ -906,19 +906,12 @@ where
             None,
         );
         journal.save(batch)?;
-        let original = if let Some(local) = local {
-            let store = SingleStore::open(app, &target)?;
-            let result = transfer(
-                drive,
-                &store,
-                &local,
-                &batch.project_id,
-                &target,
-                &batch.account_id,
-            );
-            result.ok().and_then(|receipt| {
-                acknowledged_id(&receipt, batch, &entry, &target).map(str::to_owned)
-            })
+        let original = if let Some((local, store)) = local {
+            transfer(
+                drive, &store, &local, &batch.project_id, &target, &batch.account_id, true,
+            )
+            .ok()
+            .and_then(|receipt| acknowledged_id(&receipt, batch, &entry, &target).map(str::to_owned))
         } else {
             let fields = [
                 ("path".into(), target.clone()),
@@ -946,16 +939,6 @@ where
                 Some(id),
             );
             journal.save(batch)?;
-        } else if let Some(row) = found.as_ref().filter(|row| observed_file(row, &entry)) {
-            let fs_id = id(&row["fs_id"]).or(original);
-            item(
-                batch,
-                &entry.relative,
-                target,
-                ItemStatus::Verified,
-                fs_id,
-            );
-            journal.save(batch)?;
         } else {
             item(
                 batch,
@@ -964,8 +947,16 @@ where
                 ItemStatus::Unknown,
                 original,
             );
-            return Err("目录上传步骤结果待核对，请回查同一批次".into());
+            if entry.directory {
+                return Err("目录上传步骤结果待核对，请回查同一批次".into());
+            }
+            journal.save(batch)?;
+            pending_files += 1;
         }
+    }
+    if missing_files {
+        batch.status = BatchStatus::Planned;
+        return journal.save(batch);
     }
     if pending_files > 0 {
         return Err(format!("有 {pending_files} 个网盘文件仍待核对内容，其余文件已核对"));
@@ -974,16 +965,20 @@ where
     journal.save(batch)
 }
 
-fn observed_file(raw: &Value, entry: &Entry) -> bool {
+fn observed_file(raw: &Value, entry: &Entry, known_id: Option<&str>) -> bool {
     !entry.directory
         && (raw["isdir"].is_null() || number(&raw["isdir"]) == Some(0))
         && number(&raw["size"]) == Some(entry.size)
-        && id(&raw["fs_id"]).or_else(|| id(&raw["fsid"])).is_some()
+        && raw["md5"].as_str().is_none_or(|md5| {
+            md5.is_empty() || entry.md5.as_deref().is_some_and(|expected| md5.eq_ignore_ascii_case(expected))
+        })
+        && id(&raw["fs_id"]).or_else(|| id(&raw["fsid"]))
+            .is_some_and(|actual| known_id.is_none_or(|known| known == actual))
 }
 
 #[cfg(test)]
 pub(in crate::backend) struct DirectoryFixture {
-    existing: Value,
+    existing: [Value; 2],
     missing: Value,
     uploaded: bool,
 }
@@ -997,12 +992,13 @@ impl DirectoryFixture {
             Some("list") if query["dir"] == "/apps/testing" =>
                 Ok(json!({"list":[{"path":"/apps/testing/resume","isdir":1,"fs_id":1}]})),
             Some("list") if query["dir"] == "/apps/testing/resume" => {
-                let mut rows = vec![self.existing.clone()];
+                let mut rows = self.existing.to_vec();
                 if self.uploaded { rows.push(self.missing.clone()); }
                 Ok(json!({"list":rows}))
             }
             Some("precreate") if !self.uploaded && matches!(body, Payload::Form(fields)
-                if fields.iter().any(|(key, value)| key == "path" && self.missing["path"] == *value)) => {
+                if fields.contains(&("rtype".into(), "0".into()))
+                    && fields.iter().any(|(key, value)| key == "path" && self.missing["path"] == *value)) => {
                 self.uploaded = true;
                 Ok(json!({"return_type":2,"fs_id":3}))
             }
@@ -1017,6 +1013,7 @@ pub(in crate::backend) fn seed_directory_fixture(backend: &Backend, project: &st
     let source = cwd.join("resume-fixture");
     std::fs::create_dir(&source).unwrap();
     std::fs::write(source.join("existing.txt"), "saved").unwrap();
+    std::fs::write(source.join("existing-without-md5.txt"), "saved without metadata").unwrap();
     std::fs::write(source.join("resume.txt"), "remaining").unwrap();
     let entries = scan(&source, &ambient(&source)?, &|| Ok(()))?;
     let mut batch = Batch {
@@ -1029,9 +1026,27 @@ pub(in crate::backend) fn seed_directory_fixture(backend: &Backend, project: &st
         let entry = batch.entries.iter().find(|entry| entry.relative == name).unwrap();
         json!({"path":batch.target(name),"size":entry.size,"md5":entry.md5,"isdir":0,"fs_id":fs_id})
     };
-    *backend.directory_upload_fixture.lock().unwrap() = Some(DirectoryFixture {
-        existing: saved("existing.txt", 2), missing: saved("resume.txt", 3), uploaded: false,
-    });
+    let mut without_md5 = saved("existing-without-md5.txt", 4);
+    without_md5["md5"] = Value::Null;
+    let existing = [saved("existing.txt", 2), without_md5];
+    let missing = saved("resume.txt", 3);
+    for (name, fs_id) in [("existing-without-md5.txt", Some("4")), ("resume.txt", None)] {
+        let entry = batch.entries.iter().find(|entry| entry.relative == name).unwrap();
+        let target = batch.target(name);
+        let receipt = super::Receipt {
+            key: upload_key(project, &source.join(name), &target, entry.md5.as_deref().unwrap()),
+            status: UploadStatus::Unknown,
+            remote_path: target.clone(),
+            size: entry.size,
+            md5: entry.md5.clone().unwrap(),
+            fs_id: fs_id.map(str::to_owned),
+            account_id: Some("1234".into()),
+        };
+        SingleStore::open(&backend.engine.app_data, &target)?.save(&receipt)?;
+        item(&mut batch, name, target, ItemStatus::Unknown, receipt.fs_id);
+    }
+    *backend.directory_upload_fixture.lock().unwrap() =
+        Some(DirectoryFixture { existing, missing, uploaded: false });
     let existing_path = batch.target("existing.txt");
     item(&mut batch, "existing.txt", existing_path, ItemStatus::Verified, Some("2".into()));
     batch.manifest_sha256 = batch.digest()?;
@@ -1059,7 +1074,7 @@ fn acknowledged_file(app: &Path, batch: &Batch, entry: &Entry, target: &str) -> 
 fn acknowledged_id<'a>(receipt: &'a super::Receipt, batch: &Batch, entry: &Entry, target: &str) -> Option<&'a str> {
     let md5 = entry.md5.as_deref()?;
     let source = batch.source.join(&entry.relative);
-    let key = format!("{:x}", Sha256::digest(json!([batch.project_id, source, target, md5]).to_string()));
+    let key = upload_key(&batch.project_id, &source, target, md5);
     (matches!(receipt.status, UploadStatus::Uploaded | UploadStatus::Unknown)
         && receipt.key == key
         && receipt.account_id.as_deref() == Some(batch.account_id.as_str())
@@ -1179,6 +1194,7 @@ fn product_directory_upload_recovers_unknown_without_remote_writes() {
     let created = Cell::new(false);
     let file_present = Cell::new(false);
     let omit_md5 = Cell::new(false);
+    let allow_sample_retry = Cell::new(false);
     let followup_present = Cell::new(false);
     let writes = RefCell::new(Vec::new());
     let drive = Drive {
@@ -1217,7 +1233,14 @@ fn product_directory_upload_recovers_unknown_without_remote_writes() {
                         followup_present.set(true);
                         return Ok(json!({"return_type":2,"fs_id":3}));
                     }
-                    Err(fail())
+                    if allow_sample_retry.get() {
+                        assert!(matches!(body, Payload::Form(fields)
+                            if fields.contains(&("path".into(), "/apps/shop/资料/sample.txt".into()))
+                            && fields.contains(&("rtype".into(), "0".into()))));
+                        file_present.set(true);
+                        return Ok(json!({"return_type":2,"fs_id":2}));
+                    }
+                    Err("隔离网盘未确认提交".into())
                 }
                 _ => panic!("unexpected request"),
             }
@@ -1226,7 +1249,10 @@ fn product_directory_upload_recovers_unknown_without_remote_writes() {
     assert!(process(&app, &drive, &journal, Some((&source, &folder)), &mut batch).is_err());
     assert_eq!(&*writes.borrow(), &["mkdir", "precreate"]);
     assert!(batch.verified(""));
-    assert!(process(&app, &drive, &journal, None, &mut batch).is_err());
+    process(&app, &drive, &journal, None, &mut batch).unwrap();
+    assert_eq!(batch.status, BatchStatus::Planned);
+    assert_eq!(batch.results["sample.txt"].status, ItemStatus::Unknown);
+    assert_eq!(&*writes.borrow(), &["mkdir", "precreate"]);
     fs::rename(source.join("sample.txt"), app.join("moved.txt")).unwrap();
     file_present.set(true);
     process(&app, &drive, &journal, None, &mut batch).unwrap();
@@ -1246,8 +1272,8 @@ fn product_directory_upload_recovers_unknown_without_remote_writes() {
     assert_eq!(batch.status, BatchStatus::Planned);
     assert!(!batch.results.contains_key("sample.txt"));
     assert_eq!(&*writes.borrow(), &["mkdir", "precreate"]);
-    assert!(paths_overlap("/apps/shop", "/apps/shop/资料"));
-    assert!(!paths_overlap("/apps/shop", "/apps/shop-east"));
+    assert!(super::paths_overlap("/apps/shop", "/apps/shop/资料"));
+    assert!(!super::paths_overlap("/apps/shop", "/apps/shop-east"));
 
     let target = batch.target("sample.txt");
     let entry = &batch.entries[1];
@@ -1272,7 +1298,7 @@ fn product_directory_upload_recovers_unknown_without_remote_writes() {
     store.save(&receipt).unwrap();
     let acknowledged = acknowledged_file(&app, &batch, entry, &target).unwrap();
     assert_eq!(remote_identity(&remote, entry, &target, acknowledged.as_deref()), Some("2".into()));
-    let mut other_account = receipt;
+    let mut other_account = receipt.clone();
     other_account.account_id = Some("5678".into());
     assert_eq!(acknowledged_id(&other_account, &batch, entry, &target), None);
     assert_eq!(journal.matching_batch(&batch).unwrap().unwrap().id, batch.id);
@@ -1301,4 +1327,20 @@ fn product_directory_upload_recovers_unknown_without_remote_writes() {
     assert_eq!(batch.results["sample.txt"].status, ItemStatus::Unknown);
     assert!(batch.verified("second.txt"));
     assert_eq!(&*writes.borrow(), &["mkdir", "precreate", "precreate"]);
+
+    file_present.set(false);
+    batch.status = BatchStatus::NeedsReconcile;
+    assert!(process(&app, &drive, &journal, None, &mut batch).is_err());
+    assert_eq!(&*writes.borrow(), &["mkdir", "precreate", "precreate"]);
+    let mut same_upload = receipt;
+    same_upload.fs_id = None;
+    store.save(&same_upload).unwrap();
+    process(&app, &drive, &journal, None, &mut batch).unwrap();
+    assert_eq!(batch.status, BatchStatus::Planned);
+    assert_eq!(&*writes.borrow(), &["mkdir", "precreate", "precreate"]);
+    allow_sample_retry.set(true);
+    process(&app, &drive, &journal, Some((&source, &folder)), &mut batch).unwrap();
+    assert_eq!(batch.status, BatchStatus::Complete);
+    assert!(batch.verified("sample.txt") && batch.verified("second.txt"));
+    assert_eq!(&*writes.borrow(), &["mkdir", "precreate", "precreate", "precreate"]);
 }

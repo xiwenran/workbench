@@ -1347,6 +1347,16 @@ fn wait_turn(
 #[test]
 #[ignore = "requires the pinned Codex and Echo runtime resources"]
 fn native_old_product_continues_with_bound_echo_and_product_tools() {
+    run_native_old_product_fixture(false);
+}
+
+#[test]
+#[ignore = "requires the pinned Codex and Echo runtime resources"]
+fn native_old_product_resumes_only_missing_files() {
+    run_native_old_product_fixture(true);
+}
+
+fn run_native_old_product_fixture(directory_only: bool) {
     use crate::{backend::{Engine, Server}, conversations::{echo_hooks, echo_rules}, profile::safe_subdir};
     let resource = PathBuf::from(std::env::var_os("WORKBENCH_TEST_CODEX_RESOURCES").unwrap());
     let runtime = Runtime::load(&resource).unwrap();
@@ -1460,24 +1470,22 @@ fn native_old_product_continues_with_bound_echo_and_product_tools() {
         && line.contains("directory-recover-call") && line.contains("manifestSha256")), "{}",
         product_rollout.lines().filter(|line| line.contains("function_call_output") && line.contains("directory-"))
             .collect::<Vec<_>>().join("\n"));
-    assert_eq!(wait_status("planned")["results"]["existing.txt"]["status"], "verified");
-    let approval = json!({"batchId":batch["batchId"],"manifestSha256":batch["manifestSha256"],"confirmed":true}).to_string();
-    let card_route = |turn: &str| format!("/api/xiaohongshu-products/drive/upload/preview/{id}/{turn}");
-    let outdated = card_route(&send_product("请核对原批次 fixture-directory-card-a"));
-    let preview = empty_request("GET", &origin, &outdated, &session);
-    assert!(preview.contains(batch["batchId"].as_str().unwrap()), "{preview}");
-    send_product("先等等，我要再看一下");
-    let stale = post(&origin, &outdated, &session, &approval);
-    assert!(stale.contains("重新核对上传清单"), "{stale}");
-    assert_eq!(status()["status"], "planned");
-    let current = card_route(&send_product("按同一批准备续传 fixture-directory-card-b"));
-    let confirmed = post(&origin, &current, &session, &approval);
-    assert!(confirmed.starts_with("HTTP/1.1 200"), "{confirmed}");
+    let recovered = wait_status("planned");
+    assert_eq!(recovered["results"]["existing.txt"]["status"], "verified");
+    assert_eq!(recovered["results"]["existing-without-md5.txt"]["status"], "verified");
+    assert_eq!(recovered["results"]["resume.txt"]["status"], "unknown");
+    send_product("按原清单继续上传这批缺失的文件 fixture-directory-resume");
     let done = wait_status("complete");
     assert_eq!(done["batchId"], batch["batchId"]);
     assert_eq!(done["results"]["existing.txt"]["fsId"], "2");
+    assert_eq!(done["results"]["existing-without-md5.txt"]["fsId"], "4");
     assert_eq!(done["results"]["resume.txt"]["fsId"], "3");
-    assert!(delete(&origin, &current, &session).contains("该批次已经确认"));
+    if directory_only {
+        drop(http);
+        shutdown.send(()).unwrap();
+        provider.join().unwrap();
+        return;
+    }
 
     let events = server.subscribe();
     let active = post(&origin, &format!("{path}/turns"), &session, &json!({"text":"fixture-hold-active",
@@ -1778,10 +1786,9 @@ fn serve_fixture(
                                                     "arguments":{"mode":"chatStatus","sourcePath":"resume-fixture","remoteDirectory":"/apps/testing/resume"}
                                                 }).to_string()}))
                                         }
-                                    } else if let Some(card) = ["fixture-directory-card-a","fixture-directory-card-b"].into_iter()
-                                        .find(|card| latest.contains(card) && !payload["input"].as_array().into_iter().flatten()
-                                            .any(|item| item["type"] == "function_call_output" && item["call_id"] == *card)) {
-                                        fixture_events(number, json!({"type":"function_call","id":format!("{card}-request"),"call_id":card,
+                                    } else if latest.contains("fixture-directory-resume") && !payload["input"].as_array().into_iter().flatten()
+                                        .any(|item| item["type"] == "function_call_output" && item["call_id"] == "directory-resume-call") {
+                                        fixture_events(number, json!({"type":"function_call","id":"fixture-directory-resume","call_id":"directory-resume-call",
                                             "name":"tuyan_product","arguments":json!({"operation":"netdisk_upload","arguments":{
                                                 "mode":"chatDirectory","batchId":"a".repeat(32)
                                             }}).to_string()}))
