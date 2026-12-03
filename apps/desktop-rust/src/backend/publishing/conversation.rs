@@ -44,9 +44,9 @@ pub(in crate::backend) fn bind(backend: &Arc<Backend>, thread: &str) -> Result<(
 
 pub(crate) fn spec() -> Value {
     json!({"type":"function","name":crate::codex::PUBLISHING_TOOL,
-        "description":"查询发布项目、准备资料或生成确认卡。新笔记用 accounts 查询账号，importSources 和 importScan 查看已登记素材，productCards 查看指定小红书账号可挂商品。本人要求建档时用 importPreview 逐篇生成飞书建档预览，由本人在本会话确认。importJob 查询原建档任务。对已有飞书记录，比特图文用 browserPreview 打开预览，预览就绪且到期后用 browserSubmit 生成发布确认，实际发布由本人确认。其他图文用 previewSchedule 生成排期确认。",
+        "description":"查询发布项目、准备资料并在会话内完成确认与建档（无前端确认卡）。新笔记用 accounts 查询账号，importSources 和 importScan 查看已登记素材，productCards 查看指定小红书账号可挂商品。建档时先用 importPreview 生成飞书建档预览并在对话里向本人核对账号、时间、商品卡与摘要；得到本人明确确认后直接调 importConfirm（传 previewId）完成建档，并用 importJob 查询结果。对已有飞书记录，比特图文用 browserPreview 打开预览、预览就绪且到期后用 browserSubmit，其他图文用 previewSchedule；得到本人对话确认后直接调 confirmApproval（传 approvalId）执行。",
         "inputSchema":{"type":"object","additionalProperties":false,
-            "properties":{"action":{"type":"string","enum":["scan","preparations","jobs","prepare","download","previewSchedule","browserPreview","browserSubmit","accounts","importSources","importScan","productCards","importPreview","importJob"]},
+            "properties":{"action":{"type":"string","enum":["scan","preparations","jobs","prepare","download","previewSchedule","browserPreview","browserSubmit","confirmApproval","accounts","importSources","importScan","productCards","importPreview","importConfirm","importJob"]},
             "platform":{"type":"string","enum":["xiaohongshu","douyin","all"]},
             "records":{"type":"array","items":{"type":"object","additionalProperties":false,
                 "properties":{"recordId":{"type":"string"},"platform":{"type":"string","enum":["xiaohongshu","douyin"]}},
@@ -56,6 +56,10 @@ pub(crate) fn spec() -> Value {
             "accountName":{"type":"string","description":"productCards 使用 accounts 返回的准确小红书账号名。"},
             "keyword":{"type":"string"},"cursor":{"type":"string","description":"使用 productCards 返回的 nextPage。"},"productId":{"type":"string"},
             "notes":{"type":"array","minItems":1,"maxItems":500,"description":"importPreview 仅使用本回合 importScan 返回的来源和笔记；仅在本人要求挂商品时传 productCard，普通图文省略。","items":import::note_schema()},
+            "previewId":{"type":"string","description":"importPreview 返回的预览编号，用于在本人对话确认后调用 importConfirm 建档。"},
+            "approvalId":{"type":"string","description":"previewSchedule / browserPreview / browserSubmit 返回的审批编号，用于在本人对话确认后调用 confirmApproval 执行。"},
+            "declaration":{"type":"object","description":"browserPreview 确认时的内容声明对象（可选）。"},
+            "review":{"type":"object","description":"browserSubmit 确认时的正式发布确认对象（可选）。"},
             "jobId":{"type":"string"},
             "preparationId":{"type":"string"},"recordId":{"type":"string"}},"required":["action"]}})
 }
@@ -84,6 +88,9 @@ enum Action {
     ImportPreview {
         notes: Vec<Value>,
     },
+    ImportConfirm {
+        preview_id: String,
+    },
     ImportJob {
         job_id: String,
     },
@@ -111,10 +118,15 @@ enum Action {
         preparation_id: String,
         record_id: String,
     },
+    ConfirmApproval {
+        approval_id: String,
+        declaration: Option<Value>,
+        review: Option<Value>,
+    },
 }
 
 fn run(
-    backend: &Backend,
+    backend: &Arc<Backend>,
     thread: &str,
     project: &str,
     imports: &import::Session,
@@ -153,6 +165,9 @@ fn run(
             yixiaoer::scoped_products(backend, project, fields, alive)?
         }
         Action::ImportPreview { notes } => imports.preview(backend, thread, notes, alive)?,
+        Action::ImportConfirm { preview_id } => {
+            import::confirm_in_conversation(backend, thread, &preview_id)?
+        }
         Action::ImportJob { job_id } => import::job(backend, project, &job_id)?,
         Action::Scan { platform } => {
             let platforms = match platform.as_deref().unwrap_or("all") {
@@ -207,14 +222,14 @@ fn run(
                 alive,
             )?;
             alive()?;
-            backend.publishing_approvals.offer(
+            let offered = backend.publishing_approvals.offer(
                 thread,
                 project,
                 scope,
                 approval::ApprovedInput::Schedule(approval),
                 preview.clone(),
             )?;
-            json!({"status":"needs_confirmation","preview":preview})
+            json!({"status":"needs_confirmation","approvalId":offered["approvalId"],"preview":preview})
         }
         Action::BrowserPreview {
             preparation_id,
@@ -229,14 +244,14 @@ fn run(
                 alive,
             )?;
             alive()?;
-            backend.publishing_approvals.offer(
+            let offered = backend.publishing_approvals.offer(
                 thread,
                 project,
                 scope,
                 approval::ApprovedInput::Browser(approval),
                 preview.clone(),
             )?;
-            json!({"status":"needs_confirmation","preview":preview})
+            json!({"status":"needs_confirmation","approvalId":offered["approvalId"],"preview":preview})
         }
         Action::BrowserSubmit {
             preparation_id,
@@ -251,15 +266,27 @@ fn run(
                 alive,
             )?;
             alive()?;
-            backend.publishing_approvals.offer(
+            let offered = backend.publishing_approvals.offer(
                 thread,
                 project,
                 scope,
                 approval::ApprovedInput::BrowserSubmit(approval),
                 preview.clone(),
             )?;
-            json!({"status":"needs_confirmation","preview":preview})
+            json!({"status":"needs_confirmation","approvalId":offered["approvalId"],"preview":preview})
         }
+        Action::ConfirmApproval {
+            approval_id,
+            declaration,
+            review,
+        } => approval::confirm_in_conversation(
+            backend,
+            thread,
+            project,
+            &approval_id,
+            declaration,
+            review,
+        )?,
     };
     alive()?;
     Ok(result)

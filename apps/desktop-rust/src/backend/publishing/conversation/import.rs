@@ -306,7 +306,34 @@ fn preview_summary(view: &Value, confirmable: bool) -> Value {
         .map(|row| json!({"noteKey":row["noteKey"],"error":row["error"]}))
         .collect();
     json!({"status":if confirmable {"needs_confirmation"} else {"not_confirmable"},
+        "previewId":if confirmable { view["previewId"].clone() } else { Value::Null },
         "summary":view["summary"],"failures":items})
+}
+
+pub(super) fn confirm_in_conversation(
+    backend: &Arc<Backend>,
+    thread: &str,
+    preview_id: &str,
+) -> Result<Value, String> {
+    if !is_thread_id(preview_id) {
+        return Err("建档预览编号无效".into());
+    }
+    let board = &backend.publishing_approvals.imports;
+    let ticket = board
+        .get(thread, Some(preview_id))?
+        .ok_or("原会话的建档预览已变化或过期，请重新生成预览")?;
+    if let Some(receipt) = ticket.receipt.get() {
+        return Ok(receipt.clone());
+    }
+    let receipt = import_confirm::confirm_prepared(
+        Arc::clone(backend),
+        &ticket.scope.project,
+        preview_id,
+        &ticket.prepared,
+        || ticket.scope.connection(backend, thread).map(|_| ()),
+    )?;
+    let _ = ticket.receipt.set(receipt.clone());
+    Ok(receipt)
 }
 
 pub(super) fn account_view(data: &Value) -> Value {

@@ -307,6 +307,64 @@ pub(in crate::backend) async fn handle(
     }
 }
 
+pub(super) fn confirm_in_conversation(
+    backend: &Arc<Backend>,
+    thread: &str,
+    project: &str,
+    approval_id: &str,
+    declaration: Option<Value>,
+    review: Option<Value>,
+) -> Result<Value, String> {
+    let (_, cwd) = publishing_tool_project(&backend.engine, thread)?
+        .ok_or("此会话没有发布项目授权")?;
+    let declaration: Option<Declaration> = declaration
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| "内容声明参数无效")?;
+    let review: Option<PublicationReview> = review
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| "正式发布确认参数无效")?;
+    backend.publishing_approvals.decide(
+        thread,
+        project,
+        Decision {
+            approval_id: approval_id.to_owned(),
+            confirm: true,
+            declaration,
+            review,
+        },
+        |anchor, input, declaration, review| {
+            let current = || {
+                if backend.closing.load(std::sync::atomic::Ordering::Acquire)
+                    || anchor.path() != cwd
+                    || !anchor.current(backend, project)
+                {
+                    return Err("本会话的发布工作区已变化，请重新预览".into());
+                }
+                Ok(())
+            };
+            match input {
+                ApprovedInput::Schedule(approval) => {
+                    conversation_enqueue(backend, approval, &current)
+                }
+                ApprovedInput::Browser(approval) => browser_preview_confirmed(
+                    backend,
+                    approval,
+                    declaration.ok_or("缺少已经确认的内容声明")?,
+                    &current,
+                ),
+                ApprovedInput::BrowserSubmit(approval) => browser_submit_confirmed(
+                    backend,
+                    approval,
+                    review.ok_or("缺少用户的正式发布确认")?,
+                    &current,
+                ),
+            }
+        },
+    )
+}
+
 #[cfg(test)]
 #[test]
 fn original_conversation_can_confirm_an_approval_once() {
