@@ -29,7 +29,7 @@ import { conversationWorkflowContext, type ConversationWorkflow } from "@core/co
 import { messageWithKnowledgeReference } from '../../lib/knowledge-reference.js';
 import { ConversationApproval, ConversationQuestion, type ApprovalRequest } from "../ConversationApproval.js";
 import { ConversationPublishingPreview } from "../ConversationPublishingPreview.js";
-import { ConversationDirectoryUpload, ProductDirectoryUploadDock } from "../ConversationDirectoryUpload.js";
+import { ConversationDirectoryUpload } from "../ConversationDirectoryUpload.js";
 import { ConversationControlBar } from "../ConversationControlBar.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { emptyRuntime, runtimeEvent, runtimeTerminalTurn, type ConversationControls } from "../../lib/conversation-controls.js";
@@ -2012,9 +2012,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       {controllerUnavailable && <p role="status">本会话已交出主控或交接仍待核实，请从协作卡片打开接续会话。</p>}
       {pendingQuestion && <ConversationQuestion key={`${threadId}:${pendingQuestion.connectionNonce}:${pendingQuestion.requestId}`}
         active={active} approval={pendingQuestion} onRespond={input => respond(pendingQuestion, input)} />}
-      {isTauriRuntime() && active && !preparation && productWorkspace?.id
-        && (threadLink?.projectId === productWorkspace.id || cwd === productWorkspace.path)
-        && <ProductDirectoryUploadDock projectId={productWorkspace.id} />}
       {!independentExecutor && !controllerUnavailable && <div className="conversation__composer">
         <div className="conversation__workspace" ref={directoryAnchor}>
           {embedded ? <span className="conversation__workspace-label" title={cwd}>{directoryLabel(cwd)}</span>

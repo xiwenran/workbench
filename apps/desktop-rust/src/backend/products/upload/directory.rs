@@ -668,31 +668,6 @@ pub(in crate::backend::products) fn list(
     Ok(json!({"batches":items,"total":total}))
 }
 
-pub(in crate::backend::products) fn active_batches(
-    backend: &Backend, project: &str,
-) -> Result<Value, String> {
-    let (cwd, root) = project_directory(backend, project)?;
-    let journal = Journal::open(&backend.engine.app_data)?;
-    let targets = backend.product_upload_targets.lock().map_err(|_| "目录上传状态不可读取")?.clone();
-    let mut items = Vec::new();
-    for key in journal.recent_keys()? {
-        let Ok(batch) = journal.load(&key) else { continue };
-        if batch.project_id != project || batch.registration.as_deref().is_some_and(|saved| saved != cwd) {
-            continue;
-        }
-        if !matches!(batch.status, BatchStatus::Running | BatchStatus::NeedsReconcile) {
-            continue;
-        }
-        let active = targets.get(&batch.remote).and_then(Option::as_deref) == Some(batch.id.as_str());
-        items.push(batch.current_view(active));
-        if items.len() >= 5 {
-            break;
-        }
-    }
-    product_scope(backend, project, &cwd, &root)?;
-    Ok(json!({ "batches": items }))
-}
-
 pub(in crate::backend::products) fn remember_preview(
     backend: &Backend, thread: &str, turn: &str, project: &str, batch: &Value,
 ) -> Result<(), String> {

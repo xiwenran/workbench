@@ -59,7 +59,6 @@ pub(super) enum Action {
     StartConversation,
     UploadAccount(String),
     DirectoryAccount(String),
-    DirectoryBatches(String),
     DirectoryPreview(String, String, Method),
     UploadFile,
     UploadDrafts(String),
@@ -116,14 +115,12 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "qianfan/promotion") => Some(Action::ProductPromotion),
         (
             &Method::GET,
-            "drive/upload/account" | "drive/upload/drafts" | "drive/upload/directory-account" | "drive/upload/batches",
+            "drive/upload/account" | "drive/upload/drafts" | "drive/upload/directory-account",
         ) => {
             let url = tauri::Url::parse(&format!("http://localhost{uri}")).ok()?;
             let (_, project) = url.query_pairs().find(|(key, _)| key == "projectId")?;
             Some(if path.ends_with("/directory-account") {
                 Action::DirectoryAccount(project.into_owned())
-            } else if path.ends_with("/batches") {
-                Action::DirectoryBatches(project.into_owned())
             } else if path.ends_with("/account") {
                 Action::UploadAccount(project.into_owned())
             } else {
@@ -322,10 +319,6 @@ pub(super) async fn handle(
             Action::DirectoryAccount(project) => Ok(json_response(
                 StatusCode::OK,
                 upload::directory_account(&backend, &project)?,
-            )),
-            Action::DirectoryBatches(project) => Ok(json_response(
-                StatusCode::OK,
-                upload::directory_active_batches(&backend, &project)?,
             )),
             Action::UploadDrafts(project) => Ok(json_response(
                 StatusCode::OK,

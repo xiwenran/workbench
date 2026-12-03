@@ -25,7 +25,7 @@ mod directory;
 mod draft;
 mod wire;
 pub(super) use directory::{action as directory_action, read_account as directory_account};
-pub(super) use directory::{active_batches as directory_active_batches, chat_preview as directory_chat_preview, confirm_preview as confirm_directory_preview, dismiss_preview as dismiss_directory_preview, list as directory_batches, remember_preview as remember_directory_preview};
+pub(super) use directory::{chat_preview as directory_chat_preview, confirm_preview as confirm_directory_preview, dismiss_preview as dismiss_directory_preview, list as directory_batches, remember_preview as remember_directory_preview};
 #[cfg(test)]
 pub(in crate::backend) use directory::{seed_directory_fixture, DirectoryFixture};
 pub(in crate::backend) use draft::Board;
