@@ -2115,3 +2115,135 @@ html body .app-shell-v2 {
 :root .zhifa-settings .zf-check input[type="checkbox"]:checked {
   background: #07C160 !important;
 }
+
+/* 5. 全站视觉收口（2026-12-03）：中性灰气泡、去发虚浅绿、中栏去药片框、高对比正文与细腻微动效 */
+:root .conversation__item--user {
+  background: #EFEFF4 !important;
+  color: #1C1C1E !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  border-radius: 16px 16px 4px 16px !important;
+  padding: 10px 14px !important;
+  font-size: 14px !important;
+  line-height: 1.62 !important;
+}
+
+/* AI 正文与层级对比度拉齐 */
+:root .conversation__item--agent,
+:root .conversation__markdown,
+:root .conversation__item-text {
+  color: #1C1C1E !important;
+  font-size: 14px !important;
+  line-height: 1.68 !important;
+}
+
+/* 彻底清理发虚浅绿禁用态：禁用按钮统一中性浅灰 */
+:root button:disabled,
+:root .primary-button:disabled,
+:root .ghost-button:disabled,
+:root .conversation__send:disabled,
+:root .conversation__usage-footer button:disabled {
+  background: #F2F3F5 !important;
+  color: #A8ADB5 !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+}
+
+/* 中栏会话与文件夹去药片框化：极简无框列表 */
+:root .conversation__nav--sample .conversation__nav-thread {
+  background: transparent !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  border-radius: 8px !important;
+  margin: 1px 8px !important;
+  transition: background-color 140ms ease !important;
+}
+:root .conversation__nav--sample .conversation__nav-thread:hover {
+  background: rgba(0, 0, 0, 0.045) !important;
+  box-shadow: none !important;
+}
+:root .conversation__nav--sample .conversation__nav-thread:has(.is-active),
+:root .conversation__nav--sample .conversation__nav-thread:has(.is-active):hover {
+  background: #E9EBEF !important;
+  box-shadow: none !important;
+}
+:root .conversation__nav--sample .conversation__nav-thread-main {
+  font-size: 13px !important;
+  color: #2C2C2E !important;
+  padding: 7px 8px !important;
+}
+:root .conversation__nav--sample .conversation__nav-thread-main.is-active {
+  color: #1C1C1E !important;
+  font-weight: 600 !important;
+}
+:root .conversation__nav--sample .conversation__nav-project-toggle {
+  padding: 6px 10px !important;
+  margin: 4px 6px 2px !important;
+  border-radius: 7px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+:root .conversation__nav--sample .conversation__nav-project-toggle:hover {
+  background: rgba(0, 0, 0, 0.04) !important;
+}
+:root .conversation__nav--sample .conversation__project-name {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  color: #6E6E73 !important;
+  letter-spacing: 0.01em !important;
+}
+
+/* 上下文用量弹窗卡片精致化（无二次折叠、细分隔线） */
+:root .conversation__context-content {
+  border: 1px solid rgba(0, 0, 0, 0.08) !important;
+  border-radius: 12px !important;
+  background: #FFFFFF !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.05) !important;
+  padding: 14px 16px !important;
+  animation: workbenchPopoverIn 160ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+:root .conversation__usage-numbers {
+  font-variant-numeric: tabular-nums !important;
+  font-size: 12px !important;
+  margin: 10px 0 0 !important;
+  padding-top: 8px !important;
+  border-top: 1px solid rgba(0, 0, 0, 0.06) !important;
+}
+:root .conversation__usage-numbers dt {
+  color: #8E8E93 !important;
+}
+:root .conversation__usage-numbers dd {
+  color: #1C1C1E !important;
+  font-weight: 500 !important;
+}
+
+/* 全站微动效：按钮点击按压回弹、浮层弹入、模块切换淡入上浮 */
+@keyframes workbenchPopoverIn {
+  from { opacity: 0; transform: translateY(4px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes workbenchPageIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+:root .workbench-modal__panel,
+:root .workbench-select__menu,
+:root .workbench-context-menu {
+  animation: workbenchPopoverIn 160ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+:root .module-stage > * {
+  animation: workbenchPageIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root :is(.primary-button, .ghost-button, .rj-primary, .zf-primary, .conversation__send, .conversation__new-chat, .module-rail__item):not(:disabled) {
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease !important;
+}
+:root :is(.primary-button, .ghost-button, .rj-primary, .zf-primary, .conversation__send, .conversation__new-chat, .module-rail__item):not(:disabled):active {
+  transform: scale(0.97) !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root *, :root *::before, :root *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

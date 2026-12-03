@@ -35,7 +35,6 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   const [modeError, setModeError] = useState("");
   const [revision, setRevision] = useState(0);
   const [enginePending, setEnginePending] = useState(false);
-  const [showUsageDetails, setShowUsageDetails] = useState(false);
   const retriedPreparedEngine = useRef(false);
   useEffect(() => {
     if (account?.state !== 'ready') { retriedPreparedEngine.current = false; return; }
@@ -150,7 +149,7 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
     {value.mode==='plan'&&<small className="conversation__plan-badge">{isTauriRuntime() ? "本轮拟计划" : "计划"}</small>}
     <div className="conversation__status-group" aria-label="额度、上下文与语音">
       <details ref={context} className="conversation__context">
-        <summary aria-label="额度与上下文" title={contextLabel(usage)} onClick={event => { event.preventDefault(); if (!context.current?.open) setShowUsageDetails(false); toggleDetails(context.current); }}><svg viewBox="0 0 20 20" width="16" height="16" fill="none" strokeWidth="2" aria-hidden="true"><circle cx="10" cy="10" r="6" stroke="currentColor" opacity=".25"/>{contextRatio !== null && <circle cx="10" cy="10" r="6" stroke="currentColor" strokeLinecap="round" strokeDasharray="37.7" strokeDashoffset={37.7*(1-contextRatio)} transform="rotate(-90 10 10)"/>}</svg></summary>
+        <summary aria-label="额度与上下文" title={contextLabel(usage)} onClick={event => { event.preventDefault(); toggleDetails(context.current); }}><svg viewBox="0 0 20 20" width="16" height="16" fill="none" strokeWidth="2" aria-hidden="true"><circle cx="10" cy="10" r="6" stroke="currentColor" opacity=".25"/>{contextRatio !== null && <circle cx="10" cy="10" r="6" stroke="currentColor" strokeLinecap="round" strokeDasharray="37.7" strokeDashoffset={37.7*(1-contextRatio)} transform="rotate(-90 10 10)"/>}</svg></summary>
         <div className="conversation__context-content">
           <section aria-label="上下文用量">
             <div className="conversation__usage-row"><strong>上下文用量</strong>{percent !== null && <strong>约 {percent}%</strong>}</div>
@@ -160,17 +159,14 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
               </div>
               <p>AI 处理这段对话已用的空间。</p>
             </> : <p>{usage ? "模型容量未知，无法估算占比。" : "暂未取得用量。"}</p>}
-            {(usage || runtime.usageError) && <button type="button" className="conversation__usage-details" aria-expanded={showUsageDetails} onClick={() => setShowUsageDetails(!showUsageDetails)}>{showUsageDetails ? "收起用量详情" : "查看用量详情"}</button>}
-            {showUsageDetails && <>
-              {usage && <dl className="conversation__usage-numbers">
-                <dt>最近一轮</dt><dd>{usage.last.totalTokens.toLocaleString()}{capacity ? ` / ${capacity.toLocaleString()}` : ""} tokens</dd>
-                {usage.total && <><dt>会话累计</dt><dd>{usage.total.totalTokens.toLocaleString()} tokens</dd></>}
-                {typeof usage.last.inputTokens === "number" && <><dt>最近输入</dt><dd>{usage.last.inputTokens.toLocaleString()}</dd></>}
-                {typeof usage.last.cachedInputTokens === "number" && <><dt>其中缓存</dt><dd>{usage.last.cachedInputTokens.toLocaleString()}</dd></>}
-                {typeof usage.last.outputTokens === "number" && <><dt>最近输出</dt><dd>{usage.last.outputTokens.toLocaleString()}</dd></>}
-              </dl>}
-              {runtime.usageError && <p role="status">读取用量失败：{runtime.usageError}</p>}
-            </>}
+            {usage && <dl className="conversation__usage-numbers">
+              <dt>最近一轮</dt><dd>{usage.last.totalTokens.toLocaleString()}{capacity ? ` / ${capacity.toLocaleString()}` : ""} tokens</dd>
+              {usage.total && <><dt>会话累计</dt><dd>{usage.total.totalTokens.toLocaleString()} tokens</dd></>}
+              {typeof usage.last.inputTokens === "number" && <><dt>最近输入</dt><dd>{usage.last.inputTokens.toLocaleString()}</dd></>}
+              {typeof usage.last.cachedInputTokens === "number" && <><dt>其中缓存</dt><dd>{usage.last.cachedInputTokens.toLocaleString()}</dd></>}
+              {typeof usage.last.outputTokens === "number" && <><dt>最近输出</dt><dd>{usage.last.outputTokens.toLocaleString()}</dd></>}
+            </dl>}
+            {runtime.usageError && <p role="status">读取用量失败：{runtime.usageError}</p>}
           </section>
           <section aria-label="套餐额度">
             <strong>套餐剩余额度</strong>
