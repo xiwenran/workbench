@@ -1673,6 +1673,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const preparationDraft = preparation ? items.filter(({ item }) => item.type === "agentMessage").map(({ item }) => timelineItemText(item)).filter(Boolean).at(-1) : undefined;
   const allKnownThreads = sessionThreads([...threads, ...recentThreads, ...Object.values(directoryPages).flatMap((page) => page.threads)], threadId, items);
   const directories = [...new Set([
+    ...businessDirectories.filter((entry) => entry.status !== "missing").map((entry) => entry.path),
     ...recentThreads.map(listDirectory).filter((value): value is string => typeof value === "string" && isAbsoluteDirectory(value)),
     ...projects.filter((entry) => entry.status !== "missing").map((entry) => entry.path),
     ...workspaceDirectories.map((entry) => entry.cwd),

@@ -87,14 +87,20 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value, selected: O
             return Err("项目和工作目录不匹配".into());
         }
     } else if business.is_none() {
-        let registered = workspace.directories().map_err(|error| error.to_string())?;
-        if !registered["directories"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|item| item["status"] == "available" && path_matches(item, "cwd"))
-        {
-            return Err("请先登记工作目录".into());
+        let is_storage_root = dunce::canonicalize(workspace.project_storage_root())
+            .ok()
+            .as_ref()
+            == Some(&cwd);
+        if !is_storage_root {
+            let registered = workspace.directories().map_err(|error| error.to_string())?;
+            if !registered["directories"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|item| item["status"] == "available" && path_matches(item, "cwd"))
+            {
+                return Err("请先登记工作目录".into());
+            }
         }
     }
     if access != Access::ReadOnly && publishing {
