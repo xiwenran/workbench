@@ -43,7 +43,14 @@ node <本Skill>/vendor/animation-effects/scripts/motion-prompt.mjs kit lp
 
 适合解释同一张界面的几个相邻操作，或从整体关系推到局部证据再返回全景。把各个焦点按真实空间关系放在同一画布上，依次安排全景、推近、停留阅读、移向下一个对象和回拉。每个停留点给出时间和要读的字段，运镜时保持周围参照物可见。跨镜复用同一对象时，沿用分镜的 `carry_from`／`carry_anchor`。
 
-舞台接入现有 HTML 渲染入口 `window.__seek(t)`，以绝对秒数确定画面，随机取帧与顺序播放须得到相同位置。字幕在固定的屏幕层，主体随镜头运动，先在 3∶4 或 16∶9 的字幕安全区上方检查最靠边的焦点。HTML 段用 `render_motion_blur.py`，已有录屏和音轨沿工作台 FFmpeg 封装。安装版路径可从应用包 `Contents/Resources/bin/ffmpeg` 核对，运行前用该二进制的 `-filters` 确认字幕滤镜可用。
+舞台接入现有 HTML 渲染入口 `window.__seek(t)`，以绝对秒数确定画面，随机取帧与顺序播放须得到相同位置。字幕在固定的屏幕层，主体随镜头运动，先在 3∶4 或 16∶9 的字幕安全区上方检查最靠边的焦点。HTML 段用 `render_motion_blur.py`，已有录屏和音轨沿工作台 FFmpeg 封装。macOS 工作台随包的编码器在 `/Applications/工作台.app/Contents/Resources/bin/ffmpeg`。当前渲染脚本会在旧安装位置缺失时按 PATH 查找编码器；这一段用下列命令固定到随包版本。将输入、输出、时长和画幅换成本次分镜的实际值。若命令未列出 ass 滤镜，先核对工作台安装包。
+
+```bash
+video_bin="/Applications/工作台.app/Contents/Resources/bin"
+"$video_bin/ffmpeg" -hide_banner -filters | grep -E "[[:space:]]ass[[:space:]]+V->V" &&
+  PATH="$video_bin:$PATH" python3 ~/xhsbj/skills/ip-material-video/scripts/render_motion_blur.py \
+    "舞台.html" --out "舞台.mp4" --dur 15 --aspect 16:9 --workers 1
+```
 
 在 HTML 里加载 `scripts/continuous_stage.js`。关键帧用绝对秒数、场景焦点像素坐标与缩放倍率。停留用时间不同、位置倍率相同的两帧表达；已有 `carry_anchor` 的中心可直接作为下一段起始焦点。
 
