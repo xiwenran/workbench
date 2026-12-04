@@ -174,38 +174,73 @@ export function hasFinalAgentText(item: TimelineItem | undefined): boolean {
 export function timelineEntries(turns: CodexTurn[], live: LiveTimeline, liveTurnId = "live"): TimelineEntry[] {
   const entries: TimelineEntry[] = [];
   const storedIds = new Set<string>();
+  const turnIds = new Set(turns.map((turn) => turn.id));
+  const liveByTurn = new Map<string, TimelineEntry[]>();
+  const orphanLive: TimelineEntry[] = [];
   for (const turn of turns) {
-    (turn.items ?? []).forEach((raw, index) => {
+    (turn.items ?? []).forEach((raw) => {
       const item = raw as TimelineItem;
-      const key = `${turn.id}:${item.id ?? index}`;
       if (item.id) {
         storedIds.add(item.id);
         if (item.type === "reasoning") {
           for (const id of live.order) if (live.items[id]?.type === "reasoning" && live.items[id]?.id === item.id && live.items[id]?.turnId === turn.id) storedIds.add(id);
         }
       }
+    });
+    if (Array.isArray(turn.plan)) storedIds.add(`${turn.id}:turn/plan/updated`);
+    if (typeof turn.diff === "string" && turn.diff) storedIds.add(`${turn.id}:turn/diff/updated`);
+  }
+  for (const id of live.order) {
+    if (storedIds.has(id)) continue;
+    const item = live.items[id];
+    const ownerTurnId = item?.type === "hookRun" ? string(item.turnId) : string(item?.turnId) || liveTurnId;
+    const entry: TimelineEntry = { key: `live:${id}`, turnId: ownerTurnId, item, live: true };
+    if (turnIds.has(ownerTurnId)) {
+      const bucket = liveByTurn.get(ownerTurnId) ?? [];
+      bucket.push(entry);
+      liveByTurn.set(ownerTurnId, bucket);
+    } else {
+      orphanLive.push(entry);
+    }
+  }
+  for (const turn of turns) {
+    const turnEntries: TimelineEntry[] = [];
+    (turn.items ?? []).forEach((raw, index) => {
+      const item = raw as TimelineItem;
+      const key = `${turn.id}:${item.id ?? index}`;
       const current = item.id ? live.items[item.id] : undefined;
       const currentHost = item.type === "hostTask" ? current : undefined;
       const currentFinal = item.type === "agentMessage" && current?.turnId === turn.id
         && hasFinalAgentText(current) && !hasFinalAgentText(item) ? current : undefined;
-      entries.push({ key, turnId: turn.id, turnStatus: turn.status, ...(typeof turn.durationMs === "number" ? { turnDurationMs: turn.durationMs } : {}), item: currentHost ?? currentFinal ?? (item.type === "contextCompaction"
+      turnEntries.push({ key, turnId: turn.id, turnStatus: turn.status, ...(typeof turn.durationMs === "number" ? { turnDurationMs: turn.durationMs } : {}), item: currentHost ?? currentFinal ?? (item.type === "contextCompaction"
         ? { ...item, status: item.status ?? (/^item-\d+$/.test(item.id ?? "") ? "completed"
           : ["completed", "failed", "interrupted", "cancelled"].includes(turn.status ?? "") ? turn.status : "inProgress") } : item) });
     });
     if (Array.isArray(turn.plan)) {
-      storedIds.add(`${turn.id}:turn/plan/updated`);
-      entries.push({ key: `${turn.id}:plan`, turnId: turn.id, turnStatus: turn.status,
+      turnEntries.push({ key: `${turn.id}:plan`, turnId: turn.id, turnStatus: turn.status,
         item: { type: "turnPlan", plan: turn.plan, explanation: turn.explanation } });
     }
     if (typeof turn.diff === "string" && turn.diff) {
-      storedIds.add(`${turn.id}:turn/diff/updated`);
-      entries.push({ key: `${turn.id}:diff`, turnId: turn.id, turnStatus: turn.status, item: { type: "turnDiff", diff: turn.diff } });
+      turnEntries.push({ key: `${turn.id}:diff`, turnId: turn.id, turnStatus: turn.status, item: { type: "turnDiff", diff: turn.diff } });
     }
+    const extraLive = liveByTurn.get(turn.id);
+    if (extraLive?.length) {
+      // 实时过程条目归位到对应回合内且置于最终回复之前，避免排在 final_answer 之后被分页裁掉。
+      let finalIndex = -1;
+      for (let i = turnEntries.length - 1; i >= 0; i -= 1) {
+        if (hasFinalAgentText(turnEntries[i].item)) { finalIndex = i; break; }
+      }
+      const tagged = extraLive.map((entry) => ({
+        ...entry,
+        turnStatus: turn.status,
+        ...(typeof turn.durationMs === "number" ? { turnDurationMs: turn.durationMs } : {}),
+      }));
+      if (finalIndex >= 0) turnEntries.splice(finalIndex, 0, ...tagged);
+      else turnEntries.push(...tagged);
+    }
+    entries.push(...turnEntries);
   }
-  for (const id of live.order) {
-    if (!storedIds.has(id)) entries.push({ key: `live:${id}`, turnId: live.items[id]?.type === "hookRun"
-      ? string(live.items[id]?.turnId) : string(live.items[id]?.turnId) || liveTurnId, item: live.items[id], live: true });
-  }
+  entries.push(...orphanLive);
   return entries;
 }
 

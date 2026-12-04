@@ -27,6 +27,31 @@ test("回合结束时区分过程更新和最终回复", () => {
   assert.doesNotMatch(renderedStatus([{ ...progress, turnStatus: "completed", item: { ...progress.item, phase: "final_answer" } }]), new RegExp(status));
 });
 
+test("长回合超过分页窗口时最终回复不被截断且不误报未生成最终回复", async () => {
+  const { timelineEntries } = await import("../lib/conversation-timeline.js");
+  const liveItems: Record<string, any> = {};
+  const liveOrder: string[] = [];
+  for (let i = 0; i < 120; i += 1) {
+    const id = `live-tool-${i}`;
+    liveOrder.push(id);
+    liveItems[id] = { id, turnId: "t1", type: "dynamicToolCall", tool: "tuyan_product", status: "completed" };
+  }
+  const merged = timelineEntries(
+    [{
+      id: "t1",
+      status: "completed",
+      items: [
+        { id: "u1", type: "userMessage", content: [{ type: "text", text: "继续处理" }] },
+        { id: "a1", type: "agentMessage", phase: "final_answer", text: "全部 67 套已核对完成。" }
+      ]
+    }] as any,
+    { order: liveOrder, items: liveItems, completed: {}, seenEvents: {}, lastSequence: 120, epoch: "e1", nextHookInstance: 0 }
+  );
+  const doc = render(merged, { initialCount: 80 });
+  assert.match(doc.querySelector(".conversation__answer")?.textContent ?? "", /全部 67 套已核对完成/);
+  assert.doesNotMatch(doc.body.textContent ?? "", /未生成最终回复/);
+});
+
 test("原生代码审查正文直接显示在最终回复区", () => {
   const doc = render([
     entry("review-start", "enteredReviewMode", { review: "当前未提交改动" }),

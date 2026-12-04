@@ -4,7 +4,7 @@ import MarkdownIt from "markdown-it";
 import { ImageThumbnails } from "./ImagePreview.js";
 import { toFileUrl } from "../lib/helpers.js";
 import type { TimelineEntry, TimelineItem } from "../lib/conversation-timeline.js";
-import { timelineItemText } from "../lib/conversation-timeline.js";
+import { hasFinalAgentText, timelineItemText } from "../lib/conversation-timeline.js";
 import { conversationSubtasks, subtaskIds, subtaskStatus, type ConversationSubtask } from "../lib/conversation-subtasks.js";
 import { foldKind, formatElapsed, needsAttention, nextProcessOpenOnCompleteChange, processSegments, processSummary, rememberProcessOpen,
   reportedFailure, resolveInitialProcessOpen, splitTurn, toolBatchTitle } from "../lib/conversation-turn-fold.js";
@@ -488,11 +488,13 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
   const start = Math.max(0, mainEntries.length - visibleCount);
   const recentEntries = mainEntries.slice(start);
   const visibleTurns = new Set(recentEntries.map((entry) => entry.turnId));
-  // 过程可分页，本轮输入始终留在过程卡片外。
-  const users = mainEntries.slice(0, start).filter((entry) => foldKind(entry.item) === "user" && visibleTurns.has(entry.turnId));
-  const hidden = start - users.length;
+  // 过程可分页，本轮输入与最终回复始终保留在可见窗口内，绝不被分页截断隐藏。
+  const earlierPinned = mainEntries.slice(0, start).filter((entry) =>
+    visibleTurns.has(entry.turnId) && (foldKind(entry.item) === "user" || hasFinalAgentText(entry.item))
+  );
+  const hidden = start - earlierPinned.length;
   const turns = new Map<string, TimelineEntry[]>();
-  for (const entry of [...users, ...recentEntries]) {
+  for (const entry of [...earlierPinned, ...recentEntries]) {
     const turn = turns.get(entry.turnId) ?? [];
     turn.push(entry);
     turns.set(entry.turnId, turn);
