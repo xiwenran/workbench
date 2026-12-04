@@ -2,19 +2,16 @@
 
 本文件提供工作台项目的现行协作入口；通用规则以全局 AGENTS.md 为准。
 
-Updated: 2026-10-11
+Updated: 2026-12-04
 
 ## 项目方向
 
-工作台是长期个人使用的内容创作与运营台，保留可见项目目录和持久化产物，通过稳定接口扩展能力。当前采用 Electron 桌面入口，目标覆盖 macOS 与 Windows；旧浏览器模式仍保留。
-
-内容流程：`import -> normalize -> translate -> visual generate -> export`。本地路径为 `~/xhsbj/`。
+内容工作台以可见项目目录和持久化产物组织内容制作、素材合成、发布排期、创作会话与知识管理。本地源码根目录为 `~/xhsbj/`。正式桌面版由 Tauri 2／Rust 宿主加载 React 界面。
 
 ## 产品边界
 
-- 保持模块化内容工作流，不做不相关工具的一屏工具箱。
-- V1 不建设完整内容发布平台，发布能力按已确认安排后置。
-- 通过稳定接口复用上游能力，不做上游脚本的脆弱 GUI 壳。
+- 业务按模块经现有工作区和接口接入，文案、素材、排期及真实发布回执分别留存。
+- 桌面开发使用独立的开发或候选配置目录。正式应用操作依本轮授权执行。
 
 ## 获批界面布局
 
@@ -43,56 +40,41 @@ Obsidian 里本项目名为 **xhsbj**（与本地路径名一致）。找本项�
 | Obsidian changelog / 进度 | `~/Obsidian/PersonalWiki/项目/xhsbj/changelog/`（按日期命名，取目录列表最新一个） |
 | Obsidian 踩坑记录 | `~/Obsidian/PersonalWiki/项目/xhsbj/踩坑记录.md` |
 
-> 坐标卡只存**常青入口的固定路径**；具体内容会变，查最新进度需要实际读文件。每次开始新任务前建议先读一遍踩坑记录了解历史上下文。
+> 坐标卡只存**常青入口的固定路径**；具体内容会变，查最新进度需要实际读文件。具体历史记录按任务需要定点查阅。
 
-## 当前架构与启动
+## 当前架构与开发入口
 
-- 桌面入口为 `apps/desktop/`（Electron），界面为 `web/`（React + TypeScript）。
-- 本地 Node.js／Hono 服务位于 `server/`；业务逻辑与会话服务位于 `packages/core/`。
-- 桌面内置官方 Codex，使用独立 `CODEX_HOME` 与 ChatGPT／Codex 原生认证；内容做图、文字工具和创作会话共用内置引擎，手动工作流通过 `nativeWorkflow` 接入。
-- SQLite 索引与真实项目目录继续保留。旧浏览器入口仍在，所用本机 CLI 路径与桌面内置引擎分开。
+| 位置 | 职责 |
+|---|---|
+| `apps/desktop-rust/src/main.rs`、`native_window.rs` | 桌面入口、原生窗口及独立配置目录启动。 |
+| `apps/desktop-rust/src/backend/` | Rust 业务服务，包括素材制作、知识库、会话与发布。 |
+| `web/src/main.tsx`、`web/src/App.tsx` | React／TypeScript 页面入口、Tauri 桥和模块路由。 |
+| `apps/desktop-rust/stage-candidate.mjs` | 将宿主和 React 构建目录组装成独立候选；随包资源与本机个人配置分别维护。 |
+
+在仓库根目录执行以下命令。React 开发服务器用于界面迭代；需要原生能力时，构建界面后从独立配置目录启动 Rust 宿主。
 
 ```bash
-# 源码桌面开发入口
-npm run build:desktop
-npm run dev:desktop
-
-# 保留的旧浏览器入口
-npm start
+npm run dev:web
 ```
 
-源码开发需要 Node.js 与项目依赖；桌面内置引擎资源由 `prepare:codex:mac`／`prepare:codex:win` 准备。正式桌面使用应用内登录，不要求本机 Claude CLI 已登录。
+```bash
+npm run build:web
+cargo check --locked --manifest-path apps/desktop-rust/Cargo.toml
+cargo run --locked --manifest-path apps/desktop-rust/Cargo.toml -- \
+  --native "$resources_dir" "$PWD/web/dist" "$dev_profile"
+```
 
-## 当前实现与验收边界
+`resources_dir` 指向与仓库固定清单匹配、内含 `vendor/codex` 的资源目录。`dev_profile` 是开发专用配置路径，父目录须已存在。正式 macOS 应用随包的界面入口位于 `Contents/Resources/renderer/index.html`。原 Electron 入口位于 `apps/desktop/`，早期 Rust/WASM 界面在 `apps/desktop-rust/renderer/`。排查版本时先辨认实际加载的宿主和界面。
 
-当前主线为 V7 个人工作台，具体阶段和证据以 `docs/roadmap.md` 在役事项为准。
+## 当前实现与验收
 
-- macOS、Windows 构建已有验证；macOS 原生登录、文字与图片任务已有实测，Windows 实机测试按已确认安排后置。
-- 内容做图、文字工具与成品历史保留。创作会话已有原生分页、流式回复与执行详情折叠。
-- Skills 已有原生清单、来源信息与用户登记；完整管理、来源去重、启停与实际依赖检查仍在施工。
-- Echo 已有固定版本规则包与新会话通用核加载；现有工作流程与必要操作检查的迁移仍在施工。
-- 知识库已有只读接入切片；知识管理业务入口、基础流程与授权写入仍在施工。
-- GitHub 当前提供只读仓库读取与项目映射，关联不代表已上传或备份。完整备份、融景与知发后置。
-
-上述阶段证据不代表全部能力已可用；本轮界面纠偏的实施与验收由对应施工任务记录。
-
-## 现行读取入口
-
-- `README.md`：当前介绍与使用方式。
-- `docs/roadmap.md`：在役事项、阻塞与验证依据。
-- `docs/status/current-progress.md`：已有阶段记录。
-- `apps/desktop/src/main.ts`：桌面启动与本地服务托管。
-- `server/src/local-service.ts`：内置引擎与业务服务接线。
-- `packages/core/src/codex-runtime.ts`：官方引擎资源与独立运行目录。
-- `packages/core/src/workbench-service.ts`：内容工作流。
-- `packages/core/src/conversation-service.ts`：原生会话与技能调用。
-- `web/src/App.tsx`：界面入口。
+当期功能与未验范围见 `docs/roadmap.md` 的「当前主线状态」。发布 CLI 使用 `scripts/workbench-publish.mjs`，制作 CLI 使用 `scripts/workbench-notes.mjs`。连接、构建或预览分别报告本次实测范围，涉及建档和发布时回读原任务编号。
 
 ## Important Constraints
 
 - 不要回退 project-folder-first 模型
 - 保持中文优先 UX，但保留英文字段名和文件系统命名
-- `packages/core` 是工作流真相源
+- React 通过既有桥接接口调用 Rust 服务，仍共用的类型和资源以 `packages/core` 中实际引用的定义为准。
 - 内容做图与文字处理使用工作台内置工作流；第三方运行资源仅保留明确授权的独立依赖。
 - 不要把 UI 逻辑直接硬连到上游脚本细节
 - 保持 `apply_patch` 编辑纪律和 TDD 习惯
