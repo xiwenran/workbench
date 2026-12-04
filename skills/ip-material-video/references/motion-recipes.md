@@ -39,6 +39,30 @@ node <本Skill>/vendor/animation-effects/scripts/motion-prompt.mjs kit lp
 | **真实截图 OCR 聚焦** | `#080 荧光笔高亮动画` ＋ `0.45s` 大比例快推稳停（`1.45×–1.65×`） | 坐标来自 Vision OCR，左右留 `≥80px` 安全边，配 `slider_glide` |
 | **实景底图动势** | `0.45–0.60s` 进场瞬态落位或 `#016 视差` 分层（不用匀速慢放大） | 动感交给前景主标、圈注与交互组件 |
 
+## 单画布连续运镜（可选）
+
+适合解释同一张界面的几个相邻操作，或从整体关系推到局部证据再返回全景。把各个焦点按真实空间关系放在同一画布上，依次安排全景、推近、停留阅读、移向下一个对象和回拉。每个停留点给出时间和要读的字段，运镜时保持周围参照物可见。跨镜复用同一对象时，沿用分镜的 `carry_from`／`carry_anchor`。
+
+舞台接入现有 HTML 渲染入口 `window.__seek(t)`，以绝对秒数确定画面，随机取帧与顺序播放须得到相同位置。字幕在固定的屏幕层，主体随镜头运动，先在 3∶4 或 16∶9 的字幕安全区上方检查最靠边的焦点。HTML 段用 `render_motion_blur.py`，已有录屏和音轨沿工作台 FFmpeg 封装。安装版路径可从应用包 `Contents/Resources/bin/ffmpeg` 核对，运行前用该二进制的 `-filters` 确认字幕滤镜可用。
+
+在 HTML 里加载 `scripts/continuous_stage.js`。关键帧用绝对秒数、场景焦点像素坐标与缩放倍率。停留用时间不同、位置倍率相同的两帧表达；已有 `carry_anchor` 的中心可直接作为下一段起始焦点。
+
+```js
+const cameraAt = IPContinuousStage.createCamera([
+  { time: 0, x: 480, y: 320, zoom: 1 },
+  { time: 2, x: 680, y: 250, zoom: 1.6 },
+  { time: 4, x: 680, y: 250, zoom: 1.6 },
+]);
+window.__seek = seconds => {
+  const { x, y, zoom } = cameraAt(seconds);
+  ctx.save();
+  ctx.setTransform(zoom, 0, 0, zoom, viewCenterX - x * zoom, viewCenterY - y * zoom);
+  drawScene(ctx);
+  ctx.restore();
+  drawSubtitles(ctx, seconds);
+};
+```
+
 ## 2. 镜头衔接（相邻转场轮换）
 
 | 衔接意图 | 推荐转场 | 耗时与搭配 SFX |
