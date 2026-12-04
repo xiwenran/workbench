@@ -149,7 +149,7 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
             let builder = builder
                 .title_bar_style(tauri::TitleBarStyle::Overlay)
                 .hidden_title(true);
-            builder
+            let window = builder
                 .on_navigation(move |url| url.origin() == origin)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_page_load(move |_window, page| {
@@ -163,6 +163,10 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
                     }
                 })
                 .build()?;
+            #[cfg(target_os = "macos")]
+            let _ = window.with_webview(|platform| unsafe {
+                unlock_macos_promotion_120hz(platform.inner());
+            });
             if check {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
@@ -208,4 +212,77 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
     } else {
         Err(format!("本地窗口检查结束，返回码 {exit_code}").into())
     }
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn unlock_macos_promotion_120hz(webview_ptr: *mut std::ffi::c_void) {
+    use objc2::{
+        msg_send,
+        rc::autoreleasepool,
+        runtime::{AnyClass, AnyObject, Bool},
+        sel,
+    };
+    use std::ffi::{c_char, CStr};
+
+    if webview_ptr.is_null() {
+        return;
+    }
+    autoreleasepool(|_| {
+        let webview = webview_ptr as *mut AnyObject;
+        let has_config: Bool = msg_send![webview, respondsToSelector: sel!(configuration)];
+        if !has_config.as_bool() {
+            return;
+        }
+        let config: *mut AnyObject = msg_send![webview, configuration];
+        if config.is_null() {
+            return;
+        }
+        let prefs: *mut AnyObject = msg_send![config, preferences];
+        if prefs.is_null() {
+            return;
+        }
+        let can_set: Bool = msg_send![prefs, respondsToSelector: sel!(_setEnabled:forFeature:)];
+        if !can_set.as_bool() {
+            return;
+        }
+        let prefs_cls: *const AnyClass = msg_send![prefs, class];
+        if prefs_cls.is_null() {
+            return;
+        }
+        let has_cls_features: Bool = msg_send![prefs_cls, respondsToSelector: sel!(_features)];
+        if !has_cls_features.as_bool() {
+            return;
+        }
+        let features: *mut AnyObject = msg_send![prefs_cls, _features];
+        if features.is_null() {
+            return;
+        }
+        let count: usize = msg_send![features, count];
+        for idx in 0..count {
+            let feature: *mut AnyObject = msg_send![features, objectAtIndex: idx];
+            if feature.is_null() {
+                continue;
+            }
+            let has_key: Bool = msg_send![feature, respondsToSelector: sel!(key)];
+            if !has_key.as_bool() {
+                continue;
+            }
+            let key_obj: *mut AnyObject = msg_send![feature, key];
+            if key_obj.is_null() {
+                continue;
+            }
+            let utf8: *const c_char = msg_send![key_obj, UTF8String];
+            if utf8.is_null() {
+                continue;
+            }
+            if let Ok(key) = CStr::from_ptr(utf8).to_str() {
+                if key == "PreferPageRenderingUpdatesNear60FPS"
+                    || key == "PreferPageRenderingUpdatesNear60FPSEnabled"
+                {
+                    let _: () = msg_send![prefs, _setEnabled: Bool::NO, forFeature: feature];
+                    break;
+                }
+            }
+        }
+    });
 }

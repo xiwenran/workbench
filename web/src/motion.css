@@ -10,18 +10,11 @@
   --c-dur-popup: 180ms;
 }
 
-/* 模块切换：视图过渡只作用于主区，旧页淡出上移 170ms，新页从下方淡入 260ms；方向由 --dy 决定 */
-/* 不给主区设 view-transition-name：它会成为固定定位元素的参照，页面顶部标题会错位。
-   改为整窗口截图做出入场，左侧导航单独命名并保持静止。 */
-.nav-rail { view-transition-name: wb-nav-rail; }
-::view-transition-old(wb-nav-rail), ::view-transition-new(wb-nav-rail), ::view-transition-group(wb-nav-rail) { animation: none; }
-::view-transition-old(root) { animation: wb-page-out 170ms var(--m-ease) both; }
-::view-transition-new(root) { animation: wb-page-in 260ms var(--m-out) both; }
-@keyframes wb-page-out { to { opacity: 0; transform: translateY(calc(var(--dy, 1) * -14px)); } }
-@keyframes wb-page-in { from { opacity: 0; transform: translateY(calc(var(--dy, 1) * 18px)); } to { opacity: 1; transform: none; } }
-/* 模块切换已由视图过渡负责，原主区子元素进场动画关闭，避免叠加。
-   原动画带位移，使各模块外层成为内部固定定位顶栏的参照；关掉后需显式保留这一参照，否则会话顶栏会按整个窗口定位而错位、重叠。 */
+/* 模块切换：取消整窗口 ViewTransition 位图截屏，改用纯 GPU 内容轻量淡入以贴合 120Hz 高刷。
+   保留 .main-stage > * 的 transform 参照，避免内部固定定位顶栏错位。 */
 .main-stage > * { animation: none; transform: translateZ(0); }
+.main-stage__content { animation: wb-stage-in 160ms var(--m-out) both; }
+@keyframes wb-stage-in { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: translateZ(0); } }
 
 /* 弹窗 190ms 缩放淡入 */
 .workbench-modal { animation: wb-zoom-in 190ms var(--m-out) both; }
@@ -84,8 +77,7 @@
 
 /* 减少动态效果：关闭全部新增动效 */
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
-  .wb-ripple, .workbench-modal,
+  .wb-ripple, .workbench-modal, .main-stage__content,
   :root .conversation__message-column > :is(article, section),
   :root :is(.settings-page-stack > .sc, .research-monitor, .research-result, .knowledge-reader__article),
   :root :is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button) { animation: none; }

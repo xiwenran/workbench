@@ -1709,10 +1709,21 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   useEffect(() => {
     const node = messagesRef.current;
     if (!node) return;
-    const update = () => { if (followMessages.current) node.scrollTop = node.scrollHeight; else setShowLatest(true); };
+    let raf = 0;
+    const flushScroll = () => {
+      raf = 0;
+      if (followMessages.current) node.scrollTop = node.scrollHeight;
+      else setShowLatest(true);
+    };
+    const update = () => {
+      if (!raf) raf = requestAnimationFrame(flushScroll);
+    };
     const mutation = typeof MutationObserver === "undefined" ? null : new MutationObserver(update);
     mutation?.observe(node, { subtree: true, childList: true, characterData: true });
-    return () => mutation?.disconnect();
+    return () => {
+      mutation?.disconnect();
+      if (raf) cancelAnimationFrame(raf);
+    };
   }, [threadId]);
   useLayoutEffect(() => {
     const anchor = olderPageAnchor.current;

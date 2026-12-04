@@ -1,17 +1,15 @@
-import { flushSync } from "react-dom";
-
-/* 工作台动效（对照原型 app.css）：模块切换出 170ms／入 260ms，页内切换 240ms，标签滑块 250ms，点击涟漪 600ms。 */
+/* 工作台动效（对照原型 app.css）：模块切换轻淡入 160ms，页内切换 240ms，标签滑块 250ms，点击涟漪 600ms。 */
 
 export function motionReduced(): boolean {
   return document.documentElement.classList.contains("reduce-motion") || Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 }
 
-/** 模块切换：旧页按方向淡出上移、新页从反方向淡入；不支持视图过渡或已减少动效时直接切换。 */
+/** 模块切换：直接更新并由纯 GPU CSS 轻量淡入承接，避免 startViewTransition 全窗口高分屏截屏卡顿。 */
 export function switchWithTransition(update: () => void, direction: 1 | -1): void {
-  const doc = document as Document & { startViewTransition?: (callback: () => void) => unknown };
-  if (motionReduced() || typeof doc.startViewTransition !== "function") { update(); return; }
-  document.documentElement.style.setProperty("--dy", String(direction));
-  doc.startViewTransition(() => flushSync(update));
+  if (!motionReduced()) {
+    document.documentElement.style.setProperty("--dy", String(direction));
+  }
+  update();
 }
 
 const RIPPLE_TARGETS = ".primary-button, .ghost-button, .rj-primary, .zf-primary, .skills-page__plugins";
@@ -44,9 +42,12 @@ function placeSlider(group: HTMLElement) {
     group.prepend(thumb);
     group.classList.add("has-wb-slider");
   }
-  thumb.style.width = `${active.offsetWidth}px`;
-  thumb.style.height = `${active.offsetHeight}px`;
-  thumb.style.transform = `translate(${active.offsetLeft}px, ${active.offsetTop}px)`;
+  const nextW = `${active.offsetWidth}px`;
+  const nextH = `${active.offsetHeight}px`;
+  const nextT = `translate3d(${active.offsetLeft}px, ${active.offsetTop}px, 0)`;
+  if (thumb.style.width !== nextW) thumb.style.width = nextW;
+  if (thumb.style.height !== nextH) thumb.style.height = nextH;
+  if (thumb.style.transform !== nextT) thumb.style.transform = nextT;
 }
 
 // 页内切换：点击标签类控件后 300ms 内新插入且有一定高度的内容块，淡入上移 8px，240ms。
@@ -75,9 +76,18 @@ export function installMotion(): () => void {
   };
   const observer = new MutationObserver((records) => {
     fadeInserted(records);
-    if (records.some((record) => !(record.target instanceof HTMLElement && record.target.classList.contains("wb-slider")))) refresh();
+    const relevant = records.some((record) => {
+      const target = record.target;
+      if (!(target instanceof HTMLElement)) return false;
+      if (target.classList.contains("wb-slider") || target.classList.contains("workbench-mark__gaze") || target.classList.contains("workbench-mascot__gaze")) return false;
+      if (record.type === "attributes") {
+        return Boolean(target.closest(SLIDER_GROUPS));
+      }
+      return Boolean(target.closest(SLIDER_GROUPS) || target.querySelector?.(SLIDER_GROUPS));
+    });
+    if (relevant) refresh();
   });
-  observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "aria-selected", "aria-pressed", "aria-current", "style"] });
+  observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "aria-selected", "aria-pressed", "aria-current"] });
   window.addEventListener("resize", refresh);
   refresh();
   return () => { document.removeEventListener("pointerdown", ripple, true); document.removeEventListener("click", markTabSwitch, true); observer.disconnect(); window.removeEventListener("resize", refresh); };

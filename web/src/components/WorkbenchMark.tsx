@@ -147,7 +147,7 @@ const gazeTracker = (() => {
       if (Math.abs(goal.x - nx) > 0.02 || Math.abs(goal.y - ny) > 0.02) moving = true;
       t.x = Math.abs(goal.x - nx) <= 0.02 ? goal.x : nx;
       t.y = Math.abs(goal.y - ny) <= 0.02 ? goal.y : ny;
-      t.el.style.transform = t.x || t.y ? `translate(${t.x.toFixed(2)}px, ${t.y.toFixed(2)}px)` : "";
+      t.el.style.transform = t.x || t.y ? `translate3d(${t.x.toFixed(2)}px, ${t.y.toFixed(2)}px, 0)` : "";
     }
     if (moving) schedule();
   }

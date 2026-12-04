@@ -69,8 +69,7 @@
   .knowledge-page__outline, .knowledge-reader__article blockquote,
   .knowledge-reader__article th, .knowledge-reader__article td, .conversation__knowledge-reference) { border: 0; }
 :root :is(.knowledge-selection, .knowledge-page__outline) {
-  border: 0; background: var(--t-glass-bg-strong); box-shadow: var(--t-shadow-popup);
-  backdrop-filter: var(--t-glass-filter);
+  border: 0; background: rgba(255, 255, 255, 0.98); box-shadow: var(--t-shadow-popup);
 }
 :root :is(.knowledge-tree small, .knowledge-page__toolbar small, .knowledge-editor p,
   .knowledge-editor footer, .knowledge-selection span, .knowledge-page__outline button,
@@ -80,11 +79,7 @@
   .knowledge-save-preview pre, .conversation__knowledge-reference) { background: var(--f2); }
 :root :is(.knowledge-selection button, .knowledge-page__outline button):hover { background: var(--f1); color: var(--l1); }
 :root .knowledge-tree button.is-active::after {
-  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 2px; pointer-events: none;
-  background: conic-gradient(from var(--rot), transparent 0 55%, rgba(0,0,0,.28) 72%, rgba(0,0,0,.16) 86%, rgba(0,0,0,.06) 96%, transparent);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor; mask-composite: exclude; animation: workbench-ring-spin 3.2s linear infinite;
+  content: none;
 }
 @media (prefers-reduced-motion: reduce) {
   :root .knowledge-tree button.is-active::after { animation: none !important; }
@@ -110,9 +105,7 @@
 }
 .knowledge-reader__chat-dock .knowledge-reader__chat {
   pointer-events: auto;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgba(255, 255, 255, 0.98);
   border-radius: 18px;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.05);
 }

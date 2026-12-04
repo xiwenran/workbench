@@ -221,9 +221,7 @@
 .conversation__header {
   border-bottom: 0;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.035);
-  background: var(--t-glass-bg-strong);
-  backdrop-filter: var(--t-glass-filter);
-  -webkit-backdrop-filter: var(--t-glass-filter);
+  background: rgba(255, 255, 255, 0.98);
 }
 
 .conversation__header strong {
@@ -437,9 +435,7 @@ button:disabled,
 .conversation__cwd-menu,
 .conversation__skill-menu {
   border-radius: var(--t-radius-sm);
-  background: var(--t-glass-bg-strong);
-  backdrop-filter: var(--t-glass-filter);
-  -webkit-backdrop-filter: var(--t-glass-filter);
+  background: rgba(255, 255, 255, 0.98);
   box-shadow: var(--t-shadow-3);
   padding: var(--t-space-1);
 }
@@ -537,9 +533,7 @@ button:disabled,
 .studio-settings-main__header {
   border-bottom: 0;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.035);
-  background: var(--t-glass-bg-strong);
-  backdrop-filter: var(--t-glass-filter);
-  -webkit-backdrop-filter: var(--t-glass-filter);
+  background: rgba(255, 255, 255, 0.98);
 }
 
 .studio-settings-main__header h2,
