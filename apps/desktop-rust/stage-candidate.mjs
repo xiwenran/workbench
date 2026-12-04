@@ -9,6 +9,7 @@ import { stageBrowserAutomation } from './stage-browser-automation.mjs';
 import { stageYouTubeRuntime } from './stage-youtube-runtime.mjs';
 import { stageLegacyEcho } from './stage-legacy-echo.mjs';
 import { stageControlledVideo } from './stage-controlled-video.mjs';
+import { verifyComputerUseRuntime } from '../../scripts/prepare-computer-use-runtime.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const desktop = path.join(root, 'apps/desktop-rust');
@@ -202,6 +203,22 @@ try {
   }
   candidate.wechatRuntime = await stageWechatRuntime(resources, target);
   candidate.browserAutomation = await stageBrowserAutomation(root, resources);
+  const cuaCandidates = [
+    path.join(sourceRoot, 'computer-use', target),
+    path.join(root, 'vendor/computer-use/0.37.0/prepared/computer-use', target),
+  ];
+  for (const cuaSource of cuaCandidates) {
+    const stat = await lstat(cuaSource).catch(() => null);
+    if (!stat?.isDirectory()) continue;
+    const cuaManifest = await verifyComputerUseRuntime(cuaSource, target);
+    const cuaDest = path.join(resources, 'computer-use', target);
+    await copyTree(cuaSource, cuaDest);
+    if (mac) {
+      execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--timestamp=none', path.join(cuaDest, 'bin/cua-driver')], { stdio: 'inherit' });
+    }
+    candidate.computerUse = { version: cuaManifest.version, target };
+    break;
+  }
   await copyTree(path.join(root, 'resources/echo-hook-sources'), path.join(resources, 'echo/hook-sources'));
   if (mac) {
     candidate.mobileDouyin = true;

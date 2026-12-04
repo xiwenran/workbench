@@ -99,3 +99,41 @@ test('存储失败可重试恢复，DeepSeek 错误状态可点击重试验证',
   assert.ok(reads>=1);
  }finally{await act(async()=>root.unmount());}
 });
+
+test("桌面端默认值卡片渲染可切换的审批方式下拉框，不再显示跟随 Echo", async () => {
+  const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
+  const storage = new Map<string, string>();
+  Object.defineProperty(window, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => { storage.set(k, v); },
+    },
+  });
+  Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: { invoke: async () => null } });
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: 600 });
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, Node: window.Node, Event: window.Event, React });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 100, top: 100, right: 240, bottom: 132, width: 140, height: 32, x: 100, y: 100, toJSON() {} });
+  const { createRoot } = await import("react-dom/client");
+  const host = window.document.getElementById("root")!;
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<CodexAccountPanel status={status("ready")} disconnected={false} refresh={async () => {}} />));
+    assert.doesNotMatch(host.textContent ?? "", /跟随 Echo/);
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="默认审批方式"]');
+    assert.ok(trigger, "应渲染默认审批方式下拉触发器");
+    assert.match(trigger.textContent ?? "", /帮我批准/);
+    await act(async () => trigger.click());
+    const customOption = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
+      .find((btn) => (btn.textContent ?? "").includes("自定义（config.toml）"));
+    assert.ok(customOption, "应包含自定义（config.toml）选项");
+    await act(async () => customOption.click());
+    assert.equal(storage.get("tuyan.ui.defaultApproval"), "custom");
+  } finally {
+    await act(async () => root.unmount());
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  }
+});

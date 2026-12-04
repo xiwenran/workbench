@@ -19,13 +19,14 @@ export function WorkspaceEnvironment({ snapshot, loading, error, notice, busy, r
     return () => window.removeEventListener("keydown", close);
   }, [onClose]);
   const git = snapshot?.git ? snapshot : null;
+  const fileManagerName = typeof navigator !== "undefined" && /win/i.test(navigator.platform || navigator.userAgent) ? "资源管理器" : "访达";
   return <section className="workspace-env" aria-label="环境信息">
     <header><span>环境信息</span><button type="button" onClick={onRefresh} aria-label="刷新环境信息">刷新</button></header>
     {loading && <p role="status">正在读取…</p>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     <div className="workspace-env__row"><span>变更</span><strong>{git ? `${git.changedFiles} +${git.insertions} -${git.deletions}` : "—"}</strong></div>
-    <div className="workspace-env__row"><span>本地</span><strong title={snapshot?.cwd}>{snapshot?.cwd.split(/[\\/]/).at(-1) || "未选择"}</strong><button type="button" onClick={() => onOpen("finder")} aria-label="在访达中显示">显示</button></div>
+    <div className="workspace-env__row"><span>本地</span><strong title={snapshot?.cwd}>{snapshot?.cwd.split(/[\\/]/).at(-1) || "未选择"}</strong><button type="button" onClick={() => onOpen("finder")} aria-label={`在${fileManagerName}中显示`}>显示</button></div>
     <div className="workspace-env__row"><span>会话记录</span><strong>{records ? `${records} 条` : "尚未开始"}</strong></div>
     <div className="workspace-env__row"><span>Agent 运行时</span><strong>{sessionBusy ? "当前回合进行中" : "当前没有进行中的回合"}</strong></div>
     <div className="workspace-env__apps">

@@ -23,11 +23,16 @@ export function notifyTurnCompleted() {
   else if (Notification.permission !== "denied") void Notification.requestPermission().then(result => { if (result === "granted") show(); });
 }
 
-export type DefaultApproval = "request" | "auto" | "full";
+export type DefaultApproval = "request" | "auto" | "full" | "custom";
 const APPROVAL_KEY = "tuyan.ui.defaultApproval";
 /** 新会话默认审批方式；未设置时按本人要求为「帮我批准」。 */
 export function readDefaultApproval(): DefaultApproval {
-  try { const value = window.localStorage?.getItem(APPROVAL_KEY); return value === "request" || value === "full" || value === "auto" ? value : "auto"; } catch { return "auto"; }
+  try {
+    const value = window.localStorage?.getItem(APPROVAL_KEY);
+    return value === "request" || value === "full" || value === "auto" || value === "custom" ? value : "auto";
+  } catch {
+    return "auto";
+  }
 }
 export function writeDefaultApproval(value: DefaultApproval) {
   try { window.localStorage?.setItem(APPROVAL_KEY, value); } catch { /* 存储不可用时本次运行内仍生效 */ }

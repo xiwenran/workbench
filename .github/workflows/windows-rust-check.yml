@@ -22,34 +22,45 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: 构建 Windows x64 和 Rust/WASM
+      - name: 构建 Windows x64 原生桌面
         run: |
           $platform = Get-CimInstance Win32_OperatingSystem
           Write-Host "$($platform.Caption) / $($platform.Version) / $($platform.OSArchitecture)"
           if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
             throw '当前运行环境不是原生 x64'
           }
-          rustup target add x86_64-pc-windows-msvc wasm32-unknown-unknown
+          rustup target add x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Rust 构建目标准备失败' }
           cargo build --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Windows x64 工作台构建失败' }
-          cargo build --locked --release --manifest-path apps/desktop-rust/renderer/Cargo.toml --target wasm32-unknown-unknown
-          if ($LASTEXITCODE -ne 0) { throw 'Rust/WASM 界面构建失败' }
       - uses: actions/setup-node@v4
         with:
           node-version: '24.14.0'
+          cache: npm
+      - name: 安装依赖并构建新版 React 界面
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'Node 依赖安装失败' }
+          npm run build:web
+          if ($LASTEXITCODE -ne 0) { throw '新版 React 界面构建失败' }
       - name: 回归 Rust/WASM 会话界面
         if: inputs.full_regression
         run: |
+          rustup target add wasm32-unknown-unknown
+          if ($LASTEXITCODE -ne 0) { throw 'WASM 目标准备失败' }
+          cargo build --locked --release --manifest-path apps/desktop-rust/renderer/Cargo.toml --target wasm32-unknown-unknown
+          if ($LASTEXITCODE -ne 0) { throw 'Rust/WASM 界面构建失败' }
           $wasm = Join-Path $env:CARGO_TARGET_DIR wasm32-unknown-unknown/release/workbench_renderer.wasm
           node apps/desktop-rust/renderer/tests/session-actions.mjs $wasm
           if ($LASTEXITCODE -ne 0) { throw 'Rust/WASM 会话操作回归失败' }
-      - name: 准备固定版本 Codex
+      - name: 准备固定版本 Codex 与电脑操作组件
         run: |
           $run = (Resolve-Path .tmp/windows-rust-check).Path
           $resources = Join-Path $run resources
           node apps/desktop-rust/prepare-candidate-runtime.mjs win32-x64 $resources
           if ($LASTEXITCODE -ne 0) { throw '固定版本 Codex 准备失败' }
+          node scripts/prepare-computer-use-runtime.mjs $resources win32 x64
+          if ($LASTEXITCODE -ne 0) { throw '电脑操作组件准备失败' }
       - name: 回归项目接口和 Codex 原生协议
         if: inputs.full_regression
         run: |
@@ -81,9 +92,9 @@ jobs:
           $run = (Resolve-Path .tmp/windows-rust-check).Path
           $resources = Join-Path $run resources
           $exe = Join-Path $env:CARGO_TARGET_DIR x86_64-pc-windows-msvc/release/workbench-desktop.exe
-          $wasm = Join-Path $env:CARGO_TARGET_DIR wasm32-unknown-unknown/release/workbench_renderer.wasm
+          $frontend = (Resolve-Path web/dist).Path
           $candidate = Join-Path $run windows-x64-candidate
-          $receipt = node apps/desktop-rust/stage-candidate.mjs win32-x64 $exe $wasm $resources $candidate
+          $receipt = node apps/desktop-rust/stage-candidate.mjs win32-x64 $exe $frontend $resources $candidate
           if ($LASTEXITCODE -ne 0) { throw 'Windows 候选组装失败' }
           Write-Host $receipt
           $receipt | Set-Content -LiteralPath (Join-Path $run candidate-receipt.json) -Encoding utf8

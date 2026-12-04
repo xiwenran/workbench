@@ -383,11 +383,15 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     || (threadLink?.threadId === threadId && "rustReadOnly" in threadLink && threadLink.rustReadOnly === true));
   const defaultApproval = readDefaultApproval();
   const previousApproval = savedControls?.approvalMode;
+  const fallbackDesktopApproval = previousApproval === "request" || previousApproval === "auto"
+    ? previousApproval
+    : defaultApproval === "request" || defaultApproval === "custom"
+      ? defaultApproval
+      : "auto";
   const controls: ConversationControls = { ...(savedControls ?? EMPTY_CONTROLS), provider: savedControls ? savedControls.provider ?? "openai" : threadId ? "openai" : defaultProvider,
     ...(nativeDesktop && !controlledWorkflow && !preparation && !chatAnalysis && !controllerContinuation && !independentExecutor ? { mode: savedControls?.mode ?? "default" } : {}),
-    ...(nativeDesktop ? { desktopApprovalMode: approvalLocked ? undefined : savedControls?.desktopApprovalMode ??
-      (previousApproval === "request" || previousApproval === "auto" ? previousApproval : defaultApproval === "request" ? "request" : "auto") }
-      : savedControls?.approvalMode || preparation ? {} : { approvalMode: defaultApproval, ...(defaultApproval === "full" && !savedControls?.permissions ? { permissions: ":danger-full-access" } : {}) }) };
+    ...(nativeDesktop ? { desktopApprovalMode: approvalLocked ? undefined : savedControls?.desktopApprovalMode ?? fallbackDesktopApproval }
+      : savedControls?.approvalMode || preparation ? {} : { approvalMode: defaultApproval === "custom" ? "auto" : defaultApproval, ...(defaultApproval === "full" && !savedControls?.permissions ? { permissions: ":danger-full-access" } : {}) }) };
   function matchesProductWorkspace(link: ConversationLink | null | undefined, directory: string) {
     return link?.cwd === directory && (!link.projectId || link.projectId === productConversation?.projectId);
   }
@@ -1792,14 +1796,16 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         if (action === "pin") { setPinnedThreads((current) => { const next = { ...current }; if (next[conversationMenu.id]) delete next[conversationMenu.id]; else next[conversationMenu.id] = { cwd: conversationMenu.cwd, title: conversationMenu.title }; return next; }); return; }
         setManageTarget(conversationMenu.header ? null : { id: conversationMenu.id, cwd: conversationMenu.cwd }); setManageAction(action); setManageOpen(true);
       }} />}
-      {directoryContextMenu && <WorkbenchContextMenu
+      {directoryContextMenu && (() => {
+        const fileManagerName = typeof navigator !== "undefined" && /win/i.test(navigator.platform || navigator.userAgent) ? "资源管理器" : "访达";
+        return <WorkbenchContextMenu
         anchor={{ x: directoryContextMenu.x, y: directoryContextMenu.y }}
         trigger={directoryContextMenu.trigger}
         actions={[
           { id: "new-chat", label: "在此新建聊天" },
           { id: "toggle", label: openDirectories[directoryContextMenu.directory] !== false ? "收起会话列表" : "展开会话列表" },
           { id: "refresh", label: "刷新会话列表" },
-          ...(getNativeBridge()?.revealPath ? [{ id: "reveal", label: "在访达中打开", separatorBefore: true }] : []),
+          ...(getNativeBridge()?.revealPath ? [{ id: "reveal", label: `在${fileManagerName}中打开`, separatorBefore: true }] : []),
           { id: "copy-path", label: "复制文件夹路径", separatorBefore: !getNativeBridge()?.revealPath },
         ]}
         onClose={() => setDirectoryContextMenu(null)}
@@ -1815,14 +1821,15 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
             setOpenDirectories((old) => ({ ...old, [targetDir]: true }));
             void loadDirectory(targetDir);
           } else if (action === "reveal") {
-            void getNativeBridge()?.revealPath(targetDir).catch(() => setError("无法在访达中打开该文件夹。"));
+            void getNativeBridge()?.revealPath(targetDir).catch(() => setError(`无法在${fileManagerName}中打开该文件夹。`));
           } else if (action === "copy-path") {
             const bridge = getNativeBridge();
             const runCopy = bridge?.copyText ? bridge.copyText(targetDir) : navigator.clipboard.writeText(targetDir);
             void runCopy.then(() => setNotice("已复制文件夹路径")).catch(() => setError("复制文件夹路径失败。"));
           }
         }}
-      />}
+      />;
+      })()}
       {(error || session.state.failure) && <div className="conversation__error" role="alert">{error || session.state.failure}<button onClick={() => { setError(""); session.dispatch({ type: "dismissFailure", threadId }); }}>关闭</button></div>}
       {notice && <div className="conversation__notice" role="status">{notice}<button onClick={() => setNotice("")}>关闭</button></div>}
       <div ref={messagesRef} className="conversation__messages" aria-live="polite" onScroll={event => scrollMessages(event.currentTarget)}>
