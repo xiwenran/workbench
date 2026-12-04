@@ -9,7 +9,7 @@ const slice = (text, start, end) => {
   return text.slice(first, last);
 };
 const adaptPaths = text => text.replaceAll('~/Obsidian/PersonalWiki', '<当前已授权知识库>').replaceAll('~/Obsidian/收件箱', '<当前已授权收件箱>').replaceAll('~/Echo', '<显式维护者源项目>').replaceAll('teacher/Echo/知发/融景等多项目', '多个项目').replaceAll('teacher/知发/Echo', '多个项目').replaceAll('teacher/Echo', '多个项目').replaceAll('teacher-skill-simplify-20260804', 'workflow-update-20260804');
-/** 维护者显式生成固定镜像；安装/构建只消费已提交镜像，绝不读取维护者全局目录。 */
+/** 在独立目录生成候选镜像。安装与构建消费已提交资源。维护步骤见 resources/工作流镜像维护说明.md。 */
 export async function prepareEchoWorkflowResources({ echoRoot, supplementalSkillRoot, destination }) {
   for (const value of [echoRoot, supplementalSkillRoot, destination]) if (!path.isAbsolute(value)) throw new Error('发行来源和目标必须显式指定绝对路径');
   const entries = [];
