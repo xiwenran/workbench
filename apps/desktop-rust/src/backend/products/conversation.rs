@@ -24,10 +24,10 @@ impl Task {
             Self::Upload => "upload",
         }
     }
-    fn skill(self) -> &'static str {
+    fn skill(self) -> Option<&'static str> {
         match self {
-            Self::Templates | Self::Upload => "xiaohongshu-product-upload",
-            Self::Drive => "baidu-netdisk",
+            Self::Templates | Self::Upload => Some("xiaohongshu-product-upload"),
+            Self::Drive => None,
         }
     }
 }
@@ -80,7 +80,10 @@ pub(super) fn start(backend: &Backend, input: Start) -> Result<Value, String> {
     };
     let selected = selected_templates(&groups, &input.template_ids)?;
     let wanted = input.task.skill();
-    let skill = skills::managed_skill(engine, &cwd, wanted)?;
+    let skill = match wanted {
+        Some(name) => skills::managed_skill(engine, &cwd, name)?,
+        None => None,
+    };
     if selected.len() + usize::from(skill.is_some()) > attachments::LIMIT {
         return Err("本次所选模板图片过多，请减少选择后重试".into());
     }
@@ -134,8 +137,8 @@ pub(super) fn start(backend: &Backend, input: Start) -> Result<Value, String> {
     let thread = reply["thread"]["id"].as_str().ok_or("商品会话未返回编号")?;
     grant_current_references(backend, thread, &reply["draftState"], &materials)?;
     product_scope(backend, &input.project_id, &cwd, &root)?;
-    if skill.is_none() {
-        reply["notice"] = format!("当前商品会话缺少已启用的 {wanted} 技能。").into();
+    if let Some(name) = wanted.filter(|_| skill.is_none()) {
+        reply["notice"] = format!("当前商品会话缺少已启用的 {name} 技能。").into();
     }
     Ok(reply)
 }
@@ -218,7 +221,8 @@ fn products_conversation_expands_exact_original_template_group() {
     );
     assert!(selected_templates(&groups, &["college-note".into()]).is_err());
     assert!(selected_templates(&groups, &["college".into(), "college".into()]).is_err());
-    assert_eq!(Task::Drive.skill(), "baidu-netdisk");
+    assert_eq!(Task::Drive.skill(), None);
+    assert_eq!(Task::Upload.skill(), Some("xiaohongshu-product-upload"));
 }
 
 #[cfg(test)]
@@ -270,10 +274,7 @@ fn products_conversation_opens_one_native_draft_on_retry() {
     assert_eq!(first["link"]["cwd"], product["path"]);
     assert_eq!(first["link"]["rustReadOnly"], true);
     assert_eq!(first["link"]["rustProductTool"], true);
-    assert_eq!(
-        first["draftState"]["attachments"],
-        json!([{"type":"skill","name":"baidu-netdisk","path":skill}])
-    );
+    assert_eq!(first["draftState"]["attachments"], json!([]));
     let replay = start(
         backend,
         Start {

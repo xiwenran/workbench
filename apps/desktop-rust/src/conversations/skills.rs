@@ -106,7 +106,8 @@ pub(super) fn project_skill(
         (workspace, link["projectId"].as_str(), link["cwd"].as_str())
     else { return Ok(None); };
     let name = if workspace.registered_business_id("products").map_err(|error| error.to_string())?.as_deref() == Some(project) {
-        if link["historySource"]["productWorkspace"]["task"] == "drive" { "baidu-netdisk" } else { "xiaohongshu-product-upload" }
+        if link["historySource"]["productWorkspace"]["task"] == "drive" { return Ok(None); }
+        "xiaohongshu-product-upload"
     } else if workspace.registered_business_id("research").map_err(|error| error.to_string())?.as_deref() == Some(project) {
         "social-research"
     } else {

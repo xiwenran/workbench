@@ -60,7 +60,7 @@ node scripts/social-research.mjs collect '<链接或分享文字>' --output '<�
 
 ## 作品采集与历史素材
 
-- **做法**：在「内容雷达 → 作品采集」粘贴一条作品分享链接或完整分享文字。会话可通过 `tuyan_research.start_collection` 提交 `source: "link"` 和 `input`，再通过 `get_job` 查看同一任务。
+- **做法**：在「内容雷达 → 作品采集」界面粘贴一条作品分享链接或完整分享文字提交采集；终端或原生会话中直接按项目脚本执行（仅仍绑定 `tuyan_research` 的历史旧会话继续通过 `start_collection` / `get_job` 调用）。
 - **状态**：图文和视频下载暂时暂停。采集记录和已保存的素材可继续用于分析。
 - **细则**：见 `references/capabilities.md`「统一入口与研究请求」。
 
