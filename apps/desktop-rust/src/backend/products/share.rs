@@ -339,7 +339,16 @@ fn inspect(
                 .ok_or("原网盘对象无法核对")?;
             let mut object = row.clone();
             if object["isdir"].is_null() {
-                object["isdir"] = object_type(backend, profile, &object, account, guard)?.into();
+                let kind = object_type(&object, |dir, page| {
+                    netdisk::query(
+                        backend,
+                        profile.clone(),
+                        "file_list",
+                        &json!({"dir":dir,"page":page,"expectedAccountId":account}),
+                        guard,
+                    )
+                })?;
+                object["isdir"] = kind.into();
             }
             objects.push(object);
         }
@@ -348,34 +357,34 @@ fn inspect(
 }
 
 fn object_type(
-    backend: &Backend,
-    profile: &netdisk::Profile,
     object: &Value,
-    account: &str,
-    guard: &impl Fn() -> Result<(), String>,
+    list_directory: impl Fn(&str, u64) -> Result<Value, String>,
 ) -> Result<u64, String> {
     let path = object["path"].as_str().ok_or("网盘对象路径无法核对")?;
     let parent = path.rsplit_once('/').ok_or("网盘对象路径无法核对")?.0;
     let dir = if parent.is_empty() { "/" } else { parent };
     let mut pages = HashSet::new();
     for page in 1..=10000 {
-        let result = netdisk::query(
-            backend,
-            profile.clone(),
-            "file_list",
-            &json!({"dir":dir,"page":page,"expectedAccountId":account}),
-            guard,
-        )?;
+        let result = list_directory(dir, page)?;
         let raw = &result["data"]["list"];
         let list = raw.as_array().ok_or("网盘目录无法核对")?;
         if let Some(item) = list
             .iter()
             .find(|item| item["fs_id"] == object["fs_id"] && item["path"] == path)
         {
-            return item["isdir"]
-                .as_u64()
-                .filter(|kind| *kind <= 1)
-                .ok_or("网盘未给出明确的文件或目录类型".into());
+            if let Some(kind @ 0..=1) = item["isdir"].as_u64() {
+                return Ok(kind);
+            }
+            if object["category"] == 6 && (item["category"].is_null() || item["category"] == 6) {
+                // file_list validates the account and the immediate parent of every returned path.
+                let children = list_directory(path, 1)?;
+                if children["data"]["list"].as_array().is_some_and(|rows| {
+                    !rows.is_empty() && rows.iter().all(|child| child["fs_id"] != object["fs_id"])
+                }) {
+                    return Ok(1);
+                }
+            }
+            return Err("网盘未给出明确的文件或目录类型".into());
         }
         if list.is_empty()
             || result["data"]["hasMore"] == false
@@ -744,6 +753,28 @@ fn reconcile(
             .map_err(|_| "回查时间无法保存")?,
     );
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn product_share_directory_requires_distinct_children_when_type_is_missing() {
+    let object = json!({"fs_id":"123","path":"/课程/单课","category":6,"isdir":null});
+    let child = json!({"fs_id":"456","path":"/课程/单课/课件.pptx"});
+    let resolve = |object: &Value, children: Value| {
+        object_type(object, |path, page| {
+            assert_eq!(page, 1);
+            match path {
+                "/课程" => Ok(json!({"data":{"list":[object]}})),
+                "/课程/单课" => Ok(json!({"data":{"list":children}})),
+                _ => panic!("unexpected directory {path}"),
+            }
+        })
+    };
+    assert_eq!(resolve(&object, json!([child])).unwrap(), 1);
+    assert!(resolve(&object, json!([])).is_err());
+    assert!(resolve(&object, json!([object])).is_err());
+    let file = json!({"fs_id":"123","path":"/课程/单课","category":4});
+    assert!(resolve(&file, json!([child])).is_err());
 }
 
 #[cfg(test)]
