@@ -7,12 +7,12 @@ description: "小红书千帆商品上传 Skill：支持商品图制作、新建
 
 ## 工作台会话入口
 
-工作台新会话直接以原生 Codex 运行，优先使用本包 `scripts/upload.py` 与本机标准 CLI（飞书 `lark-cli`、百度网盘 `baidu-drive` / `bdpan` 等），不再依赖工作台私有宿主工具；仅在仍绑定 `tuyan_product` 的历史旧会话里沿用其接口（如 `operation="workspace"` / `create_batch` / `save_template` / `check_connection`）。
+工作台新会话直接以原生 Codex 运行，优先使用本包 `scripts/upload.py`、本机飞书 `lark-cli` 与工作台已接入的百度官方网盘 MCP（`workbench_baidu_netdisk`：`user_info` / `get_quota` / `file_list` / `file_meta` / `file_keyword_search` / `file_sharelink_set`），无需重新授权百度网盘，也不再依赖旧的私有宿主工具 `tuyan_product`（仅仍在旧会话里存在时沿用）。
 
 - 制作商品图片时查看已选参考和真实资料，使用当前会话可用的图片生成能力；缺少出图能力时报告实际缺项，不以文字占位图冒充已确认商品设计。规格图走包内脚本合成，结果实际保存并核对后再返回文件链接。
 - 商品上传继续走本包的 `scripts/upload.py` 与下述批准流程。先核对本机 Python、Playwright 和本人的飞书工具授权，读取公开配置组装本轮工作目录的配置。运行依赖、飞书身份或店铺状态不足时说明具体缺项，不猜测或跳过。
 
-按用户请求选择流程。将本地资料上传到百度网盘、续传、核对到账或创建分享链接时，直接使用标准 `baidu-drive`（`bdpan`）Skill。千帆商品流程使用已核验的发货登记，按已授权的商品与分项执行。页面模式不扩大本轮用户授权，也不把生成图片或保存模板自动升级为店铺写入。
+按用户请求选择流程。查询全盘网盘目录或创建发货分享链接时，直接调用工作台已接入的百度官方网盘 MCP（`workbench_baidu_netdisk`），不要退回仅限应用目录的命令行工具。千帆商品流程使用已核验的发货登记，按已授权的商品与分项执行。页面模式不扩大本轮用户授权，也不把生成图片或保存模板自动升级为店铺写入。
 
 ## 连接与任务范围
 

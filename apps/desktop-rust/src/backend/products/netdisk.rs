@@ -2,6 +2,7 @@ use super::{settings, Backend};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
+pub(crate) mod mcp_bridge;
 mod read;
 mod wire;
 use read::Query;
@@ -20,7 +21,7 @@ pub(super) struct Profile {
 }
 
 impl Profile {
-    fn token(&self) -> Result<&str, String> {
+    pub(super) fn token(&self) -> Result<&str, String> {
         if self.url != format!("{ORIGIN}/sse") {
             return Err("请先保存百度网盘官方资料连接地址".into());
         }

@@ -92,8 +92,16 @@ impl Session {
         token: &str,
         guard: &impl Fn() -> Result<(), String>,
     ) -> Result<Self, String> {
+        Self::connect_with_lifetime(token, SESSION_LIFE, guard)
+    }
+
+    pub(super) fn connect_with_lifetime(
+        token: &str,
+        lifetime: Duration,
+        guard: &impl Fn() -> Result<(), String>,
+    ) -> Result<Self, String> {
         guard()?;
-        let deadline = Instant::now() + SESSION_LIFE;
+        let deadline = Instant::now() + lifetime;
         let mut url = Url::parse(&format!("{ORIGIN}/sse")).map_err(|_| FAILURE)?;
         url.query_pairs_mut().append_pair("access_token", token);
         let stream = Stream::open(&url)?;

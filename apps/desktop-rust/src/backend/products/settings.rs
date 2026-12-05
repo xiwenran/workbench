@@ -127,6 +127,8 @@ pub(in crate::backend) fn apply(
                 })
                 .map_err(|error| error.to_string())?;
             let updated_revision = revision_for(&saved);
+            drop(lock);
+            netdisk::mcp_bridge::sync_and_reload(&backend.engine);
             public_view(saved, secrets, vault.is_ok(), updated_revision)
         }
         Action::SetSecret { slot, value } => {
@@ -137,6 +139,10 @@ pub(in crate::backend) fn apply(
                 .map_err(|_| "商品凭据未能保存，请检查本机凭据目录")?;
             let (current, latest) = read_current(app)?;
             let revision = revision_for(&current);
+            drop(lock);
+            if matches!(slot, Slot::McpToken) {
+                netdisk::mcp_bridge::sync_and_reload(&backend.engine);
+            }
             public_view(
                 current,
                 read_secrets(latest.as_ref().map(Option::as_ref)),

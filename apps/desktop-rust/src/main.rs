@@ -74,8 +74,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     if args.next_if(|arg| arg == "--render-handdraw").is_some() {
         return media::video::handdraw::render_command(args);
     }
+    if args.next_if(|arg| arg == "--mcp-baidu-netdisk").is_some() {
+        return backend::netdisk_mcp_bridge::command(args);
+    }
     Err(
-        "请选择 --native、--check-window、--check-codex、--compose-screen、--prepare-visual-previews、--assemble-video 或 --render-handdraw".into(),
+        "请选择 --native、--check-window、--check-codex、--compose-screen、--prepare-visual-previews、--assemble-video、--render-handdraw 或 --mcp-baidu-netdisk".into(),
     )
 }
 

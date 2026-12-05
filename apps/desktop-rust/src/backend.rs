@@ -47,6 +47,7 @@ mod knowledge_lint;
 mod project_initialization;
 mod github;
 mod products;
+pub(crate) use products::netdisk_mcp_bridge;
 pub(crate) mod mobile_douyin;
 pub(crate) use mobile_douyin::conversation::spec as mobile_tool_spec;
 pub(crate) use products::{compatible_sku_snapshot, SkuValue};
@@ -519,6 +520,9 @@ impl Server {
         let launch_code = random_token()?;
         let confirmed_requests = Arc::new(AtomicU8::new(0));
         let selected_images = crate::conversations::preview::SelectedImages::open(&engine.app_data);
+        if !cfg!(test) {
+            let _ = products::netdisk_mcp_bridge::sync_codex_config(&engine.codex_home, &engine.app_data);
+        }
         let queues = turn_queue::open(&engine.app_data)?;
         let closing = Arc::new(AtomicBool::new(false));
         let backend = Arc::new(Backend {
