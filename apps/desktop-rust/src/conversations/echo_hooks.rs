@@ -8,7 +8,9 @@ use std::{io::ErrorKind, path::Path, sync::Mutex};
 
 #[path = "echo_hook_settings.rs"]
 mod settings;
-pub(crate) use settings::{check_source, import_bundle, set_enabled, status, CURRENT_VERSION};
+pub(crate) use settings::{
+    check_source, import_bundle, prune_obsolete, set_enabled, status, CURRENT_VERSION,
+};
 
 const INVALID: &str = "旧工作台的 Echo 检查登记无法核对";
 static SETTINGS_LOCK: Mutex<()> = Mutex::new(());

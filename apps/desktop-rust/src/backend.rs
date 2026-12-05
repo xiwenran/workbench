@@ -522,6 +522,7 @@ impl Server {
         let selected_images = crate::conversations::preview::SelectedImages::open(&engine.app_data);
         if !cfg!(test) {
             let _ = products::netdisk_mcp_bridge::sync_codex_config(&engine.codex_home, &engine.app_data);
+            let _ = crate::conversations::echo_hooks::prune_obsolete(&engine);
         }
         let queues = turn_queue::open(&engine.app_data)?;
         let closing = Arc::new(AtomicBool::new(false));

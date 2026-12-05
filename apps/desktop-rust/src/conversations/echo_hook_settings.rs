@@ -448,7 +448,191 @@ pub(crate) fn import_bundle(engine: &Engine, version: u64) -> Result<Value, Stri
     let _guard = SETTINGS_LOCK.lock().map_err(|_| INVALID)?;
     let (before, settings) = read_settings(engine)?;
     import_bundle_inner(engine, version, before, settings, None)?;
+    let _ = prune_obsolete_locked(engine);
     status_inner(engine)
+}
+
+pub(crate) fn prune_obsolete(engine: &Engine) -> Result<usize, String> {
+    let _guard = SETTINGS_LOCK.lock().map_err(|_| INVALID)?;
+    prune_obsolete_locked(engine)
+}
+
+fn prune_obsolete_locked(engine: &Engine) -> Result<usize, String> {
+    prune_obsolete_at(
+        &engine.app_data,
+        &engine.codex_home,
+        engine.runtime.version(),
+    )
+}
+
+fn active_hook_hashes(app_data: &Path, settings: &Value, engine_version: &str) -> HashSet<String> {
+    let mut keep = HashSet::new();
+    let adapters = settings.get("workdirAdapters").and_then(Value::as_object);
+    let mut add = |hash: &str| {
+        if valid_hash(hash) {
+            keep.insert(hash.to_owned());
+            if let Some(mapped) = adapters
+                .and_then(|map| map.get(hash))
+                .and_then(Value::as_str)
+                .filter(|v| valid_hash(v))
+            {
+                keep.insert(mapped.to_owned());
+            }
+        }
+    };
+    if let Some(selected) = settings.get("selectedSha256").and_then(Value::as_str) {
+        add(selected);
+    }
+    if let Ok(Some(bytes)) = read_optional(app_data, "codex-managed-conversation-links.json") {
+        if let Ok(parsed) = serde_json::from_slice::<Value>(&bytes) {
+            let items: Vec<&Value> = match &parsed {
+                Value::Array(arr) => arr.iter().collect(),
+                Value::Object(obj) => match obj.get("threads") {
+                    Some(Value::Array(arr)) => arr.iter().collect(),
+                    Some(Value::Object(map)) => map.values().collect(),
+                    _ => obj.values().collect(),
+                },
+                _ => Vec::new(),
+            };
+            for link in items {
+                let Some(binding) = link.get("echoHooks").and_then(Value::as_object) else {
+                    continue;
+                };
+                if binding.get("engineVersion").and_then(Value::as_str) != Some(engine_version) {
+                    continue;
+                }
+                if let Some(hash) = binding.get("sha256").and_then(Value::as_str) {
+                    add(hash);
+                }
+            }
+        }
+    }
+    keep
+}
+
+fn prune_obsolete_at(
+    app_data: &Path,
+    codex_home: &Path,
+    engine_version: &str,
+) -> Result<usize, String> {
+    if codex_home != app_data.join("codex")
+        || dunce::canonicalize(codex_home).ok().as_deref() != Some(codex_home)
+    {
+        return Ok(0);
+    }
+    let Some(settings_before) = read_optional(app_data, SETTINGS)? else {
+        return Ok(0);
+    };
+    let mut settings = parse(Some(&settings_before), json!({"enabled":false,"owned":[]}))?;
+    let owned = settings["owned"].as_array().ok_or(INVALID)?;
+    if owned.is_empty() {
+        return Ok(0);
+    }
+    let keep = active_hook_hashes(app_data, &settings, engine_version);
+    if keep.is_empty() {
+        return Ok(0);
+    }
+    let stale_count = owned
+        .iter()
+        .filter(|row| {
+            row["sha256"]
+                .as_str()
+                .is_none_or(|hash| !keep.contains(hash))
+        })
+        .count();
+    if stale_count == 0 {
+        return Ok(0);
+    }
+    let Some(hooks_before) = read_optional(codex_home, HOOKS)? else {
+        return Ok(0);
+    };
+    let tree = parse(Some(&hooks_before), json!({"hooks":{}}))?;
+    verify_owned(&tree, owned)?;
+
+    let mut owned_by_slot: BTreeMap<(&str, usize), &Value> = BTreeMap::new();
+    for row in owned {
+        let event = row["event"].as_str().ok_or(INVALID)?;
+        let index = row["index"]
+            .as_u64()
+            .and_then(|v| usize::try_from(v).ok())
+            .ok_or(INVALID)?;
+        owned_by_slot.insert((event, index), row);
+    }
+
+    let mut new_tree_hooks = serde_json::Map::new();
+    let mut new_raw_events: BTreeMap<String, Box<RawValue>> = BTreeMap::new();
+    let mut new_owned: Vec<Value> = Vec::new();
+    let raw_root: BTreeMap<String, Box<RawValue>> =
+        serde_json::from_slice(&hooks_before).map_err(|_| INVALID)?;
+
+    for (event, groups) in tree["hooks"].as_object().ok_or(INVALID)? {
+        let arr = groups.as_array().ok_or(INVALID)?;
+        let mut kept_groups: Vec<Value> = Vec::new();
+        let mut kept_raw_groups: Vec<Box<RawValue>> = Vec::new();
+        for (old_idx, group) in arr.iter().enumerate() {
+            if let Some(row) = owned_by_slot.get(&(event.as_str(), old_idx)) {
+                let hash = row["sha256"].as_str().ok_or(INVALID)?;
+                if !keep.contains(hash) {
+                    continue;
+                }
+                let new_idx = kept_groups.len();
+                let command = row["command"].as_str().ok_or(INVALID)?;
+                let ordered =
+                    String::from_utf8(ordered_definition(group, command)?).map_err(|_| INVALID)?;
+                kept_raw_groups.push(RawValue::from_string(ordered).map_err(|_| INVALID)?);
+                kept_groups.push(group.clone());
+                let mut updated = (*row).clone();
+                updated["index"] = (new_idx as u64).into();
+                new_owned.push(updated);
+            } else {
+                let raw = serde_json::value::to_raw_value(group).map_err(|_| INVALID)?;
+                kept_raw_groups.push(raw);
+                kept_groups.push(group.clone());
+            }
+        }
+        if !kept_groups.is_empty() {
+            new_tree_hooks.insert(event.clone(), Value::Array(kept_groups));
+            new_raw_events.insert(
+                event.clone(),
+                serde_json::value::to_raw_value(&kept_raw_groups).map_err(|_| INVALID)?,
+            );
+        }
+    }
+
+    let mut rebuilt_root = raw_root;
+    rebuilt_root.insert(
+        "hooks".into(),
+        serde_json::value::to_raw_value(&new_raw_events).map_err(|_| INVALID)?,
+    );
+    let new_tree = json!({"hooks": new_tree_hooks});
+    verify_owned(&new_tree, &new_owned)?;
+
+    settings["owned"] = Value::Array(new_owned);
+    if let Some(adapters) = settings
+        .get_mut("workdirAdapters")
+        .and_then(Value::as_object_mut)
+    {
+        adapters.retain(|orig, mapped| {
+            keep.contains(orig)
+                && mapped
+                    .as_str()
+                    .is_some_and(|target| keep.contains(target))
+        });
+    }
+
+    write_config(
+        codex_home,
+        HOOKS,
+        &rebuilt_root,
+        Some(hooks_before.as_slice()),
+    )?;
+    write_config(
+        app_data,
+        SETTINGS,
+        &settings,
+        Some(settings_before.as_slice()),
+    )?;
+    Ok(stale_count)
 }
 
 fn import_bundle_inner(
@@ -926,5 +1110,77 @@ mod tests {
         assert!(!register(&mut tree, &mut owned, &bundle, directory).unwrap());
         tree["hooks"]["Stop"][1]["hooks"][0]["command"] = "tampered".into();
         assert!(verify_owned(&tree, &owned).is_err());
+    }
+
+    #[test]
+    fn prune_obsolete_removes_dead_packages_and_preserves_active_and_custom_hooks() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_data = dunce::canonicalize(dir.path()).unwrap();
+        let codex_home = app_data.join("codex");
+        fs::create_dir_all(&codex_home).unwrap();
+
+        let dead_old_engine = "1".repeat(64);
+        let dead_orphan = "2".repeat(64);
+        let active_selected = "3".repeat(64);
+        let active_session = "4".repeat(64);
+
+        let custom = json!({"hooks":[{"type":"command","command":"user-custom-hook","timeout":10}]});
+        let g_dead1 = json!({"matcher":"Bash","hooks":[{"type":"command","command":"dead-old-engine","timeout":30}]});
+        let g_dead2 = json!({"matcher":"Bash","hooks":[{"type":"command","command":"dead-orphan","timeout":30}]});
+        let g_sel = json!({"matcher":"Bash","hooks":[{"type":"command","command":"active-selected","timeout":30}]});
+        let g_sess = json!({"hooks":[{"type":"command","command":"active-session","timeout":30}]});
+        let g_dead_stop = json!({"hooks":[{"type":"command","command":"dead-stop","timeout":30}]});
+
+        let tree = json!({
+            "hooks": {
+                "PreToolUse": [g_dead1, custom, g_dead2, g_sel],
+                "Stop": [g_dead_stop],
+                "UserPromptSubmit": [g_sess]
+            }
+        });
+        let owned = vec![
+            owned_row(&dead_old_engine, "PreToolUse", 0, &g_dead1).unwrap(),
+            owned_row(&dead_orphan, "PreToolUse", 2, &g_dead2).unwrap(),
+            owned_row(&active_selected, "PreToolUse", 3, &g_sel).unwrap(),
+            owned_row(&dead_old_engine, "Stop", 0, &g_dead_stop).unwrap(),
+            owned_row(&active_session, "UserPromptSubmit", 0, &g_sess).unwrap(),
+        ];
+        let settings = json!({
+            "enabled": true,
+            "selectedSha256": active_selected,
+            "owned": owned
+        });
+        let links = json!([
+            {"threadId": "t-old", "echoHooks": {"sha256": dead_old_engine, "engineVersion": "0.163.0", "adapterVersion": 2}},
+            {"threadId": "t-live", "echoHooks": {"sha256": active_session, "engineVersion": "0.169.1", "adapterVersion": 2}}
+        ]);
+
+        fs::write(codex_home.join(HOOKS), serde_json::to_vec_pretty(&tree).unwrap()).unwrap();
+        fs::write(app_data.join(SETTINGS), serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
+        fs::write(
+            app_data.join("codex-managed-conversation-links.json"),
+            serde_json::to_vec_pretty(&links).unwrap(),
+        )
+        .unwrap();
+
+        let removed = prune_obsolete_at(&app_data, &codex_home, "0.169.1").unwrap();
+        assert_eq!(removed, 3);
+
+        let after_hooks: Value = serde_json::from_slice(&fs::read(codex_home.join(HOOKS)).unwrap()).unwrap();
+        let after_settings: Value = serde_json::from_slice(&fs::read(app_data.join(SETTINGS)).unwrap()).unwrap();
+        let after_owned = after_settings["owned"].as_array().unwrap();
+
+        assert_eq!(after_hooks["hooks"]["PreToolUse"], json!([custom, g_sel]));
+        assert!(after_hooks["hooks"].get("Stop").is_none());
+        assert_eq!(after_hooks["hooks"]["UserPromptSubmit"], json!([g_sess]));
+        assert_eq!(after_owned.len(), 2);
+        assert_eq!(after_owned[0]["sha256"], active_selected);
+        assert_eq!(after_owned[0]["index"], 1);
+        assert_eq!(after_owned[1]["sha256"], active_session);
+        assert_eq!(after_owned[1]["index"], 0);
+        verify_owned(&after_hooks, after_owned).unwrap();
+
+        // 幂等：再次调用返回 0
+        assert_eq!(prune_obsolete_at(&app_data, &codex_home, "0.169.1").unwrap(), 0);
     }
 }
