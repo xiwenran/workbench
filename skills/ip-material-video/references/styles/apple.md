@@ -22,8 +22,10 @@
    - **③ 第三节奏（10%–20%）**：无框大字、句内活组件、高反差双栏对比与数据跳步，用于开场立题、转折对比与收官。
 6. **可读 DOM 防字糊边界**：
    - 仅需要读清细节文字的 DOM 界面与推近镜头严禁 `rotateX`/`rotateY` 3D 倾斜、底层不叠 `<canvas>`；纯氛围视觉图或立体装饰不受限。非激活拍在切页过渡结束后严格切回 `display: none`，严禁留 `opacity: 0` 隐形图层。
-7. **字体与双画幅字号底线**：
-   - 中文 `PingFang SC` 无衬线，等宽数字/代码 `SF Mono / Menlo`；手机端 3:4（`1080×1440`）大数字 `≥108px`、主标 `≥52px`、卡片标题 `≥32px`、正文 `≥24px`，左右安全边 `≥64px`（16:9 `≥80px`）。
+7. **字体、双画幅字号与 3:4 竖屏防空洞底线**：
+   - 中文 `PingFang SC` 无衬线，等宽数字/代码 `SF Mono / Menlo`；手机端 3:4（`1080×1440`）大数字 `≥108px`、主标 `≥52px`、卡片标题 `≥32px`、正文 `≥24px`，左右安全边 `≥64px`（16:9 `≥80px`）；
+   - **3:4 竖屏禁止把小内容块挤在正中间留出上下两大块白边**：非纯呼吸镜主内容须纵向舒展占据有效高度（`1188px`）的 `72%–88%`；`stills_sheet.py` 自动检测纵向填充率 `< 60%` 且单侧空洞 `> 210px` 时直接拦停。
+   - **图片走路径引用，严禁 Base64 内联**：避免把单个 HTML 撑到几 MB 烧 Token 与拖慢解析。
 
 ---
 
@@ -66,12 +68,14 @@ HTML 高定动效段统一由 `scripts/keynote_stage.js` 驱动，切拍窗口�
 
 ---
 
-## 五、唯一默认工具链与极速 5 步流
+## 五、两步极速总控与无损换轨（唯一默认入口）
 
-1. **写精简 JSON 剧本（特殊镜段用 `custom` ＋ 144 动效）**：复用 [templates/keynote-stage.html](../../templates/keynote-stage.html) 与 `scripts/keynote_stage.js`，参照 [templates/keynote-plan.example.json](../../templates/keynote-plan.example.json) 。
-2. **0 Token 自动质检**：`python3 <本Skill>/scripts/lint_flow.py --plan plan.json`（自动拦截相邻重复切页、`zoom-through` 超 1 次、等长节拍、纸张皮肤、对比卡多余小胶囊、跨镜胶囊泛滥及高重合字幕）。
-3. **2 秒 9 宫格联系表预检（含切页中间帧与镜内渐进帧）**：`python3 <本Skill>/scripts/stills_sheet.py stage.html --plan plan.json --out sheet.png`（亲眼审图确认无穿帮再渲染视频）。
-4. **分级极速内存管道渲染（零磁盘 PNG 读写 ＋ 按位移自动开关 180° 线性光快门模糊）**：
-   - 审样草稿（~13 秒）：`python3 <本Skill>/scripts/render_fast.py stage.html --plan plan.json --out draft.mp4 --aspect 3:4 --draft`
-   - 正式高清（1080×1440 @ 30fps，默认 2 并发稳健管道，~35 秒）：`python3 <本Skill>/scripts/render_fast.py stage.html --plan plan.json --out final.mp4 --aspect 3:4 --audio mix.wav`
-5. **双轨分流封装**：开头高冲击段、UI 特写与信息拆解段走本引擎，长实拍/官网 MP4 录屏段走 FFmpeg 原生直出拼装；有旁白走 `sfx_mixer.py` 统一混音，无旁白配干净完整音乐 ＋ 1–3 处关键轻音效。
+1. **配音词级对齐（有旁白时，1 条命令替代手工排错）**：
+   `python3 <本Skill>/scripts/build_video.py prep --audio narration.mp3 --out-dir ./video`
+   （自动转 48kHz WAV ＋ 复用本地 `mlx-whisper` 缓存对齐 ＋ 输出精简 `sentences.txt`）。
+2. **写精简 JSON 剧本（短样与全片共用同一份 `plan.json`）**：复用 [templates/keynote-stage.html](../../templates/keynote-stage.html) 与 `scripts/keynote_stage.js`，特殊镜段可传 `--stage custom.html` 或在 `kind: "custom"` 直插 144 动效组件。
+3. **一键短样 / 一键全片（串联质检 → 2 秒联系表与 3:4 空洞检测 → 柔和默认 BGM 混音 → 2 并发极速渲染 → 导出 SRT）**：
+   - 15 秒短样：`python3 <本Skill>/scripts/build_video.py render --plan plan.json --out-dir ./video --audio narration.wav --sample 15 [--draft]`
+   - 正式全片：确认短样后不重写前 15 秒代码，去掉 `--sample 15` 直接跑同一命令出完整成片。
+4. **声音锁定与 1 秒无损换轨**：有旁白模式默认锁定柔和无重鼓点的苹果纯乐（`assets/narrative-reference/audio/music.wav`，避免强鼓点叠人声侧链退让发怪；强鼓点留给无旁白快剪）；需要换配乐时跑 `build_video.py remux-audio` 1 秒无损直换音轨，永不重渲画面。
+5. **双轨分流封装**：开头高冲击段、UI 特写与信息拆解段走本引擎，长实拍/官网 MP4 录屏段走 FFmpeg 原生直出拼装。

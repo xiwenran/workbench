@@ -33,17 +33,19 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
    - **按素材分流极速渲染**：HTML 高定动画段统一走 `scripts/render_fast.py`（内存管道零磁盘 PNG 读写，审样 `--draft` 约 13 秒，正式 1080p30 默认 2 并发约 35 秒）；现成官网 MP4/实拍录屏段走 FFmpeg 原生直出拼装。
    - **主标与短字幕**：重点大字/大数字置顶、说明放正下方；有旁白时底部配 6–12 字语义短句（画面已完整表达时自动隐藏），无旁白时自动回收底部字幕留白区。
    - **长视频前置核对**：超过 3 分钟的长视频，先输出精简分镜素材表给用户核对，确认后再渲染。
-4. **预检 ＋ 2 秒联系表 ＋ 10–15 秒短样验收**
-   - 渲染前运行 `python3 <本Skill>/scripts/lint_flow.py --plan plan.json`（或传统时间轴走 `lint_events.py --events events.json --fix`）通过 0 Token 自动质检。
-   - 先跑 `python3 <本Skill>/scripts/stills_sheet.py stage.html --plan plan.json --out sheet.png` 2 秒出 9 宫格联系表（含切页中间帧与镜内渐进帧），亲眼审图确认零压字、零出画再渲染。
-   - 产出 **10–15 秒连续短样**（有旁白含原声＋BGM 退让＋轻柔 SFX；无旁白含配乐＋关键轻音效），导出 MP4 推预览确认后再扩完整片。
+4. **两步总控一键出短样与全片（消灭零散摸索与重复重写）**
+   - **Step A · 配音词级对齐（有旁白时）**：`python3 <本Skill>/scripts/build_video.py prep --audio narration.mp3 --out-dir ./video`（一键转 WAV ＋ 复用本地 `mlx-whisper` 缓存对齐 ＋ 输出精简句表 `sentences.txt`，不再把 100KB `words.json` 灌进上下文）。
+   - **Step B · 短样与全片共用同一份 `plan.json`**：
+     - 15 秒短样：`python3 <本Skill>/scripts/build_video.py render --plan plan.json --out-dir ./video --audio narration.wav --sample 15`（一键串联 `lint_flow.py` 质检 → 2 秒 `stills_sheet.py` 联系表与 3:4 空洞检测 → 柔和无重鼓点苹果默认 BGM 混音 → `render_fast.py` 2 并发极速渲染 → 导出 SRT）；
+     - 批准扩全片：**不重写前 15 秒代码**，补全后续分镜后去掉 `--sample 15` 直接跑同一命令出完整成片；需换配乐时用 `build_video.py remux-audio` 1 秒无损换轨，永不重渲画面。
+   - **禁止图片 Base64 内联**：HTML 与剧本一律引用本地相对/绝对路径，禁止把图片编码成 Base64 塞进 MB 级单文件 HTML。
 5. **扩完整片与交付**
    - 沿用短样确认的视觉与混音基准扩完整片，优先用工作台内置 FFmpeg（`libass`/`libx264`）快速封装。
    - 逐镜抽帧核验无压字、无偏行、无穿帮后，交付 MP4、字幕（如有）、分镜、素材来源与制作回执，并**默认同步归档一份可直接复制发送的成品包到 `~/Downloads/{YYYY-MM-DD}-{选题名}/`**（含成片 MP4、`subtitles.srt`、对应画幅 `3:4` 或 `16:9` 封面图、`发布文案.txt` 及同题贴图组）。
 
 ## 底线闸门
 
-- **纯净无框构图**：采用现代无框/满幅版式，零顶部细条、零 `01 / xxx` 眉标角标、零四周实线外框、禁卡片内重复堆叠总结小胶囊，重点大字/大数字置顶。
+- **纯净无框构图与 3:4 竖屏防空洞**：采用现代无框/满幅版式，零顶部细条、零 `01 / xxx` 眉标角标、零四周实线外框、禁卡片内重复堆叠总结小胶囊，重点大字/大数字置顶；3:4 竖屏非呼吸镜主内容须舒展占据有效高度 `≥ 62%`（由联系表自动拦截上下大白边）。
 - **坐标实测与防字糊**：真实截图高亮与圈注走 Vision OCR 实测坐标；需看清细节小字的 DOM 界面严禁 3D 倾斜与底叠 canvas，非激活拍严格 `display: none`。
 - **字幕零撞车**：有旁白时 3:4 抬高至 `bottom: 84px`（16:9 `bottom: 88px`），主体下沿留白 `≥180px`，画面重合 ≥ 60% 自动隐藏，句末标点随前文。
 - **声音合规**：有旁白优先本人连贯原声并走 `sfx_mixer.py` 混音；密钥与私人音色编号不入工程。

@@ -279,45 +279,46 @@
         .ks-inline-row { display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 20px; margin: 18px 0; }
         .ks-toggle { position: relative; display: inline-flex; align-items: center; width: 132px; height: 70px; border-radius: 999px; padding: 7px; vertical-align: middle; }
         .ks-toggle-knob { width: 56px; height: 56px; border-radius: 999px; background: #FFFFFF; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22); }
-        /* 无实线外框面板 */
-        .ks-panel { width: ${isPortrait ? 900 : 1140}px; border-radius: 34px; padding: ${isPortrait ? '44px 46px' : '42px 54px'}; position: relative; overflow: hidden; }
-        .ks-ui-title { font-size: ${isPortrait ? 44 : 48}px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 14px; }
-        .ks-ui-desc { font-size: 26px; line-height: 1.48; margin-bottom: 32px; }
-        .ks-action-bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 24px; border-radius: 22px; }
-        .ks-cmd { font-family: "SF Mono", Menlo, monospace; font-size: 24px; }
-        .ks-btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; min-width: 210px; height: 68px; padding: 0 32px; border-radius: 18px; font-size: 26px; font-weight: 600; }
+        /* 无实线外框面板（3:4 竖屏纵向舒展，杜绝上下大白边） */
+        .ks-panel { width: ${isPortrait ? 920 : 1140}px; ${isPortrait ? 'min-height: 660px; display: flex; flex-direction: column; justify-content: space-between;' : ''} border-radius: 34px; padding: ${isPortrait ? '56px 48px' : '42px 54px'}; position: relative; overflow: hidden; }
+        .ks-ui-title { font-size: ${isPortrait ? 48 : 48}px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 18px; }
+        .ks-ui-desc { font-size: ${isPortrait ? 28 : 26}px; line-height: 1.52; margin-bottom: 36px; }
+        .ks-action-bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 22px 26px; border-radius: 22px; }
+        .ks-cmd { font-family: "SF Mono", Menlo, monospace; font-size: 25px; }
+        .ks-btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; min-width: 210px; height: 72px; padding: 0 32px; border-radius: 18px; font-size: 26px; font-weight: 600; }
         .ks-btn-fill { position: absolute; left: 50%; top: 50%; width: 320px; height: 320px; border-radius: 999px; transform: translate(-50%, -50%) scale(0); pointer-events: none; }
         .ks-btn-label { position: relative; z-index: 2; }
-        .ks-result-strip { margin-top: 24px; padding: 20px 26px; border-radius: 18px; display: flex; align-items: center; justify-content: space-between; font-size: 25px; font-weight: 600; }
+        .ks-result-strip { margin-top: 28px; padding: 24px 28px; border-radius: 18px; display: flex; align-items: center; justify-content: space-between; font-size: 26px; font-weight: 600; }
         .ks-cursor { position: absolute; width: 36px; height: 36px; pointer-events: none; z-index: 20; }
-        /* 大数字置顶，说明放正下方，零实线边框 */
-        .ks-metrics { display: grid; grid-template-columns: ${isPortrait ? '1fr' : '1fr 1fr'}; gap: 28px; width: ${isPortrait ? 880 : 1260}px; }
-        .ks-metric-card { border-radius: 32px; padding: 42px 46px; position: relative; overflow: hidden; }
-        .ks-metric-v { font-family: "SF Mono", Menlo, monospace; font-size: ${isPortrait ? 112 : 116}px; font-weight: 800; line-height: 1.02; letter-spacing: -0.04em; }
-        .ks-metric-k { font-size: 30px; font-weight: 600; margin-top: 18px; }
-        .ks-metric-note { font-size: 24px; margin-top: 10px; }
-        .ks-metric-bar { margin-top: 26px; height: 8px; border-radius: 999px; overflow: hidden; }
+        /* 大数字置顶，说明放正下方，零实线边框（3:4 纵向舒展至 75%+ 有效高度） */
+        .ks-metrics { display: grid; grid-template-columns: ${isPortrait ? '1fr' : '1fr 1fr'}; gap: ${isPortrait ? 34 : 28}px; width: ${isPortrait ? 920 : 1260}px; }
+        .ks-metric-card { border-radius: 34px; padding: ${isPortrait ? '54px 48px' : '42px 46px'}; ${isPortrait ? 'min-height: 326px; display: flex; flex-direction: column; justify-content: center;' : ''} position: relative; overflow: hidden; }
+        .ks-metric-v { font-family: "SF Mono", Menlo, monospace; font-size: ${isPortrait ? 128 : 116}px; font-weight: 800; line-height: 1.02; letter-spacing: -0.04em; }
+        .ks-metric-k { font-size: ${isPortrait ? 34 : 30}px; font-weight: 600; margin-top: 20px; }
+        .ks-metric-note { font-size: ${isPortrait ? 26 : 24}px; margin-top: 12px; }
+        .ks-metric-bar { margin-top: 30px; height: 10px; border-radius: 999px; overflow: hidden; }
         .ks-metric-bar-fill { height: 100%; border-radius: 999px; }
         /* 单图高清推镜 */
-        .ks-media-stage { width: ${isPortrait ? 900 : 1280}px; display: flex; flex-direction: column; align-items: center; gap: 34px; }
-        .ks-media-frame { width: 100%; height: ${isPortrait ? 700 : 580}px; border-radius: 34px; overflow: hidden; position: relative; }
+        .ks-media-stage { width: ${isPortrait ? 920 : 1280}px; display: flex; flex-direction: column; align-items: center; gap: ${isPortrait ? 38 : 34}px; }
+        .ks-media-frame { width: 100%; height: ${isPortrait ? 780 : 580}px; border-radius: 34px; overflow: hidden; position: relative; }
         .ks-media-img { width: 100%; height: 100%; object-fit: cover; display: block; transform-origin: 50% 45%; }
         .ks-media-img.contain { object-fit: contain; padding: 24px; }
-        .ks-media-caption { text-align: center; max-width: ${isPortrait ? 860 : 1120}px; }
-        .ks-media-headline { font-size: ${isPortrait ? 52 : 58}px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.22; }
-        .ks-media-sub { font-size: 26px; font-weight: 500; margin-top: 14px; line-height: 1.45; }
-        /* 多图错位扇形立体展示（继承旧版 appfan 高级层次） */
-        .ks-fan-wrap { position: relative; width: ${isPortrait ? 920 : 1440}px; height: ${isPortrait ? 690 : 560}px; display: flex; align-items: center; justify-content: center; }
-        .ks-fan-card { position: absolute; border-radius: 30px; overflow: hidden; background: #FFFFFF; }
+        .ks-media-caption { text-align: center; max-width: ${isPortrait ? 880 : 1120}px; }
+        .ks-media-headline { font-size: ${isPortrait ? 56 : 58}px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.22; }
+        .ks-media-sub { font-size: ${isPortrait ? 28 : 26}px; font-weight: 500; margin-top: 16px; line-height: 1.48; }
+        /* 多图错位扇形立体展示（3:4 舒展填满上中区） */
+        .ks-fan-wrap { position: relative; width: ${isPortrait ? 940 : 1440}px; height: ${isPortrait ? 770 : 560}px; display: flex; align-items: center; justify-content: center; }
+        .ks-fan-card { position: absolute; border-radius: 32px; overflow: hidden; background: #FFFFFF; }
         .ks-fan-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
-        /* 无框高反差双栏/上下对比（split-compare） */
-        .ks-compare { width: ${isPortrait ? 900 : 1420}px; display: grid; grid-template-columns: ${isPortrait ? '1fr' : '1fr 1fr'}; gap: 26px; }
-        .ks-compare-col { border-radius: 32px; padding: ${isPortrait ? '42px 44px' : '52px 48px'}; position: relative; overflow: hidden; }
+        /* 无框高反差双栏/上下对比（3:4 纵向舒展，不挤在中间） */
+        .ks-compare { width: ${isPortrait ? 920 : 1420}px; display: grid; grid-template-columns: ${isPortrait ? '1fr' : '1fr 1fr'}; gap: ${isPortrait ? 36 : 26}px; }
+        .ks-compare-col { border-radius: 34px; padding: ${isPortrait ? '56px 48px' : '52px 48px'}; ${isPortrait ? 'min-height: 318px; display: flex; flex-direction: column; justify-content: center;' : ''} position: relative; overflow: hidden; }
         .ks-shimmer { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(112deg, transparent 26%, rgba(255,255,255,0.42) 48%, transparent 70%); transform: translateX(-130%); }
         .ks-shimmer-dark { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(112deg, transparent 28%, rgba(255,255,255,0.12) 48%, transparent 68%); transform: translateX(-130%); }
-        .ks-compare-head { font-size: ${isPortrait ? 46 : 52}px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.18; }
-        .ks-compare-body { font-size: 26px; line-height: 1.55; margin-top: 18px; }
+        .ks-compare-head { font-size: ${isPortrait ? 52 : 52}px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.18; }
+        .ks-compare-body { font-size: ${isPortrait ? 30 : 26}px; line-height: 1.56; margin-top: 22px; }
         .ks-compare-tag { display: inline-block; margin-top: 24px; padding: 10px 22px; border-radius: 999px; font-size: 22px; font-weight: 600; }
+        .ks-footer-bar { width: ${isPortrait ? 920 : 1240}px; margin-top: 32px; padding: 26px 34px; border-radius: 24px; text-align: center; font-size: 30px; font-weight: 700; }
         /* 满幅高清实景大图 */
         .ks-fullbleed-bg { position: absolute; inset: -40px; overflow: hidden; }
         .ks-fullbleed-img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -325,12 +326,12 @@
         .ks-fullbleed-content { position: relative; z-index: 5; text-align: center; max-width: ${isPortrait ? 880 : 1320}px; }
         .ks-tag-line { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 18px; margin-top: 34px; }
         .ks-tag-chip { padding: 12px 26px; border-radius: 999px; font-size: 24px; font-weight: 600; }
-        /* 三步接力 */
-        .ks-steps { width: ${isPortrait ? 900 : 1240}px; display: flex; flex-direction: column; gap: 22px; }
-        .ks-step { display: flex; align-items: center; gap: 26px; padding: 30px 34px; border-radius: 26px; }
-        .ks-step-num { width: 58px; height: 58px; border-radius: 18px; display: flex; align-items: center; justify-content: center; font-family: "SF Mono", Menlo, monospace; font-size: 26px; font-weight: 700; flex-shrink: 0; }
-        .ks-step-title { font-size: 32px; font-weight: 700; margin-bottom: 6px; }
-        .ks-step-desc { font-size: 24px; }
+        /* 三步接力（3:4 竖屏拉高舒展） */
+        .ks-steps { width: ${isPortrait ? 920 : 1240}px; display: flex; flex-direction: column; gap: ${isPortrait ? 30 : 22}px; }
+        .ks-step { display: flex; align-items: center; gap: 28px; padding: ${isPortrait ? '40px 38px' : '30px 34px'}; ${isPortrait ? 'min-height: 196px;' : ''} border-radius: 28px; }
+        .ks-step-num { width: 64px; height: 64px; border-radius: 18px; display: flex; align-items: center; justify-content: center; font-family: "SF Mono", Menlo, monospace; font-size: 28px; font-weight: 700; flex-shrink: 0; }
+        .ks-step-title { font-size: ${isPortrait ? 36 : 32}px; font-weight: 700; margin-bottom: 10px; }
+        .ks-step-desc { font-size: ${isPortrait ? 26 : 24}px; line-height: 1.45; }
         /* 短字幕 */
         .ks-sub-wrap { position: absolute; left: 0; right: 0; bottom: ${spec.subtitleBottom}px; display: none; justify-content: center; pointer-events: none; z-index: 50; }
         .ks-sub-pill { max-width: ${spec.width - spec.safeX * 2}px; padding: 14px 36px; border-radius: 999px; font-size: ${spec.subtitleFontSize}px; font-weight: 600; line-height: 1.25; white-space: nowrap; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24); }
@@ -386,10 +387,10 @@
         `;
       } else if (beat.kind === 'multi-media') {
         const imgs = Array.isArray(beat.images) ? beat.images.slice(0, 3) : [];
-        const cw = isPortrait ? 340 : 380;
-        const ch = isPortrait ? 600 : 500;
-        const cwMain = isPortrait ? 400 : 450;
-        const chMain = isPortrait ? 660 : 540;
+        const cw = isPortrait ? 360 : 380;
+        const ch = isPortrait ? 650 : 500;
+        const cwMain = isPortrait ? 430 : 450;
+        const chMain = isPortrait ? 720 : 540;
         inner.innerHTML = `
           <div class="ks-fan-wrap">
             ${imgs.map((src, i) => {
@@ -846,15 +847,30 @@
       // 过渡中间帧允许越界飞入，只对落稳后的稳态帧检查安全区与字号
       if (currIdx === 0 || local >= transDur) {
         const safeBottomY = spec.height - padBottom;
-        const targets = activeNode.el.querySelectorAll('.ks-hero-line, .ks-panel, .ks-metrics, .ks-steps, .ks-media-stage, .ks-compare, .ks-fullbleed-content');
+        const usableH = safeBottomY - spec.safeTop;
+        let minTop = Infinity;
+        let maxBottom = -Infinity;
+        const targets = activeNode.el.querySelectorAll('.ks-hero-line, .ks-panel, .ks-metrics, .ks-steps, .ks-media-stage, .ks-compare, .ks-fan-wrap, .ks-media-caption, .ks-fullbleed-content');
         targets.forEach(node => {
           const rect = node.getBoundingClientRect();
           if (rect.width < 1 || rect.height < 1) return;
+          minTop = Math.min(minTop, rect.top);
+          maxBottom = Math.max(maxBottom, rect.bottom);
           if (rect.left < spec.safeX - 6) warnings.push(`左越安全区(${Math.round(rect.left)}px < ${spec.safeX}px)`);
           if (rect.right > spec.width - spec.safeX + 6) warnings.push(`右越安全区(${Math.round(rect.right)}px > ${spec.width - spec.safeX}px)`);
           if (rect.top < spec.safeTop - 6) warnings.push(`上越安全区(${Math.round(rect.top)}px < ${spec.safeTop}px)`);
           if (rect.bottom > safeBottomY + 8) warnings.push(`下探安全底线(${Math.round(rect.bottom)}px > ${safeBottomY}px)`);
         });
+        // 3:4 竖屏上下空洞检测（排除纯大字呼吸镜与满幅大图）
+        const exemptKinds = new Set(['inline-switch', 'media-hero', 'seal', 'custom']);
+        if (isPortrait && !exemptKinds.has(activeNode.beat.kind) && minTop < maxBottom && usableH > 0) {
+          const fillRatio = (maxBottom - minTop) / usableH;
+          const topGap = Math.round(minTop - spec.safeTop);
+          const bottomGap = Math.round(safeBottomY - maxBottom);
+          if (fillRatio < 0.60 && (topGap > 210 || bottomGap > 210)) {
+            warnings.push(`3:4 上下空洞过大(纵向填充仅 ${Math.round(fillRatio * 100)}%, 上空 ${topGap}px / 下空 ${bottomGap}px)`);
+          }
+        }
       }
 
       const texts = activeNode.el.querySelectorAll('.ks-hero-line, .ks-ui-title, .ks-ui-desc, .ks-step-title, .ks-step-desc, .ks-metric-k, .ks-media-headline, .ks-compare-head');
