@@ -33,7 +33,6 @@ pub(super) use authorization::snapshot as saved_authorization;
 const UPLINK: &str = "https://www.yixiaoer.cn";
 const PAGE_SIZE: usize = 200;
 
-#[cfg(target_os = "macos")]
 pub(super) fn cli_configured(backend: &Backend) -> bool {
     connection(backend).is_ok()
 }

@@ -36,7 +36,6 @@ pub(super) use transport::{get_yixiaoer, submit_yixiaoer, upload_yixiaoer_asset,
 const FEISHU: &str = "https://open.feishu.cn";
 const ACCOUNT_RECORD_LIMIT: u64 = 65_536;
 
-#[cfg(target_os = "macos")]
 pub(super) fn cli_configured(backend: &Backend) -> bool {
     [Platform::Xiaohongshu, Platform::Douyin].into_iter()
         .any(|platform| connection::resolve(backend, platform).is_ok())
