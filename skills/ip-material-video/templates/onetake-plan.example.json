@@ -1,0 +1,108 @@
+{
+  "title": "IP 视频高定一镜到底：数据驱动降本提速实操示例",
+  "aspect": "3:4",
+  "skin": "apple-dark",
+  "accent": "emerald",
+  "duration": 15.0,
+  "beats": [
+    {
+      "id": "b1-hook",
+      "kind": "inline-switch",
+      "start": 0.0,
+      "end": 3.4,
+      "eyebrow": "01 / 制作方式切换",
+      "prefix": "做一条高质感 IP 视频，告别",
+      "beforeWord": "手写千行代码",
+      "afterWord": "剧本直出",
+      "subline": "只改几十行结构化数据，镜头与动效自动接力",
+      "accent": "emerald",
+      "carry": "morphRect",
+      "flipAt": 0.95,
+      "zoomStart": 1.04,
+      "zoomHold": 1.0
+    },
+    {
+      "id": "b2-press",
+      "kind": "ui-press",
+      "start": 3.4,
+      "end": 7.6,
+      "eyebrow": "02 / 1 秒先审联系表",
+      "tag": "LOCAL PREFLIGHT",
+      "title": "渲染前先跑一遍自动体检",
+      "desc": "1 秒拼出 9 宫格关键帧，自动拦截压字、出画和等长节拍，确认没毛病再出片",
+      "command": "stills_sheet.py --plan plan.json",
+      "buttonIdle": "一键预检",
+      "buttonDone": "0 项告警",
+      "resultLeft": "9 帧全部落稳 · 字号安全",
+      "resultRight": "耗时 1.4s",
+      "accent": "blue",
+      "carry": "zoomThrough",
+      "clickAt": 1.05,
+      "shake": 4.0
+    },
+    {
+      "id": "b3-metrics",
+      "kind": "metric-tick",
+      "start": 7.6,
+      "end": 10.6,
+      "eyebrow": "03 / 实测降本提速",
+      "title": "画质拉满，但不再硬烧时间",
+      "accent": "emerald",
+      "carry": "irisReveal",
+      "metrics": [
+        {
+          "label": "单条视频生成 Token 节省",
+          "prefix": "-",
+          "value": 68,
+          "suffix": "%",
+          "note": "舞台引擎本地复用，只生成轻量剧本",
+          "barPct": 86
+        },
+        {
+          "label": "15 秒审样草稿出片耗时",
+          "prefix": "",
+          "value": 14,
+          "suffix": "s",
+          "note": "内存管道直喂 FFmpeg，按位移开关模糊",
+          "barPct": 72
+        }
+      ]
+    },
+    {
+      "id": "b4-flow",
+      "kind": "flow-relay",
+      "start": 10.6,
+      "end": 13.4,
+      "eyebrow": "04 / 三步稳跑",
+      "title": "老流程零影响，随时能回滚",
+      "accent": "amber",
+      "carry": "morphRect",
+      "steps": [
+        { "title": "先做完整快照备份", "desc": "老风格与老脚本原样保留，不覆写" },
+        { "title": "15 秒短样实测验货", "desc": "先看手机端清晰度与实际渲染耗时" },
+        { "title": "刀刃段一镜到底", "desc": "其余录屏和素材走 FFmpeg 极速直出" }
+      ]
+    },
+    {
+      "id": "b5-seal",
+      "kind": "seal-card",
+      "start": 13.4,
+      "end": 15.0,
+      "eyebrow": "05 / 马上可用",
+      "title": "把精力留在口播和真干货",
+      "subline": "苹果科技风皮肤 ＋ 确定性运镜 ＋ 0 纸张感",
+      "pills": ["商业安全原创", "3:4 / 16:9 通吃", "一键可回滚"],
+      "accent": "emerald",
+      "carry": "gatherSeal"
+    }
+  ],
+  "subtitles": [
+    { "start": 0.1, "end": 1.6, "text": "不用每次从零写千行动画" },
+    { "start": 1.6, "end": 3.3, "text": "改一份轻量剧本就能出片" },
+    { "start": 3.5, "end": 5.4, "text": "渲染前先一秒打联系表自检" },
+    { "start": 5.4, "end": 7.5, "text": "常见毛病渲染前直接拦截" },
+    { "start": 7.7, "end": 10.5, "text": "省下近七成 Token 还能提速" },
+    { "start": 10.7, "end": 13.3, "text": "原版保留备份不合意一键退回" },
+    { "start": 13.5, "end": 15.0, "text": "把精力留给真正的干货口播", "hide_sub": true }
+  ]
+}

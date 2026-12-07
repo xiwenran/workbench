@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IP 视频一镜到底高定 UI 舞台</title>
+</head>
+<body>
+  <div id="stage"></div>
+  <script src="../scripts/onetake_stage.js"></script>
+  <script>
+    (async function bootstrap() {
+      const qs = new URLSearchParams(location.search);
+      const planUrl = qs.get('plan') || './onetake-plan.example.json';
+      let plan = window.__INLINE_PLAN__ || null;
+
+      if (!plan) {
+        const res = await fetch(planUrl);
+        if (!res.ok) throw new Error('无法加载剧本 JSON: ' + planUrl);
+        plan = await res.json();
+      }
+
+      const stage = window.IPOneTake.mountStage(document.getElementById('stage'), plan);
+      window.__ready = true;
+
+      if (qs.has('t')) {
+        stage.seek(parseFloat(qs.get('t')) || 0);
+      } else if (qs.get('play') === '1') {
+        const t0 = performance.now();
+        function loop(now) {
+          const elapsed = ((now - t0) / 1000) % stage.duration;
+          stage.seek(elapsed);
+          requestAnimationFrame(loop);
+        }
+        requestAnimationFrame(loop);
+      }
+    })();
+  </script>
+</body>
+</html>
