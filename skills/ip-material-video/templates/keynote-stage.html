@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>IP 视频一镜到底高定 UI 舞台</title>
+  <title>IP 视频高定动效舞台</title>
 </head>
 <body>
   <div id="stage"></div>
-  <script src="../scripts/onetake_stage.js"></script>
+  <script src="../scripts/keynote_stage.js"></script>
   <script>
     (async function bootstrap() {
       const qs = new URLSearchParams(location.search);
-      const planUrl = qs.get('plan') || './onetake-plan.example.json';
+      const planUrl = qs.get('plan') || './keynote-plan.example.json';
       let plan = window.__INLINE_PLAN__ || null;
 
       if (!plan) {
@@ -20,7 +20,7 @@
         plan = await res.json();
       }
 
-      const stage = window.IPOneTake.mountStage(document.getElementById('stage'), plan);
+      const stage = window.IPKeynoteStage.mountStage(document.getElementById('stage'), plan);
       window.__ready = true;
 
       if (qs.has('t')) {

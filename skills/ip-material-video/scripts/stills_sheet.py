@@ -5,7 +5,7 @@
 同时调用 window.__inspect(t) 输出精确的出画、字幕区碰撞与字号告警。
 
 用法：
-  python3 stills_sheet.py templates/onetake-stage.html --plan templates/onetake-plan.example.json --out /tmp/sheet.png
+  python3 stills_sheet.py templates/keynote-stage.html --plan templates/keynote-plan.example.json --out /tmp/sheet.png
 """
 import argparse
 import asyncio
@@ -76,7 +76,7 @@ async def capture_sheet(html_path: Path, plan: dict, times: list[float], out_pat
                 }""",
                 float(sec),
             )
-            await page.evaluate("() => new Promise(r => requestAnimationFrame(r))")
+            await page.evaluate("() => { void document.body.offsetHeight; return Promise.race([new Promise(r => requestAnimationFrame(r)), new Promise(r => setTimeout(r, 16))]); }")
             raw = await page.screenshot(type="jpeg", quality=88)
             img = Image.open(io.BytesIO(raw)).convert("RGB")
             warns = info.get("warnings") or []

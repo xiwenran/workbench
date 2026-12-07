@@ -8,9 +8,9 @@ ip-material-video 极速内存管道渲染器（render_fast.py）
 
 用法：
   # 审样草稿（十几秒看节奏）
-  python3 render_fast.py templates/onetake-stage.html --plan plan.json --out draft.mp4 --dur 15 --aspect 3:4 --draft
+  python3 render_fast.py templates/keynote-stage.html --plan plan.json --out draft.mp4 --dur 15 --aspect 3:4 --draft
   # 正式成品（1080x1440 / 30fps / 按需 180° 线性光动态模糊）
-  python3 render_fast.py templates/onetake-stage.html --plan plan.json --out final.mp4 --dur 15 --aspect 3:4 --workers 4 --audio mix.wav
+  python3 render_fast.py templates/keynote-stage.html --plan plan.json --out final.mp4 --dur 15 --aspect 3:4 --workers 4 --audio mix.wav
 """
 import argparse
 import asyncio
@@ -112,7 +112,11 @@ async def capture_frame(page, t_sec: float, use_png: bool, jpeg_quality: int) ->
     await page.evaluate(
         """async (t) => {
             if (typeof window.__seek === 'function') await window.__seek(t);
-            await new Promise(r => requestAnimationFrame(r));
+            void document.body.offsetHeight;
+            await Promise.race([
+                new Promise(r => requestAnimationFrame(r)),
+                new Promise(r => setTimeout(r, 16))
+            ]);
         }""",
         float(t_sec),
     )

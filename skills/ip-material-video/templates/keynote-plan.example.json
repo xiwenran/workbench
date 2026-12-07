@@ -1,0 +1,115 @@
+{
+  "title": "IP 视频高定动效样片：双层 4 种不同物理切页 + 多图扇形 + 极净黑白高反差",
+  "aspect": "3:4",
+  "skin": "apple-light",
+  "accent": "appleBlue",
+  "duration": 15.0,
+  "beats": [
+    {
+      "id": "b1-switch",
+      "kind": "inline-switch",
+      "theme": "light",
+      "start": 0.0,
+      "end": 2.9,
+      "prefix": "高质感视频生产，告别",
+      "beforeWord": "单调硬切",
+      "afterWord": "丝滑接力",
+      "subline": "有旁白讲解与纯视觉短片双模式通用",
+      "accent": "appleBlue",
+      "flipAt": 0.85
+    },
+    {
+      "id": "b2-fan-media",
+      "kind": "multi-media",
+      "theme": "light",
+      "start": 2.9,
+      "end": 6.5,
+      "transition": "ribbon-slide",
+      "transitionDur": 0.52,
+      "images": [
+        "../assets/narrative-reference/assets/live-stats.png",
+        "../assets/narrative-reference/assets/live-home.png",
+        "../assets/narrative-reference/assets/live-mine.png"
+      ],
+      "title": "多图立体错位呈现",
+      "subline": "真机界面与实拍大图自然滑入，拒绝干巴巴纯文字",
+      "accent": "appleBlue"
+    },
+    {
+      "id": "b3-compare",
+      "kind": "split-compare",
+      "theme": "light",
+      "ground": "#E8ECF3",
+      "start": 6.5,
+      "end": 9.8,
+      "transition": "mask-wipe",
+      "transitionDur": 0.50,
+      "transitionOpts": { "direction": "right" },
+      "title": "外骨骼 ＋ 144 零件箱",
+      "left": {
+        "title": "只套固定模板",
+        "desc": "多选题连做几条就撞脸，页面切换清一色模糊缩放",
+        "tag": "单调受限"
+      },
+      "right": {
+        "title": "双层切页 ＋ 自由插槽",
+        "desc": "6 种自然物理切页轮换，随时直插 144 动效组件与定制画面",
+        "tag": "兼顾多样性"
+      },
+      "accent": "appleBlue"
+    },
+    {
+      "id": "b4-metrics-dark",
+      "kind": "metric-tick",
+      "theme": "dark",
+      "start": 9.8,
+      "end": 12.8,
+      "transition": "iris-open",
+      "transitionDur": 0.54,
+      "transitionOpts": { "originX": 50, "originY": 52 },
+      "title": "画质拉满，效率翻倍",
+      "accent": "appleBlue",
+      "metrics": [
+        {
+          "prefix": "-",
+          "value": 68,
+          "suffix": "%",
+          "label": "单条视频生成 Token 节省",
+          "note": "复用本地高定引擎，按需再写定制镜段",
+          "barPct": 86
+        },
+        {
+          "prefix": "",
+          "value": 18,
+          "suffix": "s",
+          "label": "15 秒高清成片实测耗时",
+          "note": "内存管道零落盘直喂 FFmpeg，按位移开关模糊",
+          "barPct": 74
+        }
+      ]
+    },
+    {
+      "id": "b5-hero-seal",
+      "kind": "media-hero",
+      "theme": "dark",
+      "start": 12.8,
+      "end": 15.0,
+      "transition": "zoom-through",
+      "transitionDur": 0.52,
+      "image": "../assets/keynote-reference/assets/voice-cover-macro.png",
+      "title": "把精力留在内容本身",
+      "subline": "极净黑白高反差 ＋ 零角标实线框 ＋ 多选题不撞脸",
+      "pills": ["商业安全原创", "3:4 / 16:9 通吃", "一键可回滚"],
+      "accent": "appleBlue",
+      "imgZoomFrom": 1.28,
+      "imgZoomTo": 1.03
+    }
+  ],
+  "subtitles": [
+    { "start": 0.1, "end": 2.8, "text": "六种完全不同的自然物理切页" },
+    { "start": 3.0, "end": 6.4, "text": "多张真实产品界面立体错位展开" },
+    { "start": 6.6, "end": 9.7, "text": "既能快速装配也能随时插定制组件" },
+    { "start": 9.9, "end": 12.7, "text": "省下近七成开销十几秒直出高清片" },
+    { "start": 12.9, "end": 15.0, "text": "把精力留给创意和好内容", "hide_sub": true }
+  ]
+}

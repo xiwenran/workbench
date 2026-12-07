@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-一镜到底剧本 0 Token 自动质检脚本（lint_flow.py）
-拦截 5 类最常见的「假一镜到底 / PPT 感」问题：
-  1. 镜头时长机械均分（缺少快慢节奏反差）或单镜超过 10 秒死镜
-  2. 连续拍之间未声明有效承接原语（morphRect / zoomThrough / irisReveal / gatherSeal）
-  3. 同一种招牌承接转场在全片中超过 2 次（防止套路化）
-  4. 底部字幕与当前拍主画面文字重合度 >= 60% 却未设 hide_sub: true（支持 --fix）
-  5. 皮肤未锁在 apple-dark / apple-light（防误跑出纸张感）
+高定动效剧本 0 Token 自动质检脚本（lint_flow.py）
+强制拦截 6 类最常见视觉与节奏毛病：
+  1. 相邻两拍重复使用同一种切页转场（消灭雷同糊脸切页）
+  2. zoom-through 高潮穿镜超过 1 次，或其余切页全片超过 2 次（防套路化）
+  3. 镜头时长机械均分（缺少快慢反差）或单镜超过 10 秒死镜
+  4. 皮肤未锁在 apple-light / apple-dark（防误跑出纸张感）
+  5. 有字幕模式下，底部字幕与画面文案重合度 >= 60% 却未设 hide_sub: true（支持 --fix；无旁白/空字幕模式自动豁免）
+  6. 时间轴起止非法或存在缺失拍型
 
 用法：
   python3 lint_flow.py --plan plan.json [--fix]
@@ -18,9 +19,16 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-VALID_SKINS = {"apple-dark", "apple-light"}
+VALID_SKINS = {"apple-light", "apple-dark"}
 VALID_ASPECTS = {"3:4", "16:9"}
-VALID_CARRIES = {"morphRect", "zoomThrough", "irisReveal", "gatherSeal"}
+VALID_TRANSITIONS = {
+    "ribbon-slide",
+    "iris-open",
+    "mask-wipe",
+    "morph-carry",
+    "camera-pan",
+    "zoom-through",
+}
 
 
 def norm(text: str) -> str:
@@ -46,6 +54,12 @@ def overlap_ratio(sub: str, texts: list[str]) -> float:
 def collect_beat_texts(beat: dict) -> list[str]:
     fields = ["title", "prefix", "beforeWord", "afterWord", "subline", "desc", "resultLeft"]
     out = [str(beat[f]) for f in fields if beat.get(f)]
+    for side in ("left", "right"):
+        block = beat.get(side)
+        if isinstance(block, dict):
+            for k in ("title", "desc"):
+                if block.get(k):
+                    out.append(str(block[k]))
     for step in beat.get("steps") or []:
         if step.get("title"):
             out.append(str(step["title"]))
@@ -56,7 +70,7 @@ def collect_beat_texts(beat: dict) -> list[str]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="一镜到底剧本 JSON 渲染前 0 Token 自动预检")
+    ap = argparse.ArgumentParser(description="高定动效剧本 JSON 渲染前 0 Token 自动预检")
     ap.add_argument("--plan", required=True, help="剧本 JSON 路径")
     ap.add_argument("--fix", action="store_true", help="自动为高重合度字幕补上 hide_sub: true")
     ap.add_argument("--max-shot-sec", type=float, default=10.0, help="单拍最大允许时长（秒）")
@@ -68,9 +82,9 @@ def main() -> int:
     warnings: list[str] = []
     fixed = 0
 
-    skin = data.get("skin", "apple-dark")
+    skin = data.get("skin", "apple-light")
     if skin not in VALID_SKINS:
-        errors.append(f"皮肤 '{skin}' 不在苹果科技允许清单 {sorted(VALID_SKINS)} 内")
+        errors.append(f"皮肤 '{skin}' 不在极净苹果允许清单 {sorted(VALID_SKINS)} 内")
 
     aspect = data.get("aspect", "3:4")
     if aspect not in VALID_ASPECTS:
@@ -78,11 +92,13 @@ def main() -> int:
 
     beats = data.get("beats") or []
     if len(beats) < 2:
-        errors.append("beats 至少需要 2 拍才能构成连续承接")
+        errors.append("beats 至少需要 2 拍才能校验切页与节奏")
     else:
         durations: list[float] = []
-        carry_counter: Counter[str] = Counter()
+        tr_counter: Counter[str] = Counter()
         prev_end = None
+        prev_tr = None
+
         for idx, b in enumerate(beats):
             bid = b.get("id") or f"beat-{idx+1}"
             s = float(b.get("start", -1))
@@ -97,12 +113,16 @@ def main() -> int:
             durations.append(dur)
             if dur > args.max_shot_sec:
                 errors.append(f"[{bid}] 单拍时长 {dur:.2f}s 超过上限 {args.max_shot_sec}s")
+
             if idx > 0:
-                carry = b.get("carry")
-                if carry not in VALID_CARRIES:
-                    errors.append(f"[{bid}] 缺少有效承接原语 carry（允许：{sorted(VALID_CARRIES)}）")
+                tr = b.get("transition") or b.get("carry")
+                if tr not in VALID_TRANSITIONS:
+                    errors.append(f"[{bid}] 缺少有效自然切页 transition（允许：{sorted(VALID_TRANSITIONS)}）")
                 else:
-                    carry_counter[carry] += 1
+                    if prev_tr is not None and tr == prev_tr:
+                        errors.append(f"[{bid}] 与上一拍连续重复使用了同一种切页 '{tr}'，必须轮换物理切入方式")
+                    tr_counter[tr] += 1
+                    prev_tr = tr
 
         if len(durations) >= 3:
             ratio = max(durations) / max(0.01, min(durations))
@@ -111,11 +131,13 @@ def main() -> int:
                     f"镜头时长过于均匀（最长 {max(durations):.2f}s / 最短 {min(durations):.2f}s = {ratio:.2f}x < 1.45x），易像 PPT 节拍器"
                 )
 
-        for carry, cnt in carry_counter.items():
-            if cnt > 2:
-                errors.append(f"承接原语 '{carry}' 使用了 {cnt} 次（超过防套路红线 2 次）")
+        if tr_counter.get("zoom-through", 0) > 1:
+            errors.append(f"高潮穿镜 'zoom-through' 使用了 {tr_counter['zoom-through']} 次（全片限用 1 次，防滥用）")
+        for tr_name, cnt in tr_counter.items():
+            if tr_name != "zoom-through" and cnt > 2:
+                errors.append(f"切页 '{tr_name}' 使用了 {cnt} 次（超过防套路红线 2 次）")
 
-    # 字幕重合检查
+    # 字幕查重（无旁白/空字幕模式自动跳过）
     subtitles = data.get("subtitles") or []
     for si, sub in enumerate(subtitles):
         if sub.get("hide_sub"):
@@ -147,7 +169,8 @@ def main() -> int:
             print(f"  - {err}", file=sys.stderr)
         return 1
 
-    print(f"✅ 一镜到底剧本预检通过：{len(beats)} 拍，时长 {data.get('duration', 0)}s，画幅 {aspect}，皮肤 {skin}")
+    mode_str = f"有字幕({len(subtitles)}条)" if subtitles else "无旁白纯视觉"
+    print(f"✅ 高定动效剧本预检通过：{len(beats)} 拍，{data.get('duration', 0)}s，{aspect}，{mode_str}")
     return 0
 
 
