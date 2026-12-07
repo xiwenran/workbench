@@ -113,16 +113,12 @@ async def capture_frame(page, t_sec: float, use_png: bool, jpeg_quality: int) ->
         """async (t) => {
             if (typeof window.__seek === 'function') await window.__seek(t);
             void document.body.offsetHeight;
-            await Promise.race([
-                new Promise(r => requestAnimationFrame(r)),
-                new Promise(r => setTimeout(r, 16))
-            ]);
         }""",
         float(t_sec),
     )
     if use_png:
-        return await page.screenshot(type="png")
-    return await page.screenshot(type="jpeg", quality=jpeg_quality)
+        return await page.screenshot(type="png", animations="disabled", timeout=15000)
+    return await page.screenshot(type="jpeg", quality=jpeg_quality, animations="disabled", timeout=15000)
 
 
 async def _render_segment_async(cfg: dict) -> dict:
@@ -169,6 +165,8 @@ async def _render_segment_async(cfg: dict) -> dict:
         "pipe:0",
         "-c:v",
         "libx264",
+        "-threads",
+        "2",
         "-preset",
         preset,
         "-crf",
@@ -284,7 +282,7 @@ def main() -> int:
     ap.add_argument("--samples", type=int, default=3, help="高速帧子帧采样数（默认 3，兼顾丝滑与速度）")
     ap.add_argument("--motion-threshold", type=float, default=18.0, help="触发快门模糊的最小屏幕位移像素（默认 18px）")
     ap.add_argument("--lossless-capture", action="store_true", help="强制使用无损 PNG 抓帧（较慢，默认用高质量 JPEG 96 直喂 yuv420p）")
-    ap.add_argument("--workers", type=int, default=None, help="并发浏览器进程数（默认自动 2-4）")
+    ap.add_argument("--workers", type=int, default=2, help="并发浏览器进程数（默认 2，兼顾速度与 macOS 合成器稳定性）")
     ap.add_argument("--audio", default=None, help="可选配音/混音 WAV 路径")
     args = ap.parse_args()
 
