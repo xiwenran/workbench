@@ -313,6 +313,8 @@
         /* 无框高反差双栏/上下对比（split-compare） */
         .ks-compare { width: ${isPortrait ? 900 : 1420}px; display: grid; grid-template-columns: ${isPortrait ? '1fr' : '1fr 1fr'}; gap: 26px; }
         .ks-compare-col { border-radius: 32px; padding: ${isPortrait ? '42px 44px' : '52px 48px'}; position: relative; overflow: hidden; }
+        .ks-shimmer { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(112deg, transparent 26%, rgba(255,255,255,0.42) 48%, transparent 70%); transform: translateX(-130%); }
+        .ks-shimmer-dark { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(112deg, transparent 28%, rgba(255,255,255,0.12) 48%, transparent 68%); transform: translateX(-130%); }
         .ks-compare-head { font-size: ${isPortrait ? 46 : 52}px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.18; }
         .ks-compare-body { font-size: 26px; line-height: 1.55; margin-top: 18px; }
         .ks-compare-tag { display: inline-block; margin-top: 24px; padding: 10px 22px; border-radius: 999px; font-size: 22px; font-weight: 600; }
@@ -411,13 +413,14 @@
           <div class="ks-compare">
             <div class="ks-compare-col" data-role="cmp-left" style="background:${th.surfaceSoft};">
               <div class="ks-compare-head" style="color:${th.inkSub};">${escapeHtml(left.title || '')}</div>
-              <div class="ks-compare-body" style="color:${th.inkMute};">${escapeHtml(left.desc || '')}</div>
-              ${left.tag ? `<span class="ks-compare-tag" style="background:${th.surface}; color:${th.inkSub};">${escapeHtml(left.tag)}</span>` : ''}
+              <div class="ks-compare-body" data-role="cmp-left-body" style="color:${th.inkMute};">${escapeHtml(left.desc || '')}</div>
+              ${left.tag ? `<span class="ks-compare-tag" data-role="cmp-left-tag" style="background:${th.surface}; color:${th.inkSub};">${escapeHtml(left.tag)}</span>` : ''}
             </div>
             <div class="ks-compare-col" data-role="cmp-right" style="background:${th.surface}; box-shadow:${th.shadow};">
+              <div class="ks-shimmer" data-role="cmp-shimmer"></div>
               <div class="ks-compare-head" style="color:${ac.hex};">${escapeHtml(right.title || '')}</div>
-              <div class="ks-compare-body" style="color:${th.ink};">${escapeHtml(right.desc || '')}</div>
-              ${right.tag ? `<span class="ks-compare-tag" style="background:${ac.hex}; color:#FFFFFF;">${escapeHtml(right.tag)}</span>` : ''}
+              <div class="ks-compare-body" data-role="cmp-right-body" style="color:${th.ink};">${escapeHtml(right.desc || '')}</div>
+              ${right.tag ? `<span class="ks-compare-tag" data-role="cmp-right-tag" style="background:${ac.hex}; color:#FFFFFF;">${escapeHtml(right.tag)}</span>` : ''}
             </div>
           </div>
         `;
@@ -433,7 +436,7 @@
           <div class="ks-fullbleed-content" data-role="lag">
             <div class="ks-hero-line" style="color:#FFFFFF; font-size:${isPortrait ? 64 : 74}px;">${escapeHtml(beat.title || '')}</div>
             ${beat.subline ? `<div class="ks-subline" style="color:rgba(255,255,255,0.82);">${escapeHtml(beat.subline)}</div>` : ''}
-            ${pills.length ? `<div class="ks-tag-line">${pills.map((pl, pi) => `<span class="ks-tag-chip" style="background:${pi === 0 ? ac.hex : 'rgba(255,255,255,0.15)'}; color:#FFFFFF;">${escapeHtml(pl)}</span>`).join('')}</div>` : ''}
+            ${pills.length ? `<div class="ks-tag-line">${pills.map((pl, pi) => `<span class="ks-tag-chip" data-role="hero-pill-${pi}" style="background:${pi === 0 ? ac.hex : 'rgba(255,255,255,0.15)'}; color:#FFFFFF;">${escapeHtml(pl)}</span>`).join('')}</div>` : ''}
           </div>
         `;
       } else if (beat.kind === 'ui-press') {
@@ -464,9 +467,10 @@
           <div class="ks-metrics" data-role="lag">
             ${items.map((m, mi) => `
               <div class="ks-metric-card" data-role="mcard-${mi}" style="background:${th.surface}; box-shadow:${th.shadow};">
+                <div class="${th.name === 'dark' ? 'ks-shimmer-dark' : 'ks-shimmer'}" data-role="mshimmer-${mi}"></div>
                 <div class="ks-metric-v" data-role="mval-${mi}" style="color:${mi === 0 ? ac.hex : th.ink};">${escapeHtml(m.prefix || '')}${escapeHtml(m.value)}${escapeHtml(m.suffix || '')}</div>
-                <div class="ks-metric-k" style="color:${th.ink};">${escapeHtml(m.label || '')}</div>
-                <div class="ks-metric-note" style="color:${th.inkSub};">${escapeHtml(m.note || '')}</div>
+                <div class="ks-metric-k" data-role="mkey-${mi}" style="color:${th.ink};">${escapeHtml(m.label || '')}</div>
+                <div class="ks-metric-note" data-role="mnote-${mi}" style="color:${th.inkSub};">${escapeHtml(m.note || '')}</div>
                 <div class="ks-metric-bar" style="background:${th.surfaceSoft};"><div class="ks-metric-bar-fill" data-role="mbar-${mi}" style="background:${mi === 0 ? ac.hex : th.ink}; width:0%;"></div></div>
               </div>
             `).join('')}
@@ -524,10 +528,13 @@
       el.style.filter = (cfg.blur || 0) > 0.15 ? `blur(${cfg.blur.toFixed(2)}px)` : 'none';
     }
 
-    function updateBeatInternals(node, t, lagX, lagY) {
+    function updateBeatInternals(node, t, lagX, lagY, isFirstBeat) {
       const { beat, el, accent, theme } = node;
       const local = Math.max(0, t - beat.start);
       const beatDur = Math.max(0.2, beat.end - beat.start);
+      const transDur = Number(beat.transitionDur || 0.50);
+      // 根治抢跑：镜内逐渐特效一律从切页基本完成（65% 处）才正式起演，确保观众完整看到每一步递进
+      const stageT = Math.max(0, local - (isFirstBeat ? 0.08 : transDur * 0.65));
 
       const lagEl = el.querySelector('[data-role="lag"]');
       if (lagEl) {
@@ -543,6 +550,7 @@
         const knob = el.querySelector('[data-role="knob"]');
         const beforeW = el.querySelector('[data-role="before-word"]');
         const afterW = el.querySelector('[data-role="after-word"]');
+        const subEl = el.querySelector('.ks-subline');
         if (toggle && knob) {
           toggle.style.background = on > 0.35 ? accent.hex : theme.surfaceSoft;
           knob.style.transform = `translateX(${(on * 62).toFixed(1)}px)`;
@@ -553,61 +561,130 @@
           afterW.style.opacity = String(lerp(0.28, 1.0, on).toFixed(3));
           afterW.style.transform = `scale(${lerp(0.92, 1.06, on).toFixed(3)})`;
         }
+        if (subEl) {
+          const spSub = clamp(spring(Math.max(0, local - (flipAt + 0.25)), 'smooth'), 0, 1);
+          subEl.style.opacity = String(spSub.toFixed(3));
+          subEl.style.transform = `translate3d(0, ${lerp(24, 0, spSub).toFixed(1)}px, 0)`;
+        }
       } else if (beat.kind === 'media-zoom') {
         const img = el.querySelector('[data-role="media-img"]');
         if (img) {
-          const pushStart = Number(beat.pushStart != null ? beat.pushStart : 0.60);
-          const pushDur = Number(beat.pushDur != null ? beat.pushDur : 0.78);
-          const pushE = EASE.expoInOut(invLerp(pushStart, pushStart + pushDur, local));
+          const pushStart = Number(beat.pushStart != null ? beat.pushStart : 0.45);
+          const pushDur = Number(beat.pushDur != null ? beat.pushDur : 0.85);
+          const pushE = EASE.expoInOut(invLerp(pushStart, pushStart + pushDur, stageT));
           const imgScale = lerp(beat.imgZoomFrom || 1.0, beat.imgZoomTo || 1.56, pushE);
           const imgX = lerp(0, beat.imgPanX || 0, pushE);
           const imgY = lerp(0, beat.imgPanY || -32, pushE);
           img.style.transform = `translate3d(${imgX.toFixed(1)}px, ${imgY.toFixed(1)}px, 0) scale(${imgScale.toFixed(4)})`;
         }
       } else if (beat.kind === 'multi-media') {
+        // 渐进三段演出：先中图托起 → 左右图依次扇形展开 → 1.15s 后中图推近聚焦、左右图轻退让
         const imgs = Array.isArray(beat.images) ? beat.images.slice(0, 3) : [];
         const spreadX = isPortrait ? 275 : 410;
+        const focusE = EASE.expoInOut(invLerp(1.05, 1.85, stageT));
         imgs.forEach((_, i) => {
           const card = el.querySelector(`[data-role="fan-${i}"]`);
           if (!card) return;
-          const p = spring(Math.max(0, local - i * 0.11), 'snappy');
           if (imgs.length === 3) {
-            if (i === 0) {
-              card.style.transform = `translate3d(${lerp(-spreadX - 180, -spreadX, p).toFixed(1)}px, ${lerp(90, 26, p).toFixed(1)}px, 0) rotate(${lerp(-14, -7.5, p).toFixed(2)}deg) scale(${lerp(0.86, 0.94, p).toFixed(3)})`;
-            } else if (i === 2) {
-              card.style.transform = `translate3d(${lerp(spreadX + 180, spreadX, p).toFixed(1)}px, ${lerp(90, 26, p).toFixed(1)}px, 0) rotate(${lerp(14, 7.5, p).toFixed(2)}deg) scale(${lerp(0.86, 0.94, p).toFixed(3)})`;
+            if (i === 1) {
+              const pMid = spring(Math.max(0, stageT - 0.02), 'snappy');
+              const sc = lerp(0.84, 1.0, pMid) * lerp(1.0, 1.12, focusE);
+              const ty = lerp(110, -10, pMid) + lerp(0, -14, focusE);
+              card.style.transform = `translate3d(0, ${ty.toFixed(1)}px, 0) scale(${sc.toFixed(3)})`;
+              card.style.opacity = String(clamp(pMid * 1.6, 0, 1).toFixed(3));
+            } else if (i === 0) {
+              const pL = spring(Math.max(0, stageT - 0.34), 'snappy');
+              const tx = lerp(-120, -spreadX, pL) - lerp(0, 26, focusE);
+              const ty = lerp(60, 28, pL);
+              const rot = lerp(-3, -8.5, pL);
+              const sc = lerp(0.84, 0.94, pL) * lerp(1.0, 0.95, focusE);
+              card.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) rotate(${rot.toFixed(2)}deg) scale(${sc.toFixed(3)})`;
+              card.style.opacity = String((clamp(pL * 1.5, 0, 1) * lerp(1.0, 0.72, focusE)).toFixed(3));
             } else {
-              card.style.transform = `translate3d(0, ${lerp(140, -10, p).toFixed(1)}px, 0) scale(${lerp(0.90, 1.0, p).toFixed(3)})`;
+              const pR = spring(Math.max(0, stageT - 0.56), 'snappy');
+              const tx = lerp(120, spreadX, pR) + lerp(0, 26, focusE);
+              const ty = lerp(60, 28, pR);
+              const rot = lerp(3, 8.5, pR);
+              const sc = lerp(0.84, 0.94, pR) * lerp(1.0, 0.95, focusE);
+              card.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) rotate(${rot.toFixed(2)}deg) scale(${sc.toFixed(3)})`;
+              card.style.opacity = String((clamp(pR * 1.5, 0, 1) * lerp(1.0, 0.72, focusE)).toFixed(3));
             }
           } else {
             const side = i === 0 ? -1 : 1;
+            const p = spring(Math.max(0, stageT - i * 0.32), 'snappy');
             card.style.transform = `translate3d(${lerp(side * 340, side * 195, p).toFixed(1)}px, ${lerp(80, 0, p).toFixed(1)}px, 0) rotate(${(side * 4.5).toFixed(1)}deg)`;
+            card.style.opacity = String(clamp(p * 1.5, 0, 1).toFixed(3));
           }
-          card.style.opacity = String(clamp(p * 1.4, 0, 1).toFixed(3));
         });
+        const cap = el.querySelector('.ks-media-caption');
+        if (cap) {
+          const pCap = clamp(spring(Math.max(0, stageT - 0.48), 'smooth'), 0, 1);
+          cap.style.opacity = String(pCap.toFixed(3));
+          cap.style.transform = `translate3d(0, ${lerp(28, 0, pCap).toFixed(1)}px, 0)`;
+        }
       } else if (beat.kind === 'split-compare') {
+        // 四段式逐渐对比演出：先显旧做法卡 → 0.75s 后旧卡退暗、新做法主卡弹簧浮起 → 1.15s 斜向扫光掠过 → 1.38s 蓝色焦点标签弹起
         const leftEl = el.querySelector('[data-role="cmp-left"]');
         const rightEl = el.querySelector('[data-role="cmp-right"]');
-        const pL = spring(Math.max(0, local - 0.08), 'snappy');
-        const pR = spring(Math.max(0, local - 0.28), 'snappy');
+        const rBody = el.querySelector('[data-role="cmp-right-body"]');
+        const rTag = el.querySelector('[data-role="cmp-right-tag"]');
+        const shimmer = el.querySelector('[data-role="cmp-shimmer"]');
+
+        const pL = clamp(spring(Math.max(0, stageT - 0.04), 'snappy'), 0, 1);
+        const dimL = EASE.expoOut(invLerp(0.72, 1.15, stageT));
+        const pR = spring(Math.max(0, stageT - 0.72), 'bouncy');
+        const pRBody = clamp(spring(Math.max(0, stageT - 0.98), 'smooth'), 0, 1);
+        const pRTag = spring(Math.max(0, stageT - 1.28), 'bouncy');
+        const shimU = invLerp(1.12, 1.78, stageT);
+
         if (leftEl) {
-          leftEl.style.opacity = String(clamp(pL * 1.5, 0, 1).toFixed(3));
-          leftEl.style.transform = `translate3d(${lerp(-42, 0, pL).toFixed(1)}px, 0, 0)`;
+          const op = clamp(pL * 1.6, 0, 1) * lerp(1.0, 0.56, dimL);
+          const sc = lerp(0.95, 1.0, pL) * lerp(1.0, 0.97, dimL);
+          leftEl.style.opacity = String(op.toFixed(3));
+          leftEl.style.transform = `translate3d(0, ${lerp(36, 0, pL).toFixed(1)}px, 0) scale(${sc.toFixed(3)})`;
         }
         if (rightEl) {
-          rightEl.style.opacity = String(clamp(pR * 1.5, 0, 1).toFixed(3));
-          rightEl.style.transform = `translate3d(${lerp(56, 0, pR).toFixed(1)}px, 0, 0) scale(${lerp(0.94, 1.0, pR).toFixed(3)})`;
+          const op = clamp(pR * 1.8, 0, 1);
+          rightEl.style.opacity = String(op.toFixed(3));
+          rightEl.style.transform = `translate3d(0, ${lerp(72, 0, pR).toFixed(1)}px, 0) scale(${lerp(0.90, 1.0, pR).toFixed(3)})`;
+        }
+        if (rBody) {
+          rBody.style.opacity = String(pRBody.toFixed(3));
+          rBody.style.transform = `translate3d(0, ${lerp(18, 0, pRBody).toFixed(1)}px, 0)`;
+        }
+        if (rTag) {
+          const tOp = clamp(pRTag * 1.8, 0, 1);
+          rTag.style.opacity = String(tOp.toFixed(3));
+          rTag.style.transform = `scale(${lerp(0.68, 1.0, pRTag).toFixed(3)})`;
+        }
+        if (shimmer) {
+          shimmer.style.transform = `translateX(${lerp(-130, 150, EASE.cubicOut(shimU)).toFixed(1)}%)`;
+          shimmer.style.opacity = (shimU > 0.01 && shimU < 0.99) ? '1' : '0';
         }
       } else if (beat.kind === 'media-hero') {
         const img = el.querySelector('[data-role="hero-img"]');
         if (img) {
-          const zE = EASE.expoOut(invLerp(0.0, Math.min(1.2, beatDur * 0.78), local));
+          const zE = EASE.expoOut(invLerp(0.0, Math.min(1.4, beatDur * 0.85), local));
           const s = lerp(beat.imgZoomFrom || 1.26, beat.imgZoomTo || 1.03, zE);
           img.style.transform = `scale(${s.toFixed(4)})`;
         }
+        const subEl = el.querySelector('.ks-subline');
+        if (subEl) {
+          const pSub = clamp(spring(Math.max(0, stageT - 0.18), 'smooth'), 0, 1);
+          subEl.style.opacity = String(pSub.toFixed(3));
+          subEl.style.transform = `translate3d(0, ${lerp(24, 0, pSub).toFixed(1)}px, 0)`;
+        }
+        const pills = Array.isArray(beat.pills) ? beat.pills : [];
+        pills.forEach((_, pi) => {
+          const pEl = el.querySelector(`[data-role="hero-pill-${pi}"]`);
+          if (!pEl) return;
+          const pp = spring(Math.max(0, stageT - (0.36 + pi * 0.14)), 'bouncy');
+          pEl.style.opacity = String(clamp(pp * 1.8, 0, 1).toFixed(3));
+          pEl.style.transform = `translate3d(0, ${lerp(28, 0, pp).toFixed(1)}px, 0) scale(${lerp(0.82, 1.0, pp).toFixed(3)})`;
+        });
       } else if (beat.kind === 'ui-press') {
         const clickAt = Number(beat.clickAt != null ? beat.clickAt : Math.min(0.95, beatDur * 0.30));
-        const pf = pressFill(Math.max(0, local - clickAt), 0.38);
+        const pf = pressFill(Math.max(0, stageT - clickAt), 0.38);
         const btn = el.querySelector('[data-role="btn"]');
         const btnFill = el.querySelector('[data-role="btn-fill"]');
         const btnLabel = el.querySelector('[data-role="btn-label"]');
@@ -622,46 +699,65 @@
           }
         }
         if (cur) {
-          const approach = EASE.expoOut(invLerp(0.12, clickAt, local));
+          const approach = EASE.expoOut(invLerp(0.10, clickAt, stageT));
           const cxPos = lerp(180, isPortrait ? 690 : 910, approach);
           const cyPos = lerp(360, 236, approach);
-          const curOpacity = local > clickAt + 0.55 ? clamp(1 - (local - clickAt - 0.55) / 0.25, 0, 1) : clamp(local / 0.18, 0, 1);
+          const curOpacity = stageT > clickAt + 0.55 ? clamp(1 - (stageT - clickAt - 0.55) / 0.25, 0, 1) : clamp(stageT / 0.16, 0, 1);
           cur.style.transform = `translate(${cxPos.toFixed(1)}px, ${cyPos.toFixed(1)}px) scale(${pf.pressScale.toFixed(3)})`;
           cur.style.opacity = String(curOpacity.toFixed(3));
         }
         if (res) {
-          const rp = spring(Math.max(0, local - (clickAt + 0.24)), 'snappy');
+          const rp = spring(Math.max(0, stageT - (clickAt + 0.24)), 'snappy');
           res.style.opacity = String(clamp(rp, 0, 1).toFixed(3));
           res.style.transform = `translateY(${lerp(24, 0, rp).toFixed(1)}px)`;
         }
       } else if (beat.kind === 'metric-tick') {
+        // 阶梯式数据渐进：先亮主卡 + 跳步 + 进度条 + 扫光，0.62s 后第二张卡依次弹起跳步
         const items = Array.isArray(beat.metrics) ? beat.metrics.slice(0, 2) : [];
         items.forEach((m, mi) => {
-          const startAt = 0.22 + mi * 0.18;
+          const startAt = 0.08 + mi * 0.62;
+          const cardEl = el.querySelector(`[data-role="mcard-${mi}"]`);
           const valEl = el.querySelector(`[data-role="mval-${mi}"]`);
+          const keyEl = el.querySelector(`[data-role="mkey-${mi}"]`);
+          const noteEl = el.querySelector(`[data-role="mnote-${mi}"]`);
           const barEl = el.querySelector(`[data-role="mbar-${mi}"]`);
-          const val = tickNumber(Number(m.value || 0), Math.max(0, local - startAt), {
-            startRatio: m.startRatio != null ? m.startRatio : 0.86,
-            duration: 0.56,
+          const shimEl = el.querySelector(`[data-role="mshimmer-${mi}"]`);
+
+          const pCard = spring(Math.max(0, stageT - startAt), 'snappy');
+          const pText = clamp(spring(Math.max(0, stageT - (startAt + 0.16)), 'smooth'), 0, 1);
+          if (cardEl) {
+            cardEl.style.opacity = String(clamp(pCard * 1.7, 0, 1).toFixed(3));
+            cardEl.style.transform = `translate3d(0, ${lerp(56, 0, pCard).toFixed(1)}px, 0) scale(${lerp(0.92, 1.0, pCard).toFixed(3)})`;
+          }
+          const val = tickNumber(Number(m.value || 0), Math.max(0, stageT - (startAt + 0.06)), {
+            startRatio: m.startRatio != null ? m.startRatio : 0.82,
+            duration: 0.62,
             decimals: m.decimals || 0,
           });
           if (valEl) valEl.textContent = `${m.prefix || ''}${val}${m.suffix || ''}`;
+          if (keyEl) keyEl.style.opacity = String(pText.toFixed(3));
+          if (noteEl) noteEl.style.opacity = String(pText.toFixed(3));
           if (barEl) {
-            const fillPct = Number(m.barPct != null ? m.barPct : 82) * EASE.expoOut(invLerp(startAt, startAt + 0.62, local));
+            const fillPct = Number(m.barPct != null ? m.barPct : 82) * EASE.expoOut(invLerp(startAt + 0.10, startAt + 0.78, stageT));
             barEl.style.width = `${fillPct.toFixed(1)}%`;
+          }
+          if (shimEl) {
+            const su = invLerp(startAt + 0.35, startAt + 0.95, stageT);
+            shimEl.style.transform = `translateX(${lerp(-130, 150, EASE.cubicOut(su)).toFixed(1)}%)`;
+            shimEl.style.opacity = (su > 0.01 && su < 0.99) ? '1' : '0';
           }
         });
       } else if (beat.kind === 'flow-relay') {
         const steps = Array.isArray(beat.steps) ? beat.steps.slice(0, 3) : [];
-        const stepGap = Math.min(0.40, (beatDur * 0.44) / Math.max(1, steps.length));
+        const stepGap = Math.min(0.45, ((beatDur - transDur * 0.65) * 0.55) / Math.max(1, steps.length));
         steps.forEach((_, si) => {
-          const activeAt = 0.16 + si * stepGap;
-          const on = clamp(spring(Math.max(0, local - activeAt), 'snappy'), 0, 1);
+          const activeAt = 0.06 + si * stepGap;
+          const on = clamp(spring(Math.max(0, stageT - activeAt), 'snappy'), 0, 1);
           const row = el.querySelector(`[data-role="step-${si}"]`);
           const num = el.querySelector(`[data-role="step-num-${si}"]`);
           if (row && num) {
-            row.style.opacity = String(lerp(0.28, 1.0, on).toFixed(3));
-            row.style.transform = `translateX(${lerp(36, 0, on).toFixed(1)}px)`;
+            row.style.opacity = String(lerp(0.20, 1.0, on).toFixed(3));
+            row.style.transform = `translateX(${lerp(44, 0, on).toFixed(1)}px)`;
             num.style.background = on > 0.5 ? accent.hex : theme.surfaceSoft;
             num.style.color = on > 0.5 ? '#FFFFFF' : theme.inkSub;
           }
@@ -670,7 +766,7 @@
         const hooks = global.__CUSTOM_BEATS__ || {};
         const fn = hooks[beat.id];
         if (typeof fn === 'function') {
-          fn(node.inner, local, beat, { t, beatDur, spec, theme, accent, EASE, spring, swiftSpring });
+          fn(node.inner, stageT, beat, { t, local, stageT, beatDur, spec, theme, accent, EASE, spring, swiftSpring });
         }
       }
     }
@@ -709,8 +805,8 @@
         const pair = computeTransitionPair(trType, local, transDur, spec, currNode.beat.transitionOpts || {});
         applySectionTransform(prevNode.el, pair.prev, null);
         applySectionTransform(currNode.el, pair.curr, null);
-        updateBeatInternals(prevNode, prevNode.beat.end - 0.001, 0, 0);
-        updateBeatInternals(currNode, t, pair.curr.lagX || 0, pair.curr.lagY || 0);
+        updateBeatInternals(prevNode, prevNode.beat.end - 0.001, 0, 0, currIdx - 1 === 0);
+        updateBeatInternals(currNode, t, pair.curr.lagX || 0, pair.curr.lagY || 0, false);
       } else {
         currNode.el.style.display = 'flex';
         // 第 1 拍入场给一个干净利落的大字弹簧落位；其他拍过渡完即 1.0x 满幅锐利稳态
@@ -722,7 +818,7 @@
         }
         const shake = currNode.beat.shake ? impactShake(local - transDur, currNode.beat.shake) : null;
         applySectionTransform(currNode.el, entryCfg, shake);
-        updateBeatInternals(currNode, t, 0, 0);
+        updateBeatInternals(currNode, t, 0, 0, currIdx === 0);
       }
 
       rootEl.style.background = currNode.theme.ground;
