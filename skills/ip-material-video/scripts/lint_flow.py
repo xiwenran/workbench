@@ -8,6 +8,7 @@
   4. 皮肤未锁在 apple-light / apple-dark（防误跑出纸张感）
   5. 有字幕模式下，底部字幕与画面文案重合度 >= 60% 却未设 hide_sub: true（支持 --fix；无旁白/空字幕模式自动豁免）
   6. 时间轴起止非法或存在缺失拍型
+  7. 圆角小标签/小胶囊跨镜重复泛滥（全片最多允许 1 镜带胶囊标签，且对比卡不堆重复总结标签）
 
 用法：
   python3 lint_flow.py --plan plan.json [--fix]
@@ -136,6 +137,22 @@ def main() -> int:
         for tr_name, cnt in tr_counter.items():
             if tr_name != "zoom-through" and cnt > 2:
                 errors.append(f"切页 '{tr_name}' 使用了 {cnt} 次（超过防套路红线 2 次）")
+
+        # 7. 反小胶囊/小标签重复泛滥检查
+        badge_beats: list[str] = []
+        for idx, b in enumerate(beats):
+            bid = b.get("id") or f"beat-{idx+1}"
+            has_pills = bool(b.get("pills"))
+            has_cmp_tag = any(
+                isinstance(b.get(side), dict) and b[side].get("tag")
+                for side in ("left", "right")
+            )
+            if has_cmp_tag:
+                errors.append(f"[{bid}] 对比卡内不应堆叠重复总结小胶囊 tag，标题与正文已说透请直接留白")
+            if has_pills or has_cmp_tag:
+                badge_beats.append(bid)
+        if len(badge_beats) > 1:
+            errors.append(f"全片有 {len(badge_beats)} 镜重复出现圆角小胶囊标签（{', '.join(badge_beats)}），最多只允许 1 镜克制使用")
 
     # 字幕查重（无旁白/空字幕模式自动跳过）
     subtitles = data.get("subtitles") or []
