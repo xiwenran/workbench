@@ -72,6 +72,8 @@ window.__seek = seconds => {
 
 ## 2. 镜头衔接（相邻转场轮换）
 
+> **分工说明**：苹果发布会风 HTML 高定动效段默认优先使用 `scripts/keynote_stage.js` 的 **6 种双层自然物理切页**（`ribbon-slide` / `iris-open` / `mask-wipe` / `morph-carry` / `camera-pan` / `zoom-through` 限 1 次，相邻禁重复）；仅传统录屏/静态图 FFmpeg 拼装段参考下表：
+
 | 衔接意图 | 推荐转场 | 耗时与搭配 SFX |
 | --- | --- | --- |
 | 同场景推进 / 视角切换 | `020 Zoom through` 或 `043 Whip pan` | `0.35–0.45s`，配 `whoosh_deep` |
