@@ -1,0 +1,208 @@
+name: Windows x64 安装包构建与验收
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 安装包通道（production 正式版 / candidate 候选版）
+        type: choice
+        default: production
+        options:
+          - production
+          - candidate
+      run_full_tests:
+        description: 额外运行完整 Rust 单元测试
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.tmp/windows-installer/cargo
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: 核对 Windows x64 环境与 NSIS 工具链
+        run: |
+          $platform = Get-CimInstance Win32_OperatingSystem
+          Write-Host "$($platform.Caption) / $($platform.Version) / $($platform.OSArchitecture)"
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
+            throw '当前运行环境不是原生 x64'
+          }
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
+          if (-not $makensis -and (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
+            $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          if (-not $makensis) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS 安装失败' }
+            $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          if (-not (Test-Path $makensis)) { throw '未找到 makensis.exe' }
+          & $makensis -VERSION
+          "MAKENSIS_BIN=$makensis" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.0'
+          cache: npm
+
+      - name: 编译 Windows x64 原生桌面程序
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Rust 构建目标准备失败' }
+          cargo build --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Windows x64 桌面程序编译失败' }
+
+      - name: 运行安装脚本单元测试与可选 Rust 测试
+        run: |
+          node --test apps/desktop-rust/build-windows-installer.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw '安装脚本单元测试失败' }
+          if ('${{ inputs.run_full_tests }}' -eq 'true') {
+            cargo test --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc
+            if ($LASTEXITCODE -ne 0) { throw 'Rust 单元测试失败' }
+          }
+
+      - name: 构建新版 React 界面
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'Node 依赖安装失败' }
+          npm run build:web
+          if ($LASTEXITCODE -ne 0) { throw 'React 界面构建失败' }
+
+      - name: 准备固定版本 Codex 与电脑操作组件
+        run: |
+          New-Item -ItemType Directory -Path '.tmp/windows-installer/resources' -Force | Out-Null
+          $resources = (Resolve-Path '.tmp/windows-installer/resources').Path
+          node apps/desktop-rust/prepare-candidate-runtime.mjs win32-x64 $resources
+          if ($LASTEXITCODE -ne 0) { throw '固定版本 Codex 准备失败' }
+          node scripts/prepare-computer-use-runtime.mjs $resources win32 x64
+          if ($LASTEXITCODE -ne 0) { throw '电脑操作组件准备失败' }
+
+      - name: 组装 Windows 随包目录
+        run: |
+          $run = (Resolve-Path '.tmp/windows-installer').Path
+          $resources = Join-Path $run 'resources'
+          $exe = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release/workbench-desktop.exe'
+          $frontend = (Resolve-Path 'web/dist').Path
+          $stageParent = Join-Path $run 'stage'
+          New-Item -ItemType Directory -Path $stageParent -Force | Out-Null
+          $channel = '${{ inputs.channel }}'
+          if ($channel -eq 'production') {
+            $stagedDir = Join-Path $stageParent '工作台'
+            $receipt = node apps/desktop-rust/stage-candidate.mjs win32-x64 $exe $frontend $resources $stagedDir --production
+          } else {
+            $stagedDir = Join-Path $stageParent '工作台-候选'
+            $receipt = node apps/desktop-rust/stage-candidate.mjs win32-x64 $exe $frontend $resources $stagedDir
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Windows 目录组装失败' }
+          Write-Host $receipt
+          $receipt | Set-Content -LiteralPath (Join-Path $run 'stage-receipt.json') -Encoding utf8
+          "STAGED_DIR=$stagedDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: 生成 Windows NSIS 安装包与便携 ZIP
+        run: |
+          $run = (Resolve-Path '.tmp/windows-installer').Path
+          $distDir = Join-Path $run 'dist'
+          New-Item -ItemType Directory -Path $distDir -Force | Out-Null
+          $pkgVersion = (Get-Content 'apps/desktop-rust/tauri.conf.json' -Raw | ConvertFrom-Json).version
+          $shortSha = (git rev-parse --short=8 HEAD).Trim()
+          $channel = '${{ inputs.channel }}'
+          $slug = if ($channel -eq 'production') { 'ContentWorkbench' } else { 'ContentWorkbench-Candidate' }
+          $installerPath = Join-Path $distDir "$slug-$pkgVersion-$shortSha-win32-x64-setup.exe"
+          $zipPath = Join-Path $distDir "$slug-$pkgVersion-$shortSha-win32-x64-portable.zip"
+          $receiptPath = Join-Path $distDir 'installer-receipt.json'
+
+          node apps/desktop-rust/build-windows-installer.mjs `
+            --source $env:STAGED_DIR `
+            --out $installerPath `
+            --version $pkgVersion `
+            --channel $channel `
+            --makensis $env:MAKENSIS_BIN `
+            --receipt $receiptPath
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS 安装包构建失败' }
+
+          Compress-Archive -Path "$env:STAGED_DIR\*" -DestinationPath $zipPath -CompressionLevel Optimal -Force
+          if (-not (Test-Path $zipPath)) { throw '便携 ZIP 打包失败' }
+
+          $hashes = @(
+            $installerPath,
+            $zipPath
+          ) | ForEach-Object {
+            $h = (Get-FileHash -Algorithm SHA256 $_).Hash.ToLower()
+            "$h  $(Split-Path -Leaf $_)"
+          }
+          $hashes | Set-Content -LiteralPath (Join-Path $distDir 'SHA256SUMS.txt') -Encoding utf8
+          Get-Content (Join-Path $distDir 'SHA256SUMS.txt')
+          "INSTALLER_EXE=$installerPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: 真机静默安装、WebView2 启动与卸载验收
+        run: |
+          $run = (Resolve-Path '.tmp/windows-installer').Path
+          $installRoot = Join-Path $run 'installed-app'
+          $profileDir = Join-Path $run 'isolated-window-profile'
+          $stdout = Join-Path $run 'installed-window-output.log'
+          $stderr = Join-Path $run 'installed-window-errors.log'
+
+          # 1. 静默安装到隔离目录
+          $installProc = Start-Process -FilePath $env:INSTALLER_EXE -ArgumentList @('/S', "/D=$installRoot") -PassThru -Wait
+          if ($installProc.ExitCode -ne 0) { throw "静默安装失败，退出码：$($installProc.ExitCode)" }
+
+          $installedExe = Join-Path $installRoot 'workbench-desktop.exe'
+          $uninstaller = Join-Path $installRoot 'Uninstall.exe'
+          $candidateJson = Join-Path $installRoot 'resources/candidate.json'
+          foreach ($f in @($installedExe, $uninstaller, $candidateJson)) {
+            if (-not (Test-Path -LiteralPath $f)) { throw "安装后缺少关键文件：$f" }
+          }
+
+          if ('${{ inputs.channel }}' -eq 'production') {
+            foreach ($dir in @(
+              (Join-Path $env:APPDATA 'content-workbench\state'),
+              (Join-Path $env:APPDATA 'content-workbench\codex'),
+              (Join-Path $env:APPDATA '工作台')
+            )) {
+              if (-not (Test-Path -LiteralPath $dir)) { throw "正式版安装后未初始化数据目录：$dir" }
+            }
+          }
+
+          # 2. 用安装后的程序跑 WebView2 与本地服务自检
+          $checkProc = Start-Process -FilePath $installedExe -ArgumentList @('--check-bundle', ('"' + $profileDir + '"')) `
+            -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
+          Get-Content $stdout
+          if ($checkProc.ExitCode -ne 0 -or -not (Select-String -Path $stdout -SimpleMatch 'TUYAN_NATIVE_WINDOW_VERIFIED' -Quiet)) {
+            Get-Content $stderr
+            throw '安装后的工作台 WebView2 启动检查失败'
+          }
+
+          # 3. 静默卸载并验证安装文件清除且用户数据保留
+          $uninstallProc = Start-Process -FilePath $uninstaller -ArgumentList @('/S', "_?=$installRoot") -PassThru -Wait
+          if ($uninstallProc.ExitCode -ne 0) { throw "静默卸载失败，退出码：$($uninstallProc.ExitCode)" }
+          if (Test-Path -LiteralPath $installedExe) { throw '卸载后主程序仍残留' }
+          if (Test-Path -LiteralPath (Join-Path $installRoot 'resources')) { throw '卸载后 resources 目录仍残留' }
+          if ('${{ inputs.channel }}' -eq 'production') {
+            if (-not (Test-Path -LiteralPath (Join-Path $env:APPDATA 'content-workbench\state'))) {
+              throw '卸载误删了用户数据目录'
+            }
+          }
+          Write-Host 'Windows 安装包静默安装、启动自检与卸载验收全部通过'
+
+      - name: 上传 Windows 安装包、便携版与验收回执
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: workbench-windows-x64-installer-${{ inputs.channel }}-${{ github.run_id }}
+          path: |
+            .tmp/windows-installer/dist/*
+            .tmp/windows-installer/stage-receipt.json
+            .tmp/windows-installer/installed-window-output.log
+            .tmp/windows-installer/installed-window-errors.log
+          if-no-files-found: error
+          retention-days: 14
