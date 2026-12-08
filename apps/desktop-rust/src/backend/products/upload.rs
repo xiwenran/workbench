@@ -21,6 +21,7 @@ use std::{
 };
 use tauri::Url;
 
+pub(crate) mod cli;
 mod directory;
 mod draft;
 mod wire;

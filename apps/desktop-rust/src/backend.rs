@@ -48,6 +48,7 @@ mod project_initialization;
 mod github;
 mod products;
 pub(crate) use products::netdisk_mcp_bridge;
+pub(crate) use products::netdisk_upload_cli;
 pub(crate) mod mobile_douyin;
 pub(crate) use mobile_douyin::conversation::spec as mobile_tool_spec;
 pub(crate) use products::{compatible_sku_snapshot, SkuValue};

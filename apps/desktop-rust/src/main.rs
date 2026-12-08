@@ -77,8 +77,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     if args.next_if(|arg| arg == "--mcp-baidu-netdisk").is_some() {
         return backend::netdisk_mcp_bridge::command(args);
     }
+    if args.next_if(|arg| arg == "--netdisk-upload").is_some() {
+        return backend::netdisk_upload_cli::command(args);
+    }
     Err(
-        "请选择 --native、--check-window、--check-codex、--compose-screen、--prepare-visual-previews、--assemble-video、--render-handdraw 或 --mcp-baidu-netdisk".into(),
+        "请选择 --native、--check-window、--check-codex、--compose-screen、--prepare-visual-previews、--assemble-video、--render-handdraw、--mcp-baidu-netdisk 或 --netdisk-upload".into(),
     )
 }
 

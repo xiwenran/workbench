@@ -28,6 +28,7 @@ pub(crate) use source::draft_delivery_digest;
 pub(crate) use source::price_fen as product_price_fen;
 mod tool;
 mod upload;
+pub(crate) use upload::cli as netdisk_upload_cli;
 pub(super) use tool::bind as bind_conversation_tool;
 pub(super) use tool::bind_legacy as bind_legacy_conversation_tool;
 pub(super) use tool::{bind_legacy_wechat, bind_wechat};
