@@ -764,8 +764,7 @@ fn binding(
         &input.account_name,
         id,
     )?;
-    if account["loginStatus"] != 1
-        || account["frozen"] == true
+    if account["frozen"] == true
         || account["operable"] == false
         || account["authenticated"] == false
     {

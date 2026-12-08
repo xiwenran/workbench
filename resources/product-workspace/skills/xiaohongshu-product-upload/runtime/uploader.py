@@ -258,14 +258,16 @@ def sku_values(product, sku):
     return price_text(price), sku.get('发货说明') or product.get('发货说明') or ''
 
 
-def prepare(config, output=None, assets=None):
+def prepare(config, output=None, assets=None, spec_images=None):
     folder = Path(assets) if assets is not None else ROOT / "assets"
     folder.mkdir(exist_ok=True)
+    use_spec_images = (config.get('spec_images', True) is not False) if spec_images is None else bool(spec_images)
     product = record(config, config["product_table"], config["product_record"])
     expected_shop = config.get('source_shop')
     if not expected_shop or not product.get("商品标题") or product.get("店铺") != expected_shop:
         raise ValueError("需明确 source_shop，且飞书商品标题/店铺须与配置一致")
     data = {"title": product["商品标题"], "main": [], "details": [], "skus": [],
+            "spec_images": use_spec_images,
             "backend_url": share_url(product.get('商品后台链接')),
             "description": product.get('详情页描述') or '',
             "settings": {k: config[k] for k in ('skus_enabled', 'manual_listing', 'seven_day_returns') if k in config}}
@@ -284,12 +286,12 @@ def prepare(config, output=None, assets=None):
         if sku.get("商品记录ID") != config["product_record"]:
             raise ValueError("规格关联到了其他商品")
         images = sku.get("规格图") or []
-        if len(images) != 1 or not sku.get("规格名称"):
+        if not sku.get("规格名称") or (use_spec_images and len(images) != 1):
             raise ValueError("规格名称或唯一规格图缺失")
         price, _ = sku_values(product, sku)
         data["skus"].append({"record_id": rid, "name": sku["规格名称"],
                              "price": price, "pages": sku["页数"],
-                             "image": owned_download(images[0], folder, rid, config),
+                             "image": owned_download(images[0], folder, rid, config) if use_spec_images else None,
                              **deliveries[rid]})
         inventory = sku.get('库存')
         if inventory is None:

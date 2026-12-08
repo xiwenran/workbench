@@ -622,8 +622,7 @@ fn run_entry(
                 .as_str()
                 .ok_or("预览账号编号无效")?,
         )?;
-        if account["loginStatus"] != 1
-            || account["frozen"] == true
+        if account["frozen"] == true
             || account["operable"] == false
             || account["authenticated"] == false
         {

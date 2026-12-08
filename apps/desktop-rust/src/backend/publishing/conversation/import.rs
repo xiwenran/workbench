@@ -346,8 +346,7 @@ pub(super) fn account_view(data: &Value) -> Value {
             let Some(id) = id.as_str() else { continue };
             let account = import_preview::current_account(&data["accounts"], platform, name, id);
             let available = account.is_ok_and(|account| {
-                account["loginStatus"] == 1
-                    && account["frozen"] != true
+                account["frozen"] != true
                     && account["authenticated"] != false
                     && account["operable"] != false
             });

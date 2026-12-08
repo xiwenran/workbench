@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import time
 import uuid
 
 
@@ -40,6 +41,8 @@ def selected_values(data, sections, images=digest_file):
             values[section] = {s['record_id']: money(s['price']) for s in data['skus']}
         elif section == 'delivery':
             values[section] = {s['record_id']: {k:s[k] for k in ('link','note')} for s in data['skus']}
+        elif section == 'order':
+            values[section] = data['order']
         elif section == 'name':
             values[section] = {s['record_id']:s['name'] for s in data['skus']}
         elif section == 'specs':
@@ -82,26 +85,32 @@ def assert_no_terminal(config, root):
 
 class ProductLock:
     """OS 持有锁；锁文件永久保留，进程结束由 OS 释放，不依据 PID/超时抢锁。"""
-    def __init__(self, root, shop, product):
+    def __init__(self, root, shop, product, wait_seconds=0):
         key = hashlib.sha256(canonical([shop, product]).encode()).hexdigest()
         self.path = Path(root) / (key + '.lock')
+        self.wait_seconds = max(0.0, float(wait_seconds or 0))
 
     def __enter__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.stream = self.path.open('a+b')
-        try:
-            if os.name == 'nt':
-                import msvcrt
-                self.stream.seek(0)
-                if not self.stream.read(1): self.stream.write(b'0'); self.stream.flush()
-                self.stream.seek(0); msvcrt.locking(self.stream.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(self.stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            self.stream.close()
-            raise RuntimeError('同机该店铺商品已有执行任务；不抢占占用锁') from error
-        return self
+        deadline = time.monotonic() + self.wait_seconds
+        while True:
+            try:
+                if os.name == 'nt':
+                    import msvcrt
+                    self.stream.seek(0)
+                    if not self.stream.read(1): self.stream.write(b'0'); self.stream.flush()
+                    self.stream.seek(0); msvcrt.locking(self.stream.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(self.stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except OSError as error:
+                if time.monotonic() < deadline:
+                    time.sleep(0.2)
+                    continue
+                self.stream.close()
+                raise RuntimeError('同机该店铺商品已有执行任务；不抢占占用锁') from error
 
     def __exit__(self, *args):
         if os.name == 'nt':

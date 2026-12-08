@@ -19,7 +19,8 @@ from uploader import ROOT, bit_json, close_upload_drawers, field, log, prepare, 
 from product_state import atomic_json, ProductLock, assert_no_terminal
 from operation_control import operation
 from audit_log import record as audit_record
-from browser_pages import assert_page_session
+from browser_pages import assert_page_session, _marker
+from sku_order import apply_spec_order, ordered_names, spec_names, verify_spec_order
 
 BOXES = '[id^="anchor-cell-variantValue"][id$="-value"]'
 TITLE = '系统已自动在商品标题前拼接品牌名称，请勿重复填写品牌名称。'
@@ -63,8 +64,8 @@ def load_material_cache(config):
 
 
 def persist_material_cache(config, cache):
-    # 所有店共用一个索引文件，读改写必须共用同一把锁。
-    with ProductLock(ROOT/'runs/locks','shared-material-index','material-index'):
+    # 所有店共用一个索引文件，读改写必须共用同一把锁；跨店写缓存允许短时排队等待。
+    with ProductLock(ROOT/'runs/locks','shared-material-index','material-index', wait_seconds=10):
         path=ROOT/'runs/material-index.json'
         index=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
         key=material_scope(config)
@@ -109,7 +110,7 @@ def observe_product_reads(page, config):
     page.on('response', observed)
 
 
-def parsed_product(payload, product_id):
+def parsed_product(payload, product_id, include_skus=False):
     if payload.get('success') is not True:
         raise RuntimeError('商品只读回验失败')
     data = payload.get('data')
@@ -118,7 +119,8 @@ def parsed_product(payload, product_id):
     if not isinstance(data, dict):
         raise RuntimeError('商品只读响应结构异常')
     item = data.get('product', {}).get('productDetail', {}).get('item', {})
-    if item.get('itemId') != product_id or not item.get('sellerId'):
+    item_id = item.get('itemId')
+    if (item_id is not None and item_id != product_id) or not item.get('sellerId'):
         raise RuntimeError('商品只读响应的商品或卖家身份不符')
     images = item.get('images')
     if not isinstance(images, list):
@@ -129,7 +131,25 @@ def parsed_product(payload, product_id):
         if not isinstance(path, str) or not path.lstrip('/').startswith('arkgoods/'):
             raise RuntimeError('商品只读主图资源异常')
         main.append('/' + path.lstrip('/'))
-    return {'main': main, 'seller_id': item['sellerId']}
+    result = {'main': main, 'seller_id': item['sellerId']}
+    if include_skus:
+        from sku_updates import platform_from_render
+        from product_state import canonical
+        specs = {}
+        deliveries = {}
+        sku_ids = set()
+        for row in platform_from_render(data, product_id):
+            name = row['name']
+            sid = row['platform_sku_id']
+            if not name or not sid or name in specs or sid in sku_ids:
+                raise RuntimeError('平台规格名称或身份缺失、重复')
+            sku_ids.add(sid)
+            deliveries[name] = {key: row[key] for key in ('platform_sku_id', 'link', 'note')}
+            fields = {key: value for key, value in row.items() if key != 'raw'}
+            specs[name] = hashlib.sha256(canonical(fields).encode()).hexdigest()
+        result['specs'] = specs
+        result['deliveries'] = deliveries
+    return result
 
 
 def invalidate_persisted_product(page, reason='fresh-required'):
@@ -141,7 +161,7 @@ def invalidate_persisted_product(page, reason='fresh-required'):
     page._product_persisted_cache = None
 
 
-def read_persisted_product(page, config, fresh=False, recovery=False):
+def read_persisted_product(page, config, fresh=False, recovery=False, include_skus=False):
     """重放已观察的官方只读请求，保持当前编辑表单与导航位置。"""
     if not guarded_editor(page.url, config):
         invalidate_persisted_product(page, 'identity-changed')
@@ -158,7 +178,8 @@ def read_persisted_product(page, config, fresh=False, recovery=False):
     key = (config['shop_name'], config['window_id'], product_id, seller)
     cached = getattr(page, '_product_persisted_cache', None)
     age = round(max(0, time.monotonic() - cached['at']), 3) if cached else None
-    if not fresh and cached and cached['key'] == key and time.monotonic() - cached['at'] < 60:
+    if (not fresh and cached and cached['key'] == key and time.monotonic() - cached['at'] < 60
+            and (not include_skus or 'specs' in cached['value'])):
         audit_record('product_read_cache', cache_hit=True, cache_age_seconds=age,
                      product_id=product_id, seller_id=seller, reason_code='cache-valid')
         return deepcopy(cached['value'])
@@ -171,7 +192,7 @@ def read_persisted_product(page, config, fresh=False, recovery=False):
         try:
             if not response.ok:
                 raise RuntimeError('官方商品只读请求失败，保留当前表单')
-            result = parsed_product(response.json(), product_id)
+            result = parsed_product(response.json(), product_id, include_skus=include_skus)
             if config.get('seller_id') and result['seller_id'] != config['seller_id']:
                 raise RuntimeError('官方商品卖家身份与当前店铺不符')
             page._product_observed_seller = result['seller_id']
@@ -186,7 +207,8 @@ def manifest(data, product_id):
     items = []
     groups = [('main', str(i), p) for i, p in enumerate(data['main'])]
     groups += [('detail', str(i), p) for i, p in enumerate(data['details'])]
-    groups += [('sku', s['record_id'], s['image']) for s in data['skus']]
+    if data.get('spec_images', True) is not False:
+        groups += [('sku', s['record_id'], s['image']) for s in data['skus'] if s.get('image')]
     for kind, owner, path in groups:
         path = Path(path)
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -226,8 +248,15 @@ def guarded_editor(url, config):
             and bool(config.get('template_product_id')))
 
 
-def editor_page(browser, config):
+def editor_page(browser, config, *, target_box=None, run=None):
     pages = [p for c in browser.contexts for p in c.pages if guarded_editor(p.url, config)]
+    if target_box is not None:
+        owner = target_box.page
+        marker = _marker(owner) or {}
+        if (run is None or marker.get('role') != 'product'
+                or marker.get('run') != str(Path(run).resolve()) or owner not in pages):
+            raise RuntimeError('规格图片控件与当前运行、浏览器或商品编辑页不符')
+        pages = [owner]
     if len(pages) > 1:
         raise RuntimeError('同一目标有多个编辑页，停止选择')
     if not pages:
@@ -352,7 +381,7 @@ def upload_materials(browser, config, items, cache, evidence, *, target_box=None
     if target_box is not None:
         if len(items) != 1 or len(representatives) != 1 or items[0]['kind'] != 'sku':
             raise RuntimeError('同页上传只接受一个已定位的新规格图片控件')
-        editor = editor_page(browser, config)
+        editor = editor_page(browser, config, target_box=target_box, run=evidence)
         expect(target_box).to_have_count(1)
         if target_box.evaluate('(element, selector) => element.matches(selector)', BOXES) is not True or previews(target_box):
             raise RuntimeError('新规格图片控件不是唯一空白目标，停止上传')
@@ -463,7 +492,8 @@ def _upload_missing(page, config, missing, cache, evidence, *, local_drawer=Fals
     if local_drawer:
         expect(automatic_close).to_have_count(1)
         if automatic_close.is_checked():
-            upload.get_by_text('勾选开启图片自动压缩', exact=True).click()
+            expect(upload.get_by_text(re.compile(r'^(?:勾选)?开启图片自动压缩$'))).to_be_visible()
+            upload.locator('.d-checkbox').filter(has=page.locator('input[type=checkbox]')).click()
         expect(automatic_close).not_to_be_checked()
     elif automatic_close.count() == 1:
         automatic_close.uncheck()
@@ -486,7 +516,8 @@ def _upload_missing(page, config, missing, cache, evidence, *, local_drawer=Fals
                                       'materials': {i['name']: cache[i['name']] for i in missing if i['name'] in cache}}
             upload.locator('input[type=file]').set_input_files(batch)
             completed += len(batch)
-            expect(upload.get_by_text(re.compile(rf'本次共成功上传\s*{completed}\s*个文件'))).to_be_visible(timeout=1800000)
+            success = re.compile(rf'本次共成功上传\s*{completed}\s*个文件|共上传成功\s*{completed}\s*个[，,]\s*上传失败\s*0\s*个')
+            expect(upload.get_by_text(success)).to_be_visible(timeout=1800000)
             for path in batch:
                 item = by_name[Path(path).name]
                 if transfer_fingerprint(path) != transfers[path]:
@@ -498,7 +529,7 @@ def _upload_missing(page, config, missing, cache, evidence, *, local_drawer=Fals
             persist_material_cache(config, cache)
         log('material_upload_batch_verified', uploaded=completed, total=len(files))
     for item in missing:
-        row = upload.locator('tbody tr').filter(has=page.get_by_text(item['name'], exact=True))
+        row = upload.locator('tbody tr').filter(has=page.get_by_text(platform_name_pattern(item['name'])))
         if row.count() > 1:
             raise RuntimeError('上传列表出现重名文件')
         if row.count() == 1:
@@ -698,7 +729,7 @@ def _select_material_batch(page, opener, items, cache, evidence, resolve_only=Fa
         drawer = page.locator('.material-space-drawer:visible')
         expect(drawer).to_be_visible()
         expect(drawer.locator('.d-v-loading:visible')).to_have_count(0, timeout=20000)
-    banner = drawer.locator('.selected-banner')
+    banner = drawer.locator('.selected-banner:visible, .selected-summary:visible')
     if not resolve_only:
         expect(banner).to_contain_text(re.compile(rf'已选择\s*{initial_count}(?!\d)'))
     chosen = {}
@@ -818,6 +849,25 @@ def spec_bindings(items, chosen, boxes):
     return result
 
 
+def disable_spec_images_toggle(page):
+    """无规格图模式：关闭千帆「添加规格图」开关并确认弹窗。"""
+    sw = page.locator('.d-switch').filter(has=page.locator('.d-switch-simulator.checked'))
+    if not sw.count():
+        return
+    sw.first.click()
+    page.wait_for_timeout(600)
+    modal = page.locator('.d-modal:visible, .d-dialog:visible')
+    if modal.count():
+        for label in ('确定', '确认'):
+            btn = modal.get_by_role('button', name=label, exact=True)
+            if btn.count():
+                btn.first.click()
+                page.wait_for_timeout(500)
+                break
+    expect(page.locator('.d-switch').filter(has=page.locator('.d-switch-simulator.checked'))).to_have_count(0, timeout=5000)
+    log('spec_images_toggle_disabled')
+
+
 def assign_missing_specs(page, data, items, cache, evidence):
     inputs = page.get_by_placeholder('请输入规格值', exact=True)
     existing = inputs.evaluate_all('es=>es.map(e=>e.value).filter(Boolean)')
@@ -826,6 +876,17 @@ def assign_missing_specs(page, data, items, cache, evidence):
         raise RuntimeError('页面仍有模板旧规格或重复规格')
     missing = [s for s in data['skus'] if s['name'] not in existing]
     if not missing:
+        return
+    if data.get('spec_images', True) is False or page.get_by_text('批量上传规格图', exact=True).count() == 0:
+        for sku in missing:
+            values = page.get_by_placeholder('请输入规格值', exact=True)
+            before_count = values.count()
+            blank = [i for i, v in enumerate(values.evaluate_all('es=>es.map(e=>e.value)')) if not v]
+            if len(blank) != 1:
+                raise RuntimeError('未唯一识别新增空白规格框，停止填写')
+            fill_if_changed(values.nth(blank[0]), sku['name'], expected_before='')
+            expect(values).to_have_count(before_count + 1, timeout=5000)
+        log('spec_names_created_without_batch_button', count=len(missing))
         return
     missing_ids = {s['record_id'] for s in missing}
     batch = [i for i in items if i['kind'] == 'sku' and i['owner'] in missing_ids]
@@ -949,14 +1010,14 @@ def fill_values(page, data, fresh=False):
     defaults = default_values(data['skus'])
     reset_row_search(page)
     blank_count = page.locator('tbody tr').evaluate_all('''es=>es.filter(e=>{
-        let i=e.querySelector('input[placeholder="请输入"]'); return i && !i.value;
+        let i=e.querySelector('[id$="-price"] input') || e.querySelector('input[placeholder="请输入"]'); return i && !i.value;
     }).length''')
     bulk = fresh or blank_count > 1
     default_inventory = data.get('default_inventory')
     stocks = page.locator('tbody tr [id$="-stock"] input').evaluate_all('es=>es.map(e=>e.value)')
     inventory_bulk = default_inventory is not None and any(v != default_inventory for v in stocks)
-    # 新复制商品先批量填默认值；更新草稿时只改差异，不重复覆盖所有规格。
-    if bulk or inventory_bulk:
+    # 新复制商品先批量填默认值；若千帆已改版无旧「批量填写」弹窗则直接走下方逐行精确填写。
+    if (bulk or inventory_bulk) and page.get_by_text('批量填写', exact=True).count() == 1:
         page.get_by_text('批量填写', exact=True).click()
         modal = page.locator('.d-modal:visible').filter(has=page.locator('#sku-batch-setting'))
         expect(modal).to_have_count(1)
@@ -972,20 +1033,24 @@ def fill_values(page, data, fresh=False):
         if not sku['link'] or not sku['note']:
             raise ValueError('发货链接或说明缺失：' + sku['name'])
         row = sku_row(page, sku['name'])
+        price_box = row.locator('[id$="-price"] input')
+        stock_box = row.locator('[id$="-stock"] input')
         if data.get('settings', {}).get('skus_enabled') is True:
             action = row.locator('.sku-enabled-btn')
             if action.inner_text().strip() == '启用':
                 action.click()
             expect(action).to_have_text('不启用')
-            expect(row.get_by_placeholder('请输入', exact=True).first).to_be_enabled()
-        changes += fill_if_changed(row.get_by_placeholder('请输入', exact=True).first, sku['price'], numeric=True)
+            expect(price_box).to_be_enabled()
+        changes += fill_if_changed(price_box, sku['price'], numeric=True)
         changes += fill_if_changed(row.get_by_placeholder(LINK), sku['link'])
         changes += fill_if_changed(row.get_by_placeholder(NOTE), sku['note'])
         if 'inventory' in sku or fresh:
-            changes += fill_if_changed(row.get_by_placeholder('请输入', exact=True).nth(1), str(sku.get('inventory', '')))
+            changes += fill_if_changed(stock_box, str(sku.get('inventory', '')))
         if fresh:
             # 新副本不继承模板的库存和划线价；有明确数据才填写。
-            changes += fill_if_changed(row.get_by_placeholder('不小于售价', exact=True), str(sku.get('market_price', '')))
+            market_box = row.get_by_placeholder('不小于售价', exact=True)
+            if market_box.count() == 1:
+                changes += fill_if_changed(market_box, str(sku.get('market_price', '')))
     reset_row_search(page)
     log('values_filled', native_bulk=bulk or inventory_bulk, bulk_inventory=inventory_bulk, individual_changed_fields=changes)
     return {'native_bulk': bulk or inventory_bulk, 'bulk_inventory': inventory_bulk,
@@ -1070,27 +1135,35 @@ def verify(page, data, items, cache):
     report = []
     for sku in data['skus']:
         row = sku_row(page, sku['name'])
-        enabled = row.get_by_placeholder('请输入', exact=True).first.is_enabled()
+        price_box = row.locator('[id$="-price"] input')
+        stock_box = row.locator('[id$="-stock"] input')
+        enabled = price_box.is_enabled()
         if data.get('settings', {}).get('skus_enabled') is True:
             expect(row.locator('.sku-enabled-btn')).to_have_text('不启用')
-            expect(row.get_by_placeholder('请输入', exact=True).first).to_be_enabled()
-        inventory = row.get_by_placeholder('请输入', exact=True).nth(1).input_value()
+            expect(price_box).to_be_enabled()
+        inventory = stock_box.input_value()
         if 'inventory' in sku:
-            expect(row.get_by_placeholder('请输入', exact=True).nth(1)).to_have_value(sku['inventory'])
-        amount = row.get_by_placeholder('请输入', exact=True).first.input_value()
+            expect(stock_box).to_have_value(str(sku['inventory']))
+        amount = price_box.input_value()
         if price_text(float(amount)) != price_text(float(sku['price'])):
             raise RuntimeError('售价回验失败')
         expect(row.get_by_placeholder(LINK)).to_have_value(sku['link'])
         expect(row.get_by_placeholder(NOTE)).to_have_value(sku['note'])
-        item = next(i for i in items if i['key'] == 'sku:' + sku['record_id'])
-        expected_image = cache[item['name']]['image_id']
-        if previews(sku_box(page, sku['name'])) != [expected_image]:
-            raise RuntimeError('规格与图片回验失败：' + sku['name'])
-        expect(row.locator('.upload-image img')).to_have_count(1)
-        report.append({'record_id': sku['record_id'], 'name': sku['name'], 'price': amount,
-                       'inventory': inventory, 'enabled': enabled,
-                       'image_id': expected_image, 'sha256': item['sha256'],
-                       'link': sku['link'], 'note': sku['note']})
+        if data.get('spec_images', True) is not False:
+            item = next(i for i in items if i['key'] == 'sku:' + sku['record_id'])
+            expected_image = cache[item['name']]['image_id']
+            if previews(sku_box(page, sku['name'])) != [expected_image]:
+                raise RuntimeError('规格与图片回验失败：' + sku['name'])
+            expect(row.locator('.upload-image img')).to_have_count(1)
+            report.append({'record_id': sku['record_id'], 'name': sku['name'], 'price': amount,
+                           'inventory': inventory, 'enabled': enabled,
+                           'image_id': expected_image, 'sha256': item['sha256'],
+                           'link': sku['link'], 'note': sku['note']})
+        else:
+            report.append({'record_id': sku['record_id'], 'name': sku['name'], 'price': amount,
+                           'inventory': inventory, 'enabled': enabled,
+                           'image_id': None, 'sha256': None,
+                           'link': sku['link'], 'note': sku['note']})
     for kind, label in [('main', '商品主图'), ('detail', '详情页图片')]:
         group = [i for i in items if i['kind'] == kind]
         if previews(image_field(page, kind)) != [cache[i['name']]['image_id'] for i in group]:
@@ -1133,7 +1206,7 @@ def _save_draft(page, config, config_path, data, items, cache, evidence, report)
         raise RuntimeError('保存返回失败，已记录响应；停止重复点击')
     payload = reply.get('data')
     candidates = ([payload] if isinstance(payload, str) else
-                  [payload.get(k) for k in ('draftId', 'draft_id', 'id', 'spuId')] if isinstance(payload, dict) else [])
+                  [payload.get(k) for k in ('productDraftId', 'draftId', 'draft_id', 'id', 'spuId')] if isinstance(payload, dict) else [])
     ids = {value for value in candidates if isinstance(value, str) and re.fullmatch('[a-f0-9]{24}', value)}
     if not ids and config.get('draft_id'):
         ids.add(config['draft_id'])
@@ -1183,6 +1256,8 @@ def _reopen_saved_draft(page, config, data, items, cache, evidence, report, star
         report['return_checkbox_reset_by_page'] = field(page, '售后服务').locator('input[type=checkbox]').is_checked()
     # 草稿重开界面的默认勾选可能覆盖展示，按已保存值重新对齐界面。
     set_services(page, data)
+    if 'spec_order' in report:
+        verify_spec_order(page, report['spec_order'])
     report['saved_skus'] = verify(page, data, items, cache)
     report.update(saved=True, draft_url=page.url,
                   save_and_readback_seconds=round(time.monotonic() - started, 2))
@@ -1195,9 +1270,13 @@ def _legacy_main():
     parser.add_argument('action', choices=['prepare', 'fill', 'run'])
     parser.add_argument('--config', default='optimized-config.json')
     parser.add_argument('--save-draft', action='store_true')
+    parser.add_argument('--no-spec-images', action='store_true', help='无规格图模式：关闭千帆添加规格图开关，不上传或校验规格图')
     args = parser.parse_args()
     config_path = ROOT / args.config
     config = json.loads(config_path.read_text(encoding='utf-8'))
+    if args.no_spec_images:
+        config['spec_images'] = False
+    use_spec_images = config.get('spec_images', True) is not False
     assert_no_terminal(config, ROOT)
     ledger_path = draft_ledger(config)
     if ledger_path.exists():
@@ -1215,7 +1294,9 @@ def _legacy_main():
     write_json(evidence / 'config.json', config)
     config_path = evidence / 'config.json'
     started = time.monotonic()
-    data = prepare(config, evidence / 'prepared.json', evidence / 'assets') if args.action in ('prepare', 'run') else json.loads((ROOT / 'prepared.json').read_text(encoding='utf-8'))
+    data = prepare(config, evidence / 'prepared.json', evidence / 'assets', spec_images=use_spec_images) if args.action in ('prepare', 'run') else json.loads((ROOT / 'prepared.json').read_text(encoding='utf-8'))
+    if not use_spec_images:
+        data['spec_images'] = False
     if args.action == 'prepare':
         return
     if data.get('backend_url'):
@@ -1255,27 +1336,46 @@ def _legacy_main():
             if fresh:
                 clear_copied_content(page, config)
             fill_if_changed(page.get_by_placeholder(TITLE, exact=True), data['title'])
-            fill_if_changed(field(page, '导购短标题').locator('input'), data.get('short_title', data['title'][:24]))
+            raw_short = data.get('short_title') or data['title']
+            short_out, short_w = [], 0
+            for ch in raw_short:
+                w_ch = 1 if ord(ch) < 128 else 2
+                if short_w + w_ch > 24:
+                    break
+                short_out.append(ch); short_w += w_ch
+            fill_if_changed(field(page, '导购短标题').locator('input'), ''.join(short_out))
             if data.get('description'):
                 fill_if_changed(field(page, '详情页描述').locator('textarea'), data['description'])
             set_attributes(page, data, config)
             for kind in ('main','detail','sku'):
                 group=[i for i in items if i['kind']==kind]
                 if group:
-                    opener=(page.get_by_text('批量上传规格图',exact=True) if kind=='sku' else
-                            image_field(page,kind).locator('.upload-anchor:visible').last)
+                    if kind=='sku':
+                        batch_btn = page.get_by_text('批量上传规格图',exact=True)
+                        opener = batch_btn if batch_btn.count() else image_field(page,'main').locator('.upload-anchor:visible').last
+                    else:
+                        opener = image_field(page,kind).locator('.upload-anchor:visible').last
                     probe_materials(page,opener,group,cache,evidence)
             upload_materials(browser, config, items, cache, evidence)
             persist_material_cache(config,cache)
+            if not use_spec_images:
+                disable_spec_images_toggle(page)
             assign_missing_specs(page, data, items, cache, evidence)
             for kind, label in [('main', '商品主图'), ('detail', '详情页图片')]:
                 sync_images(page, image_field(page, kind), [i for i in items if i['kind'] == kind], cache, evidence)
-            for sku in data['skus']:
-                item = next(i for i in items if i['key'] == 'sku:' + sku['record_id'])
-                sync_images(page, sku_box(page, sku['name']), [item], cache, evidence)
+            if use_spec_images:
+                for sku in data['skus']:
+                    item = next(i for i in items if i['key'] == 'sku:' + sku['record_id'])
+                    sync_images(page, sku_box(page, sku['name']), [item], cache, evidence)
             report['values'] = fill_values(page, data, fresh)
             set_services(page, data)
             report['settings'] = data.get('settings', {})
+            names = spec_names(page)
+            if sorted(names) != sorted(sku['name'] for sku in data['skus']):
+                raise RuntimeError('页面规格与创建输入不符')
+            desired = ordered_names(names)
+            apply_spec_order(page, desired, evidence)
+            report['spec_order'] = desired
             report['skus'] = verify(page, data, items, cache)
             persist_material_cache(config,cache)
             report['fill_seconds'] = round(time.monotonic() - browser_started, 2)
