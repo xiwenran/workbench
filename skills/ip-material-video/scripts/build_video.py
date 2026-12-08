@@ -71,21 +71,33 @@ def write_srt(subtitles: list[dict], out_srt: Path, max_dur: float | None = None
 
 
 def find_local_whisper_snapshot() -> str | None:
-    hub = Path.home() / ".cache" / "huggingface" / "hub" / "models--mlx-community--whisper-large-v3-turbo" / "snapshots"
-    if not hub.is_dir():
-        return None
-    for snap in sorted(hub.iterdir(), reverse=True):
-        if not snap.is_dir():
+    hub_root = Path.home() / ".cache" / "huggingface" / "hub"
+    candidates = [
+        "models--mlx-community--whisper-large-v3-turbo",
+        "models--mlx-community--whisper-medium-mlx",
+        "models--mlx-community--whisper-small-mlx",
+    ]
+    weight_names = ("weights.safetensors", "weights.npz", "model.safetensors")
+    for repo_dir in candidates:
+        hub = hub_root / repo_dir / "snapshots"
+        if not hub.is_dir():
             continue
-        cfg = snap / "config.json"
-        weights = snap / "weights.safetensors"
-        if cfg.exists() and weights.exists():
-            # 确认软链目标真实可读，避免断链报错
-            try:
-                if cfg.resolve().stat().st_size > 10 and weights.resolve().stat().st_size > 10_000_000:
-                    return str(snap)
-            except OSError:
+        for snap in sorted(hub.iterdir(), reverse=True):
+            if not snap.is_dir():
                 continue
+            cfg = snap / "config.json"
+            if not cfg.exists():
+                continue
+            for wn in weight_names:
+                weights = snap / wn
+                if not weights.exists():
+                    continue
+                # 确认软链目标真实可读，避免断链报错
+                try:
+                    if cfg.resolve().stat().st_size > 10 and weights.resolve().stat().st_size > 10_000_000:
+                        return str(snap)
+                except OSError:
+                    continue
     return None
 
 
@@ -189,24 +201,27 @@ def cmd_render(args: argparse.Namespace) -> int:
 
     # 1. 0 Token 剧本自动质检
     if not args.skip_lint:
-        subprocess.run(
-            [sys.executable, str(SCRIPTS_DIR / "lint_flow.py"), "--plan", str(plan_path)],
-            check=True,
-        )
+        lint_cmd = [sys.executable, str(SCRIPTS_DIR / "lint_flow.py"), "--plan", str(plan_path)]
+        if args.sample:
+            lint_cmd.append("--is-sample")
+        if args.allow_text_heavy:
+            lint_cmd.append("--allow-text-heavy")
+        subprocess.run(lint_cmd, check=True)
 
-    # 2. 2 秒联系表预检 + 3:4 竖屏上下空洞检测
+    # 2. 2 秒联系表预检 + 3:4 竖屏上下空洞检测（默认每拍核心落稳帧、每页最多 9 帧分页）
     sheet_out = out_dir / f"sheet-{tag}.png"
-    sheet_res = subprocess.run(
-        [
-            sys.executable,
-            str(SCRIPTS_DIR / "stills_sheet.py"),
-            str(stage_html),
-            "--plan",
-            str(plan_path),
-            "--out",
-            str(sheet_out),
-        ],
-    )
+    sheet_cmd = [
+        sys.executable,
+        str(SCRIPTS_DIR / "stills_sheet.py"),
+        str(stage_html),
+        "--plan",
+        str(plan_path),
+        "--out",
+        str(sheet_out),
+    ]
+    if args.include_transitions:
+        sheet_cmd.append("--include-transitions")
+    sheet_res = subprocess.run(sheet_cmd)
     if sheet_res.returncode != 0 and not args.allow_inspect_warn:
         print(f"❌ 联系表自检存在告警（详见上方输出），已中止渲染；请先查看 {sheet_out} 修正后再渲，或加 --allow-inspect-warn 强制继续", file=sys.stderr)
         return sheet_res.returncode
@@ -348,6 +363,8 @@ def main() -> int:
     p_ren.add_argument("--workers", type=int, default=2, help="并发浏览器进程数（默认 2）")
     p_ren.add_argument("--sheet-only", action="store_true", help="只出联系表与自检，暂不渲染 MP4")
     p_ren.add_argument("--skip-lint", action="store_true", help="跳过 lint_flow 质检")
+    p_ren.add_argument("--allow-text-heavy", action="store_true", help="纯观点/数据片放行，豁免全片独立本地图片数下限")
+    p_ren.add_argument("--include-transitions", action="store_true", help="联系表额外包含切页过渡中间帧（排查过渡穿帮时启用）")
     p_ren.add_argument("--allow-inspect-warn", action="store_true", help="联系表有告警时仍继续渲染")
 
     p_rmx = sub.add_parser("remux-audio", help="1 秒无损换音轨（-c:v copy 零重渲画面）")

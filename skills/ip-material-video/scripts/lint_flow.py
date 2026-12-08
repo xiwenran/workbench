@@ -15,10 +15,12 @@
 """
 import argparse
 import json
+import math
 import re
 import sys
 from collections import Counter
 from pathlib import Path
+from urllib.parse import unquote
 
 VALID_SKINS = {"apple-light", "apple-dark"}
 VALID_ASPECTS = {"3:4", "16:9"}
@@ -70,11 +72,41 @@ def collect_beat_texts(beat: dict) -> list[str]:
     return out
 
 
+def collect_media_refs(beat: dict) -> list[str]:
+    refs: list[str] = []
+    for k in ("media", "src", "image", "img", "poster"):
+        v = beat.get(k)
+        if isinstance(v, str) and v.strip():
+            refs.append(v.strip())
+        elif isinstance(v, list):
+            for item in v:
+                if isinstance(item, str) and item.strip():
+                    refs.append(item.strip())
+                elif isinstance(item, dict):
+                    for sk in ("src", "media", "image", "img"):
+                        sv = item.get(sk)
+                        if isinstance(sv, str) and sv.strip():
+                            refs.append(sv.strip())
+        elif isinstance(v, dict):
+            for sk in ("src", "media", "image", "img"):
+                sv = v.get(sk)
+                if isinstance(sv, str) and sv.strip():
+                    refs.append(sv.strip())
+    html = beat.get("html")
+    if isinstance(html, str) and html:
+        for m in re.finditer(r'<img[^>]+src=["\']([^"\']+)["\']', html, flags=re.IGNORECASE):
+            refs.append(m.group(1).strip())
+    return refs
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="高定动效剧本 JSON 渲染前 0 Token 自动预检")
     ap.add_argument("--plan", required=True, help="剧本 JSON 路径")
     ap.add_argument("--fix", action="store_true", help="自动为高重合度字幕补上 hide_sub: true")
     ap.add_argument("--max-shot-sec", type=float, default=10.0, help="单拍最大允许时长（秒）")
+    ap.add_argument("--min-media", type=int, default=3, help="正式全片去重后的最少独立本地图片素材数（默认 3）")
+    ap.add_argument("--is-sample", action="store_true", help="短样模式（豁免全片独立素材数下限检查）")
+    ap.add_argument("--allow-text-heavy", action="store_true", help="纯观点/数据片显式放行，豁免独立本地图片数下限")
     args = ap.parse_args()
 
     plan_path = Path(args.plan)
@@ -134,9 +166,11 @@ def main() -> int:
 
         if tr_counter.get("zoom-through", 0) > 1:
             errors.append(f"高潮穿镜 'zoom-through' 使用了 {tr_counter['zoom-through']} 次（全片限用 1 次，防滥用）")
+        total_transitions = max(0, len(beats) - 1)
+        max_per_tr = max(2, math.ceil(total_transitions / 4))
         for tr_name, cnt in tr_counter.items():
-            if tr_name != "zoom-through" and cnt > 2:
-                errors.append(f"切页 '{tr_name}' 使用了 {cnt} 次（超过防套路红线 2 次）")
+            if tr_name != "zoom-through" and cnt > max_per_tr:
+                errors.append(f"切页 '{tr_name}' 使用了 {cnt} 次（超过当前片长防套路红线 {max_per_tr} 次）")
 
         # 7. 反小胶囊/小标签重复泛滥检查
         badge_beats: list[str] = []
@@ -153,6 +187,33 @@ def main() -> int:
                 badge_beats.append(bid)
         if len(badge_beats) > 1:
             errors.append(f"全片有 {len(badge_beats)} 镜重复出现圆角小胶囊标签（{', '.join(badge_beats)}），最多只允许 1 镜克制使用")
+
+        # 8. 去重独立本地图片素材校验（防止纯文字硬撑与同图刷占比）
+        unique_local_media: set[str] = set()
+        for idx, b in enumerate(beats):
+            bid = b.get("id") or f"beat-{idx+1}"
+            for raw_ref in collect_media_refs(b):
+                if raw_ref.startswith("data:image/"):
+                    errors.append(f"[{bid}] 禁止图片 Base64 内联，请改为本地文件路径")
+                    continue
+                if raw_ref.startswith(("http://", "https://")):
+                    continue
+                clean_ref = unquote(raw_ref[7:]) if raw_ref.startswith("file://") else raw_ref
+                p = Path(clean_ref)
+                if not p.is_absolute():
+                    p = (plan_path.parent / p).resolve()
+                if not p.exists():
+                    errors.append(f"[{bid}] 引用的本地素材不存在：{p}")
+                else:
+                    unique_local_media.add(str(p))
+
+        total_dur = float(data.get("duration") or (beats[-1].get("end", 0) if beats else 0))
+        if not args.is_sample and not args.allow_text_heavy and total_dur >= 30.0:
+            if len(unique_local_media) < args.min_media:
+                errors.append(
+                    f"全片仅引用了 {len(unique_local_media)} 张去重后的真实本地图片素材（低于要求 {args.min_media} 张），"
+                    "请先从官网/文档/真机补齐高清素材后再渲染；若确为纯观点/纯数据拆解片，请显式加 --allow-text-heavy 放行"
+                )
 
     # 字幕查重（无旁白/空字幕模式自动跳过）
     subtitles = data.get("subtitles") or []

@@ -25,30 +25,69 @@ ASPECT_DIMENSIONS = {
 }
 
 
-def pick_default_times(plan: dict, count: int) -> list[float]:
+def pick_default_times(plan: dict, count: int | None = None, include_transitions: bool = False) -> list[float]:
     beats = plan.get("beats") or []
     duration = float(plan.get("duration") or (beats[-1]["end"] if beats else 15.0))
     if not beats:
-        return [round(duration * i / max(1, count - 1), 2) for i in range(count)]
+        n = count or 9
+        return [round(duration * i / max(1, n - 1), 2) for i in range(n)]
 
-    # 优先选：每拍的核心落稳帧 + 关键切拍中间帧（验证过渡不穿帮）
+    # 默认每拍只抽核心落稳帧，避免切页中间帧遮挡画面；排查切页穿帮时可加 --include-transitions
     chosen: list[float] = []
     for idx, b in enumerate(beats):
         s, e = float(b["start"]), float(b["end"])
-        if idx > 0:
-            # 切拍中间过渡帧
+        if include_transitions and idx > 0:
             chosen.append(round(s + min(0.18, (e - s) * 0.12), 2))
-        # 本拍动作完成后的核心落稳帧
         chosen.append(round(s + (e - s) * 0.62, 2))
     chosen = sorted(set(t for t in chosen if 0.0 <= t <= duration))
-    if len(chosen) <= count:
+    if not count or len(chosen) <= count:
         return chosen
-    # 均匀抽样保留 count 张
     idxs = [round(i * (len(chosen) - 1) / (count - 1)) for i in range(count)]
     return [chosen[i] for i in idxs]
 
 
-async def capture_sheet(html_path: Path, plan: dict, times: list[float], out_path: Path, cols: int) -> dict:
+def save_sheet_page(
+    page_tiles: list[tuple[float, Image.Image, list[str]]],
+    aspect: str,
+    w: int,
+    h: int,
+    cols: int,
+    out_path: Path,
+) -> None:
+    tile_w = 420 if aspect == "3:4" else 560
+    tile_h = round(tile_w * h / w)
+    header_h = 34
+    pad = 16
+    rows = math.ceil(len(page_tiles) / cols)
+    sheet_w = cols * tile_w + (cols + 1) * pad
+    sheet_h = rows * (tile_h + header_h) + (rows + 1) * pad
+
+    sheet = Image.new("RGB", (sheet_w, sheet_h), (12, 15, 22))
+    draw = ImageDraw.Draw(sheet)
+
+    for idx, (sec, img, warns) in enumerate(page_tiles):
+        r, c = divmod(idx, cols)
+        x = pad + c * (tile_w + pad)
+        y = pad + r * (tile_h + header_h + pad)
+        resized = img.resize((tile_w, tile_h), Image.Resampling.LANCZOS)
+        sheet.paste(resized, (x, y + header_h))
+        tag_color = (244, 63, 94) if warns else (16, 185, 129)
+        draw.rectangle([x, y, x + tile_w, y + header_h - 2], fill=(22, 27, 38))
+        status_txt = f"WARN({len(warns)})" if warns else "OK"
+        draw.text((x + 12, y + 9), f"t = {sec:05.2f}s   [{status_txt}]", fill=tag_color)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out_path, optimize=True)
+
+
+async def capture_sheet(
+    html_path: Path,
+    plan: dict,
+    times: list[float],
+    out_path: Path,
+    cols: int,
+    per_page: int = 9,
+) -> dict:
     aspect = plan.get("aspect", "3:4")
     w, h = ASPECT_DIMENSIONS.get(aspect, (1080, 1440))
     html_uri = html_path.resolve().as_uri()
@@ -86,33 +125,22 @@ async def capture_sheet(html_path: Path, plan: dict, times: list[float], out_pat
 
         await browser.close()
 
-    # 拼装带时间戳和状态条的联系表
-    tile_w = 420 if aspect == "3:4" else 560
-    tile_h = round(tile_w * h / w)
-    header_h = 34
-    pad = 16
-    rows = math.ceil(len(tiles) / cols)
-    sheet_w = cols * tile_w + (cols + 1) * pad
-    sheet_h = rows * (tile_h + header_h) + (rows + 1) * pad
+    # 按每页最多 per_page 帧分页拼装，确保每张联系表字迹清晰可读
+    saved_pages: list[str] = []
+    if len(tiles) <= per_page:
+        save_sheet_page(tiles, aspect, w, h, cols, out_path)
+        saved_pages.append(str(out_path))
+    else:
+        page_total = math.ceil(len(tiles) / per_page)
+        for pi in range(page_total):
+            chunk = tiles[pi * per_page : (pi + 1) * per_page]
+            page_path = out_path.with_name(f"{out_path.stem}-p{pi + 1}{out_path.suffix}")
+            save_sheet_page(chunk, aspect, w, h, cols, page_path)
+            saved_pages.append(str(page_path))
 
-    sheet = Image.new("RGB", (sheet_w, sheet_h), (12, 15, 22))
-    draw = ImageDraw.Draw(sheet)
-
-    for idx, (sec, img, warns) in enumerate(tiles):
-        r, c = divmod(idx, cols)
-        x = pad + c * (tile_w + pad)
-        y = pad + r * (tile_h + header_h + pad)
-        resized = img.resize((tile_w, tile_h), Image.Resampling.LANCZOS)
-        sheet.paste(resized, (x, y + header_h))
-        tag_color = (244, 63, 94) if warns else (16, 185, 129)
-        draw.rectangle([x, y, x + tile_w, y + header_h - 2], fill=(22, 27, 38))
-        status_txt = f"WARN({len(warns)})" if warns else "OK"
-        draw.text((x + 12, y + 9), f"t = {sec:05.2f}s   [{status_txt}]", fill=tag_color)
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(out_path, optimize=True)
     return {
-        "out": str(out_path),
+        "out": saved_pages[0],
+        "pages": saved_pages,
         "frames": len(tiles),
         "elapsed_sec": round(time.time() - t0, 2),
         "warnings": all_warnings,
@@ -125,18 +153,21 @@ def main() -> int:
     ap.add_argument("--plan", required=True, help="剧本 JSON 路径")
     ap.add_argument("--out", required=True, help="输出联系表 PNG 路径")
     ap.add_argument("--times", default=None, help="手动指定采样秒数（逗号分隔，如 0.5,3.5,5.0）")
-    ap.add_argument("--count", type=int, default=9, help="默认抽帧数量（默认 9）")
+    ap.add_argument("--count", type=int, default=None, help="可选限制最大抽帧数（默认全拍覆盖并自动分页）")
+    ap.add_argument("--per-page", type=int, default=9, help="每页联系表最多帧数（默认 9）")
     ap.add_argument("--cols", type=int, default=3, help="联系表列数（默认 3）")
+    ap.add_argument("--include-transitions", action="store_true", help="额外抽取切页中间过渡帧（排查切页穿帮时启用）")
     args = ap.parse_args()
 
     plan = json.loads(Path(args.plan).read_text(encoding="utf-8"))
     if args.times:
         times = [float(x.strip()) for x in args.times.split(",") if x.strip()]
     else:
-        times = pick_default_times(plan, args.count)
+        times = pick_default_times(plan, count=args.count, include_transitions=args.include_transitions)
 
-    res = asyncio.run(capture_sheet(Path(args.html), plan, times, Path(args.out), args.cols))
-    print(f"联系表已生成：{res['out']}（{res['frames']} 帧，耗时 {res['elapsed_sec']}s）")
+    res = asyncio.run(capture_sheet(Path(args.html), plan, times, Path(args.out), args.cols, per_page=args.per_page))
+    pages_str = " / ".join(res["pages"])
+    print(f"联系表已生成：{pages_str}（共 {res['frames']} 帧 / {len(res['pages'])} 页，耗时 {res['elapsed_sec']}s）")
     if res["warnings"]:
         print(f"⚠ 检测到 {len(res['warnings'])} 项画面自检告警：", file=sys.stderr)
         for w in res["warnings"]:

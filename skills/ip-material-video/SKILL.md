@@ -34,10 +34,10 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
    - **主标与短字幕**：重点大字/大数字置顶、说明放正下方；有旁白时底部配 6–12 字语义短句（画面已完整表达时自动隐藏），无旁白时自动回收底部字幕留白区。
    - **长视频前置核对**：超过 3 分钟的长视频，先输出精简分镜素材表给用户核对，确认后再渲染。
 4. **两步总控一键出短样与全片（消灭零散摸索与重复重写）**
-   - **Step A · 配音词级对齐（有旁白时）**：`python3 <本Skill>/scripts/build_video.py prep --audio narration.mp3 --out-dir ./video`（一键转 WAV ＋ 复用本地 `mlx-whisper` 缓存对齐 ＋ 输出精简句表 `sentences.txt`，不再把 100KB `words.json` 灌进上下文）。
-   - **Step B · 短样与全片共用同一份 `plan.json`**：
-     - 15 秒短样：`python3 <本Skill>/scripts/build_video.py render --plan plan.json --out-dir ./video --audio narration.wav --sample 15`（一键串联 `lint_flow.py` 质检 → 2 秒 `stills_sheet.py` 联系表与 3:4 空洞检测 → 柔和无重鼓点苹果默认 BGM 混音 → `render_fast.py` 2 并发极速渲染 → 导出 SRT）；
-     - 批准扩全片：**不重写前 15 秒代码**，补全后续分镜后去掉 `--sample 15` 直接跑同一命令出完整成片；需换配乐时用 `build_video.py remux-audio` 1 秒无损换轨，永不重渲画面。
+   - **Step A · 配音词级对齐（有旁白时）**：`python3 <本Skill>/scripts/build_video.py prep --audio narration.mp3 --out-dir ./video`（一键转 WAV ＋ 优先复用本机 `whisper-large-v3-turbo` / `medium` / `small` 缓存离线对齐 ＋ 输出精简句表 `sentences.txt`，不再把 100KB `words.json` 灌进上下文）。
+   - **Step B · 短样与全片共用同一份 `plan.json`（先 `--draft` 快审，确认后再精渲 1 次）**：
+     - 15 秒短样（默认 `--draft` 十几秒出片）：`python3 <本Skill>/scripts/build_video.py render --plan plan.json --out-dir ./video --audio narration.wav --sample 15 --draft`（串联 `lint_flow.py` 质检 → 全拍落稳帧分页联系表与 3:4 防空洞检测 → 柔和苹果默认 BGM 混音 → 极速渲染 → 导出 SRT）；
+     - 扩全片默认先加 `--draft`（1–2 分钟出全片草稿）＋ 逐页查看落稳帧联系表（确认每镜真实素材、无切边、无编造数字）供用户过素材与节奏；**全片内容与素材确认定稿后，去掉 `--draft` 只跑最后 1 次 1080p30 正式精渲**（若用户已明确无需草稿则一步精渲）。正式全片 `lint_flow.py` 默认校验去重后的独立本地图片数 `≥ 3`（纯观点/纯数据拆解片显式加 `--allow-text-heavy` 放行）；需排查切页穿帮时给 `render` 加 `--include-transitions`；换配乐走 `build_video.py remux-audio` 1 秒无损换轨。
    - **禁止图片 Base64 内联**：HTML 与剧本一律引用本地相对/绝对路径，禁止把图片编码成 Base64 塞进 MB 级单文件 HTML。
 5. **扩完整片与交付**
    - 沿用短样确认的视觉与混音基准扩完整片，优先用工作台内置 FFmpeg（`libass`/`libx264`）快速封装。
