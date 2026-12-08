@@ -6,7 +6,13 @@ import re
 import time
 import urllib.parse
 
-from bit_session import assert_page_session, ensure_readonly_session, verify_shop_name, wait_for_human_verification
+from bit_session import (
+    assert_page_session,
+    dismiss_known_feature_guides,
+    ensure_readonly_session,
+    verify_shop_name,
+    wait_for_human_verification,
+)
 from ops_control import atomic_json, copy_archive_file, safe_filename
 
 DATACENTER_OVERVIEW_URL = 'https://ark.xiaohongshu.com/app-datacenter/overview'
@@ -78,22 +84,26 @@ def _select_range_preset(page, range_preset):
     return False
 
 
-def _click_nav_item(page, label):
-    """在左侧导航栏查找并点击指定菜单项，必要时自动滚动侧边栏。"""
+def _click_nav_item(page, label, *, audit=None):
+    """在左侧导航栏查找并点击指定菜单项，必要时自动滚动侧边栏并清理遮挡引导。"""
     nav_scope = page.locator('aside, nav, [class*="menu"], [class*="sidebar"]')
     scopes = [nav_scope.first, page] if nav_scope.count() else [page]
-    for scope in scopes:
-        loc = scope.get_by_text(label, exact=True)
-        for idx in range(min(loc.count(), 8)):
-            item = loc.nth(idx)
-            try:
-                item.scroll_into_view_if_needed(timeout=2000)
-                if item.is_visible():
-                    item.click(timeout=4000)
-                    page.wait_for_timeout(900)
-                    return True
-            except Exception:
-                continue
+    for attempt in range(2):
+        for scope in scopes:
+            loc = scope.get_by_text(label, exact=True)
+            for idx in range(min(loc.count(), 8)):
+                item = loc.nth(idx)
+                try:
+                    item.scroll_into_view_if_needed(timeout=2000)
+                    if item.is_visible():
+                        item.click(timeout=4000)
+                        page.wait_for_timeout(900)
+                        return True
+                except Exception:
+                    continue
+        if attempt == 0 and dismiss_known_feature_guides(page, audit=audit, wait_ms=600, stage='datacenter') > 0:
+            continue
+        break
     return False
 
 
@@ -406,6 +416,7 @@ def export_datacenter_on_page(
         page.wait_for_timeout(1200)
         ensure_readonly_session(page, config['shop_name'], audit=audit, stage='open_datacenter_overview')
         _wait_view_content_ready(page)
+        dismiss_known_feature_guides(page, audit=audit, stage='datacenter')
         flush_captured_responses()
 
         today_str = datetime.now().strftime('%Y-%m-%d')
@@ -436,6 +447,8 @@ def export_datacenter_on_page(
                     notify=notify,
                 )
 
+                if nav_ok:
+                    dismiss_known_feature_guides(page, audit=audit, wait_ms=600, stage=f'view_{view_key}')
                 preset_applied = _select_range_preset(page, range_preset) if nav_ok else False
                 if nav_ok:
                     _wait_view_content_ready(page)

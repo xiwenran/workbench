@@ -334,6 +334,88 @@ def wait_for_human_verification(
     )
 
 
+GUIDE_BLOCK_KEYWORDS = ('验证', '密码', '登录', '协议', '授权', '风险', '处罚', '违规', '冻结', '注销', '删除')
+
+
+def dismiss_known_feature_guides(page, audit=None, wait_ms=1500, stage='page'):
+    """仅关闭已识别的普通功能新手引导（例如带「跳过」「知道了」的 guide/tour 浮层），绝不碰安全或协议弹窗。"""
+    guide_btn_texts = ('跳过', '知道了', '我知道了')
+
+    def _has_guide_button():
+        for label in guide_btn_texts:
+            if page.get_by_text(label, exact=True).count() > 0:
+                return True
+        return False
+
+    if wait_ms > 0:
+        deadline = time.monotonic() + wait_ms / 1000.0
+        while time.monotonic() < deadline:
+            if _has_guide_button():
+                break
+            page.wait_for_timeout(200)
+    dismissed = 0
+    for _ in range(5):
+        clicked = False
+        for label in guide_btn_texts:
+            skip_btn = page.get_by_text(label, exact=True)
+            if not skip_btn.count():
+                continue
+            for idx in range(min(skip_btn.count(), 4)):
+                btn = skip_btn.nth(idx)
+                try:
+                    meta = btn.evaluate(
+                        '''el => {
+                            const guide = el.closest('[class*="guide"], [class*="tour"]');
+                            const pop = guide || el.closest('[class*="popover"], [role="dialog"], .d-modal');
+                            if (pop) return { inGuide: Boolean(guide), text: (pop.innerText || '').trim().slice(0, 600) };
+                            let cur = el.parentElement;
+                            for (let i = 0; i < 6 && cur; i++) {
+                                const txt = (cur.innerText || '').trim();
+                                if (txt.length >= 4 && txt.length <= 600 && (txt.includes('下一步') || txt.includes('上一步') || txt.includes('知道了'))) {
+                                    return { inGuide: false, text: txt };
+                                }
+                                cur = cur.parentElement;
+                            }
+                            return { inGuide: false, text: '' };
+                        }'''
+                    )
+                except Exception:
+                    continue
+                container_text = (meta or {}).get('text') or ''
+                in_guide = bool((meta or {}).get('inGuide'))
+                if not container_text:
+                    continue
+                if any(word in container_text for word in GUIDE_BLOCK_KEYWORDS):
+                    continue
+                if label != '跳过' and not in_guide:
+                    continue
+                if not in_guide and not any(hint in container_text for hint in ('下一步', '新增', '引导', '知道了', '上一步')):
+                    continue
+                try:
+                    try:
+                        btn.click(timeout=3000)
+                    except Exception:
+                        btn.click(timeout=3000, force=True)
+                    dismissed += 1
+                    clicked = True
+                    if audit is not None:
+                        audit.record('feature_guide_dismissed', stage=stage, attempt=dismissed, button=label)
+                    page.wait_for_timeout(400)
+                    next_deadline = time.monotonic() + 1.0
+                    while time.monotonic() < next_deadline:
+                        if _has_guide_button():
+                            break
+                        page.wait_for_timeout(200)
+                    break
+                except Exception:
+                    continue
+            if clicked:
+                break
+        if not clicked:
+            break
+    return dismissed
+
+
 def capture_failure(page, run_dir, error):
     """失败时保留截图与可见弹窗快照，便于排查。"""
     out = Path(run_dir)

@@ -5,8 +5,10 @@ import re
 import time
 
 from bit_session import (
+    GUIDE_BLOCK_KEYWORDS,
     assert_page_session,
     detect_verification_challenge,
+    dismiss_known_feature_guides,
     ensure_readonly_session,
     verify_shop_name,
     wait_for_human_verification,
@@ -134,62 +136,9 @@ def _try_fill_order_dates(page, start_date, end_date):
     }
 
 
-GUIDE_BLOCK_KEYWORDS = ('验证', '密码', '登录', '协议', '授权', '风险', '处罚', '违规', '冻结', '注销', '删除')
-
-
 def _dismiss_known_feature_guides(page, audit=None, wait_ms=1500):
-    """仅关闭已识别的普通功能新手引导（例如带「跳过」与「下一步」的浮层），绝不碰安全或协议弹窗。"""
-    if wait_ms > 0:
-        deadline = time.monotonic() + wait_ms / 1000.0
-        while time.monotonic() < deadline:
-            if page.get_by_text('跳过', exact=True).count() > 0:
-                break
-            page.wait_for_timeout(200)
-    dismissed = 0
-    for _ in range(3):
-        skip_btn = page.get_by_text('跳过', exact=True)
-        if not skip_btn.count():
-            break
-        clicked = False
-        for idx in range(min(skip_btn.count(), 4)):
-            btn = skip_btn.nth(idx)
-            try:
-                container_text = btn.evaluate(
-                    '''el => {
-                        const pop = el.closest('[class*="guide"], [class*="popover"], [class*="tour"], [role="dialog"], .d-modal');
-                        if (pop) return (pop.innerText || '').trim().slice(0, 600);
-                        let cur = el.parentElement;
-                        for (let i = 0; i < 6 && cur; i++) {
-                            const txt = (cur.innerText || '').trim();
-                            if (txt.length >= 4 && txt.length <= 600 && (txt.includes('下一步') || txt.includes('上一步') || txt.includes('知道了'))) {
-                                return txt;
-                            }
-                            cur = cur.parentElement;
-                        }
-                        return '';
-                    }'''
-                )
-            except Exception:
-                continue
-            if not container_text:
-                continue
-            if any(word in container_text for word in GUIDE_BLOCK_KEYWORDS):
-                continue
-            if not any(hint in container_text for hint in ('下一步', '新增', '引导', '知道了', '上一步')):
-                continue
-            try:
-                btn.click(timeout=3000)
-                page.wait_for_timeout(500)
-                dismissed += 1
-                clicked = True
-                if audit is not None:
-                    audit.record('feature_guide_dismissed', stage='orders', attempt=dismissed)
-                break
-            except Exception:
-                continue
-        if not clicked:
-            break
-    return dismissed
+    """仅关闭已识别的普通功能新手引导，复用共享引导清理逻辑。"""
+    return dismiss_known_feature_guides(page, audit=audit, wait_ms=wait_ms, stage='orders')
 
 
 def _wait_order_page_ready(page, timeout_ms=15000):
