@@ -68,7 +68,7 @@ cargo run --locked --manifest-path apps/desktop-rust/Cargo.toml -- \
 
 ## 当前实现与验收
 
-当期功能与未验范围见 `docs/roadmap.md` 的「当前主线状态」。发布 CLI 使用 `scripts/workbench-publish.mjs`，制作 CLI 使用 `scripts/workbench-notes.mjs`；全盘百度网盘命令行受控入口使用正式版 `workbench-desktop --netdisk-upload <应用数据目录> <本地文件> <网盘目标目录> [预期账号ID]` 与 `--mcp-baidu-netdisk <应用数据目录>`（细则见 `resources/product-workspace/skills/baidu-netdisk/SKILL.md`）。连接、构建或预览分别报告本次实测范围，涉及建档和发布时回读原任务编号。
+当期功能与未验范围见 `docs/roadmap.md` 的「当前主线状态」。发布 CLI 使用 `scripts/workbench-publish.mjs`，制作 CLI 使用 `scripts/workbench-notes.mjs`；千帆商品上传 CLI 使用 `resources/product-workspace/skills/xiaohongshu-product-upload/scripts/upload.py`（支持无图 `--no-spec-images` 与多店 `batch`，细则见同目录 `SKILL.md`）；全盘百度网盘命令行受控入口使用正式版 `workbench-desktop --netdisk-upload <应用数据目录> <本地文件> <网盘目标目录> [预期账号ID]` 与 `--mcp-baidu-netdisk <应用数据目录>`（细则见 `resources/product-workspace/skills/baidu-netdisk/SKILL.md`）。连接、构建或预览分别报告本次实测范围，涉及建档和发布时回读原任务编号。
 
 ## Important Constraints
 
