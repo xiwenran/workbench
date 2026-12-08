@@ -95,7 +95,7 @@ await fs.cp(path.join(root, "resources/product-workspace"), path.join(resourceRo
   recursive: true,
   filter: source => allowedVendorEntry(path.basename(source)) && path.basename(source) !== "__pycache__" && !source.endsWith(".pyc")
 });
-for (const skill of ["xiaohongshu-product-upload", "baidu-netdisk"])
+for (const skill of ["xiaohongshu-product-upload", "xiaohongshu-shop-ops", "baidu-netdisk"])
   await fs.access(path.join(resourceRoot, "product-workspace/skills", skill, "SKILL.md"));
 const researchAdapters = path.join(resourceRoot, "social-research/android");
 await fs.mkdir(path.join(resourceRoot, 'social-research/skill/references'), { recursive: true });

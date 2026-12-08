@@ -1,0 +1,10 @@
+{
+  "shop_name": "YOUR_PLATFORM_SHOP_NAME",
+  "window_id": "YOUR_BITBROWSER_PROFILE_ID",
+  "bit_api": "http://127.0.0.1:54354",
+  "archive_orders_dir": "~/Downloads/小红书订单",
+  "archive_datacenter_dir": "exports/datacenter",
+  "read_interval_seconds": 2,
+  "verify_timeout_seconds": 300,
+  "download_timeout_seconds": 180
+}

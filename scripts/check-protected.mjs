@@ -99,7 +99,18 @@ export const productResourceFiles = [
   "skills/xiaohongshu-product-upload/runtime/sku_updates.py",
   "skills/xiaohongshu-product-upload/runtime/uploader.py",
   "skills/xiaohongshu-product-upload/scripts/render_product_specs.py",
-  "skills/xiaohongshu-product-upload/scripts/upload.py"
+  "skills/xiaohongshu-product-upload/scripts/upload.py",
+  "skills/xiaohongshu-shop-ops/SKILL.md",
+  "skills/xiaohongshu-shop-ops/config.example.json",
+  "skills/xiaohongshu-shop-ops/references/usage.md",
+  "skills/xiaohongshu-shop-ops/requirements.txt",
+  "skills/xiaohongshu-shop-ops/runtime/bit_session.py",
+  "skills/xiaohongshu-shop-ops/runtime/category_decorate.py",
+  "skills/xiaohongshu-shop-ops/runtime/category_plan.py",
+  "skills/xiaohongshu-shop-ops/runtime/datacenter_export.py",
+  "skills/xiaohongshu-shop-ops/runtime/ops_control.py",
+  "skills/xiaohongshu-shop-ops/runtime/orders_export.py",
+  "skills/xiaohongshu-shop-ops/scripts/shop_ops.py"
 ];
 export function validateProductWorkspaceEntries(entries) {
   if (JSON.stringify([...entries].sort()) !== JSON.stringify(productResourceFiles)) throw new Error("商品模板与技能资源清单不符");

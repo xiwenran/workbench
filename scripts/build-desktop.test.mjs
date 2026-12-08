@@ -508,14 +508,25 @@ test("真实文件清单拒绝增项、篡改、缺失、私有规则和越界�
 });
 
 
-test("商品打包资源必须包含两份技能与七张参考，缺项或混入其他资源均拒绝", async () => {
+test("商品打包资源必须包含三份技能与七张参考，缺项或混入其他资源均拒绝", async () => {
   const { productResourceFiles, validateProductWorkspaceEntries } = await import("./check-protected.mjs");
   assert.doesNotThrow(() => validateProductWorkspaceEntries(productResourceFiles));
   assert.throws(() => validateProductWorkspaceEntries(productResourceFiles.slice(1)), /商品模板与技能/);
   assert.throws(() => validateProductWorkspaceEntries([...productResourceFiles, "skills/other/SKILL.md"]), /商品模板与技能/);
   assert.throws(() => validateProductWorkspaceEntries([...productResourceFiles, "skills/baidu-netdisk/tests/test_extra.py"]), /商品模板与技能/);
+  assert.throws(() => validateProductWorkspaceEntries([...productResourceFiles, "skills/xiaohongshu-shop-ops/tests/test_shop_ops.py"]), /商品模板与技能/);
   for (const name of ['audit_log', 'batch_upload', 'operation_control']) {
     const file = `skills/xiaohongshu-product-upload/runtime/${name}.py`;
+    assert.ok(productResourceFiles.includes(file));
+    assert.throws(() => validateProductWorkspaceEntries(productResourceFiles.filter(item => item !== file)), /商品模板与技能/);
+  }
+  for (const file of [
+    'skills/xiaohongshu-shop-ops/SKILL.md',
+    'skills/xiaohongshu-shop-ops/scripts/shop_ops.py',
+    'skills/xiaohongshu-shop-ops/runtime/orders_export.py',
+    'skills/xiaohongshu-shop-ops/runtime/datacenter_export.py',
+    'skills/xiaohongshu-shop-ops/runtime/category_decorate.py',
+  ]) {
     assert.ok(productResourceFiles.includes(file));
     assert.throws(() => validateProductWorkspaceEntries(productResourceFiles.filter(item => item !== file)), /商品模板与技能/);
   }
