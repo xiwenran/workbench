@@ -13,6 +13,9 @@ description: "百度网盘文件上传、批次续传、到账核对、目录搜
 - 用户明确源文件或目录、网盘账号和目标目录后，使用 `operation="netdisk_upload"`。单文件用 `mode="chat"`；完整目录用 `mode="chatDirectory"`。传入授权文本对应的 `sourcePath`、`remoteDirectory` 和 `expectedAccountId`，目标使用用户指定的完整网盘路径。参数与授权匹配以当前工具的约定为准。
 - 创建分享使用 `operation="mcp_call"`，参数为 `{tool:"file_sharelink_set",arguments:{官方分享参数},confirmed:true}`。完整URL与提取码分开保存；得到 `status="unknown"` 时先回查，不重复创建。
 - 查询连接可用 `operation="check_connection", arguments={target:"mcp"}`。上传授权与账号查询分别核对。连接或响应核验失败时，报告工具实际返回和仍待确认的事项。
+- **本机终端 Agent／批处理脚本受控命令行入口（无需工作台对话上下文）**：在 Antigravity CLI、Codex 终端或固定批处理脚本中，可直接调用已安装的正式版工作台命令行接口，复用工作台全盘网盘授权槽且不暴露明文凭据：
+  - 分片上传单文件（自动逐级建目录）：`/Applications/工作台.app/Contents/MacOS/workbench-desktop --netdisk-upload ~/.config/content-workbench <本地文件> <网盘目标目录> [预期账号ID]`
+  - 官方网盘 MCP 桥接（JSON-RPC over stdio，支持 `user_info` / `file_list` / `file_keyword_search` / `file_sharelink_set`）：`/Applications/工作台.app/Contents/MacOS/workbench-desktop --mcp-baidu-netdisk ~/.config/content-workbench`
 
 没有工作台工具时，按下面的独立包流程连接本人官方MCP。任何环境都不读取其他客户端的私人配置或凭据文件。
 
