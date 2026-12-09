@@ -34,7 +34,7 @@ export async function installProductWorkspaceSkills(resourceRoot: string, codexH
     if (info.isSymbolicLink()) throw new Error("商品技能资源不能包含重定向");
     if (info.isDirectory()) for (const entry of await fs.readdir(directory)) await assertTree(path.join(directory, entry));
   };
-  const pairs = ["xiaohongshu-product-upload", "baidu-netdisk"].map(name => ({
+  const pairs = ["xiaohongshu-product-upload", "xiaohongshu-shop-ops", "baidu-netdisk"].map(name => ({
     name, source: path.join(root, "product-workspace", "skills", name), destination: path.join(codexHome, "skills", name)
   }));
   for (const pair of pairs) {
@@ -44,7 +44,9 @@ export async function installProductWorkspaceSkills(resourceRoot: string, codexH
     try { await assertTree(pair.destination); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
   await fs.mkdir(path.join(codexHome, "skills"), { recursive: true, mode: 0o700 });
-  for (const pair of pairs) await fs.cp(pair.source, pair.destination, { recursive: true, force: true });
+  for (const pair of pairs) await fs.cp(pair.source, pair.destination, {
+    recursive: true, force: true, filter: file => path.basename(file) !== "__pycache__" && !file.endsWith(".pyc")
+  });
 }
 
 export async function installMobileDouyinSkill(resourceRoot: string, codexHome: string): Promise<void> {

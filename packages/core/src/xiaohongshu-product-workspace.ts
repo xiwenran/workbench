@@ -106,7 +106,17 @@ export class XiaohongshuProductWorkspaceService {
     const temporary = `${configPath}.${randomUUID()}.tmp`;
     await fs.writeFile(temporary, JSON.stringify(await this.options.settings.read(), null, 2), { mode: 0o600, flag: "wx" });
     await fs.rename(temporary, configPath);
-    return { templates: groupProductTemplates(await this.templates()), bindings: { templates: binding("xiaohongshu-product-upload"), drive: binding("baidu-netdisk"), upload: binding("xiaohongshu-product-upload") }, outputDirectory: path.join(root, "商品"), configPath };
+    return {
+      templates: groupProductTemplates(await this.templates()),
+      bindings: {
+        templates: binding("xiaohongshu-product-upload"),
+        drive: binding("baidu-netdisk"),
+        upload: binding("xiaohongshu-product-upload"),
+        ops: binding("xiaohongshu-shop-ops")
+      },
+      outputDirectory: path.join(root, "商品"),
+      configPath
+    };
   }
   async addTemplate(input: unknown) {
     const data = requestObject(input);

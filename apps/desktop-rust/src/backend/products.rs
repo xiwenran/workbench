@@ -17,6 +17,7 @@ use std::{
 use time::{macros::format_description, OffsetDateTime};
 use uuid::Uuid;
 mod conversation;
+pub(crate) use conversation::sync_bundled_product_skills;
 mod netdisk;
 pub(crate) use netdisk::mcp_bridge as netdisk_mcp_bridge;
 mod qianfan;

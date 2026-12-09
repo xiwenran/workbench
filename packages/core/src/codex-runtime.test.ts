@@ -54,7 +54,7 @@ test('素材视频技能从包内安装，保持相对工具路径且保留用�
 test("商品技能真实复制到独立引擎并保持参考文件，拒绝来源重定向", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-product-skills-"));
   const resources = path.join(directory, "resources"), home = path.join(directory, "managed-home");
-  for (const name of ["xiaohongshu-product-upload", "baidu-netdisk"]) {
+  for (const name of ["xiaohongshu-product-upload", "xiaohongshu-shop-ops", "baidu-netdisk"]) {
     const source = path.join(resources, "product-workspace", "skills", name);
     await fs.mkdir(path.join(source, "references"), { recursive: true });
     await fs.writeFile(path.join(source, "SKILL.md"), `name: ${name}`);
@@ -62,6 +62,7 @@ test("商品技能真实复制到独立引擎并保持参考文件，拒绝来�
   }
   await installProductWorkspaceSkills(resources, home);
   assert.equal(await fs.readFile(path.join(home, "skills/baidu-netdisk/references/usage.md"), "utf8"), "reference");
+  assert.equal(await fs.readFile(path.join(home, "skills/xiaohongshu-shop-ops/SKILL.md"), "utf8"), "name: xiaohongshu-shop-ops");
   await fs.symlink(directory, path.join(resources, "product-workspace/skills/baidu-netdisk/escape"));
   await assert.rejects(installProductWorkspaceSkills(resources, home), /重定向/);
 });

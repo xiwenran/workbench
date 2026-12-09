@@ -14,6 +14,7 @@ enum Task {
     Templates,
     Drive,
     Upload,
+    Ops,
 }
 
 impl Task {
@@ -22,14 +23,69 @@ impl Task {
             Self::Templates => "templates",
             Self::Drive => "drive",
             Self::Upload => "upload",
+            Self::Ops => "ops",
         }
     }
     fn skill(self) -> Option<&'static str> {
         match self {
             Self::Templates | Self::Upload => Some("xiaohongshu-product-upload"),
+            Self::Ops => Some("xiaohongshu-shop-ops"),
             Self::Drive => None,
         }
     }
+}
+
+const BUNDLED_PRODUCT_SKILLS: [&str; 3] = [
+    "xiaohongshu-product-upload",
+    "xiaohongshu-shop-ops",
+    "baidu-netdisk",
+];
+
+fn copy_skill_tree(source: &Path, destination: &Path) -> Result<(), String> {
+    let source_meta = std::fs::symlink_metadata(source).map_err(|e| format!("读取随包技能失败：{e}"))?;
+    if source_meta.file_type().is_symlink() {
+        return Err("商品技能资源不能包含重定向".into());
+    }
+    if let Ok(dest_meta) = std::fs::symlink_metadata(destination) {
+        if dest_meta.file_type().is_symlink() {
+            return Err("目标技能路径不能包含重定向".into());
+        }
+    }
+    if source_meta.is_dir() {
+        std::fs::create_dir_all(destination).map_err(|e| format!("创建技能目录失败：{e}"))?;
+        for entry in std::fs::read_dir(source).map_err(|e| format!("遍历随包技能目录失败：{e}"))? {
+            let entry = entry.map_err(|e| format!("读取随包技能项失败：{e}"))?;
+            let name = entry.file_name();
+            let text = name.to_string_lossy();
+            if text == "__pycache__" || text.ends_with(".pyc") {
+                continue;
+            }
+            copy_skill_tree(&entry.path(), &destination.join(name))?;
+        }
+        return Ok(());
+    }
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("准备技能父目录失败：{e}"))?;
+    }
+    std::fs::copy(source, destination).map_err(|e| format!("同步随包技能文件失败：{e}"))?;
+    Ok(())
+}
+
+/// 将随包商品工作区技能安全同步到工作台独立引擎目录，保证新用户开箱即可挂载。
+pub(crate) fn sync_bundled_product_skills(resources: &Path, codex_home: &Path) -> Result<(), String> {
+    let skills_src_root = resources.join("product-workspace/skills");
+    if !skills_src_root.is_dir() {
+        return Ok(());
+    }
+    let skills_dst_root = codex_home.join("skills");
+    for name in BUNDLED_PRODUCT_SKILLS {
+        let source = skills_src_root.join(name);
+        if !source.join("SKILL.md").is_file() {
+            continue;
+        }
+        copy_skill_tree(&source, &skills_dst_root.join(name))?;
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -223,6 +279,29 @@ fn products_conversation_expands_exact_original_template_group() {
     assert!(selected_templates(&groups, &["college".into(), "college".into()]).is_err());
     assert_eq!(Task::Drive.skill(), None);
     assert_eq!(Task::Upload.skill(), Some("xiaohongshu-product-upload"));
+    assert_eq!(Task::Ops.skill(), Some("xiaohongshu-shop-ops"));
+}
+
+#[cfg(test)]
+#[test]
+fn sync_bundled_product_skills_copies_all_three_and_skips_pycache() {
+    let dir = tempfile::tempdir().unwrap();
+    let resources = dir.path().join("resources");
+    let codex_home = dir.path().join("codex");
+    for name in BUNDLED_PRODUCT_SKILLS {
+        let base = resources.join("product-workspace/skills").join(name);
+        std::fs::create_dir_all(base.join("runtime/__pycache__")).unwrap();
+        std::fs::write(base.join("SKILL.md"), format!("name: {name}\n")).unwrap();
+        std::fs::write(base.join("runtime/__pycache__/a.pyc"), b"pyc").unwrap();
+    }
+    sync_bundled_product_skills(&resources, &codex_home).unwrap();
+    for name in BUNDLED_PRODUCT_SKILLS {
+        assert_eq!(
+            std::fs::read_to_string(codex_home.join("skills").join(name).join("SKILL.md")).unwrap(),
+            format!("name: {name}\n")
+        );
+        assert!(!codex_home.join("skills").join(name).join("runtime/__pycache__").exists());
+    }
 }
 
 #[cfg(test)]

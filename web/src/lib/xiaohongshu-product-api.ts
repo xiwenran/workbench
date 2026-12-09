@@ -1,7 +1,7 @@
 import { isTauriRuntime, tauriInvoke } from "./tauri-bridge.js";
 import type { CodexThread, ConversationLink, ConversationTurnInput } from "@core/conversation-types.js";
 
-export type ProductEntry = "templates" | "drive" | "upload";
+export type ProductEntry = "templates" | "drive" | "upload" | "ops";
 export interface ProductTemplate { id: string; name: string; previewUrl: string; referencePath: string; custom: boolean; images?: Omit<ProductTemplate, "images">[] }
 export interface ProductWorkspace {
   templates: ProductTemplate[];
@@ -13,7 +13,12 @@ export interface ProductWorkspace {
 export type ProductAttachment = NonNullable<ConversationTurnInput["attachments"]>[number] | { type: "skill"; name: string; path: string };
 type ProductConversation = { thread: CodexThread; link: ConversationLink; draftState: { attachments: ProductAttachment[] }; notice?: string };
 
-const skillNames = { templates: "xiaohongshu-product-upload", drive: "baidu-netdisk", upload: "xiaohongshu-product-upload" } as const;
+const skillNames = {
+  templates: "xiaohongshu-product-upload",
+  drive: "baidu-netdisk",
+  upload: "xiaohongshu-product-upload",
+  ops: "xiaohongshu-shop-ops"
+} as const;
 const object = (value: unknown): Record<string, unknown> | undefined => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const pathIsAbsolute = (value: unknown): value is string => typeof value === "string" && /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(value) && !value.includes("\0");
 
@@ -40,7 +45,7 @@ function readWorkspace(value: unknown, projectId: string): ProductWorkspace {
   });
   const supplied = object(data.bindings);
   const bindings: ProductWorkspace["bindings"] = {};
-  for (const entry of ["templates", "drive", "upload"] as const) {
+  for (const entry of ["templates", "drive", "upload", "ops"] as const) {
     const binding = object(supplied?.[entry]);
     if (binding?.name === skillNames[entry] && pathIsAbsolute(binding.path) && /[\\/]SKILL\.md$/.test(binding.path)) {
       bindings[entry] = { name: skillNames[entry], path: binding.path };
@@ -59,7 +64,7 @@ export function productConversationTask(link: unknown, projectId: string): Produ
   const source = object(record?.historySource);
   const task = object(source?.productWorkspace)?.task;
   if (record?.projectId === projectId && source?.projectId === projectId
-    && (task === "templates" || task === "drive" || task === "upload")) return task;
+    && (task === "templates" || task === "drive" || task === "upload" || task === "ops")) return task;
 }
 
 export function ownsProductConversation(link: unknown, projectId: string, task: ProductEntry): boolean {

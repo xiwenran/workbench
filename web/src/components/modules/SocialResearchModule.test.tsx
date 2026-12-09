@@ -54,6 +54,7 @@ test("动态监控按账号读取作品，采集历史、助理成果和内容�
   let availabilitySignal: AbortSignal | undefined;
   context.mock.method(socialResearchApi, "assistantAvailable", async (id: string, signal?: AbortSignal) => {
     if (id === "unavailable") return { available: false };
+    if (id === "not-implemented") throw new Error("请求的功能不可用");
     if (id === "failed") throw new Error("工作台会话验证失败");
     if (id === "cancelling") {
       availabilitySignal = signal;
@@ -148,6 +149,8 @@ test("动态监控按账号读取作品，采集历史、助理成果和内容�
       workspaceDirectories={[]} skillConfigurationRevision={0} onSelectProject={() => {}} />));
     await switchProject("unavailable");
     assert.doesNotMatch(host.textContent ?? "", /查看助理成果|无法检查助理成果/);
+    await switchProject("not-implemented");
+    assert.doesNotMatch(host.textContent ?? "", /查看助理成果|无法检查助理成果|请求的功能不可用/);
     await switchProject("failed");
     assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /无法检查助理成果是否可用：工作台会话验证失败/);
     assert.doesNotMatch(host.textContent ?? "", /查看助理成果/);

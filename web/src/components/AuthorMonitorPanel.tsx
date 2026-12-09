@@ -58,7 +58,12 @@ export function AuthorMonitorPanel({ account }: { account: ResearchAccount }) {
       const result = await socialResearchApi.authorTopics(account.projectId, account.id, view.sampleId, signal);
       if (!signal.aborted) setTopics(result);
     } catch (cause) {
-      if (!signal.aborted) setError(cause instanceof Error ? cause.message : '选题分析失败。');
+      if (!signal.aborted) {
+        const raw = cause instanceof Error ? cause.message : '选题分析失败。';
+        setError(raw.includes('请求的功能不可用')
+          ? '桌面版选题分析请直接在下方对话框提问，由 AI 结合上方作品整理选题。'
+          : raw);
+      }
     } finally { if (!signal.aborted) setBusy(null); }
   }
   const recent = view?.items.filter(work => work.publishedOn >= view.days[7]!) ?? [];

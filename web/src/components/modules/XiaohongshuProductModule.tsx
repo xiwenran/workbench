@@ -8,7 +8,8 @@ import { ImagePreview } from "../ImagePreview.js";
 const entries: Array<{ id: ProductEntry; label: string; placeholder: string }> = [
   { id: "templates", label: "模板生成", placeholder: "描述要制作的商品图片，或添加参考图…" },
   { id: "drive", label: "网盘资料", placeholder: "告诉我需要上传、整理或分享哪些资料…" },
-  { id: "upload", label: "商品上传", placeholder: "发送商品资料，告诉我要上传或修改的内容…" }
+  { id: "upload", label: "商品上传", placeholder: "发送商品资料，告诉我要上传或修改的内容…" },
+  { id: "ops", label: "店铺数据", placeholder: "告诉我需要拉取哪些店铺的订单或千帆数据，或整理店铺商品分类…" }
 ];
 export function createTemplateDraft(outputDirectory: string): string {
   return `我要创建一个可复用的商品图片模板。我会通过附件添加参考图，并补充风格和版式要求。请结合参考确认模板需求，在会话中展示真实图片结果，支持继续修改。确认后将模板保存在商品模板库并登记，商品图片默认保存到${outputDirectory}/商品名/批次/，按主图、详情图、规格图分类。`;

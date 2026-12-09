@@ -46,6 +46,7 @@ mod knowledge_save;
 mod knowledge_lint;
 mod project_initialization;
 mod github;
+mod updates;
 mod products;
 pub(crate) use products::netdisk_mcp_bridge;
 pub(crate) use products::netdisk_upload_cli;
@@ -223,6 +224,7 @@ struct Backend {
     source_uploads: tokio::sync::Semaphore,
     rongjing: rongjing::State,
     ai_providers: ai_providers::AiProviderState,
+    updates: updates::UpdateState,
     zhifa_backups: publishing::ZhifaBackupPreviews,
     login: crate::account::LoginState,
     closing: Arc<AtomicBool>,
@@ -522,6 +524,7 @@ impl Server {
         let confirmed_requests = Arc::new(AtomicU8::new(0));
         let selected_images = crate::conversations::preview::SelectedImages::open(&engine.app_data);
         if !cfg!(test) {
+            let _ = products::sync_bundled_product_skills(engine.runtime.resources(), &engine.codex_home);
             let _ = products::netdisk_mcp_bridge::sync_codex_config(&engine.codex_home, &engine.app_data);
             let _ = crate::conversations::echo_hooks::prune_obsolete(&engine);
         }
@@ -581,6 +584,7 @@ impl Server {
             source_uploads: tokio::sync::Semaphore::new(2),
             rongjing: Default::default(),
             ai_providers: Default::default(),
+            updates: Default::default(),
             zhifa_backups: Default::default(),
             login: Default::default(),
             closing: Arc::clone(&closing),
@@ -935,6 +939,8 @@ async fn route(
         .await
     } else if let Some(action) = github::route(method, path) {
         github::handle(backend.clone(), action, request).await
+    } else if let Some(action) = updates::route(method, path) {
+        updates::handle(backend.clone(), action, request.into_body()).await
     } else if let Some((project, action)) = project_initialization::route(method, path) {
         project_initialization::handle(backend.clone(), project.to_owned(), action, request.into_body()).await
     } else if workspace_environment::route(method, path) {
@@ -2679,10 +2685,29 @@ async fn model_preference_request(backend: Arc<Backend>, body: Incoming) -> Resp
     }
 }
 
+fn resolve_renderer_file(backend: &Backend, relative: &str) -> Option<PathBuf> {
+    let roots = [
+        backend.renderer.clone(),
+        backend.engine.runtime.resources().join("renderer"),
+    ];
+    for dir in roots {
+        let Ok(root) = dunce::canonicalize(&dir) else {
+            continue;
+        };
+        let candidate = root.join(relative);
+        if let Ok(resolved) = dunce::canonicalize(&candidate) {
+            if resolved.starts_with(&root) && resolved.is_file() {
+                return Some(resolved);
+            }
+        }
+    }
+    None
+}
+
 fn asset(backend: &Backend, file: &str, content_type: &'static str) -> Response<Body> {
-    match std::fs::read(backend.renderer.join(file)) {
-        Ok(bytes) => response(StatusCode::OK, content_type, bytes),
-        Err(_) => error(StatusCode::NOT_FOUND, "界面资源不可用"),
+    match resolve_renderer_file(backend, file).and_then(|p| std::fs::read(p).ok()) {
+        Some(bytes) => response(StatusCode::OK, content_type, bytes),
+        None => error(StatusCode::NOT_FOUND, "界面资源不可用"),
     }
 }
 
@@ -2695,14 +2720,8 @@ fn static_asset(backend: &Backend, path: &str) -> Response<Body> {
     {
         return error(StatusCode::NOT_FOUND, "请求的功能不可用");
     }
-    let root = match dunce::canonicalize(&backend.renderer) {
-        Ok(path) => path,
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "界面目录不可用"),
-    };
-    let candidate = root.join(relative);
-    let resolved = match dunce::canonicalize(&candidate) {
-        Ok(path) if path.starts_with(&root) && path.is_file() => path,
-        _ => return error(StatusCode::NOT_FOUND, "界面资源不可用"),
+    let Some(resolved) = resolve_renderer_file(backend, relative) else {
+        return error(StatusCode::NOT_FOUND, "界面资源不可用");
     };
     let mime = match resolved.extension().and_then(|ext| ext.to_str()).unwrap_or("") {
         "js" | "mjs" => "text/javascript; charset=utf-8",
@@ -2728,12 +2747,15 @@ fn static_asset(backend: &Backend, path: &str) -> Response<Body> {
 }
 
 fn visual_preview(backend: &Backend, file: &str) -> Response<Body> {
-    let webp = backend.renderer.join(file).with_extension("webp");
-    match std::fs::read(webp) {
-        Ok(bytes) => response(StatusCode::OK, "image/webp", bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => asset(backend, file, "image/png"),
-        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "模板参考图无法读取"),
+    let webp_rel = PathBuf::from(file).with_extension("webp");
+    let webp_str = webp_rel.to_string_lossy();
+    if let Some(path) = resolve_renderer_file(backend, &webp_str) {
+        return match std::fs::read(path) {
+            Ok(bytes) => response(StatusCode::OK, "image/webp", bytes),
+            Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "模板参考图无法读取"),
+        };
     }
+    asset(backend, file, "image/png")
 }
 
 fn error(status: StatusCode, message: &str) -> Response<Body> {

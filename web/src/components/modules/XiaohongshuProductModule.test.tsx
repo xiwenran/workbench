@@ -15,7 +15,8 @@ const workspace = {
   bindings: {
     templates: { name: "xiaohongshu-product-upload", path: "/runtime/skills/product/SKILL.md" },
     drive: { name: "baidu-netdisk", path: "/runtime/skills/drive/SKILL.md" },
-    upload: { name: "xiaohongshu-product-upload", path: "/runtime/skills/product/SKILL.md" }
+    upload: { name: "xiaohongshu-product-upload", path: "/runtime/skills/product/SKILL.md" },
+    ops: { name: "xiaohongshu-shop-ops", path: "/runtime/skills/shop-ops/SKILL.md" }
   }, outputDirectory: "/project/商品", configPath: "/project/.workbench/products.json"
 } satisfies ProductWorkspace;
 const settings: ProductSettings = {
@@ -50,7 +51,7 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
   context.mock.method(conversationApi, "saveClientState", async () => ({}));
   context.mock.method(conversationApi, "list", async () => ({ threads: [], nextCursor: null }));
   context.mock.method(conversationApi, "recoveryCandidates", async () => []);
-  context.mock.method(conversationApi, "skills", async (cwd: string) => ({ cwd, skills: [workspace.bindings.templates, workspace.bindings.drive].map(binding => ({ ...binding, description: binding.name, enabled: true })), errors: [] }));
+  context.mock.method(conversationApi, "skills", async (cwd: string) => ({ cwd, skills: [workspace.bindings.templates, workspace.bindings.drive, workspace.bindings.ops].map(binding => ({ ...binding, description: binding.name, enabled: true })), errors: [] }));
   context.mock.method(conversationApi, "events", () => () => {});
   context.mock.method(conversationApi, "readPage", async (id: string) => ({ thread: { id, cwd: "/project" }, turns: [], nextCursor: null, eventCursor: 0, eventEpoch: "test", historyMode: "native" }));
   const start = context.mock.method(conversationApi, "start", async () => ({ thread: { id: "test-thread", cwd: "/project" } }));
@@ -63,7 +64,7 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
   }
   try {
     await act(async () => root.render(<XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="p" onSelectProject={() => {}} onOpenSettings={() => opened++} />));
-    assert.equal(host.querySelectorAll('nav[aria-label="商品功能"] button').length, 3);
+    assert.equal(host.querySelectorAll('nav[aria-label="商品功能"] button').length, 4);
     assert.ok(!host.querySelector(".conversation__nav"));
     assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
     assert.doesNotMatch(host.textContent!, /任务会话|提取码|有效期/);
@@ -89,7 +90,12 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
     assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
     assert.equal([...host.querySelectorAll(".xhs-product__main input")].filter(input => !input.closest(".xhs-product__conversation")).length, 0);
     assert.equal(start.mock.callCount(), 1);
-    for (const [index, label, binding] of [[0, "模板生成", workspace.bindings.templates], [1, "网盘资料", workspace.bindings.drive], [2, "商品上传", workspace.bindings.upload]] as const) {
+    for (const [index, label, binding] of [
+      [0, "模板生成", workspace.bindings.templates],
+      [1, "网盘资料", workspace.bindings.drive],
+      [2, "商品上传", workspace.bindings.upload],
+      [3, "店铺数据", workspace.bindings.ops]
+    ] as const) {
       await click(label);
       await act(async () => (host.querySelector(".conversation__send") as HTMLButtonElement).click());
       assert.equal(send.mock.callCount(), index + 2);
@@ -296,7 +302,7 @@ test("商品工作区异常保留导航并支持重试，不启用缺绑定或�
   context.mock.method(globalThis, "fetch", async () => Response.json(response));
   try {
     await act(async () => root.render(<XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="p" onSelectProject={() => {}} onOpenSettings={() => {}} />));
-    assert.equal(host.querySelectorAll('nav[aria-label="商品功能"] button').length, 3);
+    assert.equal(host.querySelectorAll('nav[aria-label="商品功能"] button').length, 4);
     assert.match(host.querySelector('[role="alert"]')!.textContent!, /商品工作区资料不完整/);
     response = { templates: [], bindings: { templates: { name: "xiaohongshu-product-upload", path: "fake/SKILL.md" } } };
     await act(async () => (host.querySelector('[role="alert"] button') as HTMLButtonElement).click());

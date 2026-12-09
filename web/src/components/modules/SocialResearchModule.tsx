@@ -81,6 +81,10 @@ function AssistantResults({ projectId }: { projectId: string }) {
     }).catch(error => {
       if (!controller.signal.aborted) {
         const message = error instanceof Error ? error.message : '请稍后重试';
+        if (message.includes('请求的功能不可用')) {
+          setAvailable(false);
+          return;
+        }
         setAvailabilityError('无法检查助理成果是否可用：' + message);
       }
     });
@@ -191,7 +195,15 @@ export function SocialResearchModule({ active, projects, projectId, feedbackProj
     if (!active || page !== 'collection') return;
     let stopped = false;
     void socialResearchApi.environment('xhs').then(state => { if (!stopped) setEnvironment(state); })
-      .catch(() => { if (!stopped) setEnvironment({ available: false, platform: 'xhs', state: 'failed', busy: false, message: '未能读取采集组件状态。' }); });
+      .catch(cause => {
+        if (stopped) return;
+        const message = cause instanceof Error ? cause.message : '';
+        if (message.includes('请求的功能不可用')) {
+          setEnvironment(null);
+          return;
+        }
+        setEnvironment({ available: false, platform: 'xhs', state: 'failed', busy: false, message: '未能读取采集组件状态。' });
+      });
     return () => { stopped = true; };
   }, [active, page, revision]);
 
