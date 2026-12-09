@@ -34,6 +34,33 @@ test("运营数据精简为动态监控、账号数据与店铺数据三页签�
     outputDirectory: "/product/商品",
     nativeConversations: false
   }));
+  context.mock.method(xiaohongshuProductApi, "shopDigest", async () => ({
+    dataDir: "/product/店铺数据",
+    defaultDataDir: "/product/店铺数据",
+    configuredDataDir: null,
+    digestPath: "/product/店铺数据/digest/latest.json",
+    digest: {
+      generated_at: "2026-12-09 12:00:00",
+      orders: {
+        "测试店铺A": {
+          total_unique_orders: 10,
+          gross_paid_orders: 10,
+          gross_paid_amount: 320,
+          net_orders: 9,
+          net_amount: 290,
+          cancelled_orders: 0,
+          refund_orders: 1,
+          refund_amount: 30,
+          recent_7d_net_orders: 4,
+          recent_7d_net_amount: 120,
+          date_range: ["2026-11-10", "2026-12-08"],
+          top_skus: [{ label: "英语语法课件｜全套打包", orders: 5, qty: 5, amount: 245 }]
+        }
+      },
+      datacenter: {}
+    },
+    digestError: null
+  }));
   context.mock.method(codexAccountApi, "subscribe", () => () => {});
   context.mock.method(conversationApi, "preferences", async () => ({ pinnedThreads: [], collapsedCwds: [] }));
   context.mock.method(conversationApi, "savePreferences", async (value: Parameters<typeof conversationApi.savePreferences>[0]) => value);
@@ -76,9 +103,12 @@ test("运营数据精简为动态监控、账号数据与店铺数据三页签�
     assert.ok(host.querySelector(".ops-feedback"));
     assert.equal(host.querySelectorAll(".research-conversation .conversation__composer").length, 1);
 
-    // 店铺数据：独立嵌入会话挂载 xiaohongshu-shop-ops
+    // 店铺数据：上方只读看板 + 底部悬浮 AI 对话挂载 xiaohongshu-shop-ops
     await act(async () => tabs[2]!.click());
-    assert.ok(host.querySelector(".research-shop-conversation .conversation__composer"));
-    assert.match((host.querySelector(".research-shop-conversation textarea") as HTMLTextAreaElement).placeholder, /千帆数据/);
+    assert.ok(host.querySelector(".shop-ops-panel"));
+    assert.match(host.querySelector(".shop-ops-panel")?.textContent ?? "", /测试店铺A/);
+    assert.match(host.querySelector(".shop-ops-panel")?.textContent ?? "", /英语语法课件/);
+    assert.ok(host.querySelector(".research-conversation .conversation__composer"));
+    assert.match((host.querySelector(".research-conversation textarea") as HTMLTextAreaElement).placeholder, /千帆数据/);
   } finally { await act(async () => root.unmount()); }
 });

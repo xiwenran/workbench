@@ -9,6 +9,7 @@ import { WorkbenchSelect } from '../WorkbenchSelect.js';
 import { ConversationModule } from './ConversationModule.js';
 import { OperationsFeedbackPanel } from '../OperationsFeedbackPanel.js';
 import { AuthorMonitorPanel } from '../AuthorMonitorPanel.js';
+import { ShopOpsDashboardPanel } from '../ShopOpsDashboardPanel.js';
 
 const pages = [
   { id: 'account', label: '动态监控' },
@@ -99,7 +100,6 @@ export function SocialResearchModule({ active, projects: _projects, projectId, f
         aria-current={item.id === page ? 'page' : undefined} onClick={() => { setPage(item.id); setError(''); setNotice(''); }}>{item.label}</button>)}</div>
     </nav>
     <main className={page === 'account' ? 'research-main research-main--monitor' : 'research-main'}>
-      <header className="research-header"><h2>{pages.find(item => item.id === page)?.label}</h2></header>
       <div className="research-page">
         {error && <p className="research-error" role="alert">{error}</p>}
         {notice && <p className="research-notice" role="status">{notice}</p>}
@@ -130,44 +130,46 @@ export function SocialResearchModule({ active, projects: _projects, projectId, f
         {page === 'shop' && <>
           {!shopProject && <p className="research-notice">店铺数据工作区尚未准备，请刷新工作台。</p>}
           {shopError && <p className="research-error" role="alert">{shopError}</p>}
-          {shopProject && !shopData && !shopError && <p className="research-notice">正在读取店铺数据工作区…</p>}
-          {shopProject && shopData?.nativeConversations && <div className="research-shop-conversation" aria-label="店铺数据会话">
-            <ConversationModule
-              key={`shop-ops:${shopProject.id}`}
-              bootstrap={productWorkspace?.bootstrap ?? null}
-              workspaceDirectories={productWorkspace?.workspaceDirectories ?? []}
-              selectedProjectId={shopProject.id}
-              skillConfigurationRevision={skillConfigurationRevision}
-              active={active && page === 'shop'}
-              embedded
-              productConversation={{ projectId: shopProject.id, task: 'ops', templates: [] }}
-              composerPlaceholder="告诉我需要拉取哪些店铺的订单或千帆数据，或整理店铺商品分类…"
-              onSelectProject={onSelectProject}
-              onAddWorkspaceDirectory={onAddWorkspaceDirectory}
-            />
-          </div>}
-          {shopProject && shopData && !shopData.nativeConversations && shopBinding?.name && shopBinding.path && <div className="research-shop-conversation" aria-label="店铺数据会话">
-            <ConversationModule
-              key={`shop-ops-web:${shopProject.id}`}
-              bootstrap={productWorkspace?.bootstrap ?? null}
-              workspaceDirectories={productWorkspace?.workspaceDirectories ?? []}
-              selectedProjectId={shopProject.id}
-              skillConfigurationRevision={skillConfigurationRevision}
-              active={active && page === 'shop'}
-              embedded
-              reopenUnfinishedOnEntry
-              pinnedSkill={shopBinding}
-              composerPlaceholder="告诉我需要拉取哪些店铺的订单或千帆数据，或整理店铺商品分类…"
-              onSelectProject={onSelectProject}
-              onAddWorkspaceDirectory={onAddWorkspaceDirectory}
-            />
-          </div>}
+          {shopProject && <ShopOpsDashboardPanel projectId={shopProject.id} refreshToken={revision} />}
         </>}
       </div>
       {projectId && page !== 'shop' && <div className="research-conversation" aria-label="运营数据会话"><ConversationModule key={projectId} embedded active={active && page !== 'shop'}
         bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={projectId}
         skillConfigurationRevision={skillConfigurationRevision} composerPlaceholder={chatPlaceholder}
         onTurnCompleted={refresh} onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory} /></div>}
+      {page === 'shop' && shopProject && shopData?.nativeConversations && <div className="research-conversation" aria-label="店铺数据会话">
+        <ConversationModule
+          key={`shop-ops:${shopProject.id}`}
+          bootstrap={productWorkspace?.bootstrap ?? null}
+          workspaceDirectories={productWorkspace?.workspaceDirectories ?? []}
+          selectedProjectId={shopProject.id}
+          skillConfigurationRevision={skillConfigurationRevision}
+          active={active && page === 'shop'}
+          embedded
+          productConversation={{ projectId: shopProject.id, task: 'ops', templates: [] }}
+          composerPlaceholder="告诉我需要拉取哪些店铺的订单或千帆数据，拉完自动刷新上方看板…"
+          onTurnCompleted={refresh}
+          onSelectProject={onSelectProject}
+          onAddWorkspaceDirectory={onAddWorkspaceDirectory}
+        />
+      </div>}
+      {page === 'shop' && shopProject && shopData && !shopData.nativeConversations && shopBinding?.name && shopBinding.path && <div className="research-conversation" aria-label="店铺数据会话">
+        <ConversationModule
+          key={`shop-ops-web:${shopProject.id}`}
+          bootstrap={productWorkspace?.bootstrap ?? null}
+          workspaceDirectories={productWorkspace?.workspaceDirectories ?? []}
+          selectedProjectId={shopProject.id}
+          skillConfigurationRevision={skillConfigurationRevision}
+          active={active && page === 'shop'}
+          embedded
+          reopenUnfinishedOnEntry
+          pinnedSkill={shopBinding}
+          composerPlaceholder="告诉我需要拉取哪些店铺的订单或千帆数据，拉完自动刷新上方看板…"
+          onTurnCompleted={refresh}
+          onSelectProject={onSelectProject}
+          onAddWorkspaceDirectory={onAddWorkspaceDirectory}
+        />
+      </div>}
     </main>
   </div>;
 }

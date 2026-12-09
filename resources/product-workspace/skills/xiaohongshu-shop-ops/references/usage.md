@@ -111,6 +111,17 @@ python3 -B scripts/shop_ops.py category-decorate \
   --mode apply --submit
 ```
 
+## 本地预聚合与工作台看板刷新
+
+每次导出订单或千帆数据中心完成后，运行内置零依赖聚合脚本，会在 `<数据目录>/digest/` 下生成 `latest.json` 与 `latest.md`，工作台「运营数据 → 店铺数据」看板会直接读取展示：
+
+```bash
+python3 -B scripts/summarize_shop_data.py --data-dir /你的外部数据目录
+```
+
+- 建议将订单归档放在 `<数据目录>/orders/`、千帆数据中心导出放在 `<数据目录>/datacenter/<YYYY-MM-DD>/<店铺名>/`，即可开箱自动汇总。
+- 若使用自定义目录，可在工作台「运营数据 → 店铺数据」右上角选择该目录一次，之后自动持续读取。
+
 ## 排障与多店节奏
 
 - **多店串行执行**：多店批跑时按店铺逐个依次执行，不要同时并发拉起多个比特窗口，并保持默认只读间隔（`read_interval_seconds >= 2`）。

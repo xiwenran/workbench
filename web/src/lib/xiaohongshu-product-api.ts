@@ -97,6 +97,73 @@ export type ProductPublicSettings = {
 };
 export type ProductSecretName = "mcpToken" | "baiduAccessToken" | "feishuAppSecret";
 
+export interface ShopOrderSkuItem {
+  label: string;
+  orders: number;
+  qty: number;
+  amount: number;
+}
+
+export interface ShopOrderSummary {
+  source_files?: string[];
+  date_range?: [string, string];
+  total_unique_orders: number;
+  gross_paid_orders: number;
+  gross_paid_amount: number;
+  net_orders: number;
+  net_amount: number;
+  cancelled_orders: number;
+  refund_orders: number;
+  refund_amount: number;
+  multi_sku_orders?: number;
+  recent_7d_range?: [string, string];
+  recent_7d_net_orders: number;
+  recent_7d_net_amount: number;
+  top_skus?: ShopOrderSkuItem[];
+}
+
+export interface ShopNoteMetricItem {
+  title: string;
+  author?: string;
+  product?: string;
+  reads: number;
+  clicks: number;
+  likes: number;
+  collects: number;
+  pay_orders: number;
+  pay_amount: number;
+}
+
+export interface ShopDatacenterSummary {
+  date_tag?: string;
+  collected_at?: string;
+  range_preset?: string;
+  cards?: [string, string][];
+  note_rows: number;
+  note_reads: number;
+  note_clicks: number;
+  note_pay_orders: number;
+  note_pay_amount: number;
+  top_deal_notes?: ShopNoteMetricItem[];
+  potential_zero_deal_notes?: ShopNoteMetricItem[];
+}
+
+export interface ShopOpsDigest {
+  generated_at?: string;
+  data_dir?: string;
+  orders?: Record<string, ShopOrderSummary>;
+  datacenter?: Record<string, ShopDatacenterSummary>;
+}
+
+export interface ShopOpsDigestResponse {
+  dataDir: string;
+  defaultDataDir: string;
+  configuredDataDir: string | null;
+  digestPath: string;
+  digest: ShopOpsDigest | null;
+  digestError?: string | null;
+}
+
 let activeProductProjectId = "";
 let activeProductSettingsRevision = "";
 
@@ -170,5 +237,9 @@ export const xiaohongshuProductApi = {
     return request<{ status: string; message: string }>("POST", "settings/check", { target });
   },
   addTemplate: (value: { projectId: string; name: string; referencePath: string }) => request<ProductTemplate>("POST", "templates", value),
-  trashTemplate: (id: string) => request<{ trashed: boolean }>("POST", `templates/${encodeURIComponent(id)}/trash`)
+  trashTemplate: (id: string) => request<{ trashed: boolean }>("POST", `templates/${encodeURIComponent(id)}/trash`),
+  shopDigest: (projectId: string, signal?: AbortSignal) =>
+    request<ShopOpsDigestResponse>("GET", `shop-ops/digest?projectId=${encodeURIComponent(projectId)}`, undefined, signal),
+  saveShopDataDir: (projectId: string, dataDir: string | null) =>
+    request<ShopOpsDigestResponse>("POST", "shop-ops/data-dir", { projectId, dataDir })
 };

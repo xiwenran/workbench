@@ -24,6 +24,7 @@ mod qianfan;
 mod promotion;
 pub(crate) use qianfan::{compatible_sku_snapshot, SkuValue};
 mod share;
+mod shop_digest;
 mod source;
 pub(crate) use source::draft_delivery_digest;
 pub(crate) use source::price_fen as product_price_fen;
@@ -77,6 +78,8 @@ pub(super) enum Action {
     ProductSnapshot,
     ProductPrice,
     ProductPromotion,
+    ShopDigest(String),
+    ShopDataDir,
 }
 
 pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
@@ -107,6 +110,12 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "qianfan/snapshot") => Some(Action::ProductSnapshot),
         (&Method::POST, "qianfan/price") => Some(Action::ProductPrice),
         (&Method::POST, "qianfan/promotion") => Some(Action::ProductPromotion),
+        (&Method::GET, "shop-ops/digest") => {
+            let url = tauri::Url::parse(&format!("http://localhost{uri}")).ok()?;
+            let (_, project) = url.query_pairs().find(|(key, _)| key == "projectId")?;
+            Some(Action::ShopDigest(project.into_owned()))
+        }
+        (&Method::POST, "shop-ops/data-dir") => Some(Action::ShopDataDir),
         (
             &Method::GET,
             "drive/upload/account" | "drive/upload/drafts" | "drive/upload/directory-account",
@@ -224,6 +233,7 @@ pub(super) async fn handle(
             | Action::ProductSnapshot
             | Action::ProductPrice
             | Action::ProductPromotion
+            | Action::ShopDataDir
     ) {
         match Limited::new(request.into_body(), 32768).collect().await {
             Ok(body) => body.to_bytes(),
@@ -239,6 +249,17 @@ pub(super) async fn handle(
             Action::ProductPromotion => {
                 let input=serde_json::from_slice(&body).map_err(|_|"千帆特价请求无效")?;
                 Ok(json_response(StatusCode::OK,promotion::handle(&backend,input)?))
+            }
+            Action::ShopDigest(project) => Ok(json_response(
+                StatusCode::OK,
+                shop_digest::read(&backend, app, &project)?,
+            )),
+            Action::ShopDataDir => {
+                let input = serde_json::from_slice(&body).map_err(|_| "店铺数据目录请求无效")?;
+                Ok(json_response(
+                    StatusCode::OK,
+                    shop_digest::save_data_dir(&backend, app, input)?,
+                ))
             }
             Action::ReadSavedProductDraft => {
                 let input:ReadSavedProductDraft=serde_json::from_slice(&body).map_err(|_|"千帆草稿回查请求无效")?;

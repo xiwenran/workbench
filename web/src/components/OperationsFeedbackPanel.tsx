@@ -6,7 +6,6 @@ import { buildFeedbackAnalytics } from '@core/operations-feedback-analytics.js';
 import { WorkbenchSelect, requestShortPopup } from './WorkbenchSelect.js';
 import { WorkbenchModal } from './WorkbenchModal.js';
 import { FeedbackDashboard, FeedbackHistoryChart } from './FeedbackDashboard.js';
-import { PlatformAccountTrend } from './PlatformAccountTrend.js';
 import { operationsFeedbackViewCache } from '../lib/operations-feedback-cache.js';
 import { feedbackDateRange, type FeedbackDatePreset } from '@core/operations-feedback-dashboard.js';
 
@@ -85,8 +84,6 @@ function FeedbackAnalytics({ view, projectId, onSaved }: { view: OperationsFeedb
   },[selectedId,selectedPublication?.topic,selectedPublication?.publishedAt]);
   const topics = [...new Map(catalog.groups.topics.map(group=>[group.filterValue,group.label])).entries()];
   const accountOptions = view.accounts.filter(item=>filters.platform==='all'||item.platform===filters.platform);
-  const selectedAccounts = filters.accountIds.length ? accountOptions.filter(account=>filters.accountIds.includes(account.id)) : accountOptions;
-  const trendRange = datePreset==='custom'?{publishedFrom:filters.publishedFrom,publishedTo:filters.publishedTo}:feedbackDateRange(datePreset==='all'?'30d':datePreset);
   const grouped = analysis?.groups[groupBy] ?? [];
   const selectedLabel = analyticsMetricLabel(filters.metric,filters.platform);
   const changed = !!selectedPublication && (draftTopic!==selectedPublication.topic || draftPublishedAt!==beijingInput(selectedPublication.publishedAt));
@@ -126,13 +123,6 @@ function FeedbackAnalytics({ view, projectId, onSaved }: { view: OperationsFeedb
       <label>发布起始日<input type="date" aria-label="统计发布起始日" value={filters.publishedFrom} disabled={saving} onChange={event=>filter('publishedFrom',event.target.value)}/></label>
       <label>发布结束日<input type="date" aria-label="统计发布结束日" value={filters.publishedTo} disabled={saving} onChange={event=>filter('publishedTo',event.target.value)}/></label>
     </div>
-    <div className="ops-feedback__platform-trends">{(Object.keys(platformLabels) as FeedbackPlatform[]).map(platform => {
-      const accounts = selectedAccounts.filter(account => account.platform === platform);
-      if (!accounts.length) return null;
-      return <PlatformAccountTrend key={platform} projectId={projectId} platform={platform} accountIds={filters.accountIds.length ? accounts.map(account=>account.id) : []}
-        accountLabel={!filters.accountIds.length ? `全部 ${accounts.length} 个账号` : accounts.length === 1 ? accounts[0].name : `已选 ${accounts.length} 个账号`}
-        metric={filters.metric} dateRange={trendRange}/>;
-    })}</div>
     {!analysis ? <p role="alert">{analysisError}</p> : <>
       {dashboard!.excludedUnknownPublishedAt>0&&<p className="research-muted">日期筛选已排除 {dashboard!.excludedUnknownPublishedAt} 篇发布时间未知的作品。</p>}
       {dashboard && <FeedbackDashboard analysis={dashboard} disabled={saving} onOpen={id=>{filter('keyword','');openPublication(id);}}/>}
@@ -154,7 +144,6 @@ function FeedbackAnalytics({ view, projectId, onSaved }: { view: OperationsFeedb
           {saveError&&<p className="ops-feedback__wide" role="alert">{saveError}</p>}{saveNotice&&<p className="ops-feedback__wide" role="status">{saveNotice}</p>}
         </form>
       </section>}
-      <details className="ops-feedback__coverage"><summary>各指标覆盖与样本统计</summary><div className="research-table-scroll ops-feedback__bounded-table"><table aria-label="指标覆盖统计"><thead><tr><th>平台</th><th>指标</th><th>已知合计</th><th>已知／样本</th><th>平均值</th><th>中位数</th></tr></thead><tbody>{analysis.overview.flatMap(group=>analyticsMetrics.map(key=>{const m=group.metrics[key];return <tr key={`${group.key}:${key}`}><td>{platformLabels[group.platform]}</td><td>{analyticsMetricLabel(key,group.platform)}</td><td>{numberLabel(m.value,m.exact)}</td><td>{m.known}／{m.total}<small>缺失 {m.total-m.known} 篇</small></td><td>{numberLabel(m.average,m.exact)}</td><td>{numberLabel(m.median,m.exact)}</td></tr>;}))}</tbody></table></div></details>
       <div className="ops-feedback__group-heading"><h4>分组比较</h4><WorkbenchSelect label="统计分组" value={groupBy} disabled={saving} options={[{value:'accounts',label:'按账号'},{value:'topics',label:'按选题'},{value:'publishDates',label:'按发布日期'},{value:'publishHours',label:'按发布时段'}]} onChange={value=>setGroupBy(value as AnalyticsGroup)}/></div>
       {groupStats(grouped,'分组统计表')}
       <p className="research-muted">纳入样本的采集时间：{observed.length?`${beijingDate(observed[0])} 至 ${beijingDate(observed[observed.length-1])}`:'尚无累计采集记录'}。日期与时段按北京时间划分；发布时间未知、未标记选题单独列出。</p>
@@ -189,20 +178,13 @@ function ProjectFeedbackPanel({ projectId, refreshToken = 0 }: { projectId: stri
     return () => { canceled = true; };
   }, [projectId, revision]);
   function refreshData(quiet = false) { setBackground(quiet); operationsFeedbackViewCache.invalidate(projectId); setRevision(value => value + 1); }
-  const latest = data?.publications.reduce((latest, publication) => {
-    const observed = Date.parse(publication.history.at(-1)?.observedAt ?? publication.latest?.observedAt ?? '');
-    return Number.isFinite(observed) ? Math.max(observed, latest) : latest;
-  }, -Infinity) ?? -Infinity;
   return <section className="ops-feedback" aria-label="账号数据">
     {(error || !(data && dataProject===projectId)) && !loading && <div className="ops-feedback__toolbar"><button type="button" className="ghost-button" disabled={refreshing} onClick={()=>refreshData()}>刷新本地记录</button></div>}
     {error && <p role="alert" className="research-error">{error}</p>}
     {loading && <p role="status">正在读取账号数据…</p>}
     {refreshing && data && !background && <p role="status">先显示上次本地数据，正在读取最新本地记录。</p>}
     {data && dataProject===projectId && <>
-      <div className="ops-feedback__status">
-        <p>最新数据：{Number.isFinite(latest) ? beijingDate(latest) : '暂无聚合记录'}。需要更新数据或重新归类选题，请直接在下方对话框处理。</p>
-        {data.storage?.nearLimit && <p role="status">已保存 {data.storage.snapshotCount.toLocaleString('zh-CN')} 条反馈，接近 {data.storage.snapshotLimit.toLocaleString('zh-CN')} 条上限。</p>}
-      </div>
+      {data.storage?.nearLimit && <div className="ops-feedback__status"><p role="status">已保存 {data.storage.snapshotCount.toLocaleString('zh-CN')} 条反馈，接近 {data.storage.snapshotLimit.toLocaleString('zh-CN')} 条上限。</p></div>}
       <FeedbackAnalytics key={projectId} view={data} projectId={projectId} onSaved={()=>refreshData(true)}/>
     </>}
   </section>;

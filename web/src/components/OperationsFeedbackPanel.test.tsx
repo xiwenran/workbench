@@ -150,27 +150,14 @@ async function selectAnalytics(ui: Awaited<ReturnType<typeof mount>>, label: str
 }
 const analyticsTitles = (host: HTMLElement) => [...host.querySelectorAll('[aria-label="单篇统计列表"] tbody tr td:first-child button')].map(node=>node.textContent);
 
-test('账号可多选、全选和清空；各平台趋势只读取选中的本平台账号，分享不回退成浏览量', async context => {
-  const requests: Parameters<typeof api.platformTrend>[1][] = [];
+test('账号可多选、全选和清空，筛选同步作用到单篇统计列表', async context => {
   context.mock.method(api,'view',async()=>analyticsFixture());
-  context.mock.method(api,'platformTrend',async(_project,input)=>{
-    requests.push(input);
-    return {startDate:input.startDate,endDate:input.endDate,observedAt:'2026-10-26T00:00:00Z',accounts:[],points:[{date:input.startDate,views:8,likes:0,saves:0,comments:0,followers:0,publications:0}]};
-  });
   const ui=await mount();
   try {
     await selectAccounts(ui,['本人测试号','抖音测试号']);
     const trigger=ui.host.querySelector<HTMLButtonElement>('button[aria-label="统计账号"]')!;
     assert.equal(trigger.textContent,'已选 2 个账号');
     assert.deepEqual(analyticsTitles(ui.host),['AI检索案例','AI抖音案例','手写工作流','未补充时间作品']);
-    for (const platform of ['小红书','抖音']) await act(async()=>ui.host.querySelector<HTMLButtonElement>(`[aria-label="读取${platform}平台历史"]`)!.click());
-    assert.deepEqual(requests.map(({platform,accountIds})=>[platform,accountIds]),[['xhs',['account']],['douyin',['douyin']]]);
-    assert.ok(ui.host.querySelector('[aria-label="浏览量平台日趋势"]'));
-    await selectAnalytics(ui,'统计指标','shares');
-    assert.equal(ui.host.querySelectorAll('[aria-label="平台账号趋势"] button').length,0);
-    assert.equal(ui.host.querySelector('[aria-label="浏览量平台日趋势"]'),null);
-    assert.match(ui.host.querySelector('[aria-label="平台账号趋势"]')!.textContent!,/平台未提供分享日趋势/);
-    assert.equal(requests.length,2);
     for (const action of ['全选','清空选择']) {
       await act(async()=>trigger.click());
       const dialog = document.querySelector('[aria-label="选择统计账号"]')!;
@@ -183,29 +170,17 @@ test('账号可多选、全选和清空；各平台趋势只读取选中的本�
   } finally { await act(async()=>ui.root.unmount()); }
 });
 
-test('账号数据看板保持纯只读，不再展示手动数据更新折叠区与 AI 归类重试按钮', async context => {
+test('账号数据看板保持纯只读，不再展示顶部状态提示、读取平台历史与指标覆盖统计表', async context => {
   context.mock.method(api,'view',async()=>analyticsFixture());
   const ui=await mount();
   try {
     assert.equal(ui.host.querySelector('.ops-feedback__collection'), null);
+    assert.equal(ui.host.querySelector('.ops-feedback__status'), null);
+    assert.equal(ui.host.querySelector('.ops-feedback__coverage'), null);
+    assert.equal(ui.host.querySelector('[aria-label="平台账号趋势"]'), null);
     assert.equal(ui.button('重试 AI 归类'), undefined);
-    assert.match(ui.host.textContent!, /请直接在下方对话框处理/);
+    assert.equal(ui.button('读取平台历史'), undefined);
   } finally { await act(async()=>ui.root.unmount()); }
-});
-
-test('全局日期变化后账号趋势保留同一区块，已读曲线清空待重新读取',async context=>{
-  context.mock.method(api,'view',async()=>analyticsFixture());let reads=0;
-  context.mock.method(api,'platformTrend',async()=>{reads++;return {startDate:'2026-10-19',endDate:'2026-10-25',observedAt:'2026-10-26T00:00:00Z',accounts:[{id:'a',name:'甲'}],points:[{date:'2026-10-19',views:8,likes:0,saves:0,comments:0,followers:0,publications:0}]};});
-  const ui=await mount();try{
-    await act(async()=>ui.button('读取平台历史').click());
-    const trend=ui.host.querySelector('[aria-label="平台账号趋势"]');
-    assert.ok(ui.host.querySelector('[aria-label="浏览量平台日趋势"]'));
-    await ui.input('统计发布起始日','2026-10-20');await ui.input('统计发布结束日','2026-10-26');
-    assert.strictEqual(ui.host.querySelector('[aria-label="平台账号趋势"]'),trend);
-    assert.equal(ui.host.querySelector('[aria-label="浏览量平台日趋势"]'),null);assert.equal(reads,1);
-    await act(async()=>ui.button('读取平台历史').click());
-    assert.ok(ui.host.querySelector('[aria-label="浏览量平台日趋势"]'));assert.equal(reads,2);
-  }finally{await act(async()=>ui.root.unmount());}
 });
 
 test('看板按平台展示图表，账号筛选同步概况、排名与作品明细，标题搜索只影响明细', async context => {
@@ -235,8 +210,8 @@ test('统计默认按单篇浏览量倒序，指标切换、账号选题与标�
   const ui=await mount();
   try {
     assert.deepEqual(analyticsTitles(ui.host),['AI检索案例','AI抖音案例','X浏览案例','手写工作流','未补充时间作品']);
-    const coverage=ui.host.querySelector('[aria-label="指标覆盖统计"]')!.textContent!;
-    assert.match(coverage,/浏览量/);assert.match(coverage,/播放量/);assert.match(coverage,/缺失 1 篇/);assert.match(coverage,/约 250/);
+    const dashboard=ui.host.querySelector('[aria-label="运营看板"]')!.textContent!;
+    assert.match(dashboard,/浏览量/);assert.match(dashboard,/播放量/);assert.match(dashboard,/约 250/);
     await selectAnalytics(ui,'统计平台','xhs');
     assert.deepEqual(analyticsTitles(ui.host),['AI检索案例','手写工作流','未补充时间作品']);
     await selectAnalytics(ui,'统计指标','likes');
