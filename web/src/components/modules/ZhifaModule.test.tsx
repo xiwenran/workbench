@@ -59,9 +59,19 @@ test("发布排期以账号数据同款看板展示：概况卡、多条进度�
     assert.doesNotMatch(document.body.textContent!, /已删测试笔记/, "飞书原记录已删除不作为待核对异常刷屏");
     assert.doesNotMatch(document.body.textContent!, /未来排期节奏/, "已移除冗余按日柱状图模块");
     assert.match(document.body.textContent!, /排期明细与账号分布/);
+    assert.ok(document.querySelector('[aria-label="按日期分组筛选"]'));
+    assert.ok(document.querySelector('[aria-label="按状态分组筛选日志"]'));
     assert.match(document.body.textContent!, /15 分钟后/);
     assert.doesNotMatch(document.body.textContent!, /定时检查完成/, "默认折叠心跳刷屏日志");
     assert.match(document.body.textContent!, /登泰山记/);
+
+    // 点击「今天」日期分组筛选
+    const todayBtn = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="按日期分组筛选"] button')].find(b => (b.textContent ?? "").startsWith("今天"))!;
+    await act(async () => todayBtn.click());
+    assert.match(document.querySelector(".zf-timeline-pane")?.textContent ?? "", /语文拼音课件/);
+    assert.doesNotMatch(document.querySelector(".zf-timeline-pane")?.textContent ?? "", /英语语法课件/);
+    const allDayBtn = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="按日期分组筛选"] button')].find(b => (b.textContent ?? "").startsWith("全部"))!;
+    await act(async () => allDayBtn.click());
 
     // 点击左侧「示例账号B」筛选时间轴
     const accountBtn = [...document.querySelectorAll<HTMLButtonElement>(".feedback-topics__list button")].find(b => (b.textContent ?? "").includes("示例账号B"))!;

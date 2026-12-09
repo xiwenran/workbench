@@ -81,7 +81,8 @@ export function ZhifaScheduleDashboard({
   scheduler?: ZhifaSchedulerStatus;
 }) {
   const [selectedAccount, setSelectedAccount] = useState("all");
-  const [showAllReviews, setShowAllReviews] = useState(false);
+  const [dayBucket, setDayBucket] = useState<"all" | "today" | "tomorrow" | "later">("all");
+  const [logGroup, setLogGroup] = useState<"all" | "ok" | "info" | "error">("all");
   const [showAllLogs, setShowAllLogs] = useState(false);
 
   const now = Date.now();
@@ -148,13 +149,27 @@ export function ZhifaScheduleDashboard({
   const effectiveAccount =
     selectedAccount === "all" || accountStats.some(a => a.name === selectedAccount) ? selectedAccount : "all";
 
-  const visibleTasks = useMemo(
+  const accountTasks = useMemo(
     () =>
       effectiveAccount === "all"
         ? tasks
         : tasks.filter(task => (task.account?.trim() || "未标记账号") === effectiveAccount),
     [tasks, effectiveAccount],
   );
+
+  const accountTodayCount = accountTasks.filter(t => beijingDayKey(t.publishTime) === todayKey).length;
+  const accountTomorrowCount = accountTasks.filter(t => beijingDayKey(t.publishTime) === tomorrowKey).length;
+  const accountLaterCount = accountTasks.length - accountTodayCount - accountTomorrowCount;
+
+  const visibleTasks = useMemo(() => {
+    if (dayBucket === "all") return accountTasks;
+    return accountTasks.filter(task => {
+      const key = beijingDayKey(task.publishTime);
+      if (dayBucket === "today") return key === todayKey;
+      if (dayBucket === "tomorrow") return key === tomorrowKey;
+      return key !== todayKey && key !== tomorrowKey;
+    });
+  }, [accountTasks, dayBucket, todayKey, tomorrowKey]);
 
   const todayCount = tasks.filter(t => beijingDayKey(t.publishTime) === todayKey).length;
   const tomorrowCount = tasks.filter(t => beijingDayKey(t.publishTime) === tomorrowKey).length;
@@ -173,17 +188,35 @@ export function ZhifaScheduleDashboard({
   }, [visibleTasks]);
 
   const allLogs = scheduler?.recentLogs ?? [];
-  const filteredLogs = useMemo(
+  const baseLogs = useMemo(
     () => (showAllLogs ? allLogs : allLogs.filter(log => !isHeartbeatLog(log.message))),
     [allLogs, showAllLogs],
   );
+  const logCounts = useMemo(() => {
+    let ok = 0;
+    let info = 0;
+    let error = 0;
+    for (const log of baseLogs) {
+      const tone = logBadge(log.level, log.message).tone;
+      if (tone === "ok") ok += 1;
+      else if (tone === "info") info += 1;
+      else if (tone === "error") error += 1;
+    }
+    return { all: baseLogs.length, ok, info, error };
+  }, [baseLogs]);
+  const filteredLogs = useMemo(
+    () =>
+      logGroup === "all"
+        ? baseLogs
+        : baseLogs.filter(log => logBadge(log.level, log.message).tone === logGroup),
+    [baseLogs, logGroup],
+  );
   const hiddenHeartbeatCount = allLogs.length - allLogs.filter(log => !isHeartbeatLog(log.message)).length;
   const maxAccountCount = Math.max(1, ...accountStats.map(a => a.count));
-  const visibleReviews = showAllReviews ? reviewJobs : reviewJobs.slice(0, 3);
 
   return (
     <div className="feedback-dashboard zf-dashboard" aria-label="发布排期看板">
-      {/* 1. 顶部 4 张概况大数字卡片 */}
+      {/* 1. 顶部 4 张概况大数字卡片（固定置顶） */}
       <div className="feedback-dashboard__cards zf-dashboard__cards">
         <div className="feedback-dashboard__stat">
           <span>待发布笔记</span>
@@ -211,12 +244,12 @@ export function ZhifaScheduleDashboard({
         </div>
       </div>
 
-      {/* 2. 多条处理中 / 等回执进度横幅（空闲自动隐藏） */}
+      {/* 2. 多条处理中 / 等回执进度横幅（固定高度组内滚动，空闲自动隐藏） */}
       {processingJobs.length > 0 && (
-        <section className="feedback-dashboard__chart zf-active-section" aria-label="当前处理进度">
+        <section className="feedback-dashboard__chart zf-active-section zf-fixed-band" aria-label="当前处理进度">
           <div className="feedback-dashboard__heading">
-            <h4>当前处理进度</h4>
-            <span>发笔记串行执行，等待平台回执可同时有多条</span>
+            <h4>当前处理进度（{processingJobs.length} 条）</h4>
+            <span>发笔记串行执行，等回执可多条并行 · 组内滚动查看</span>
           </div>
           <ul className="zf-active-list">
             {processingJobs.map(job => {
@@ -234,23 +267,15 @@ export function ZhifaScheduleDashboard({
         </section>
       )}
 
-      {/* 2b. 待核对异常紧凑区（仅展示真实需核对异常，默认最多 3 条防霸屏） */}
+      {/* 2b. 待核对异常区（固定高度组内滚动，仅展示真实需核对异常） */}
       {reviewJobs.length > 0 && (
-        <section className="feedback-dashboard__chart zf-review-section" aria-label="待核对异常">
+        <section className="feedback-dashboard__chart zf-review-section zf-fixed-band" aria-label="待核对异常">
           <div className="feedback-dashboard__heading">
             <h4>待核对异常（{reviewJobs.length} 条）</h4>
-            <span>
-              {reviewJobs.length > 3 ? (
-                <button type="button" className="zf-inline-reset" onClick={() => setShowAllReviews(v => !v)}>
-                  {showAllReviews ? "收起异常列表" : `展开其余 ${reviewJobs.length - 3} 条`}
-                </button>
-              ) : (
-                "请先核对原平台状态再决定是否补发"
-              )}
-            </span>
+            <span>请核对原平台状态 · 组内滚动查看</span>
           </div>
           <ul className="zf-active-list">
-            {visibleReviews.map(job => (
+            {reviewJobs.map(job => (
               <li key={`${job.recordId}:review`} className="zf-active-row zf-active-row--review">
                 <span className="zf-badge zf-badge--review">待核对</span>
                 {job.account && <span className="zf-account-tag">{job.account}</span>}
@@ -262,15 +287,48 @@ export function ZhifaScheduleDashboard({
         </section>
       )}
 
-      <div className="feedback-dashboard__charts">
-        {/* 3. 左账号分布 + 右按日期分组时间轴（对齐「账号数据 → 选题表现与变化」） */}
-        <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="账号排期分布与时间轴">
-          <div className="feedback-dashboard__heading">
-            <h4>排期明细与账号分布</h4>
-            <span>
-              {effectiveAccount === "all" ? "全部账号" : effectiveAccount}
-              {` · 共 ${visibleTasks.length} 条`}
-            </span>
+      <div className="zf-dashboard__panels">
+        {/* 3. 左账号分布 + 右按日期分组时间轴（固定区域，左右各自组内独立滚动） */}
+        <section className="feedback-dashboard__chart zf-panel zf-panel--schedule" aria-label="账号排期分布与时间轴">
+          <div className="feedback-dashboard__heading zf-panel__head">
+            <div className="zf-panel__title-group">
+              <h4>排期明细与账号分布</h4>
+              <span className="zf-panel__meta">
+                {effectiveAccount === "all" ? "全部账号" : effectiveAccount} · 共 {visibleTasks.length} 条
+              </span>
+            </div>
+            <div className="zf-filter-pills" role="group" aria-label="按日期分组筛选">
+              <button
+                type="button"
+                className={`zf-pill-btn${dayBucket === "all" ? " is-active" : ""}`}
+                onClick={() => setDayBucket("all")}
+              >
+                全部 ({accountTasks.length})
+              </button>
+              <button
+                type="button"
+                className={`zf-pill-btn${dayBucket === "today" ? " is-active" : ""}`}
+                onClick={() => setDayBucket("today")}
+              >
+                今天 ({accountTodayCount})
+              </button>
+              <button
+                type="button"
+                className={`zf-pill-btn${dayBucket === "tomorrow" ? " is-active" : ""}`}
+                onClick={() => setDayBucket("tomorrow")}
+              >
+                明天 ({accountTomorrowCount})
+              </button>
+              {accountLaterCount > 0 && (
+                <button
+                  type="button"
+                  className={`zf-pill-btn${dayBucket === "later" ? " is-active" : ""}`}
+                  onClick={() => setDayBucket("later")}
+                >
+                  更晚 ({accountLaterCount})
+                </button>
+              )}
+            </div>
           </div>
           {tasks.length ? (
             <div className="feedback-topics__layout">
@@ -308,7 +366,7 @@ export function ZhifaScheduleDashboard({
                   ))}
                 </ul>
               </div>
-              <div key={effectiveAccount} className="zf-timeline-pane">
+              <div key={`${effectiveAccount}:${dayBucket}`} className="zf-timeline-pane">
                 {dayGroups.length ? (
                   dayGroups.map(([dayKey, items]) => (
                     <div key={dayKey} className="zf-day-group">
@@ -341,20 +399,50 @@ export function ZhifaScheduleDashboard({
           )}
         </section>
 
-        {/* 5. 最近发布记录（默认过滤心跳噪声，结构化标签展示） */}
-        <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="最近发布记录">
-          <div className="feedback-dashboard__heading">
-            <h4>最近发布记录</h4>
-            <span>
+        {/* 4. 最近发布记录（固定卡片组内滚动，按状态分组筛选） */}
+        <section className="feedback-dashboard__chart zf-panel zf-panel--logs" aria-label="最近发布记录">
+          <div className="feedback-dashboard__heading zf-panel__head">
+            <div className="zf-panel__title-group">
+              <h4>最近发布记录</h4>
               {hiddenHeartbeatCount > 0 && (
                 <button type="button" className="zf-inline-reset" onClick={() => setShowAllLogs(v => !v)}>
-                  {showAllLogs ? "隐藏定时检查心跳" : `显示全部日志（已折叠 ${hiddenHeartbeatCount} 条心跳）`}
+                  {showAllLogs ? "隐藏心跳" : `含 ${hiddenHeartbeatCount} 条已折叠心跳`}
                 </button>
               )}
-            </span>
+            </div>
+            <div className="zf-filter-pills" role="group" aria-label="按状态分组筛选日志">
+              <button
+                type="button"
+                className={`zf-pill-btn${logGroup === "all" ? " is-active" : ""}`}
+                onClick={() => setLogGroup("all")}
+              >
+                全部 ({logCounts.all})
+              </button>
+              <button
+                type="button"
+                className={`zf-pill-btn${logGroup === "ok" ? " is-active" : ""}`}
+                onClick={() => setLogGroup("ok")}
+              >
+                成功 ({logCounts.ok})
+              </button>
+              <button
+                type="button"
+                className={`zf-pill-btn${logGroup === "info" ? " is-active" : ""}`}
+                onClick={() => setLogGroup("info")}
+              >
+                进行中 ({logCounts.info})
+              </button>
+              <button
+                type="button"
+                className={`zf-pill-btn${logGroup === "error" ? " is-active" : ""}`}
+                onClick={() => setLogGroup("error")}
+              >
+                失败 ({logCounts.error})
+              </button>
+            </div>
           </div>
           {filteredLogs.length ? (
-            <ul className="zf-log-list">
+            <ul key={`${logGroup}:${showAllLogs}`} className="zf-log-list">
               {filteredLogs.map((log, idx) => {
                 const badge = logBadge(log.level, log.message);
                 return (
@@ -367,7 +455,7 @@ export function ZhifaScheduleDashboard({
               })}
             </ul>
           ) : (
-            <p className="zf-intro">最近还没有发布记录。</p>
+            <p className="zf-intro">当前分组下暂无发布记录。</p>
           )}
         </section>
       </div>
