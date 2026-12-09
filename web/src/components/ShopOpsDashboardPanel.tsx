@@ -12,11 +12,31 @@ import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { WorkbenchModal } from "./WorkbenchModal.js";
 
 type ShopWindow = "all" | "7d";
+type WordSortKey = "shop" | "exposure_users" | "click_users" | "click_rate" | "pay_orders" | "pay_amount";
+type SortDir = "desc" | "asc";
 
 const money = (value: number) =>
   `¥${value.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const integer = (value: number) => value.toLocaleString("zh-CN");
 const pct = (value: number) => `${value.toFixed(value >= 10 || value === 0 ? 1 : 2)}%`;
+
+function parseCardNumber(raw: string): number | null {
+  const cleaned = raw.replace(/[¥￥,%\s]/g, "");
+  if (!cleaned) return null;
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : null;
+}
+
+const CARD_ORDER = [
+  "支付金额",
+  "支付订单数",
+  "商品点击人数",
+  "支付转化率",
+  "商品卡",
+  "退款金额(支付时间)",
+  "退款率(支付时间)",
+  "直播",
+];
 
 function Bar({ value, max }: { value: number; max: number }) {
   const width = max > 0 ? Math.min(100, (value / max) * 100) : 0;
@@ -45,6 +65,15 @@ export function ShopOpsDashboardPanel({
   const [dirSaving, setDirSaving] = useState(false);
   const [dirError, setDirError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  const [wordSort, setWordSort] = useState<{ key: WordSortKey; dir: SortDir }>({ key: "pay_amount", dir: "desc" });
+
+  function toggleWordSort(key: WordSortKey) {
+    setWordSort(current =>
+      current.key === key
+        ? { key, dir: current.dir === "desc" ? "asc" : "desc" }
+        : { key, dir: key === "shop" ? "asc" : "desc" },
+    );
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -203,20 +232,56 @@ export function ShopOpsDashboardPanel({
       .slice(0, 8);
   }, [detailShops, effectiveDetailShop, ordersMap]);
 
-  const shopMetricCards = useMemo(
-    () =>
-      detailShops
-        .map(shop => ({
-          shop,
-          dateTag: dcMap[shop]?.date_tag ?? "",
-          rangePreset: dcMap[shop]?.range_preset ?? "",
-          cards: (dcMap[shop]?.cards ?? []).filter(
-            ([label, value]) => label && value && value !== "占比",
-          ),
-        }))
-        .filter(item => item.cards.length > 0),
-    [detailShops, dcMap],
-  );
+  const aggregatedMetricCards = useMemo(() => {
+    const groups = new Map<
+      string,
+      { sum: number; count: number; isMoney: boolean; isRate: boolean; rawSingle: string }
+    >();
+    for (const shop of detailShops) {
+      for (const [label, rawValue] of dcMap[shop]?.cards ?? []) {
+        if (!label || !rawValue || rawValue === "占比") continue;
+        const num = parseCardNumber(rawValue);
+        if (num === null) continue;
+        const isMoney = rawValue.includes("¥") || rawValue.includes("￥") || label.includes("金额");
+        const isRate = rawValue.includes("%") || label.includes("率");
+        const entry = groups.get(label);
+        if (entry) {
+          entry.sum += num;
+          entry.count += 1;
+          entry.isMoney = entry.isMoney || isMoney;
+          entry.isRate = entry.isRate || isRate;
+        } else {
+          groups.set(label, { sum: num, count: 1, isMoney, isRate, rawSingle: rawValue });
+        }
+      }
+    }
+    return [...groups.entries()]
+      .filter(([label, item]) => !(label === "直播" && item.sum === 0))
+      .sort(([a], [b]) => {
+        const ia = CARD_ORDER.indexOf(a);
+        const ib = CARD_ORDER.indexOf(b);
+        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+      })
+      .map(([label, item]) => {
+        const display =
+          item.count === 1 && !item.isMoney && !item.isRate
+            ? item.rawSingle
+            : item.isRate
+              ? pct(item.sum / item.count)
+              : item.isMoney
+                ? money(item.sum)
+                : integer(Math.round(item.sum));
+        const sub =
+          item.count === 1
+            ? detailShops.length === 1
+              ? detailShops[0]
+              : "1 家店有数"
+            : item.isRate
+              ? `${item.count} 家店均值`
+              : `${item.count} 家店合计`;
+        return { label, display, sub };
+      });
+  }, [detailShops, dcMap]);
 
   const productCardRows = useMemo(
     () =>
@@ -241,10 +306,17 @@ export function ShopOpsDashboardPanel({
         items.push({ ...item, shop });
       }
     }
-    return items
-      .sort((a, b) => b.pay_amount - a.pay_amount || b.pay_orders - a.pay_orders || b.click_users - a.click_users)
-      .slice(0, 15);
-  }, [detailShops, dcMap]);
+    const factor = wordSort.dir === "desc" ? -1 : 1;
+    return items.sort((a, b) => {
+      if (wordSort.key === "shop") {
+        const cmp = a.shop.localeCompare(b.shop, "zh-CN");
+        return cmp !== 0 ? cmp * factor : b.pay_amount - a.pay_amount;
+      }
+      const diff = (a[wordSort.key] ?? 0) - (b[wordSort.key] ?? 0);
+      if (diff !== 0) return diff * factor;
+      return b.pay_amount - a.pay_amount || b.click_users - a.click_users;
+    });
+  }, [detailShops, dcMap, wordSort]);
 
   function openDirModal() {
     setDirInput(state?.configuredDataDir ?? state?.dataDir ?? "");
@@ -449,28 +521,19 @@ export function ShopOpsDashboardPanel({
                     </div>
                   </section>
 
-                  {shopMetricCards.length > 0 && (
+                  {aggregatedMetricCards.length > 0 && (
                     <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="千帆经营卡片">
                       <div className="feedback-dashboard__heading">
-                        <h4>经营卡片</h4>
-                        <span>各店千帆数据中心核心指标（近 7 天）</span>
+                        <h4>{effectiveDetailShop === "all" ? "经营指标汇总" : `${effectiveDetailShop} · 经营指标`}</h4>
+                        <span>千帆数据中心核心指标（近 7 天）</span>
                       </div>
-                      <div className="shop-ops__cards-grid">
-                        {shopMetricCards.map(item => (
-                          <article key={item.shop} className="shop-ops__shop-card">
-                            <div className="shop-ops__shop-card-head">
-                              <strong>{item.shop}</strong>
-                              <small>{[item.dateTag, item.rangePreset].filter(Boolean).join(" · ")}</small>
-                            </div>
-                            <div className="shop-ops__metric-pills">
-                              {item.cards.map(([label, value]) => (
-                                <div key={label} className="shop-ops__metric-pill">
-                                  <span>{label}</span>
-                                  <strong>{value}</strong>
-                                </div>
-                              ))}
-                            </div>
-                          </article>
+                      <div className="feedback-dashboard__cards shop-ops__summary-cards">
+                        {aggregatedMetricCards.map(item => (
+                          <div key={item.label} className="feedback-dashboard__stat">
+                            <span>{item.label}</span>
+                            <strong>{item.display}</strong>
+                            <small>{item.sub}</small>
+                          </div>
                         ))}
                       </div>
                     </section>
@@ -559,19 +622,41 @@ export function ShopOpsDashboardPanel({
                     <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="搜索词明细">
                       <div className="feedback-dashboard__heading">
                         <h4>搜索词明细</h4>
-                        <span>按支付金额与点击排序（前 {searchWords.length} 个词）</span>
+                        <span>点击表头可升降序排序 · 共 {searchWords.length} 个词</span>
                       </div>
                       <div className="research-table-scroll ops-feedback__bounded-table">
                         <table aria-label="搜索词明细表">
                           <thead>
                             <tr>
                               <th>搜索词</th>
-                              <th>店铺</th>
-                              <th>商卡曝光</th>
-                              <th>点击人数</th>
-                              <th>点击率</th>
-                              <th>支付单数</th>
-                              <th>支付金额</th>
+                              {(
+                                [
+                                  ["shop", "店铺"],
+                                  ["exposure_users", "商卡曝光"],
+                                  ["click_users", "点击人数"],
+                                  ["click_rate", "点击率"],
+                                  ["pay_orders", "支付单数"],
+                                  ["pay_amount", "支付金额"],
+                                ] as Array<[WordSortKey, string]>
+                              ).map(([key, title]) => {
+                                const active = wordSort.key === key;
+                                const arrow = active ? (wordSort.dir === "desc" ? "↓" : "↑") : "↕";
+                                return (
+                                  <th
+                                    key={key}
+                                    aria-sort={active ? (wordSort.dir === "desc" ? "descending" : "ascending") : "none"}
+                                  >
+                                    <button
+                                      type="button"
+                                      className={`shop-ops__sort-btn${active ? " is-active" : ""}`}
+                                      onClick={() => toggleWordSort(key)}
+                                    >
+                                      {title}
+                                      <span aria-hidden="true">{arrow}</span>
+                                    </button>
+                                  </th>
+                                );
+                              })}
                             </tr>
                           </thead>
                           <tbody>

@@ -97,14 +97,29 @@ function sampleResponse(): ShopOpsDigestResponse {
               click_rate: 33.33,
               pay_rate: 66.67,
             },
+            {
+              word: "语法全套课件",
+              pay_amount: 49.9,
+              pay_orders: 1,
+              pay_buyers: 1,
+              exposure_users: 20,
+              click_users: 1,
+              click_rate: 5.0,
+              pay_rate: 100.0,
+            },
           ],
+        },
+        乙店铺: {
+          date_tag: "2026-12-08",
+          range_preset: "近7天",
+          cards: [["商品点击人数", "29"], ["支付转化率", "9.47%"]],
         },
       },
     },
   };
 }
 
-test("店铺数据看板单列展示店铺排行，并呈现经营卡片、商品卡、搜索总览与搜索词明细", async context => {
+test("店铺数据看板单列展示店铺排行，并汇总呈现经营指标、商品卡、搜索总览与搜索词明细", async context => {
   setupDom();
   context.mock.method(xiaohongshuProductApi, "shopDigest", async () => sampleResponse());
   const saveDir = context.mock.method(xiaohongshuProductApi, "saveShopDataDir", async (_p: string, dir: string | null) => ({
@@ -121,12 +136,26 @@ test("店铺数据看板单列展示店铺排行，并呈现经营卡片、商�
     const text = host.textContent ?? "";
     assert.match(text, /¥740\.00/);
     assert.match(text, /31 单/);
-    assert.match(text, /经营卡片/);
+    assert.match(text, /经营指标汇总/);
+    assert.match(text, /200/);
+    assert.match(text, /2 家店合计/);
+    assert.match(text, /10\.0%/);
+    assert.match(text, /2 家店均值/);
     assert.match(text, /商品卡报表/);
     assert.match(text, /搜索总览/);
     assert.match(text, /故都的秋PPT/);
     assert.doesNotMatch(text, /高成交笔记|高流量 0 成交潜力笔记/);
     assert.equal(host.querySelector(".feedback-dashboard__topics"), null);
+    assert.equal(host.querySelector(".shop-ops__shop-card"), null);
+
+    // 搜索词明细支持点击表头按列升降序排序（默认按支付金额降序 -> 点击「点击人数」切为点击人数降序）
+    const wordRows = () => [...host.querySelectorAll('[aria-label="搜索词明细表"] tbody tr td:first-child')].map(n => n.textContent);
+    assert.deepEqual(wordRows(), ["语法全套课件", "故都的秋PPT"]);
+    const clickHeader = [...host.querySelectorAll<HTMLButtonElement>(".shop-ops__sort-btn")].find(b => (b.textContent ?? "").includes("点击人数"))!;
+    await act(async () => clickHeader.click());
+    assert.deepEqual(wordRows(), ["故都的秋PPT", "语法全套课件"]);
+    await act(async () => clickHeader.click());
+    assert.deepEqual(wordRows(), ["语法全套课件", "故都的秋PPT"]);
 
     // 点击「乙店铺」联动右侧 Top 规格
     const shopBtn = [...host.querySelectorAll<HTMLButtonElement>(".feedback-topics__list button")].find(b =>
