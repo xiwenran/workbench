@@ -47,6 +47,7 @@ VALID_SFX = {
     "shimmer_sweep", "toast_ding", "sub_impact", "whoosh_deep", "whoosh_crisp",
 }
 VALID_TIERS = {"t1", "t2", "t3"}
+VALID_ASPECTS = {"3:4", "16:9"}
 MAX_SHOT_DURATION = 10.0
 
 
@@ -86,21 +87,33 @@ def main():
     if duration <= 0:
         errors.append("缺少有效的顶层 duration（秒）")
 
-    # 1. 检查镜头版式轮换与非卡片呼吸镜比例
+    aspect = data.get("aspect")
+    if aspect is not None and aspect not in VALID_ASPECTS:
+        errors.append(f"顶层 aspect='{aspect}' 非法（仅允许 3:4 或 16:9）")
+
+    # 1. 检查镜头版式轮换、锚点承接与非卡片呼吸镜比例
     shots = data.get("shots", [])
     if not shots:
         errors.append("缺少 shots 列表（每镜必须声明 id / start / end / layout / screen_texts）")
     else:
+        seen_shot_ids: set[str] = set()
         prev_layout = None
         card_heavy = 0
         breath_cnt = 0
         for idx, sh in enumerate(shots):
             shot_id = sh.get("id", idx)
+            carry_from = sh.get("carry_from")
+            if carry_from:
+                if str(carry_from) not in seen_shot_ids:
+                    errors.append(f"镜 {shot_id} 的 carry_from='{carry_from}' 找不到前置镜头 ID")
+                if not sh.get("carry_anchor"):
+                    errors.append(f"镜 {shot_id} 声明了 carry_from='{carry_from}' 但缺少 carry_anchor 锚点名称")
+            seen_shot_ids.add(str(shot_id))
             ly = sh.get("layout")
             if ly not in VALID_LAYOUTS:
                 errors.append(f"镜 {shot_id} 的 layout='{ly}' 不在标准母版内：{sorted(VALID_LAYOUTS)}")
-            if prev_layout and ly == prev_layout:
-                errors.append(f"镜 {shot_id} 与上一镜连续重复同一版式 layout='{ly}'，必须轮换骨架")
+            if prev_layout and ly == prev_layout and not carry_from:
+                errors.append(f"镜 {shot_id} 与上一镜连续重复同一版式 layout='{ly}'，必须轮换骨架（若为连续一镜到底推演，请声明 carry_from 与 carry_anchor）")
             prev_layout = ly
             sh_start = float(sh.get("start", 0))
             sh_end = float(sh.get("end", 0))

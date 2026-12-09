@@ -1,7 +1,8 @@
 {
   "id": "S01",
+  "aspect": "3:4 | 16:9",
   "style": "apple",
-  "mode": "ai_fullbleed | screenshot_ocr",
+  "mode": "ai_fullbleed | screenshot_ocr | ui_rebuild",
   "timeRange": {
     "startSec": 0.0,
     "endSec": 6.5,
@@ -14,8 +15,8 @@
   "visualAssets": [
     {
       "role": "primary",
-      "kind": "generated_image | real_screenshot | real_recording",
-      "path": "具体素材路径（无截图模式为 16:9 满画幅同画风生图）",
+      "kind": "generated_image | real_screenshot | real_recording | rebuilt_ui_component",
+      "path": "具体素材路径（3:4 竖屏 1080x1440 或 16:9 横屏 1920x1080，ui_rebuild 填组件标识）",
       "ocrTarget": {
         "enabled": false,
         "queryText": "仅 screenshot_ocr 模式填写需要 Vision OCR 定位的目标句",
@@ -46,6 +47,12 @@
   "shortSubtitles": [
     { "startSec": 0.0, "endSec": 2.4, "text": "6–12字语义短句" }
   ],
+  "carry": {
+    "enabled": false,
+    "fromShotId": "",
+    "anchorName": "可选：从上一镜承接的视觉锚点（如输入框/关键词卡/高亮框）",
+    "morphStyle": "vertical_expand (3:4) | horizontal_glide (16:9) | scale_zoom"
+  },
   "transitionToNext": {
     "prevEndFocus": "本镜收尾时的视觉焦点",
     "nextInherit": "下一镜如何接续（景别、明暗或构图重心变化）",

@@ -234,17 +234,23 @@ jobs:
           Write-Host 'Windows 安装包静默安装、启动自检与卸载验收全部通过'
 
       - name: 发布到公开成品仓（稳定版保留最近 2 版，测试版滚动覆盖）
-        if: ${{ secrets.PUBLIC_RELEASES_TOKEN != '' }}
+        id: publish_public
         env:
           GH_TOKEN: ${{ secrets.PUBLIC_RELEASES_TOKEN }}
         run: |
           $run = (Resolve-Path '.tmp/windows-installer').Path
           $distDir = Join-Path $run 'dist'
+          if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
+            Write-Host '未配置 PUBLIC_RELEASES_TOKEN，跳过自动跨仓发布，改由下一步暂存产物供本机一键发布。'
+            'published=false' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+            exit 0
+          }
           node apps/desktop-rust/publish-public-release.mjs --dist-dir $distDir
           if ($LASTEXITCODE -ne 0) { throw '发布到公开成品仓 xiwenran/workbench-runtime-components 失败' }
+          'published=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: 未配置跨仓 Token 时暂存构建产物供本机一键发布
-        if: ${{ secrets.PUBLIC_RELEASES_TOKEN == '' && !cancelled() }}
+        if: ${{ steps.publish_public.outputs.published != 'true' && !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: workbench-windows-release-${{ env.EFFECTIVE_CHANNEL }}-${{ env.RELEASE_SHA }}
