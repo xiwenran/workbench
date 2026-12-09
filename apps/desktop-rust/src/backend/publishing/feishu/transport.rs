@@ -364,7 +364,7 @@ pub(super) fn upload_form(
 }
 
 fn send_bounded(method: &str, config: &str, limit: u64) -> Result<Reply,String> {
-    let mut command = system_command(method, "15")?;
+    let mut command = system_command(method, "30")?;
     command.args(["--write-out", "\n%{http_code}"]);
     let mut child = command
         .stdin(Stdio::piped())
@@ -398,9 +398,21 @@ fn send_bounded(method: &str, config: &str, limit: u64) -> Result<Reply,String> 
     let status = child.wait().map_err(|_| "HTTPS 连接进程未完成")?;
     let bytes = output?;
     if !status.success() {
-        return Err("无法建立 HTTPS 连接，请检查网络".into());
+        return Err(curl_error_message(status.code()).into());
     }
     parse_output(&bytes)
+}
+
+fn curl_error_message(code: Option<i32>) -> &'static str {
+    match code {
+        Some(6) => "无法解析域名，请检查网络或 DNS",
+        Some(7) => "无法连接目标服务器，请检查网络",
+        Some(28) => "HTTPS 请求超时，请检查网络或稍后重试",
+        Some(35) => "HTTPS 安全握手失败，请检查网络或代理设置",
+        Some(52) => "目标服务器未返回响应，请稍后重试",
+        Some(56) => "网络连接中途断开，请稍后重试",
+        _ => "无法建立 HTTPS 连接，请检查网络",
+    }
 }
 
 pub(in crate::backend) fn system_command(method: &str, timeout: &str) -> Result<Command, String> {
@@ -416,18 +428,30 @@ fn system_command_with_config(
     let system_directory = executable.parent().ok_or("系统 HTTPS 客户端路径无效")?;
     let mut command = Command::new(&executable);
     command.env_clear().current_dir(system_directory);
+    for key in [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
     command
         .args(["--disable", "--silent", "--config"])
         .arg(config);
     command.args([
         "--proto",
         "=https",
-        "--noproxy",
-        "*",
         "--request",
         method,
         "--connect-timeout",
-        "8",
+        "10",
         "--max-time",
         timeout,
     ]);

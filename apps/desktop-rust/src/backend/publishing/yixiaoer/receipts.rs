@@ -6,8 +6,40 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tauri::Url;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+
+const TASK_CACHE_TTL: Duration = Duration::from_secs(45);
+const RECOVERY_CUTOFF_BUFFER_MS: i64 = 24 * 60 * 60 * 1_000;
+
+struct TaskCache {
+    scope_key: String,
+    fetched_at: Instant,
+    complete: bool,
+    covered_cutoff_ms: Option<i64>,
+    tasks: Vec<Value>,
+}
+
+fn task_cache() -> &'static Mutex<Option<TaskCache>> {
+    static CACHE: OnceLock<Mutex<Option<TaskCache>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+pub(super) fn invalidate_task_cache() {
+    if let Ok(mut guard) = task_cache().lock() {
+        *guard = None;
+    }
+}
+
+fn cache_scope_key(team: &str, api_key: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(team.as_bytes());
+    hasher.update([0]);
+    hasher.update(api_key.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -63,6 +95,8 @@ pub(in crate::backend::publishing) fn lookup_recovery(
     {
         return Err("原蚁小二任务、账号或发布标题无效".into());
     }
+    let profile = connection(backend)?;
+    let scope_key = cache_scope_key(&profile.team, &profile.key);
     with_account(
         backend,
         Platform::Xiaohongshu,
@@ -78,7 +112,10 @@ pub(in crate::backend::publishing) fn lookup_recovery(
                 .next()
                 .is_some_and(|account| account["id"] == account_id)
                 && matching_names.next().is_none();
-            let tasks = read_all_tasks(request)?;
+            let cutoff_ms = reference_ms
+                .filter(|reference| *reference > 0)
+                .map(|reference| reference.saturating_sub(RECOVERY_CUTOFF_BUFFER_MS));
+            let tasks = read_tasks_cached(&scope_key, cutoff_ms, task_id, request)?;
             recover_task(
                 &tasks,
                 task_id,
@@ -213,13 +250,62 @@ fn read_task(
     Ok(Status::Unknown)
 }
 
+fn read_tasks_cached(
+    scope_key: &str,
+    cutoff_ms: Option<i64>,
+    exact_task_id: Option<&str>,
+    request: &dyn Fn(&Url) -> Result<Reply, String>,
+) -> Result<Vec<Value>, String> {
+    let exact_in = |tasks: &[Value], id: &str| {
+        tasks
+            .iter()
+            .any(|task| json_id_matches(&task["taskSetId"], id) || json_id_matches(&task["id"], id))
+    };
+    if let Ok(guard) = task_cache().lock() {
+        if let Some(cached) = guard.as_ref() {
+            let fresh = cached.fetched_at.elapsed() <= TASK_CACHE_TTL;
+            let same_scope = cached.scope_key == scope_key;
+            let covers_cutoff = cached.complete
+                || match (cached.covered_cutoff_ms, cutoff_ms) {
+                    (Some(cached_cutoff), Some(needed)) => cached_cutoff <= needed,
+                    _ => false,
+                };
+            let covers_exact = exact_task_id.is_none_or(|id| cached.complete || exact_in(&cached.tasks, id));
+            if fresh && same_scope && covers_cutoff && covers_exact {
+                return Ok(cached.tasks.clone());
+            }
+        }
+    }
+    let (tasks, complete) = read_tasks_window(request, cutoff_ms, exact_task_id)?;
+    if let Ok(mut guard) = task_cache().lock() {
+        *guard = Some(TaskCache {
+            scope_key: scope_key.to_owned(),
+            fetched_at: Instant::now(),
+            complete,
+            covered_cutoff_ms: cutoff_ms,
+            tasks: tasks.clone(),
+        });
+    }
+    Ok(tasks)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 fn read_all_tasks(request: &dyn Fn(&Url) -> Result<Reply, String>) -> Result<Vec<Value>, String> {
+    read_tasks_window(request, None, None).map(|(tasks, _)| tasks)
+}
+
+fn read_tasks_window(
+    request: &dyn Fn(&Url) -> Result<Reply, String>,
+    cutoff_ms: Option<i64>,
+    exact_task_id: Option<&str>,
+) -> Result<(Vec<Value>, bool), String> {
     const PAGE_SIZE: usize = 200;
     const MAX_PAGES: usize = 100;
     let mut route = "/api/v2/taskSets";
     let mut tasks = Vec::new();
     let mut seen = HashSet::new();
     let mut expected = None;
+    let mut exact_found = false;
     for page in 1..=MAX_PAGES {
         let mut data = task_page(page, PAGE_SIZE, &mut route, request)?;
         if data
@@ -247,6 +333,8 @@ fn read_all_tasks(request: &dyn Fn(&Url) -> Result<Reply, String>) -> Result<Vec
         if rows.len() != size.min(total.saturating_sub(tasks.len())) {
             return Err("蚁小二任务分页数量不一致，无法确认完整核对".into());
         }
+        let mut page_has_timestamp = false;
+        let mut page_all_older_than_cutoff = cutoff_ms.is_some();
         for row in &mut rows {
             let row_id = json_id(&row["id"]);
             let task_id = json_id(&row["taskSetId"]);
@@ -262,10 +350,31 @@ fn read_all_tasks(request: &dyn Fn(&Url) -> Result<Reply, String>) -> Result<Vec
                 return Err("蚁小二任务分页出现重复编号".into());
             }
             retain_task_evidence(row);
+            if let Some(target_id) = exact_task_id {
+                if json_id_matches(&row["taskSetId"], target_id) || json_id_matches(&row["id"], target_id) {
+                    exact_found = true;
+                }
+            }
+            if let Some(cutoff) = cutoff_ms {
+                if let Some(created_at) = task_created_at(&row["createdAt"]) {
+                    page_has_timestamp = true;
+                    if created_at >= cutoff {
+                        page_all_older_than_cutoff = false;
+                    }
+                } else {
+                    page_all_older_than_cutoff = false;
+                }
+            }
         }
         tasks.extend(rows);
         if tasks.len() == total {
-            return Ok(tasks);
+            return Ok((tasks, true));
+        }
+        if page_has_timestamp
+            && page_all_older_than_cutoff
+            && exact_task_id.is_none_or(|_| exact_found)
+        {
+            return Ok((tasks, false));
         }
     }
     Err("蚁小二任务列表超过本次可完整核对的页数".into())
@@ -827,4 +936,36 @@ fn recovery_does_not_claim_a_historical_or_undated_title_match() {
         recover_task(&[], None, "42", "原账号", "同标题", None, "team", true).unwrap(),
         Recovery::Unknown
     );
+}
+
+#[cfg(test)]
+#[test]
+fn recovery_stops_before_older_history_and_reuses_short_cache() {
+    use serde_json::json;
+
+    invalidate_task_cache();
+    let cutoff = 1_700_000_000_000i64;
+    let calls = std::cell::Cell::new(0usize);
+    let fetch = |url: &Url| {
+        let count = calls.get() + 1;
+        calls.set(count);
+        let page = if url.query() == Some("page=1&size=200") { 1 } else { 2 };
+        let created = if page == 1 { cutoff + 10_000 } else { cutoff - 10_000 };
+        Ok(Reply {
+            status: 200,
+            data: json!({"statusCode":0,"data":{"page":page,"size":1,"totalSize":50,"data":[
+                {"id":format!("t-{page}"),"title":"测试","platformAccountId":42,"taskSetStatus":"allsuccessful","createdAt":created}
+            ]}}),
+        })
+    };
+    let first = read_tasks_cached("scope-test", Some(cutoff), None, &fetch).unwrap();
+    assert_eq!(first.len(), 2);
+    assert_eq!(calls.get(), 2, "should stop once a page is entirely older than cutoff");
+    let second = read_tasks_cached("scope-test", Some(cutoff + 5_000), None, &fetch).unwrap();
+    assert_eq!(second.len(), 2);
+    assert_eq!(calls.get(), 2, "should reuse cached task window within TTL");
+    invalidate_task_cache();
+    let third = read_tasks_cached("scope-test", Some(cutoff), None, &fetch).unwrap();
+    assert_eq!(third.len(), 2);
+    assert_eq!(calls.get(), 4, "invalidation should force a fresh read");
 }

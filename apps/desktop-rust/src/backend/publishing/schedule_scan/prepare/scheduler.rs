@@ -106,6 +106,8 @@ struct Job {
     message: String,
     #[serde(default)]
     followup_failures: u8,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    manual_override: bool,
 }
 
 impl Job {
@@ -309,6 +311,7 @@ fn enqueue_checked(
         phase: if check_original { Phase::RetryQueued } else { Phase::Queued },
         message: String::new(),
         followup_failures: 0,
+        manual_override: false,
     };
     edit_queue(app_data, |queue| {
         guard()?;
@@ -442,8 +445,15 @@ pub(in crate::backend) fn start(backend: &Arc<Backend>) -> std::io::Result<std::
                 if backend.closing.load(Ordering::Acquire) {
                     break;
                 }
+                let mut worked = false;
                 if backend.engine.app_data.join(QUEUE).exists() {
-                    let failure = tick(&backend).err();
+                    let failure = match tick(&backend) {
+                        Ok(did_work) => {
+                            worked = did_work;
+                            None
+                        }
+                        Err(error) => Some(error),
+                    };
                     if failure != previous_error {
                         if let Some(error) = &failure {
                             eprintln!("发布排期暂无法推进：{error}");
@@ -452,7 +462,8 @@ pub(in crate::backend) fn start(backend: &Arc<Backend>) -> std::io::Result<std::
                     }
                 }
                 drop(backend);
-                std::thread::park_timeout(std::time::Duration::from_secs(15));
+                let sleep_secs = if worked { 1 } else { 15 };
+                std::thread::park_timeout(std::time::Duration::from_secs(sleep_secs));
             }
         })
 }
@@ -545,17 +556,17 @@ fn control_scheduler(backend: &Backend, action: ScheduleAction) -> Result<Value,
     }))
 }
 
-fn tick(backend: &Backend) -> Result<(), String> {
+fn tick(backend: &Backend) -> Result<bool, String> {
     let app_data = &backend.engine.app_data;
     let (dir, queue) = read_queue(app_data)?;
     let now = now_ms();
     if !queue.jobs.values().any(|job| job.waiting(now)) || !policy::active(backend)? {
-        return Ok(());
+        return Ok(false);
     }
     let _worker = lock(&dir, ".publishing-schedule-worker.lock")?;
     let (_, queue) = read_queue(app_data)?;
     let job = next_job(&queue, now, policy::window(backend)?.0);
-    let Some(job) = job else { return Ok(()) };
+    let Some(job) = job else { return Ok(false) };
     execute_job(backend, &dir, job, now, &|| Ok(()))?;
     // Long batches should still save the results of tasks already accepted by the channel.
     if matches!(job.phase, Phase::Queued | Phase::RetryQueued) {
@@ -566,7 +577,7 @@ fn tick(backend: &Backend) -> Result<(), String> {
             follow(backend, pending, &|| Ok(()))?;
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, String> {
@@ -596,7 +607,7 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
     let app_data = &backend.engine.app_data;
     let (dir, mut queue) = read_queue(app_data)?;
     let (window_open, _) = policy::window(backend)?;
-    let discover = window_open && target.is_none_or(|(record, platform)| {
+    let discover = target.is_none_or(|(record, platform)| {
         platform.is_none_or(|value| value == "xiaohongshu") && !queue.jobs.values().any(|job|
             job.approval.project_id == project && job.approval.record_id == record)
     });
@@ -611,13 +622,13 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
     current()?;
     let now = now_ms();
     let picked = if target.is_some() {
-        zhifa_job(&queue, project, target, now, window_open)?.map(|job| job.id.as_str())
+        zhifa_job(&queue, project, target, now, true)?.map(|job| job.id.as_str())
     } else {
         None
     };
     let queued = edit_queue(app_data, |queue| {
         current()?;
-        let count = request_recovery(queue, project, now, |job| picked.is_none_or(|id| id == job.id));
+        let count = request_recovery(queue, project, now, true, |job| picked.is_none_or(|id| id == job.id));
         Ok((count, count > 0))
     })?;
     if queued > 0 {
@@ -639,13 +650,13 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
             "detail": detail
         }));
     };
-    if !job.waiting(now) || (job.phase == Phase::RetryQueued && !window_open) {
+    if !job.waiting(now) || (job.phase == Phase::RetryQueued && !window_open && !job.manual_override) {
         return zhifa_view(backend, Some(&queue), project, job.progress());
     }
     let _worker = lock(&dir, ".publishing-schedule-worker.lock")?;
     let (_, locked) = read_queue(app_data)?;
     let live = locked.jobs.get(&job.id).ok_or("原排期已变更")?;
-    if live.waiting(now) && (live.phase != Phase::RetryQueued || window_open) {
+    if live.waiting(now) && (live.phase != Phase::RetryQueued || window_open || live.manual_override) {
         execute_job(backend, &dir, live, now, &current)?;
     }
     let (_, queue) = read_queue(app_data)?;
@@ -654,16 +665,24 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
     zhifa_view(backend, Some(&queue), project, job.progress())
 }
 
-fn request_recovery(queue: &mut Queue, project: &str, now: i64, selected: impl Fn(&Job) -> bool) -> usize {
+fn request_recovery(
+    queue: &mut Queue,
+    project: &str,
+    now: i64,
+    manual_override: bool,
+    selected: impl Fn(&Job) -> bool,
+) -> usize {
     let mut count = 0;
     for job in queue.jobs.values_mut() {
         let eligible = matches!(job.phase, Phase::Queued | Phase::Review)
-            || (job.phase == Phase::Completed && job.message == "发布失败，飞书已同步");
+            || (job.phase == Phase::Completed && job.message == "发布失败，飞书已同步")
+            || (manual_override && job.phase == Phase::RetryQueued && !job.manual_override);
         if eligible && job.due_at <= now && job.approval.project_id == project
             && job.approval.platform == "xiaohongshu" && selected(job) {
             job.phase = Phase::RetryQueued;
             job.next_at = now;
             job.followup_failures = 0;
+            job.manual_override = manual_override;
             job.message = "已安排核对原发布任务".into();
             count += 1;
         }
@@ -684,7 +703,7 @@ pub(in crate::backend) fn recover_records(backend: &Backend, project: &str, ids:
         for id in ids {
             zhifa_job(queue, project, Some((id.as_str(), Some("xiaohongshu"))), now, true)?;
         }
-        let count = request_recovery(queue, project, now, |job| ids.contains(&job.approval.record_id));
+        let count = request_recovery(queue, project, now, true, |job| ids.contains(&job.approval.record_id));
         Ok((count, count > 0))
     })?;
     if let Some(worker) = backend.publishing_scheduler.get() { worker.thread().unpark(); }
@@ -872,11 +891,14 @@ fn recover_job(backend: &Backend, dir: &Dir, job: &Job, guard: &impl Fn() -> Res
     running.phase = Phase::Running;
     let reservation = RefCell::new(None::<cadence::Reservation>);
     let delayed = Cell::new(None);
+    let allow_outside_window = job.manual_override;
     let current = || {
         guard()?;
         policy::enabled(backend)?;
         if let Some(lease) = reservation.borrow().as_ref() {
-            policy::open_now(backend)?;
+            if !allow_outside_window {
+                policy::open_now(backend)?;
+            }
             lease.current(dir)?;
         }
         let (_, queue) = read_queue(app)?;
@@ -886,7 +908,9 @@ fn recover_job(backend: &Backend, dir: &Dir, job: &Job, guard: &impl Fn() -> Res
         Ok(())
     };
     let result = retry_original(backend, job.approval.clone(), &current, || {
-        policy::open_now(backend)?;
+        if !allow_outside_window {
+            policy::open_now(backend)?;
+        }
         match cadence::reserve(app, dir, &job.account, now_ms())? {
             cadence::Decision::Reserved(lease) => { reservation.replace(Some(lease)); Ok(()) }
             cadence::Decision::Wait(until) => { delayed.set(Some(until)); Err("等待账号发布间隔".into()) }
@@ -927,7 +951,11 @@ fn next_job(queue: &Queue, now: i64, window_open: bool) -> Option<&Job> {
         .jobs
         .values()
         .filter(|job| job.waiting(now))
-        .filter(|job| window_open || !matches!(job.phase, Phase::Queued | Phase::RetryQueued))
+        .filter(|job| {
+            window_open
+                || job.manual_override
+                || !matches!(job.phase, Phase::Queued | Phase::RetryQueued)
+        })
         .min_by_key(|job| (job.phase != Phase::Queued, job.next_at, job.due_at))
 }
 
@@ -1163,6 +1191,7 @@ fn zhifa_dispatch_selects_only_the_project_record_and_platform() {
         phase,
         message: String::new(),
         followup_failures: 0,
+        manual_override: false,
     };
     let mut queue = Queue {
         version: 1,
@@ -1204,8 +1233,12 @@ fn zhifa_dispatch_selects_only_the_project_record_and_platform() {
     failed.approval.record_id = "failed".into();
     failed.message = "发布失败，飞书已同步".into();
     queue.jobs.insert(failed.id.clone(), failed);
-    assert_eq!(request_recovery(&mut queue, &this_project, now, |_| true), 2);
-    assert_eq!(request_recovery(&mut queue, &this_project, now, |_| true), 0);
+    assert_eq!(request_recovery(&mut queue, &this_project, now, false, |_| true), 2);
+    assert_eq!(request_recovery(&mut queue, &this_project, now, false, |_| true), 0);
+    // Manual override should also upgrade already-RetryQueued jobs so they can run outside the window.
+    assert_eq!(request_recovery(&mut queue, &this_project, now, true, |_| true), 2);
+    assert_eq!(request_recovery(&mut queue, &this_project, now, true, |_| true), 0);
+    assert_eq!(next_job(&queue, now, false).unwrap().phase, Phase::RetryQueued);
     let recovered: Vec<_> = queue.jobs.values().filter(|job| job.phase == Phase::RetryQueued)
         .map(|job| job.approval.record_id.as_str()).collect();
     assert!(recovered.contains(&"same") && recovered.contains(&"failed"));
@@ -1237,6 +1270,7 @@ fn scheduled_queue_reopens_without_resubmitting_a_running_job() {
         phase: Phase::Queued,
         message: String::new(),
         followup_failures: 0,
+        manual_override: false,
     };
     let mut douyin = job.approval.clone();
     douyin.platform = "douyin".into();
@@ -1305,6 +1339,7 @@ fn feishu_reschedule_replaces_only_the_unsubmitted_original_and_persists_logs() 
         phase: Phase::Queued,
         message: String::new(),
         followup_failures: 0,
+        manual_override: false,
     };
     edit_queue(&path, |queue| store_job(queue, original.clone(), Some(Discovered { due, replaces: None }))).unwrap();
     let mut replacement = original.clone();

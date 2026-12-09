@@ -232,8 +232,10 @@ impl Sender {
     }
 
     pub(in crate::backend::publishing) fn post_once(&self, payload: &Value) -> SubmissionReceipt {
+        super::receipts::invalidate_task_cache();
         let reply = address("/api/taskSets/v2")
             .and_then(|url| submit_yixiaoer(&url, &self.profile.key, payload));
+        super::receipts::invalidate_task_cache();
         submission_receipt(reply)
     }
 
@@ -406,6 +408,12 @@ fn transport_reason(error: &str) -> String {
         | "连接响应无法读取"
         | "响应超出单页读取范围"
         | "HTTPS 连接进程未完成"
+        | "无法解析域名，请检查网络或 DNS"
+        | "无法连接目标服务器，请检查网络"
+        | "HTTPS 请求超时，请检查网络或稍后重试"
+        | "HTTPS 安全握手失败，请检查网络或代理设置"
+        | "目标服务器未返回响应，请稍后重试"
+        | "网络连接中途断开，请稍后重试"
         | "无法建立 HTTPS 连接，请检查网络"
         | "HTTPS 连接未返回状态"
         | "HTTPS 连接状态无效"

@@ -111,7 +111,11 @@ fn prepare_schedules(backend: &Backend, scan: &Stored, overdue: Option<Option<&s
     let scope = ProjectAnchor::open(backend, project).map_err(|(_, error)| error)?;
     let directory = scope.open_directory()?;
     let guard = || {
-        policy::open_now(backend)?;
+        if overdue.is_some() {
+            policy::enabled(backend)?;
+        } else {
+            policy::open_now(backend)?;
+        }
         if backend
             .workspace
             .registered_business_id("publishing")
