@@ -112,7 +112,7 @@ def main():
     args = parser.parse_args()
 
     repo = Path(__file__).resolve().parent.parent
-    dirty = run(["git", "diff", "--name-only", "--", "apps/desktop-rust", "web", "packages"], cwd=repo).stdout.strip()
+    dirty = run(["git", "diff", "--name-only", "--", "apps/desktop-rust", "web", "packages", "resources/product-workspace/skills"], cwd=repo).stdout.strip()
     if dirty:
         raise RuntimeError(f"核心源码存在未提交改动，禁止替换正式版：\n{dirty}")
 
@@ -161,6 +161,16 @@ def main():
     brand_icns = repo / "web/public/branding/app-icon.icns"
     if brand_icns.is_file():
         shutil.copy2(brand_icns, candidate / resources_rel / "app-icon.icns")
+    product_skills_src = repo / "resources/product-workspace/skills"
+    product_skills_dst = candidate / resources_rel / "product-workspace/skills"
+    product_skills_dst.mkdir(parents=True, exist_ok=True)
+    for skill_name in ("xiaohongshu-product-upload", "xiaohongshu-shop-ops", "baidu-netdisk"):
+        src_dir = product_skills_src / skill_name
+        dst_dir = product_skills_dst / skill_name
+        if src_dir.is_dir():
+            if dst_dir.exists():
+                shutil.rmtree(dst_dir)
+            shutil.copytree(src_dir, dst_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     cua_src = repo / "vendor/computer-use/0.37.0/prepared/computer-use/darwin-arm64"
     cua_dst = candidate / resources_rel / "computer-use/darwin-arm64"
     if (cua_src / "bin/cua-driver").is_file() and not (cua_dst / "bin/cua-driver").is_file():
