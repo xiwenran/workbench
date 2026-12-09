@@ -42,7 +42,7 @@ if (mac && (process.platform !== 'darwin' || !destination.endsWith('.app'))) {
 const sourceCommit = execFileSync('git', ['rev-parse', '--short=8', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 const sourceModified = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal', '--',
   'apps/desktop-rust', 'web/src', 'web/index.html', 'web/vite.config.ts', 'vendor/codex/manifest.json', 'web/public/branding',
-  'resources/product-workspace/skills/xiaohongshu-product-upload/assets/product-marketing',
+  'resources/product-workspace/skills',
   'resources/mobile-douyin', 'apps/wechat-share',
   'packages/core/src/vendor/wechat', 'scripts/prepare-browser-automation-runtime.mjs',
   'packages/core/src/browser-automation-service.ts', 'packages/core/src/browser-automation-runtime.ts',
@@ -155,6 +155,22 @@ async function copyTree(fromDir, toDir) {
   }
 }
 
+async function copySkillTree(fromDir, toDir) {
+  await mkdir(toDir, { recursive: true });
+  for (const entry of await readdir(fromDir, { withFileTypes: true })) {
+    if (entry.name === '__pycache__' || entry.name.endsWith('.pyc')) continue;
+    const src = path.join(fromDir, entry.name);
+    const dst = path.join(toDir, entry.name);
+    const info = await lstat(src);
+    if (info.isSymbolicLink()) throw new Error(`随包技能不能包含符号链接：${entry.name}`);
+    if (info.isDirectory()) {
+      await copySkillTree(src, dst);
+    } else if (info.isFile()) {
+      await copy(src, dst);
+    }
+  }
+}
+
 try {
   const resources = mac ? path.join(bundle, 'Contents/Resources') : path.join(bundle, 'resources');
   const exe = mac ? path.join(bundle, 'Contents/MacOS/workbench-desktop') : path.join(bundle, 'workbench-desktop.exe');
@@ -194,6 +210,13 @@ try {
     ), path.join(productTemplates, file));
   }
   candidate.productTemplateBytes = await logicalSize(productTemplates);
+  const productSkillsRoot = path.join(resources, 'product-workspace/skills');
+  for (const skill of ['xiaohongshu-product-upload', 'xiaohongshu-shop-ops', 'baidu-netdisk']) {
+    const srcSkill = path.join(root, 'resources/product-workspace/skills', skill);
+    if (await realpath(srcSkill) !== srcSkill) throw new Error(`随包商品技能路径无效：${skill}`);
+    await copySkillTree(srcSkill, path.join(productSkillsRoot, skill));
+  }
+  candidate.productSkills = ['xiaohongshu-product-upload', 'xiaohongshu-shop-ops', 'baidu-netdisk'];
   for (const name of Object.keys(files)) {
     const relative = `vendor/codex/${target}/${name}`;
     await copy(await bundledFile(relative), path.join(resources, relative));

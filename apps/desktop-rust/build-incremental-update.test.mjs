@@ -36,6 +36,20 @@ test('buildIncrementalUpdate generates overlay zip and valid manifest.json', asy
 
     const disk = JSON.parse(await readFile(manifestPath, 'utf8'));
     assert.deepEqual(disk, manifest);
+
+    const skillsDir = path.join(root, 'skills');
+    await mkdir(path.join(skillsDir, 'xiaohongshu-shop-ops', 'runtime', '__pycache__'), { recursive: true });
+    await writeFile(path.join(skillsDir, 'xiaohongshu-shop-ops', 'SKILL.md'), 'name: xiaohongshu-shop-ops\n', 'utf8');
+    await writeFile(path.join(skillsDir, 'xiaohongshu-shop-ops', 'runtime', '__pycache__', 'x.pyc'), 'pyc', 'utf8');
+    const withSkills = await buildIncrementalUpdate({
+      rendererDir,
+      outDir: path.join(root, 'out-with-skills'),
+      version: '1.1.0',
+      commit: 'ef567890',
+      channel: 'main',
+      productSkillsDir: skillsDir,
+    });
+    assert.ok(withSkills.manifest.overlay.size > 0);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
