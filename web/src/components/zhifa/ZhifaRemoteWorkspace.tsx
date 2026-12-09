@@ -16,11 +16,30 @@ const platformOfRecord = (record: ZhifaRecord): ZhifaPlatform | undefined => {
 };
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const dateLabel = (value: string | number | Date | null) => value ? new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "未安排";
+const shortTimeLabel = (value: string | number | Date | null) => {
+  if (!value) return "—";
+  const target = new Date(value);
+  if (Number.isNaN(target.getTime())) return "—";
+  const fmt = (date: Date, opts: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour12: false, ...opts }).format(date);
+  const sameDay = fmt(target, { year: "numeric", month: "2-digit", day: "2-digit" }) === fmt(new Date(), { year: "numeric", month: "2-digit", day: "2-digit" });
+  return sameDay
+    ? fmt(target, { hour: "2-digit", minute: "2-digit" })
+    : fmt(target, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+};
+const countdownLabel = (remainingMs: number) => {
+  if (remainingMs <= 0) return "即将发出";
+  const mins = Math.ceil(remainingMs / 60000);
+  if (mins < 60) return `${mins} 分钟后`;
+  const hours = Math.floor(mins / 60);
+  const rest = mins % 60;
+  return rest ? `${hours} 小时 ${rest} 分钟后` : `${hours} 小时后`;
+};
 const activityTimeLabel = (value?: string) => {
   if (!value) return "";
   const parsed = Date.parse(value);
   if (Number.isNaN(parsed)) return value;
-  return new Date(parsed).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
+  return shortTimeLabel(parsed);
 };
 function scheduleLabels(schedule: unknown): string[] {
   if (!schedule || typeof schedule !== "object" || !("periods" in schedule) || !Array.isArray(schedule.periods)) return [];
@@ -219,11 +238,11 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
       return;
     }
     setConfirm({
-      label: record ? "确认发布该记录" : "确认立即补发",
+      label: record ? "确认立即发布" : "确认立即补发",
       actionLabel: record ? "立即发布" : "立即补发",
       description: record
-        ? `将检查${recordPlatform === "xiaohongshu" ? "小红书" : "抖音"}记录「${record.title || record.recordId}」的原排期。已确认且到期的任务可能向公开平台提交，已有提交的任务将按原回执核对。`
-        : "将检查本项目已到期的原排期。已确认的任务可能向公开平台提交，已有提交的任务将按原回执核对。",
+        ? `即将发布${recordPlatform === "xiaohongshu" ? "小红书" : "抖音"}笔记「${record.title || record.recordId}」；如果之前已经提交过，会自动核对，不会重复发布。`
+        : "会检查已到点但还没发出的笔记并立即补发；已经提交过的不会重复发。",
       run: () => publishAndRefresh(record?.recordId, undefined, recordPlatform),
     });
   }
@@ -272,7 +291,56 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
     ? !schedulerRevision || hostEnabled !== false || !supportedPlatforms.length || !status?.capabilities.publisherControl
     : !configured || yixiaoerRunning;
   const stopBlocked = tauri ? !schedulerRevision || hostEnabled !== true : !status?.scheduler.running;
-  const controls = <div className="zf-workspace-controls"><div className="zf-toolbar-status"><span data-running={yixiaoerRunning === undefined ? undefined : String(yixiaoerRunning)}>{status ? `蚁小二 ${yixiaoerRunning ? "运行中" : "已停止"}` : "尚未读取"}</span><span>排队 <b>{scheduledCount ?? "—"}</b></span><span className="zf-next-check">下次检查 <b>{status?.scheduler.nextCheck ? dateLabel(status.scheduler.nextCheck) : "—"}</b></span></div><div className="zf-toolbar-actions"><button type="button" disabled={busy || !projectId} onClick={() => void action(async () => { await refreshStatus(); if (tab === "publish" && status?.configured.feishu) await loadRecords(); })}>刷新</button><button type="button" disabled={busy || startBlocked} onClick={() => requestScheduler(true)}>启动</button><button type="button" disabled={busy || stopBlocked} onClick={() => requestScheduler(false)}>停止</button><button type="button" className="zf-primary" disabled={busy || !configured} onClick={() => requestPublish()}>立即补发</button></div>{status && !configured && <div className="zf-setup-hint"><span>{[!status.configured.feishu && "飞书", !status.configured.yixiaoer && "发布账号"].filter(Boolean).join("、")}未连接</span><button type="button" onClick={onOpenSettings}>去设置</button></div>}</div>;
+  const isRunning = Boolean(yixiaoerRunning);
+  const toggleBlocked = isRunning ? stopBlocked : startBlocked;
+  const windowSummary = scheduleLabels(status?.scheduler.schedule).join("；");
+  const missingSetup = status && !configured
+    ? [!status.configured.feishu && "飞书表格", !status.configured.yixiaoer && "发布账号"].filter(Boolean).join("、")
+    : "";
+  const activeProgress = status?.scheduler.currentProgress;
+  const hasActiveTask = Boolean(stage && stage !== "idle");
+  const activeTaskBanner = hasActiveTask ? (
+    <div className={`zf-task-banner${stage === "failed" ? " zf-task-banner--error" : ""}`} role="status" aria-label="当前发布进度">
+      <strong>{stageLabel}</strong>
+      {activeProgress?.platform && <span>{activeProgress.platform}</span>}
+      {activeProgress?.account && <span>{activeProgress.account}</span>}
+      {activeProgress?.title && <span className="zf-task-banner__title">{activeProgress.title}</span>}
+      {activeProgress?.detail && <span className="zf-task-banner__detail">{activeProgress.detail}</span>}
+    </div>
+  ) : null;
+  const renderSingleBar = (onOpenAccountSettings: () => void) => (
+    <header className="zf-topbar" aria-label="发布状态与操作">
+      <div className="zf-topbar__left">
+        <span className="zf-topbar__state" data-running={yixiaoerRunning === undefined ? undefined : String(yixiaoerRunning)}>
+          <i className="zf-topbar__dot" aria-hidden="true" />
+          {status ? (isRunning ? "自动发布运行中" : "自动发布已暂停") : "正在读取状态…"}
+        </span>
+        <span className="zf-topbar__pill">待发布 <b>{scheduledCount ?? "—"}</b> 条</span>
+        {status?.scheduler.nextCheck && (
+          <span className="zf-topbar__meta">下次检查 {shortTimeLabel(status.scheduler.nextCheck)}</span>
+        )}
+        <button type="button" className="zf-topbar__window" onClick={onOpenSettings} title="点击修改自动发布时段">
+          {windowSummary ? `时段 ${windowSummary}` : "设置自动发布时段"}
+        </button>
+      </div>
+      <div className="zf-topbar__actions">
+        <button type="button" disabled={busy || !projectId} onClick={() => void action(async () => { await refreshStatus(); if (tab === "publish" && status?.configured.feishu) await loadRecords(); })}>刷新</button>
+        <button type="button" disabled={busy || toggleBlocked} onClick={() => requestScheduler(!isRunning)}>
+          {isRunning ? "暂停发布" : "开启发布"}
+        </button>
+        <button type="button" className="zf-primary" disabled={busy || !configured} onClick={() => requestPublish()}>立即补发</button>
+        <button type="button" onClick={onOpenAccountSettings}>发布账号</button>
+        <button type="button" onClick={onOpenSettings}>发布设置</button>
+      </div>
+      {missingSetup && (
+        <div className="zf-topbar__setup">
+          <span>还没有连接{missingSetup}，连接后即可开启定时自动发布。</span>
+          <button type="button" onClick={onOpenAccountSettings}>去连接</button>
+        </div>
+      )}
+    </header>
+  );
+  const controls = <div className="zf-workspace-controls"><div className="zf-toolbar-status"><span data-running={yixiaoerRunning === undefined ? undefined : String(yixiaoerRunning)}>{status ? `自动发布 ${yixiaoerRunning ? "运行中" : "已暂停"}` : "正在读取…"}</span><span>待发布 <b>{scheduledCount ?? "—"}</b></span><span className="zf-next-check">下次检查 <b>{status?.scheduler.nextCheck ? shortTimeLabel(status.scheduler.nextCheck) : "—"}</b></span></div><div className="zf-toolbar-actions"><button type="button" disabled={busy || !projectId} onClick={() => void action(async () => { await refreshStatus(); if (tab === "publish" && status?.configured.feishu) await loadRecords(); })}>刷新</button><button type="button" disabled={busy || startBlocked} onClick={() => requestScheduler(true)}>开启发布</button><button type="button" disabled={busy || stopBlocked} onClick={() => requestScheduler(false)}>暂停发布</button><button type="button" className="zf-primary" disabled={busy || !configured} onClick={() => requestPublish()}>立即补发</button></div>{status && !configured && <div className="zf-setup-hint"><span>{missingSetup}未连接</span><button type="button" onClick={onOpenSettings}>去设置</button></div>}</div>;
   const recoveryItem = status?.scheduler.recoveryRequired?.[0];
   const feedback = <>{error && <p className="zf-feedback zf-error" role="alert">{error}<button type="button" onClick={onOpenSettings}>检查设置</button></p>}{notice && <p className="zf-feedback" role="status">{notice}</p>}<ConfirmDialog open={Boolean(confirm)} title={confirm?.label ?? ""} message={confirm?.description ?? ""}
     confirmLabel={confirm?.actionLabel} busy={busy} onCancel={() => setConfirm(undefined)}
@@ -293,10 +361,10 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
         <button type="button" className="primary-button" disabled={busy || !recoveryItem.canConfirmUnpublished && !recoveryTaskId} onClick={() => void action(() => publishAndRefresh(recoveryItem.recordId, recoveryItem.canConfirmUnpublished ? { token: recoveryItem.token, confirmUnpublished: true } : { token: recoveryItem.token, confirmExisting: true, taskId: recoveryTaskId }))}>{busy ? "正在核验…" : recoveryItem.canConfirmUnpublished ? "确认未发布并重发" : "关联并继续补发"}</button>
       </footer>
     </WorkbenchModal>}</>;
-  const overviewPreview = (section: string) => section === "status" ? <dl className="zf-meta"><dt>服务</dt><dd>{status ? status.scheduler.running ? "运行中" : "已停止" : "尚未读取"}</dd><dt>已排队任务</dt><dd>{status?.scheduler.scheduledCount ?? "—"}</dd><dt>下次检查</dt><dd>{status?.scheduler.nextCheck ? dateLabel(status.scheduler.nextCheck) : "—"}</dd><dt>飞书接入</dt><dd>{status ? status.configured.feishu ? "已配置" : "需配置" : "—"}</dd><dt>发布账号服务</dt><dd>{status ? status.configured.yixiaoer ? "已配置" : "需配置" : "—"}</dd></dl> : section === "task" ? <dl className="zf-meta"><dt>阶段</dt><dd>{stageLabel}</dd><dt>标题</dt><dd>{status?.scheduler.currentProgress?.title || "—"}</dd><dt>平台</dt><dd>{status?.scheduler.currentProgress?.platform || "—"}</dd><dt>账号</dt><dd>{status?.scheduler.currentProgress?.account || "—"}</dd></dl> : section === "activity" ? status?.scheduler.recentLogs.length ? <ul className="zf-activity-list">{status.scheduler.recentLogs.map((log, index) => <li key={index}>
+  const overviewPreview = (section: string) => section === "status" ? <dl className="zf-meta"><dt>自动发布</dt><dd>{status ? status.scheduler.running ? "运行中" : "已暂停" : "正在读取…"}</dd><dt>待发布笔记</dt><dd>{status?.scheduler.scheduledCount ?? "—"}</dd><dt>下次检查</dt><dd>{status?.scheduler.nextCheck ? shortTimeLabel(status.scheduler.nextCheck) : "—"}</dd><dt>飞书表格</dt><dd>{status ? status.configured.feishu ? "已连接" : "未连接" : "—"}</dd><dt>发布账号</dt><dd>{status ? status.configured.yixiaoer ? "已连接" : "未连接" : "—"}</dd></dl> : section === "task" ? <dl className="zf-meta"><dt>状态</dt><dd>{stageLabel}</dd><dt>标题</dt><dd>{status?.scheduler.currentProgress?.title || "—"}</dd><dt>平台</dt><dd>{status?.scheduler.currentProgress?.platform || "—"}</dd><dt>账号</dt><dd>{status?.scheduler.currentProgress?.account || "—"}</dd></dl> : section === "activity" ? status?.scheduler.recentLogs.length ? <ul className="zf-activity-list">{status.scheduler.recentLogs.map((log, index) => <li key={index}>
     <span className="zf-activity-time">{activityTimeLabel(log.time || log.timestamp) || log.level}</span>
     <span>{log.message}</span>
-  </li>)}</ul> : <p className="zf-intro">暂无运行日志。</p> : section === "upcoming" ? <><p>已排队：{status?.scheduler.scheduledCount ?? "—"} 条。</p><ol className="zf-queue-list">{status?.scheduler.scheduledTasks ? status.scheduler.scheduledTasks.length ? status.scheduler.scheduledTasks.map((task) => <li className="zf-queue-item" key={`${task.recordId}:${task.publishTime}`}><div className="zf-queue-title">{task.title || task.recordId}</div><div className="zf-queue-meta"><span>{dateLabel(task.publishTime)}</span><span>{task.remainingMs > 0 ? `${Math.ceil(task.remainingMs / 60000)} 分钟后` : "等待处理"}</span></div></li>) : <li>当前没有排队中的定时任务。</li> : <li className="zf-intro">尚未取得逐条队列明细。</li>}</ol></> : <><div>{scheduleLabels(status?.scheduler.schedule).length ? scheduleLabels(status?.scheduler.schedule).map((label) => <p key={label}>{label}</p>) : <p>尚未取得扫描窗口。</p>}</div><button type="button" onClick={onOpenSettings}>编辑扫描窗口</button></>;
+  </li>)}</ul> : <p className="zf-intro">最近还没有发布记录。</p> : section === "upcoming" ? <ol className="zf-queue-list">{status?.scheduler.scheduledTasks ? status.scheduler.scheduledTasks.length ? status.scheduler.scheduledTasks.map((task) => <li className="zf-queue-item" key={`${task.recordId}:${task.publishTime}`}><div className="zf-queue-title">{task.title || task.recordId}</div><div className="zf-queue-meta"><span>{shortTimeLabel(task.publishTime)}</span><span>{countdownLabel(task.remainingMs)}</span></div></li>) : <li className="zf-intro">当前没有排队中的笔记。</li> : <li className="zf-intro">正在读取排队列表…</li>}</ol> : <><div>{scheduleLabels(status?.scheduler.schedule).length ? scheduleLabels(status?.scheduler.schedule).map((label) => <p key={label}>{label}</p>) : <p>尚未设置自动发布时段。</p>}</div><button type="button" onClick={onOpenSettings}>修改时段</button></>;
   const recordsMain = <section className="zf-remote-records"><h3>飞书发布记录</h3><div className="zf-actions"><WorkbenchSelect label="记录平台" value={platform} options={[{ value: "xiaohongshu", label: "小红书" }, { value: "douyin", label: "抖音" }]} onChange={(value) => setPlatform(value as ZhifaPlatform)} /><WorkbenchSelect label="记录状态" value={recordStatus} options={[{ value: "", label: "全部状态" }, ...["待发布", "发布中", "发布失败", "已发布"].map((value) => ({ value, label: value }))]} onChange={setRecordStatus} /><button type="button" disabled={busy || !status?.configured.feishu} onClick={() => void action(() => loadRecords())}>刷新飞书记录</button></div><label className="zf-field">搜索记录标题<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索标题…" /></label><p className="zf-intro">{status?.configured.feishu ? `当前已读 ${records.length} 条` : "请先完成飞书接入，再读取已有记录。"}</p><div className="zf-nav-list">{[...recordGroups].map(([key, group]) => <button type="button" key={key} className={recordGroup === key ? "selected" : ""} onClick={() => setRecordGroup(recordGroup === key ? "" : key)}><span>{key}</span><span>{group.length} 条</span></button>)}</div><div className="zf-actions"><button type="button" disabled={!hasMore || busy} onClick={() => void action(() => loadRecords(true))}>显示更多</button><button type="button" onClick={() => setShowCompleted(!showCompleted)}>{showCompleted ? "收起已发布" : "展开已发布"}</button></div></section>;
   const recordsPreview = recordGroup && recordGroups.has(recordGroup) ? <section><h3>{recordGroup}</h3>{recordGroups.get(recordGroup)!.map((record) => {
     const recordPlatform = platformOfRecord(record);
@@ -343,5 +411,5 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
   </section>;
   const notePreview = selectedNote && noteDraft ? <section><div className="zf-preview-head"><h3>{selectedNote.folderName}</h3><button type="button" onClick={() => workspace.update({ selectedNoteKey: "" })}>返回预演</button></div>{noteDraft.imageIndexes[image] !== undefined && selectedNote.images.find((media) => media.imageIndex === noteDraft.imageIndexes[image]) && <img className="zf-preview-main-image" src={selectedNote.images.find((media) => media.imageIndex === noteDraft.imageIndexes[image])!.url} alt="目录素材预览" />}<ol className="zf-preview-thumbs">{noteDraft.imageIndexes.map((index, position) => <li key={index} className={image === position ? "active" : ""}><button type="button" onClick={() => setImage(position)}><img src={selectedNote.images.find((media) => media.imageIndex === index)?.url} alt={`图片 ${position + 1}`} /></button><span>{position + 1}{position === 0 ? " · 首图" : ""}</span><div className="zf-actions"><button type="button" disabled={position === 0 || busy} onClick={() => { const indexes = [...noteDraft.imageIndexes]; [indexes[position - 1], indexes[position]] = [indexes[position]!, indexes[position - 1]!]; updateNote({ imageIndexes: indexes }); setImage(position - 1); }}>前移</button><button type="button" disabled={position >= noteDraft.imageIndexes.length - 1 || busy} onClick={() => { const indexes = [...noteDraft.imageIndexes]; [indexes[position], indexes[position + 1]] = [indexes[position + 1]!, indexes[position]!]; updateNote({ imageIndexes: indexes }); setImage(position + 1); }}>后移</button></div></li>)}</ol>{selectedNote.videos.map((media) => <video key={media.imageIndex} controls preload="metadata" src={media.url} className="zf-preview-main-image" />)}<label className="zf-field">标题<input value={noteDraft.title} onChange={(event) => updateNote({ title: event.target.value })} /></label><label className="zf-field">正文<textarea rows={7} value={noteDraft.body} onChange={(event) => updateNote({ body: event.target.value })} /></label><label className="zf-field">标签（每行一个）<textarea rows={3} value={noteDraft.tags.join("\n")} onChange={(event) => updateNote({ tags: event.target.value.split("\n").map((value) => value.trim()).filter(Boolean) })} /></label><label className="zf-check"><input type="checkbox" checked={noteDraft.skipped} onChange={(event) => updateNote({ skipped: event.target.checked })} />本次跳过</label></section> : null;
   const importReport = <>{Boolean(status?.imports.length) && <WorkbenchSelect label="查看导入任务" value={job?.id ?? ""} options={status!.imports.map((task) => ({ value: task.id, label: `${task.id.slice(-8)} · ${task.state} · ${task.progress.done}/${task.progress.total}` }))} onChange={(id) => projectId && void action(async () => { const version = epoch.current; const value = await api.getZhifaImportJob(projectId, id); if (version === epoch.current) setJob(value); })} />}{preview && <section className="zf-preview-block"><h3>导入预览</h3><p>可导入 {preview.summary.ready} · 已存在 {preview.summary.skipped} · 失败 {preview.summary.failed}</p>{preview.records.map((result, index) => <p key={index}><button type="button" onClick={() => selectNote(result.noteKey)}>{notes.find((note) => note.noteKey === result.noteKey)?.folderName || result.noteKey}</button> · {result.status}{result.error ? `：${result.error}` : ""}</p>)}</section>}{job && <section className="zf-preview-block"><h3>导入任务</h3><p>{job.state} · 笔记 {job.progress.done}/{job.progress.total} · 当前图片 {job.progress.imageDone}/{job.progress.imageTotal}</p>{job.results.map((result, index) => <p key={index}>{notes.find((note) => note.noteKey === result.noteKey)?.folderName || result.noteKey} · {result.status === "created" ? "已创建飞书记录" : result.status === "skipped" ? "已存在，跳过" : result.status === "unknown" ? "结果未知，需核验" : result.error || result.status}</p>)}<div className="zf-actions"><button type="button" disabled={busy} onClick={() => projectId && void action(async () => { const version = epoch.current; const value = await api.getZhifaImportJob(projectId, job.id); if (version === epoch.current) setJob(value); })}>刷新任务状态</button><button type="button" disabled={busy || job.state === "running" || !job.results.some((result) => result.status === "failed")} onClick={() => void action(() => previewImport(new Set(job.results.filter((result) => result.status === "failed").map((result) => result.noteKey))))}>仅重新预览失败项</button></div></section>}</>;
-  return { status, stageLabel, busy, notes, controls, feedback, overviewPreview, recordsMain, recordsPreview, sourceControls, scanTable, notePreview, importReport, clearSelected: () => workspace.update({ selectedNoteKey: "" }) };
+  return { status, stageLabel, busy, notes, controls, renderSingleBar, activeTaskBanner, feedback, overviewPreview, recordsMain, recordsPreview, sourceControls, scanTable, notePreview, importReport, clearSelected: () => workspace.update({ selectedNoteKey: "" }) };
 }

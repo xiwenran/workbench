@@ -18,15 +18,18 @@ function workInteractions(work: AuthorWork) {
 export function AuthorMonitorPanel({ account, refreshToken = 0 }: { account: ResearchAccount; refreshToken?: number }) {
   const [view, setView] = useState<AuthorWorksResponse | null>(null);
   const [busy, setBusy] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const request = useRef<AbortController | null>(null);
-  useEffect(() => {
+
+  function loadWorks(refresh: boolean) {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setError('');
-    setBusy(true);
-    void socialResearchApi.authorWorks(account.projectId, account.id, false, controller.signal)
+    if (refresh) setRefreshing(true);
+    else setBusy(true);
+    void socialResearchApi.authorWorks(account.projectId, account.id, refresh, controller.signal)
       .then(data => {
         if (controller.signal.aborted) return;
         if (data && data.accountId !== account.id) throw new Error('返回作品与所选账号不一致。');
@@ -42,8 +45,16 @@ export function AuthorMonitorPanel({ account, refreshToken = 0 }: { account: Res
         setError(raw);
       })
       .finally(() => {
-        if (!controller.signal.aborted) setBusy(false);
+        if (!controller.signal.aborted) {
+          setBusy(false);
+          setRefreshing(false);
+        }
       });
+    return controller;
+  }
+
+  useEffect(() => {
+    const controller = loadWorks(false);
     return () => controller.abort();
   }, [account.projectId, account.id, refreshToken]);
 
@@ -63,9 +74,11 @@ export function AuthorMonitorPanel({ account, refreshToken = 0 }: { account: Res
   return <>
     <div className="research-monitor__heading">
       <div><h3>{account.name}</h3><a href={account.url} target="_blank" rel="noreferrer">查看主页</a></div>
-      <span className="research-muted">更新或采集请使用下方对话框</span>
+      <button type="button" className="ghost-button" disabled={busy || refreshing} onClick={() => { loadWorks(true); }}>
+        {refreshing ? '正在更新…' : '更新数据'}
+      </button>
     </div>
-    {busy && <p role="status" className="research-muted">正在读取本地记录…</p>}
+    {busy && !view && <p role="status" className="research-muted">正在读取本地记录…</p>}
     {error && <p role="alert" className="research-error">{error}</p>}
     {!view && !busy && !error && <p className="research-muted">暂无本地记录。请在下方对话框让 AI 拉取该账号作品并自动聚合。</p>}
     {view?.monitorNote && <p className="research-muted">{view.monitorNote}</p>}

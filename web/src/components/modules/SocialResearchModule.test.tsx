@@ -91,11 +91,15 @@ test("运营数据精简为动态监控、账号数据与店铺数据三页签�
     assert.deepEqual(tabs.map(b => b.textContent), ["动态监控", "账号数据", "店铺数据"]);
     assert.doesNotMatch(host.textContent ?? "", /热点与选题|作品采集/);
 
-    // 动态监控：只读缓存展示，无手动「刷新作品」「分析选题」按钮，底部 AI 对话可用
+    // 动态监控：展示缓存并支持右上角「更新数据」实时刷新，底部 AI 对话可用
     await act(async () => host.querySelector<HTMLButtonElement>('.research-history > button')!.click());
     assert.deepEqual(works.mock.calls[0]?.arguments.slice(0, 3), ["p", "a1", false]);
     assert.match(host.querySelector('[aria-label="近 7 天概况"]')?.textContent ?? "", /作品累计浏览量9851／2 篇可统计/);
-    assert.doesNotMatch(host.textContent ?? "", /刷新作品|分析选题/);
+    const updateBtn = [...host.querySelectorAll<HTMLButtonElement>(".research-monitor button")].find(b => b.textContent === "更新数据")!;
+    assert.ok(updateBtn);
+    await act(async () => updateBtn.click());
+    assert.deepEqual(works.mock.calls[1]?.arguments.slice(0, 3), ["p", "a1", true]);
+    assert.doesNotMatch(host.textContent ?? "", /分析选题/);
     assert.equal(host.querySelectorAll(".research-conversation .conversation__composer").length, 1);
 
     // 账号数据：保留看板且同时开放底部 AI 对话框

@@ -4,10 +4,9 @@ import { useZhifaWorkspaceState } from "../zhifa/zhifa-workspace-types.js";
 import { useZhifaRemoteWorkspace } from "../zhifa/ZhifaRemoteWorkspace.js";
 import type { PublishingConversationProps } from '../PublishingConversation.js';
 
-type Overview = "status" | "task" | "schedule" | "window";
 const scheduleDetails = [
-  { key: "upcoming", label: "即将发布" },
-  { key: "activity", label: "最近动态" },
+  { key: "upcoming", label: "待发布笔记" },
+  { key: "activity", label: "最近发布记录" },
 ] as const;
 function windowMinutes(windows: { start: string; end: string }[], interval: number): number[] {
   const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
@@ -44,55 +43,44 @@ export function zhifaTimeSlots(count: number, windows: { start: string; end: str
 
 export function ZhifaModule(props: { projectId: string | null; onOpenSettings: () => void; onOpenLegacySettings?: () => void; conversation?: PublishingConversationProps }) {
   const workspace = useZhifaWorkspaceState(props.projectId);
-  const [overview, setOverview] = useState<Overview>("schedule");
   const [scheduleDetail, setScheduleDetail] = useState<(typeof scheduleDetails)[number]["key"]>("upcoming");
   const detailId = useId();
   const openScheduleSettings = props.onOpenLegacySettings || props.onOpenSettings;
   const remote = useZhifaRemoteWorkspace({ projectId: props.projectId, tab: "overview", workspace, onOpenSettings: openScheduleSettings, onSelectRemote: () => undefined, active: props.conversation?.active });
-  const rows: { key: Overview; label: string; value: string }[] = [
-    { key: "status", label: "运行概况", value: remote.status ? remote.status.scheduler.running ? "运行中" : "已停止" : "尚未读取" },
-    { key: "task", label: "当前任务", value: remote.stageLabel },
-    { key: "schedule", label: "排期与动态", value: remote.status ? `${remote.status.scheduler.scheduledCount} 条待发布` : "—" },
-    { key: "window", label: "扫描窗口", value: "查看设置" },
-  ];
-  const paired = overview === "schedule";
-  const details = paired ? scheduleDetails : rows.filter(row => row.key === overview);
-  return <section className="zhifa-module zhifa-module--single" aria-label="发布排期">
+  const upcomingCount = remote.status?.scheduler.scheduledCount;
+
+  return <section className="zhifa-module zhifa-module--single zhifa-module--unified" aria-label="发布排期">
     <div className="zf-content">
-      <div className="zf-shell">
-        <aside className="zf-workspace-main" aria-labelledby="zf-overview-title">
-          <header className="zf-page-head"><h3 id="zf-overview-title">运行总览</h3></header>
-          <div className="zf-workspace-scroll">
-            {remote.controls}
-            <div className="zf-nav-list">{rows.map(row =>
-              <button type="button" key={row.key} className={overview === row.key ? "selected" : ""} aria-pressed={overview === row.key} onClick={() => setOverview(row.key)}><span>{row.label}</span><span title={row.value}>{row.value}</span></button>)}</div>
+      <div className="zf-single-shell" aria-label="发布预览">
+        {remote.renderSingleBar(props.onOpenSettings)}
+        <div className="zf-overview-scroll">
+          {remote.activeTaskBanner}
+          {remote.feedback}
+          {workspace.error && <p className="zf-feedback zf-error" role="alert">{workspace.error}<button type="button" onClick={workspace.retry}>重试保存</button></p>}
+          {!props.projectId && <p className="zf-feedback">请先选择一个工作台项目。</p>}
+          <div className="zf-seg zf-overview-switch" role="group" aria-label="排期与记录视图">
+            {scheduleDetails.map(({ key, label }) => <button key={key} type="button" aria-pressed={scheduleDetail === key}
+              aria-controls={`${detailId}-${key}`} onClick={() => setScheduleDetail(key)}>
+              {label}{key === "upcoming" && typeof upcomingCount === "number" ? `（${upcomingCount}）` : ""}
+            </button>)}
           </div>
-        </aside>
-        <section className="zf-workspace-preview" aria-label="发布预览">
-          <header className="zf-page-head"><h2>发布排期</h2><div className="zf-page-actions"><button type="button" onClick={props.onOpenSettings}>发布账号设置</button><button type="button" onClick={openScheduleSettings}>发布设置</button></div></header>
-          <div className="zf-overview-scroll" tabIndex={paired ? undefined : 0}>
-            {remote.feedback}
-            {workspace.error && <p className="zf-feedback zf-error" role="alert">{workspace.error}<button type="button" onClick={workspace.retry}>重试保存</button></p>}
-            {!props.projectId && <p className="zf-feedback">请先选择工作台项目。</p>}
-            {paired && <div className="zf-seg zf-overview-switch" role="group" aria-label="排期与动态视图">
-              {scheduleDetails.map(({ key, label }) => <button key={key} type="button" aria-pressed={scheduleDetail === key}
-                aria-controls={`${detailId}-${key}`} onClick={() => setScheduleDetail(key)}>{label}</button>)}
-            </div>}
-            <div className={paired ? "zf-overview-pair" : undefined}>
-              {details.map(({ key, label }) => {
-                const panelId = `${detailId}-${key}`;
-                const titleId = `${panelId}-title`;
-                return <section className="zf-overview-details" key={key} id={panelId}
-                  data-current={paired ? key === scheduleDetail : undefined} aria-labelledby={titleId}>
+          <div className="zf-overview-pair">
+            {scheduleDetails.map(({ key, label }) => {
+              const panelId = `${detailId}-${key}`;
+              const titleId = `${panelId}-title`;
+              return <section className="zf-overview-details" key={key} id={panelId}
+                data-current={key === scheduleDetail} aria-labelledby={titleId}>
+                <div className="zf-card-head">
                   <h3 id={titleId}>{label}</h3>
-                  <div className="zf-overview-body" tabIndex={paired ? 0 : undefined}>
-                    {remote.overviewPreview(key)}
-                  </div>
-                </section>;
-              })}
-            </div>
+                  {key === "upcoming" && typeof upcomingCount === "number" && <span className="zf-card-badge">{upcomingCount} 条</span>}
+                </div>
+                <div className="zf-overview-body" tabIndex={0}>
+                  {remote.overviewPreview(key)}
+                </div>
+              </section>;
+            })}
           </div>
-        </section>
+        </div>
       </div>
     </div>
   </section>;
