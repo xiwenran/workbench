@@ -245,50 +245,41 @@ export function ShopOpsDashboardPanel({
       {state && (
         <section className="ops-feedback__analytics" aria-label="店铺经营看板">
           <div className="ops-feedback__filters shop-ops__filters">
-            <label>
-              店铺
-              <WorkbenchSelect
-                label="筛选店铺"
-                value={selectedShop}
-                disabled={!shopNames.length}
-                options={[
-                  { value: "all", label: shopNames.length ? `全部店铺（${shopNames.length} 家）` : "全部店铺" },
-                  ...shopNames.map(name => ({ value: name, label: name })),
-                ]}
-                onChange={value => {
-                  setSelectedShop(value);
-                  setActiveShopDetail(value);
-                }}
-              />
-            </label>
-            <label>
-              统计口径
-              <WorkbenchSelect
-                label="店铺统计口径"
-                value={windowMode}
-                disabled={!shopNames.length}
-                options={[
-                  { value: "all", label: "在表全量订单（近 30 天）" },
-                  { value: "7d", label: "近 7 日核心表现" },
-                ]}
-                onChange={value => setWindowMode(value as ShopWindow)}
-              />
-            </label>
-            <div className="shop-ops__dir-action">
-              <span>数据目录</span>
-              <div className="shop-ops__dir-buttons">
-                <button type="button" className="ghost-button" onClick={openDirModal}>
-                  {state.configuredDataDir ? "切换数据目录" : "关联已有目录"}
-                </button>
-                <button
-                  type="button"
-                  className="ghost-button"
-                  onClick={() => setReloadKey(value => value + 1)}
-                  title="重新读取本地摘要文件"
-                >
-                  刷新
-                </button>
-              </div>
+            <WorkbenchSelect
+              label="筛选店铺"
+              value={selectedShop}
+              disabled={!shopNames.length}
+              options={[
+                { value: "all", label: shopNames.length ? `全部店铺（${shopNames.length} 家）` : "全部店铺" },
+                ...shopNames.map(name => ({ value: name, label: name })),
+              ]}
+              onChange={value => {
+                setSelectedShop(value);
+                setActiveShopDetail(value);
+              }}
+            />
+            <WorkbenchSelect
+              label="店铺统计口径"
+              value={windowMode}
+              disabled={!shopNames.length}
+              options={[
+                { value: "all", label: "在表全量订单（近 30 天）" },
+                { value: "7d", label: "近 7 日核心表现" },
+              ]}
+              onChange={value => setWindowMode(value as ShopWindow)}
+            />
+            <div className="shop-ops__dir-buttons">
+              <button type="button" className="ghost-button" onClick={openDirModal}>
+                {state.configuredDataDir ? "切换数据目录" : "关联已有目录"}
+              </button>
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={() => setReloadKey(value => value + 1)}
+                title="重新读取本地摘要文件"
+              >
+                刷新
+              </button>
             </div>
           </div>
 

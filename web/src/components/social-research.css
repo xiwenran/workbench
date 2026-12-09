@@ -291,11 +291,10 @@
 .ops-feedback__account-field { gap: 4px; font-size: var(--t-font-12); }
 .ops-feedback__account-field > span { font-size: var(--t-font-12); text-align: left; }
 .ops-feedback__refresh { white-space: nowrap; height: 34px; padding: 0 14px; flex-shrink: 0; }
-.ops-feedback .ops-feedback__filters { grid-template-columns: repeat(5, minmax(0, 1fr)) auto; }
+.ops-feedback .ops-feedback__filters { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .ops-feedback .shop-ops__filters { grid-template-columns: minmax(180px, 1fr) minmax(200px, 1fr) auto; }
-.shop-ops__dir-action { display: flex; flex-direction: column; gap: 4px; font-size: var(--t-font-12); color: var(--t-text-secondary); }
 .shop-ops__dir-buttons { display: flex; gap: 8px; align-items: center; }
-.shop-ops__dir-buttons .ghost-button { height: 34px; padding: 0 12px; white-space: nowrap; }
+.shop-ops__dir-buttons .ghost-button { height: 36px; padding: 0 14px; white-space: nowrap; }
 .shop-ops__empty { display: grid; gap: 8px; line-height: 1.7; }
 .shop-ops__empty p { margin: 0; }
 .shop-ops__sku-pane { min-width: 0; }

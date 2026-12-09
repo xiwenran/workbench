@@ -36,7 +36,6 @@ function AccountMultiSelect({ accounts, selected, disabled, onChange }: { accoun
   const [draft, setDraft] = useState<string[] | null>(null);
   const label = !selected.length ? '全部账号' : `已选 ${selected.length} 个账号`;
   return <div className="ops-feedback__account-field">
-    <span>账号</span>
     <button type="button" className="workbench-select" aria-label="统计账号" aria-haspopup="dialog" aria-expanded={draft !== null} disabled={disabled || !accounts.length} onClick={() => { requestShortPopup(null, false); setDraft([...selected]); }}>
       <span className="workbench-select__label">{label}</span><svg className="workbench-select__chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
     </button>
@@ -113,11 +112,11 @@ function FeedbackAnalytics({ view, projectId, onSaved }: { view: OperationsFeedb
   const observed = (analysis?.rows??[]).map(row=>row.sourceObservedAt).filter((value):value is string=>!!value).sort((a,b)=>Date.parse(a)-Date.parse(b));
   return <section className="ops-feedback__analytics" aria-label="统计分析">
     <div className="ops-feedback__filters">
-      <label>平台<WorkbenchSelect label="统计平台" value={filters.platform} disabled={saving} options={[{value:'all',label:'全部平台'},...Object.entries(platformLabels).map(([value,label])=>({value,label}))]} onChange={value=>filter('platform',value as typeof filters.platform)}/></label>
+      <WorkbenchSelect label="统计平台" value={filters.platform} disabled={saving} options={[{value:'all',label:'全部平台'},...Object.entries(platformLabels).map(([value,label])=>({value,label}))]} onChange={value=>filter('platform',value as typeof filters.platform)}/>
       <AccountMultiSelect accounts={accountOptions} selected={filters.accountIds} disabled={saving} onChange={value=>filter('accountIds',value)}/>
-      <label>选题<WorkbenchSelect label="统计选题" value={filters.topic} disabled={saving} options={[{value:'',label:'全部选题'},...topics.map(([value,label])=>({value,label}))]} onChange={value=>filter('topic',value)}/></label>
-      <label>发布日期<WorkbenchSelect label="统计时间范围" value={datePreset} disabled={saving} options={[{value:'all',label:'全部时间'},{value:'7d',label:'近 7 天'},{value:'30d',label:'近 30 天'},{value:'month',label:'本月'},{value:'custom',label:'自定义'}]} onChange={value=>{setDatePreset(value as FeedbackDatePreset);if(value!=='custom')setFilters(previous=>({...previous,...feedbackDateRange(value as Exclude<FeedbackDatePreset,'custom'>)}));setPage(1);setSelectedId('');}}/></label>
-      <label>比较指标<WorkbenchSelect label="统计指标" value={filters.metric} disabled={saving} options={analyticsMetrics.map(value=>({value,label:analyticsMetricLabel(value,filters.platform)}))} onChange={value=>filter('metric',value as AnalyticsMetric)}/></label>
+      <WorkbenchSelect label="统计选题" value={filters.topic} disabled={saving} options={[{value:'',label:'全部选题'},...topics.map(([value,label])=>({value,label}))]} onChange={value=>filter('topic',value)}/>
+      <WorkbenchSelect label="统计时间范围" value={datePreset} disabled={saving} options={[{value:'all',label:'全部时间'},{value:'7d',label:'近 7 天'},{value:'30d',label:'近 30 天'},{value:'month',label:'本月'},{value:'custom',label:'自定义'}]} onChange={value=>{setDatePreset(value as FeedbackDatePreset);if(value!=='custom')setFilters(previous=>({...previous,...feedbackDateRange(value as Exclude<FeedbackDatePreset,'custom'>)}));setPage(1);setSelectedId('');}}/>
+      <WorkbenchSelect label="统计指标" value={filters.metric} disabled={saving} options={analyticsMetrics.map(value=>({value,label:analyticsMetricLabel(value,filters.platform)}))} onChange={value=>filter('metric',value as AnalyticsMetric)}/>
     </div>
     <div className="ops-feedback__date-fields" hidden={datePreset!=='custom'}>
       <label>发布起始日<input type="date" aria-label="统计发布起始日" value={filters.publishedFrom} disabled={saving} onChange={event=>filter('publishedFrom',event.target.value)}/></label>

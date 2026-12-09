@@ -180,6 +180,8 @@ test('账号数据看板保持纯只读，不再展示顶部状态提示、读�
     assert.equal(ui.host.querySelector('[aria-label="平台账号趋势"]'), null);
     assert.equal(ui.button('重试 AI 归类'), undefined);
     assert.equal(ui.button('读取平台历史'), undefined);
+    assert.equal(ui.host.querySelector('[aria-label="选题分组方式"]'), null);
+    assert.doesNotMatch(ui.host.textContent!, /这个选题的变化|按标题课题分组/);
   } finally { await act(async()=>ui.root.unmount()); }
 });
 

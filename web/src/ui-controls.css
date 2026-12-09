@@ -1404,11 +1404,12 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .workbench-choice--anchored .workbench-choice__option { min-height: 36px; margin: 0; background: transparent; box-shadow: none; }
 :root .workbench-choice--anchored .workbench-choice__option[aria-selected="true"], :root .workbench-choice--anchored .workbench-choice__option[aria-selected="true"]:hover { background: var(--ac-t); color: var(--ac-tx); box-shadow: none; }
 :root .workbench-choice--anchored .workbench-choice__option:hover:not(:disabled):not([aria-selected="true"]) { background: rgba(60,60,67,.06); }
-/* 后台分析：筛选标签在下拉上方居中；「刷新」放在筛选行末尾，与下拉底边对齐 */
-:root .ops-feedback__filters { grid-template-columns: repeat(5, minmax(0, 1fr)) 88px; align-items: end; }
+/* 后台分析与店铺数据：顶部只留一行筛选框，5 列铺满，店铺数据 2 列下拉 + 右侧按钮齐平 */
+:root .ops-feedback__filters { grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center; }
+:root .ops-feedback__filters.shop-ops__filters { grid-template-columns: minmax(180px, 1fr) minmax(200px, 1fr) auto; align-items: center; }
 :root .ops-feedback__filters label { align-items: stretch; text-align: center; font-size: 13px; color: var(--l2); }
 :root .ops-feedback__filters .ops-feedback__refresh { height: 36px; width: 100%; margin: 0; display: flex; align-items: center; justify-content: center; }
-@media (max-width: 1100px) { :root .ops-feedback__filters { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1100px) { :root .ops-feedback__filters { grid-template-columns: repeat(3, minmax(0, 1fr)); } :root .ops-feedback__filters.shop-ops__filters { grid-template-columns: minmax(160px, 1fr) minmax(180px, 1fr) auto; } }
 /* 技能与插件：来源、状态统一为小标签；不能关闭的只显示「工作台内置」，不显示开关 */
 :root .native-skills-panel__tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; }
 :root .native-skills-panel__tag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; background: rgba(60,60,67,.06); color: var(--l2); font-size: 12px; white-space: nowrap; }
