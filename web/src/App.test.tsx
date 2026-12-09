@@ -62,8 +62,8 @@ test("业务空间集成：切换已登记和普通 AI 目录后运营反馈仍�
   const mainConversation = () => host.querySelector('.conversation:not(.conversation--embedded)')!;
   try {
     await act(async () => root.render(<App />));
-    await click(".nav-rail__group-btn", "内容雷达");
-    await click(".research-nav__items button", "后台分析");
+    await click(".nav-rail__group-btn", "运营数据");
+    await click(".research-nav__items button", "账号数据");
     assert.deepEqual(feedbackReads, ["business-feedback"]);
     assert.deepEqual(radarReads, ["business-research"]);
     for (const directory of ["/fixture/unregistered", registered.path]) {
@@ -71,12 +71,11 @@ test("业务空间集成：切换已登记和普通 AI 目录后运营反馈仍�
       const choose = mainConversation().querySelector<HTMLButtonElement>(`.conversation__nav-project-toggle[title="${directory}"]`);
       assert.ok(choose, directory); await act(async () => choose.click());
       assert.equal(mainConversation().querySelector('.conversation__cwd-trigger')?.getAttribute("title"), directory);
-      await click(".nav-rail__group-btn", "内容雷达");
+      await click(".nav-rail__group-btn", "运营数据");
       assert.ok(host.querySelector(".ops-feedback"));
-      await click(".ops-feedback button", "刷新");
       assert.equal(feedbackReads.at(-1), "business-feedback");
     }
-    assert.deepEqual(feedbackReads, ["business-feedback", "business-feedback", "business-feedback"]);
+    assert.ok(feedbackReads.every(id => id === "business-feedback"));
     assert.ok(radarReads.every(id => id === "business-research"));
     // 业务知识目录未登记在 projects 中，主会话仍应识别其归属并打开对应资料入口。
     await click(".nav-rail__group-btn", "AI 对话");

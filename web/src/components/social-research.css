@@ -192,6 +192,7 @@
 .ops-feedback__group-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin:20px 0 10px; }
 .ops-feedback__group-heading h4 { margin:0; }
 .ops-feedback__group-heading .workbench-select { width:auto; min-width:150px; }
+.ops-feedback { padding-bottom: 184px; }
 .ops-feedback__coverage { margin-top:18px; }
 .ops-feedback__analytics-detail { margin-top:18px; padding:16px; border-radius:var(--t-radius-sm); background:var(--t-bg-sunken); }
 .ops-feedback__analytics-detail > p { line-height:1.7; }
@@ -204,6 +205,17 @@
 .ops-feedback__pagination > div { display:flex; gap:8px; }
 
 /* 内容雷达底部内嵌聊天框：按所在主内容区居中悬浮 + 上方内容通底可滚不被遮挡 */
+.research-shop-conversation {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+}
+.research-shop-conversation > .conversation {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
 .research-main { position: relative; }
 .research-main .research-workspace { padding-bottom: 0 !important; }
 .research-main .research-workspace > .research-history,

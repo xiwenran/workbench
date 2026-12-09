@@ -140,7 +140,12 @@ pub(super) fn start(backend: &Backend, input: Start) -> Result<Value, String> {
         Some(name) => skills::managed_skill(engine, &cwd, name)?,
         None => None,
     };
-    if selected.len() + usize::from(skill.is_some()) > attachments::LIMIT {
+    let drive_skill = if matches!(input.task, Task::Templates) {
+        skills::managed_skill(engine, &cwd, "baidu-netdisk")?
+    } else {
+        None
+    };
+    if selected.len() + usize::from(skill.is_some()) + usize::from(drive_skill.is_some()) > attachments::LIMIT {
         return Err("本次所选模板图片过多，请减少选择后重试".into());
     }
     let mut materials = Vec::new();
@@ -155,6 +160,9 @@ pub(super) fn start(backend: &Backend, input: Start) -> Result<Value, String> {
     }
     if let Some(skill) = &skill {
         materials.push(skill.clone());
+    }
+    if let Some(extra) = &drive_skill {
+        materials.push(extra.clone());
     }
     let mut source = json!({
         "productWorkspace": {"task":input.task.name(),"templateImages":references,

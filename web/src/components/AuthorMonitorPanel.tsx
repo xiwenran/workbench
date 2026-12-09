@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ResearchAccount } from '@core/social-research/workspace.js';
-import type { AuthorTopic, AuthorWork, AuthorWorksResponse } from '@core/social-research/author-works.js';
+import type { AuthorWork, AuthorWorksResponse } from '@core/social-research/author-works.js';
 import { socialResearchApi } from '../lib/social-research-api.js';
 
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
@@ -15,57 +15,38 @@ function workInteractions(work: AuthorWork) {
   return metrics.every(knownNumber) ? metrics.reduce((total, value) => total + value, 0) : null;
 }
 
-export function AuthorMonitorPanel({ account }: { account: ResearchAccount }) {
+export function AuthorMonitorPanel({ account, refreshToken = 0 }: { account: ResearchAccount; refreshToken?: number }) {
   const [view, setView] = useState<AuthorWorksResponse | null>(null);
-  const [topics, setTopics] = useState<AuthorTopic[] | null>(null);
-  const [busy, setBusy] = useState<'cache' | 'refresh' | 'topics' | null>('cache');
+  const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const request = useRef<AbortController | null>(null);
   useEffect(() => {
-    void loadWorks(false);
-    return () => request.current?.abort();
-  }, [account.projectId, account.id]);
-
-  function start(kind: 'cache' | 'refresh' | 'topics') {
     request.current?.abort();
-    request.current = new AbortController();
+    const controller = new AbortController();
+    request.current = controller;
     setError('');
-    setBusy(kind);
-    return request.current.signal;
-  }
-  async function loadWorks(refresh: boolean) {
-    const signal = start(refresh ? 'refresh' : 'cache');
-    try {
-      const data = await socialResearchApi.authorWorks(account.projectId, account.id, refresh, signal);
-      if (signal.aborted) return;
-      if (data && data.accountId !== account.id) throw new Error('返回作品与所选账号不一致。');
-      setView(data);
-      setTopics(null);
-    } catch (cause) {
-      if (!signal.aborted) {
+    setBusy(true);
+    void socialResearchApi.authorWorks(account.projectId, account.id, false, controller.signal)
+      .then(data => {
+        if (controller.signal.aborted) return;
+        if (data && data.accountId !== account.id) throw new Error('返回作品与所选账号不一致。');
+        setView(data);
+      })
+      .catch(cause => {
+        if (controller.signal.aborted) return;
         const raw = cause instanceof Error ? cause.message : '作品读取失败。';
-        const problem = raw.includes('请求的功能不可用')
-          ? '桌面版动态监控数据接口尚未接入，可先点上方「查看主页」或切到「作品采集」粘贴链接分析。'
-          : raw;
-        setError(refresh && view ? `${problem} 已保留上次保存的数据。` : problem);
-      }
-    } finally { if (!signal.aborted) setBusy(null); }
-  }
-  async function analyze() {
-    if (!view) return;
-    const signal = start('topics');
-    try {
-      const result = await socialResearchApi.authorTopics(account.projectId, account.id, view.sampleId, signal);
-      if (!signal.aborted) setTopics(result);
-    } catch (cause) {
-      if (!signal.aborted) {
-        const raw = cause instanceof Error ? cause.message : '选题分析失败。';
-        setError(raw.includes('请求的功能不可用')
-          ? '桌面版选题分析请直接在下方对话框提问，由 AI 结合上方作品整理选题。'
-          : raw);
-      }
-    } finally { if (!signal.aborted) setBusy(null); }
-  }
+        if (raw.includes('请求的功能不可用')) {
+          setView(null);
+          return;
+        }
+        setError(raw);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBusy(false);
+      });
+    return () => controller.abort();
+  }, [account.projectId, account.id, refreshToken]);
+
   const recent = view?.items.filter(work => work.publishedOn >= view.days[7]!) ?? [];
   const previous = view?.items.length ? view.items.length - recent.length : 0;
   const daily = view?.days.map(date => ({ date, count: view.items.filter(item => item.publishedOn === date).length })) ?? [];
@@ -82,14 +63,13 @@ export function AuthorMonitorPanel({ account }: { account: ResearchAccount }) {
   return <>
     <div className="research-monitor__heading">
       <div><h3>{account.name}</h3><a href={account.url} target="_blank" rel="noreferrer">查看主页</a></div>
-      <button className="ghost-button" type="button" disabled={!!busy} onClick={() => void loadWorks(true)}>刷新作品</button>
+      <span className="research-muted">更新或采集请使用下方对话框</span>
     </div>
-    {busy === 'cache' && <p role="status" className="research-muted">正在读取本地记录…</p>}
-    {busy === 'refresh' && <p role="status" className="research-muted">正在从易撰刷新作品…</p>}
+    {busy && <p role="status" className="research-muted">正在读取本地记录…</p>}
     {error && <p role="alert" className="research-error">{error}</p>}
-    {!view && !busy && !error && <p className="research-muted">暂无本地记录。点击「刷新作品」从易撰获取。</p>}
+    {!view && !busy && !error && <p className="research-muted">暂无本地记录。请在下方对话框让 AI 拉取该账号作品并自动聚合。</p>}
     {view?.monitorNote && <p className="research-muted">{view.monitorNote}</p>}
-    {view && !view.items.length && <p className="research-muted">{sourceLabel}在 {dateTime.format(new Date(view.fetchedAt))} 的查询中未返回可核对的作品。</p>}
+    {view && !view.items.length && <p className="research-muted">{sourceLabel}在 {dateTime.format(new Date(view.fetchedAt))} 的查询中未返回可核对的作品；可在下方对话框指定抓取或粘贴作品链接分析。</p>}
     {view && !!view.items.length && <>
       <section className="research-monitor__overview" aria-label="近 7 天概况">
         <div className="research-monitor__heading">
@@ -130,29 +110,9 @@ export function AuthorMonitorPanel({ account }: { account: ResearchAccount }) {
           </ol> : <p className="research-muted">近 7 天暂无可用于排序的作品数据。</p>}
         </section>
       </div>
-      <section className="research-analysis research-monitor__analysis" aria-label="可参考的选题">
-        <div className="research-monitor__heading">
-          <h3>可参考的选题</h3>
-          <button className="ghost-button" type="button" disabled={!!busy || !view.items.length} onClick={() => void analyze()}>
-            {busy === 'topics' ? '正在分析选题…' : '分析选题'}
-          </button>
-        </div>
-        {topics && <div className="research-table-scroll"><table aria-label="选题表现对比">
-          <thead><tr><th>AI 识别的选题</th><th>前 7 天</th><th>近 7 天</th><th>可参考的作品</th></tr></thead>
-          <tbody>{topics.map(topic => <tr key={topic.name}>
-            <th scope="row">{topic.name}</th>
-            <td>{topic.previous} 篇 · {metric(topic.previousMedian)}
-              {topic.previousMeasured < topic.previous && <small>（{topic.previousMeasured} 篇有完整指标）</small>}</td>
-            <td>{topic.recent} 篇 · {metric(topic.recentMedian)}
-              {topic.recentMeasured < topic.recent && <small>（{topic.recentMeasured} 篇有完整指标）</small>}</td>
-            <td>{topic.name !== '未明确选题' && topic.representative ? <a href={topic.representative.url} target="_blank" rel="noreferrer">{topic.representative.title}</a> : '—'}</td>
-          </tr>)}</tbody>
-        </table></div>}
-        {topics && <p className="research-muted">按发布周对比篇数和单篇累计互动中位数。互动为点赞、收藏与评论之和，各作品的累计时长随发布时间而异。</p>}
-      </section>
       <section className="research-analysis" aria-label="近 7 天作品">
         <h3>近 7 天作品</h3>
-        {!recent.length ? <p className="research-muted">易撰本次未返回近 7 天内可核对的作品。</p> :
+        {!recent.length ? <p className="research-muted">暂未收录近 7 天内可核对的作品。</p> :
           <div className="research-table-scroll"><table aria-label="近 7 天作品列表">
             <thead><tr><th>作品</th><th>发布日</th><th>{viewsLabel}</th><th>点赞</th><th>收藏</th><th>评论</th></tr></thead>
             <tbody>{recent.map(item => <tr key={item.id}>

@@ -51,7 +51,6 @@ import { RuntimeComponentsProvider } from "./components/RuntimeComponents.js";
 import "./components/RuntimeComponents.css";
 import type { KnowledgeMaintenanceHandoff } from "./lib/conversation-api.js";
 import { ModuleIcon } from "./components/ModuleIcon.js";
-import './components/modules/video.css';
 
 const SettingsModule = lazy(() => import("./components/modules/SettingsModule.js").then(m => ({ default: m.SettingsModule })));
 const RongjingModule = lazy(() => import("./components/modules/RongjingModule.js").then(m => ({ default: m.RongjingModule })));
@@ -64,8 +63,6 @@ const KnowledgeContentModule = lazy(() => import("./components/modules/Knowledge
 const SkillsModule = lazy(() => import("./components/modules/SkillsModule.js").then(m => ({ default: m.SkillsModule })));
 const SocialResearchModule = lazy(() => import("./components/modules/SocialResearchModule.js").then(m => ({ default: m.SocialResearchModule })));
 const XiaohongshuProductModule = lazy(() => import("./components/modules/XiaohongshuProductModule.js").then(m => ({ default: m.XiaohongshuProductModule })));
-const MobileDouyinModule = lazy(() => import('./components/modules/MobileDouyinModule.js').then(m => ({ default: m.MobileDouyinModule })));
-const VideoModule = lazy(() => import('./components/modules/VideoModule.js').then(m => ({ default: m.VideoModule })));
 import "./components/xiaohongshu-product.css";
 import "./components/social-research.css";
 import "./conversation.css";
@@ -92,8 +89,6 @@ const SIDEBAR_GROUPS = [
 const MODULE_ORDER: string[] = ["conversation", ...SIDEBAR_GROUPS.flatMap(group => group.map(([id]) => id)), "settings"];
 
 type AppModule =
-  | "video"
-  | "mobile-douyin"
   | "research"
   | "products"
   | "rongjing"
@@ -132,9 +127,7 @@ export function App() {
     feedback: businessWorkspaceContext(bootstrap, 'feedback'),
     rongjing: businessWorkspaceContext(bootstrap, 'rongjing'),
     publishing: businessWorkspaceContext(bootstrap, 'publishing'),
-    video: businessWorkspaceContext(bootstrap, 'video'),
     products: businessWorkspaceContext(bootstrap, 'products'),
-    mobile: businessWorkspaceContext(bootstrap, 'mobile'),
     knowledge: businessWorkspaceContext(bootstrap, 'knowledge')
   }), [bootstrap]);
   const onConversationCwdChange = useCallback((cwd: string) => {
@@ -179,21 +172,17 @@ export function App() {
       setSidebarPending(null);
     }
   }
-  const [mobileDouyinVisited,setMobileDouyinVisited]=useState(false);
-  const [videoVisited, setVideoVisited] = useState(false);
   function openIntegration(kind: "rongjing" | "zhifa" | "products") {
     setVisitedIntegrations(current => ({ ...current, [kind]: true }));
     setActiveModule(kind);
   }
-  const sidebarActions: Record<SidebarModule, () => void> = {
+  const sidebarActions: Partial<Record<SidebarModule, () => void>> = {
     "content-creation": () => {
       setVisualToolsExpanded(activeModule !== "content-creation" || !visualToolsExpanded);
       setActiveModule("content-creation");
     },
-    video: () => { setVideoVisited(true); setActiveModule("video"); },
     rongjing: () => openIntegration("rongjing"),
     zhifa: () => openIntegration("zhifa"),
-    "mobile-douyin": () => { setMobileDouyinVisited(true); setActiveModule("mobile-douyin"); },
     products: () => openIntegration("products"),
     research: () => { setResearchVisited(true); setActiveModule("research"); },
     knowledge: () => setActiveModule("knowledge"),
@@ -1072,12 +1061,10 @@ export function App() {
         <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" toolOptions={CONTENT_CREATION_TOOLS.map(option => ({ value: option.kind, label: option.name }))} onToolChange={value => selectVisualTool(value as VisualKind)} historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} bootstrap={business.creation.bootstrap} workspaceDirectories={business.creation.workspaceDirectories} selectedProjectId={business.creation.projectId} active={activeModule === "content-creation"} /></div>
         {visitedIntegrations.rongjing && <div className="main-stage__content" hidden={activeModule !== "rongjing"} style={{ display: activeModule === "rongjing" ? undefined : "none" }}><RongjingModule active={activeModule === "rongjing"} projectId={business.rongjing.projectId || null} onOpenSettings={() => { setIntegrationSettingsRequested("rongjing"); setActiveModule("settings"); }} /></div>}
         {visitedIntegrations.zhifa && <div className="main-stage__content" hidden={activeModule !== "zhifa"} style={{ display: activeModule === "zhifa" ? undefined : "none" }}><ZhifaModule projectId={business.publishing.projectId || null} conversation={{ ...business.publishing, selectedProjectId: business.publishing.projectId, skillConfigurationRevision, active: activeModule === 'zhifa', onSelectProject: keepBusinessWorkspace }} onOpenLegacySettings={() => { setIntegrationSettingsRequested('zhifa'); setActiveModule('settings'); }} onOpenSettings={() => { setIntegrationSettingsRequested('publishing'); setActiveModule('settings'); }} /></div>}
-        {videoVisited && <div className="main-stage__content" hidden={activeModule !== 'video'} style={{ display: activeModule === 'video' ? undefined : 'none' }}><VideoModule projectId={business.video.projectId} active={activeModule === 'video'} conversationContext={{bootstrap:business.video.bootstrap,workspaceDirectories:business.video.workspaceDirectories,skillConfigurationRevision,onSelectProject:keepBusinessWorkspace,onResearch:()=>{setResearchVisited(true);setActiveModule('research');}}} /></div>}
-        {researchVisited && <div className="main-stage__content" hidden={activeModule !== "research"} style={{ display: activeModule === "research" ? undefined : "none" }}><SocialResearchModule active={activeModule === "research"} projects={business.research.bootstrap?.projects ?? []} projectId={business.research.projectId} feedbackProjectId={business.feedback.projectId} bootstrap={business.research.bootstrap!} workspaceDirectories={business.research.workspaceDirectories} skillConfigurationRevision={skillConfigurationRevision} onSelectProject={keepBusinessWorkspace} /></div>}
+        {researchVisited && <div className="main-stage__content" hidden={activeModule !== "research"} style={{ display: activeModule === "research" ? undefined : "none" }}><SocialResearchModule active={activeModule === "research"} projects={business.research.bootstrap?.projects ?? []} projectId={business.research.projectId} feedbackProjectId={business.feedback.projectId} productWorkspace={{ bootstrap: business.products.bootstrap, workspaceDirectories: business.products.workspaceDirectories, projectId: business.products.projectId }} bootstrap={business.research.bootstrap!} workspaceDirectories={business.research.workspaceDirectories} skillConfigurationRevision={skillConfigurationRevision} onSelectProject={keepBusinessWorkspace} /></div>}
         {visitedIntegrations.products && <div className="main-stage__content" hidden={activeModule !== "products"} style={{ display: activeModule === "products" ? undefined : "none" }}><XiaohongshuProductModule bootstrap={business.products.bootstrap} workspaceDirectories={business.products.workspaceDirectories} selectedProjectId={business.products.projectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === "products"} onSelectProject={keepBusinessWorkspace} onOpenSettings={() => { setIntegrationSettingsRequested("products"); setActiveModule("settings"); }} /></div>}
-        {mobileDouyinVisited&&<div className="main-stage__content" hidden={activeModule!=='mobile-douyin'} style={{display:activeModule==='mobile-douyin'?undefined:'none'}}><MobileDouyinModule bootstrap={business.mobile.bootstrap} workspaceDirectories={business.mobile.workspaceDirectories} selectedProjectId={business.mobile.projectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule==='mobile-douyin'} onSelectProject={keepBusinessWorkspace}/></div>}
         {knowledgeVisited && <div className="main-stage__content" hidden={activeModule !== 'knowledge'} style={{ display: activeModule === 'knowledge' ? undefined : 'none' }}><KnowledgeContentModule pipelineDraft={pipelineKnowledgeDraft} onPipelineDraftConsumed={requestId => setPipelineKnowledgeDraft(current => current?.requestId === requestId ? null : current)} onReviewPipelineTopic={value => setPipelineKnowledgeDraft(value)} bootstrap={business.knowledge.bootstrap} workspaceDirectories={business.knowledge.workspaceDirectories} selectedProjectId={business.knowledge.projectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === 'knowledge'} onSelectProject={keepBusinessWorkspace} /></div>}
-        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "video", "rongjing", "zhifa", "research", "products", "mobile-douyin", "knowledge"].includes(activeModule) ? "none" : undefined }}>
+        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "rongjing", "zhifa", "research", "products", "knowledge"].includes(activeModule) ? "none" : undefined }}>
           {activeModule === "skills" && <SkillsModule bootstrap={business.creation.bootstrap} workspaceDirectories={business.creation.workspaceDirectories} selectedProjectId={business.creation.projectId} skillConfigurationRevision={skillConfigurationRevision} onSkillConfigurationChanged={() => setSkillConfigurationRevision((value) => value + 1)} />}
 
           {/* 内容导入：补齐 P4-5 误删的入口 */}

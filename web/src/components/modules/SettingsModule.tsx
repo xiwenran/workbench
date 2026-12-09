@@ -2,7 +2,7 @@ import { createPortal } from "react-dom";
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { AppSettings, ImageProviderSecretConfig, ProviderSecretConfig } from "@core/types.js";
-import { isSidebarModule, SIDEBAR_MODULES, type SidebarModule } from "@core/sidebar-navigation.js";
+import { SIDEBAR_MODULES, VISIBLE_SIDEBAR_MODULES, type SidebarModule } from "@core/sidebar-navigation.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import type { SettingsSection } from "../../lib/helpers.js";
 import { defaultImageProviderLabel, imageKindLabel, imageProviderReady, providerKindLabel, providerReady, toFileUrl } from "../../lib/helpers.js";
@@ -42,7 +42,7 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "connections", name: "外部连接", desc: "GitHub、飞书、网盘、蚁小二" },
   { id: "wechat", name: "微信", desc: "绑定与会话" },
   { id: "rongjing", name: "合成与排期", desc: "合成默认值、模板与扫描间隔" },
-  { id: "research", name: "内容雷达", desc: "独立采集环境与读取范围" },
+  { id: "research", name: "运营数据", desc: "数据来源与读取范围" },
   { id: "computer", name: "电脑操作", desc: "允许 AI 操作本机应用" },
   { id: "browser", name: "浏览器操作", desc: "连接 Chrome 中选定的网页" },
   { id: "about", name: "关于工作台", desc: "名称、保存位置与版本" },
@@ -209,7 +209,7 @@ section === "project" ? (
           ) : section === "sidebar" && sidebar ? (
             <SettingsCard title="显示在左栏">
               <p className="sc__hint">AI 对话和设置始终显示。隐藏入口后，模块已有的能力仍可在 AI 对话中调用。</p>
-              {Object.keys(SIDEBAR_MODULES).filter(isSidebarModule).map(module => <SettingsSwitch
+              {VISIBLE_SIDEBAR_MODULES.map(module => <SettingsSwitch
                 key={module}
                 label={SIDEBAR_MODULES[module]}
                 checked={!sidebar.hiddenModules.has(module)}

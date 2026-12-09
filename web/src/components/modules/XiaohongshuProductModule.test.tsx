@@ -42,7 +42,7 @@ async function mount() {
   return { host, root: createRoot(host) };
 }
 
-test("商品三入口沿用嵌入会话、固定技能，创建模板和参考进入未发送草稿", async context => {
+test("商品管理单页左栏保留商品模板，右侧统一对话入口支持做图、网盘与上传", async context => {
   context.mock.method(xiaohongshuProductApi, "workspace", async () => workspace);
   context.mock.method(codexAccountApi, "subscribe", () => () => {});
   context.mock.method(conversationApi, "preferences", async () => ({ pinnedThreads: [], collapsedCwds: [] }));
@@ -64,10 +64,11 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
   }
   try {
     await act(async () => root.render(<XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="p" onSelectProject={() => {}} onOpenSettings={() => opened++} />));
-    assert.equal(host.querySelectorAll('nav[aria-label="商品功能"] button').length, 4);
-    assert.ok(!host.querySelector(".conversation__nav"));
+    assert.equal(host.querySelectorAll('nav[aria-label="商品功能"] button').length, 0);
+    assert.ok(host.querySelector(".xhs-product__templates"));
     assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
-    assert.doesNotMatch(host.textContent!, /任务会话|提取码|有效期/);
+    assert.match((host.querySelector("textarea") as HTMLTextAreaElement).placeholder, /网盘资料.*千帆商品/);
+    assert.doesNotMatch(host.textContent!, /上传整目录|核对资料授权账号/);
     assert.equal(host.querySelector(".xhs-product__template-preview img")?.getAttribute("src"), "/reference-preview");
     await act(async () => (host.querySelector(".xhs-product__template-preview") as HTMLButtonElement).click());
     assert.equal(document.querySelector('[aria-label="图片预览"] img')?.getAttribute("src"), "/reference-preview");
@@ -75,54 +76,12 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
     await click("方形参考");
     assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "");
     assert.match(host.querySelector(".conversation__template-binding")?.textContent ?? "", /使用 1 组模板：「方形参考」/);
-    assert.doesNotMatch(host.querySelector(".conversation__composer")?.textContent ?? "", /\/project\/references\/one.png/);
     await act(async () => (host.querySelector(".conversation__send") as HTMLButtonElement).click());
     assert.deepEqual(send.mock.calls[0]!.arguments[1]!.productTemplateIds, ["one"]);
-    assert.equal(send.mock.calls[0]!.arguments[1]!.text, "请使用已选商品模板制作图片。");
+    assert.deepEqual(send.mock.calls[0]!.arguments[1]!.skillPaths, [workspace.bindings.templates]);
     await click("＋ 创建");
     assert.match((host.querySelector("textarea") as HTMLTextAreaElement).value, /创建一个可复用的商品图片模板/);
-    assert.match((host.querySelector("textarea") as HTMLTextAreaElement).value, /\/project\/商品\/商品名\/批次/);
-    await click("网盘资料");
-    assert.ok(!host.querySelector(".xhs-product__templates"));
-    assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
-    assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).placeholder, "告诉我需要上传、整理或分享哪些资料…");
-    await click("商品上传");
-    assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
-    assert.equal([...host.querySelectorAll(".xhs-product__main input")].filter(input => !input.closest(".xhs-product__conversation")).length, 0);
     assert.equal(start.mock.callCount(), 1);
-    for (const [index, label, binding] of [
-      [0, "模板生成", workspace.bindings.templates],
-      [1, "网盘资料", workspace.bindings.drive],
-      [2, "商品上传", workspace.bindings.upload],
-      [3, "店铺数据", workspace.bindings.ops]
-    ] as const) {
-      await click(label);
-      await act(async () => (host.querySelector(".conversation__send") as HTMLButtonElement).click());
-      assert.equal(send.mock.callCount(), index + 2);
-      assert.deepEqual(send.mock.calls[index + 1]!.arguments[1]!.skillPaths, [binding]);
-    }
-  } finally { await act(async () => root.unmount()); }
-});
-
-test("网盘资料页签保持纯对话入口，不再渲染顶部整目录上传表单", async context => {
-  context.mock.method(xiaohongshuProductApi, "workspace", async () => workspace);
-  context.mock.method(codexAccountApi, "subscribe", () => () => {});
-  context.mock.method(conversationApi, "preferences", async () => ({ pinnedThreads: [], collapsedCwds: [] }));
-  context.mock.method(conversationApi, "savePreferences", async (value: Parameters<typeof conversationApi.savePreferences>[0]) => value);
-  context.mock.method(conversationApi, "clientState", async () => ({}));
-  context.mock.method(conversationApi, "saveClientState", async () => ({}));
-  context.mock.method(conversationApi, "list", async () => ({ threads: [], nextCursor: null }));
-  context.mock.method(conversationApi, "recoveryCandidates", async () => []);
-  context.mock.method(conversationApi, "skills", async (cwd: string) => ({ cwd, skills: [workspace.bindings.drive].map(binding => ({ ...binding, description: binding.name, enabled: true })), errors: [] }));
-  context.mock.method(conversationApi, "events", () => () => {});
-  const { host, root } = await mount();
-  const bootstrap = { settings: { projectRoot: "/project" }, projects: [{ id: "p", path: "/project", status: "available" }] } as unknown as BootstrapState;
-  try {
-    await act(async () => root.render(<XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="p" onSelectProject={() => {}} onOpenSettings={() => {}} />));
-    const driveBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === "网盘资料")!;
-    await act(async () => driveBtn.click());
-    assert.doesNotMatch(host.textContent ?? "", /上传整目录|核对资料授权账号|生成上传清单/);
-    assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
   } finally { await act(async () => root.unmount()); }
 });
 
@@ -243,29 +202,20 @@ test("Rust 商品工作区预览模板组，按用途建会话并在回执丢失
     assert.deepEqual((turns[0]?.body.attachments as Array<{ path: string }>).map(file => file.path), [
       "/resources/product-templates/college.png", "/resources/product-templates/college-note.png", "/actual/skills/xiaohongshu-product-upload/SKILL.md"
     ]);
-
-    await click("网盘资料"); await type("资料查询");
-    await click("商品上传"); await type("核对商品"); await send();
-    await click("网盘资料");
-    assert.equal(composer().querySelector("textarea")?.value, "资料查询");
-    await send();
-    assert.deepEqual(calls.map(call => call.task), ["templates", "upload", "drive"]);
-    assert.deepEqual(turns.slice(2).map(turn => turn.path), ["/api/conversations/thread-upload/turns", "/api/conversations/thread-drive/turns"]);
-    assert.equal((turns.at(-1)?.body.attachments as Array<{ name: string }>)[0]?.name, "baidu-netdisk");
   } finally {
     await act(async () => root.unmount());
     Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   }
 });
 
-test("商品工作区异常保留导航并支持重试，不启用缺绑定或目录的入口", async context => {
+test("商品工作区异常支持重试，不启用缺绑定或目录的入口", async context => {
   const { host, root } = await mount();
   const bootstrap = { settings: { projectRoot: "/project" }, projects: [{ id: "p", path: "/project", name: "商品项目", status: "available" }] } as unknown as BootstrapState;
   let response: unknown = { projectId: "wrong", templates: [] };
   context.mock.method(globalThis, "fetch", async () => Response.json(response));
   try {
     await act(async () => root.render(<XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="p" onSelectProject={() => {}} onOpenSettings={() => {}} />));
-    assert.equal(host.querySelectorAll('nav[aria-label="商品功能"] button').length, 4);
+    assert.equal(host.querySelectorAll('nav[aria-label="商品功能"] button').length, 0);
     assert.match(host.querySelector('[role="alert"]')!.textContent!, /商品工作区资料不完整/);
     response = { templates: [], bindings: { templates: { name: "xiaohongshu-product-upload", path: "fake/SKILL.md" } } };
     await act(async () => (host.querySelector('[role="alert"] button') as HTMLButtonElement).click());

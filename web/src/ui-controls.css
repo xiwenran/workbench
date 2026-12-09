@@ -838,8 +838,9 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .zhifa-module .zf-toolbar-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 :root .zhifa-module .zf-toolbar-actions button { min-height: 30px; height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 12px; }
 
-/* ===== 商品管理页对照原型（依据真实界面截图）：顶部标签条；模板左侧竖排，与会话共用中栏宽度，对话在右 ===== */
+/* ===== 商品管理页：单页满高，左侧商品模板竖排，右侧统一 AI 对话 ===== */
 :root .xhs-product { position: relative; grid-template-columns: 1fr; grid-template-rows: 58px minmax(0, 1fr); background: transparent; }
+:root .xhs-product.xhs-product--single { grid-template-rows: minmax(0, 1fr); }
 :root .xhs-product__sidebar { flex-direction: row; align-items: center; padding: 12px 24px; border: 0; background: transparent; }
 :root .xhs-product__sidebar > h2 { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); padding: 0; border: 0; min-height: 0; }
 :root .xhs-product__sidebar nav { display: flex; gap: 0; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
@@ -1952,6 +1953,7 @@ html body .app-shell-v2 {
 }
 :root .skills-page__tabs .studio-settings-tabs,
 :root .studio-settings-tabs,
+:root .settings-account-switch,
 :root .knowledge-settings__tabs,
 :root .zf-topic-tabs,
 :root .zhifa-settings .zf-settings-tabs {
@@ -1961,9 +1963,11 @@ html body .app-shell-v2 {
   border-radius: 0 !important;
   background: transparent !important;
   box-shadow: none !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
 }
 :root .skills-page__tabs .studio-settings-tabs button,
 :root .studio-settings-tabs button,
+:root .settings-account-switch button,
 :root .knowledge-settings__tabs button,
 :root .zf-topic-tabs button,
 :root .zhifa-settings .zf-settings-tabs button {
@@ -1980,6 +1984,7 @@ html body .app-shell-v2 {
 }
 :root .skills-page__tabs .studio-settings-tabs button:hover,
 :root .studio-settings-tabs button:hover,
+:root .settings-account-switch button:hover,
 :root .knowledge-settings__tabs button:hover,
 :root .zf-topic-tabs button:hover,
 :root .zhifa-settings .zf-settings-tabs button:hover {
@@ -1989,6 +1994,7 @@ html body .app-shell-v2 {
 }
 :root .skills-page__tabs .studio-settings-tabs button.is-active,
 :root .studio-settings-tabs button.is-active,
+:root .settings-account-switch button.is-active,
 :root .knowledge-settings__tabs button.is-active,
 :root .zf-topic-tabs button.active,
 :root .zhifa-settings .zf-settings-tabs button.active {
@@ -1999,6 +2005,7 @@ html body .app-shell-v2 {
 }
 :root .skills-page__tabs .studio-settings-tabs button.is-active::after,
 :root .studio-settings-tabs button.is-active::after,
+:root .settings-account-switch button.is-active::after,
 :root .knowledge-settings__tabs button.is-active::after,
 :root .zf-topic-tabs button.active::after,
 :root .zhifa-settings .zf-settings-tabs button.active::after {

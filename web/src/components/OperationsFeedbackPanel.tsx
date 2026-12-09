@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { FeedbackAccount, FeedbackPlatform } from '@core/operations-feedback.js';
 import type { MetricValue } from '@core/operations-feedback-import.js';
-import { operationsFeedbackApi as api, FeedbackWriteUnconfirmedError, type FeedbackTopicClassification, type OperationsFeedbackView } from '../lib/operations-feedback-api.js';
+import { operationsFeedbackApi as api, FeedbackWriteUnconfirmedError, type OperationsFeedbackView } from '../lib/operations-feedback-api.js';
 import { buildFeedbackAnalytics } from '@core/operations-feedback-analytics.js';
 import { WorkbenchSelect, requestShortPopup } from './WorkbenchSelect.js';
 import { WorkbenchModal } from './WorkbenchModal.js';
-import { FeedbackCollectionControls } from './FeedbackCollectionControls.js';
 import { FeedbackDashboard, FeedbackHistoryChart } from './FeedbackDashboard.js';
 import { PlatformAccountTrend } from './PlatformAccountTrend.js';
 import { operationsFeedbackViewCache } from '../lib/operations-feedback-cache.js';
@@ -55,7 +54,7 @@ function AccountMultiSelect({ accounts, selected, disabled, onChange }: { accoun
     </WorkbenchModal>}
   </div>;
 }
-function FeedbackAnalytics({ view, projectId, onSaved, onRefresh, refreshing }: { view: OperationsFeedbackView; projectId: string; onSaved: () => void; onRefresh: () => void; refreshing: boolean }) {
+function FeedbackAnalytics({ view, projectId, onSaved }: { view: OperationsFeedbackView; projectId: string; onSaved: () => void }) {
   const [filters,setFilters] = useState({ platform:'all' as FeedbackPlatform|'all',accountIds:[] as string[],topic:'',keyword:'',publishedFrom:'',publishedTo:'',metric:'views' as AnalyticsMetric,sort:'desc' as 'asc'|'desc' });
   const [datePreset, setDatePreset] = useState<FeedbackDatePreset>('all');
   const detailRef = useRef<HTMLElement>(null);
@@ -122,13 +121,11 @@ function FeedbackAnalytics({ view, projectId, onSaved, onRefresh, refreshing }: 
       <label>选题<WorkbenchSelect label="统计选题" value={filters.topic} disabled={saving} options={[{value:'',label:'全部选题'},...topics.map(([value,label])=>({value,label}))]} onChange={value=>filter('topic',value)}/></label>
       <label>发布日期<WorkbenchSelect label="统计时间范围" value={datePreset} disabled={saving} options={[{value:'all',label:'全部时间'},{value:'7d',label:'近 7 天'},{value:'30d',label:'近 30 天'},{value:'month',label:'本月'},{value:'custom',label:'自定义'}]} onChange={value=>{setDatePreset(value as FeedbackDatePreset);if(value!=='custom')setFilters(previous=>({...previous,...feedbackDateRange(value as Exclude<FeedbackDatePreset,'custom'>)}));setPage(1);setSelectedId('');}}/></label>
       <label>比较指标<WorkbenchSelect label="统计指标" value={filters.metric} disabled={saving} options={analyticsMetrics.map(value=>({value,label:analyticsMetricLabel(value,filters.platform)}))} onChange={value=>filter('metric',value as AnalyticsMetric)}/></label>
-      <button type="button" className="ghost-button ops-feedback__refresh" disabled={saving||refreshing} onClick={onRefresh}>刷新本地记录</button>
     </div>
     <div className="ops-feedback__date-fields" hidden={datePreset!=='custom'}>
       <label>发布起始日<input type="date" aria-label="统计发布起始日" value={filters.publishedFrom} disabled={saving} onChange={event=>filter('publishedFrom',event.target.value)}/></label>
       <label>发布结束日<input type="date" aria-label="统计发布结束日" value={filters.publishedTo} disabled={saving} onChange={event=>filter('publishedTo',event.target.value)}/></label>
     </div>
-    <FeedbackCollectionControls projectId={projectId} accounts={selectedAccounts} plans={view.collectionPlans ?? []} onChange={onRefresh} refreshing={refreshing}/>
     <div className="ops-feedback__platform-trends">{(Object.keys(platformLabels) as FeedbackPlatform[]).map(platform => {
       const accounts = selectedAccounts.filter(account => account.platform === platform);
       if (!accounts.length) return null;
@@ -165,86 +162,48 @@ function FeedbackAnalytics({ view, projectId, onSaved, onRefresh, refreshing }: 
   </section>;
 }
 
-export function OperationsFeedbackPanel({ projectId }: { projectId: string }) {
-  return <ProjectFeedbackPanel key={projectId} projectId={projectId} />;
+export function OperationsFeedbackPanel({ projectId, refreshToken = 0 }: { projectId: string; refreshToken?: number }) {
+  return <ProjectFeedbackPanel key={projectId} projectId={projectId} refreshToken={refreshToken} />;
 }
-function ProjectFeedbackPanel({ projectId }: { projectId: string }) {
+function ProjectFeedbackPanel({ projectId, refreshToken = 0 }: { projectId: string; refreshToken?: number }) {
   const [data,setData] = useState<OperationsFeedbackView | null>(() => operationsFeedbackViewCache.peek(projectId) ?? null), [dataProject,setDataProject] = useState(projectId), [error,setError] = useState('');
   const [loading,setLoading] = useState(() => !operationsFeedbackViewCache.peek(projectId)), [refreshing,setRefreshing] = useState(false), [revision,setRevision] = useState(0);
-  const [classifying,setClassifying] = useState(false), [classificationError,setClassificationError] = useState('');
-  const [submittedClassification,setSubmittedClassification] = useState<FeedbackTopicClassification | null>(null);
   const [background,setBackground] = useState(false);
-  const active = useRef(true), attempted = useRef(''), classifyingRequest = useRef(false);
-  useEffect(() => { active.current=true; return () => { active.current=false; }; }, []);
+  useEffect(() => {
+    if (refreshToken > 0) {
+      setBackground(true);
+      operationsFeedbackViewCache.invalidate(projectId);
+      setRevision(value => value + 1);
+    }
+  }, [projectId, refreshToken]);
   useEffect(() => {
     let canceled = false;
     const cached = operationsFeedbackViewCache.peek(projectId);
     setLoading(!cached); setRefreshing(Boolean(cached)); setError('');
     operationsFeedbackViewCache.read(projectId, revision > 0 || Boolean(cached)).then(value => {
       if (!canceled) {
-        setData(value); setDataProject(projectId); setSubmittedClassification(null);
-        if (value.topicClassification?.state === 'running' || value.topicClassification?.state === 'success') setClassificationError('');
+        setData(value); setDataProject(projectId);
       }
     }).catch(e => { if (!canceled) setError(`${cached ? '读取未完成，仍显示上次本地数据：' : ''}${errorText(e)}`); })
       .finally(() => { if (!canceled) { setLoading(false); setRefreshing(false); } });
     return () => { canceled = true; };
   }, [projectId, revision]);
   function refreshData(quiet = false) { setBackground(quiet); operationsFeedbackViewCache.invalidate(projectId); setRevision(value => value + 1); }
-  const classification = submittedClassification ?? data?.topicClassification;
-  const processing = classification?.state === 'running' || Boolean(data?.collectionPlans?.some(plan => plan.state === 'running'));
-  useEffect(() => {
-    if (!processing || refreshing) return;
-    const timer = setTimeout(() => refreshData(true), 2_500);
-    return () => clearTimeout(timer);
-  }, [processing, refreshing, projectId, revision]);
-  async function classify(retry: boolean) {
-    if (classifyingRequest.current || classification?.retryBlocked) return;
-    classifyingRequest.current = true;
-    setClassifying(true);setClassificationError('');
-    try {
-      const status = await api.classifyTopics(projectId,retry);
-      if (active.current) {
-        if (status.state === 'running' || status.state === 'success') attempted.current = '';
-        setSubmittedClassification(status);
-      }
-    } catch (e) {
-      if (active.current) setClassificationError(errorText(e));
-    } finally {
-      classifyingRequest.current = false;
-      if (active.current) { setClassifying(false); refreshData(true); }
-    }
-  }
-  useEffect(() => {
-    if (loading || refreshing || error || classification?.state !== 'idle' || !classification.pendingCount) return;
-    const input = JSON.stringify([classification.updatedAt,classification.pendingCount]);
-    if (attempted.current === input) return;
-    attempted.current = input;
-    void classify(false);
-  }, [classification, loading, refreshing, error, projectId]);
   const latest = data?.publications.reduce((latest, publication) => {
     const observed = Date.parse(publication.history.at(-1)?.observedAt ?? publication.latest?.observedAt ?? '');
     return Number.isFinite(observed) ? Math.max(observed, latest) : latest;
   }, -Infinity) ?? -Infinity;
-  const plans = data?.collectionPlans ?? [];
-  const off = plans.filter(plan => !plan.enabled).length;
-  const pending = classification?.pendingCount ?? 0;
-  return <section className="ops-feedback" aria-label="我的发布数据">
-    {!(data && dataProject===projectId) && !loading && <div className="ops-feedback__toolbar"><button className="ghost-button" disabled={refreshing} onClick={()=>refreshData()}>刷新本地记录</button></div>}
+  return <section className="ops-feedback" aria-label="账号数据">
+    {(error || !(data && dataProject===projectId)) && !loading && <div className="ops-feedback__toolbar"><button type="button" className="ghost-button" disabled={refreshing} onClick={()=>refreshData()}>刷新本地记录</button></div>}
     {error && <p role="alert" className="research-error">{error}</p>}
-    {loading && <p role="status">正在读取运营数据…</p>}
+    {loading && <p role="status">正在读取账号数据…</p>}
     {refreshing && data && !background && <p role="status">先显示上次本地数据，正在读取最新本地记录。</p>}
     {data && dataProject===projectId && <>
       <div className="ops-feedback__status">
-        <p>最新采集：{Number.isFinite(latest) ? beijingDate(latest) : '暂无采集记录'}。{plans.length ? ` ${off}／${plans.length} 个计划已关闭自动更新。` : ' 尚未配置自动更新计划。'}</p>
+        <p>最新数据：{Number.isFinite(latest) ? beijingDate(latest) : '暂无聚合记录'}。需要更新数据或重新归类选题，请直接在下方对话框处理。</p>
         {data.storage?.nearLimit && <p role="status">已保存 {data.storage.snapshotCount.toLocaleString('zh-CN')} 条反馈，接近 {data.storage.snapshotLimit.toLocaleString('zh-CN')} 条上限。</p>}
-        {(classifying || classification?.state === 'running') && <p role="status">{classification?.state === 'running' && classification.message ? classification.message : 'AI 正在归类选题'}{pending ? `，待处理 ${pending} 篇` : ''}。</p>}
-        {!classifying && classification?.state !== 'running' && (classificationError || classification?.state === 'failed') && <div className="ops-feedback__status-actions">
-          <p role="alert">AI 选题归类未完成：{classificationError || classification?.message || '没有取得归类结果。'} 已保存的选题可继续使用。</p>
-          {pending > 0 && !classification?.retryBlocked && <button type="button" className="ghost-button" onClick={() => void classify(true)}>重试 AI 归类</button>}
-        </div>}
-        {!classificationError && classification?.state === 'success' && classification.message && <p role="status">{classification.message}</p>}
       </div>
-      <FeedbackAnalytics key={projectId} view={data} projectId={projectId} onSaved={()=>refreshData()} onRefresh={()=>refreshData()} refreshing={refreshing && !background}/>
+      <FeedbackAnalytics key={projectId} view={data} projectId={projectId} onSaved={()=>refreshData(true)}/>
     </>}
   </section>;
 }
