@@ -55,8 +55,18 @@ function isHeartbeatLog(message: string): boolean {
   return /定时检查完成|尚未到点|暂无到期|无待发任务|心跳|轮询完成/.test(message);
 }
 
-function isDeletedFeishuRecord(message?: string): boolean {
-  return Boolean(message && message.includes("飞书原记录已删除或移出当前数据表"));
+function isObsoleteFeishuSnapshot(message?: string): boolean {
+  if (!message) return false;
+  return (
+    message.includes("飞书原记录已删除或移出当前数据表") ||
+    message.includes("飞书原记录已不存在") ||
+    message.includes("飞书排期时间已调整，请重新扫描排期") ||
+    message.includes("飞书该条已标记发布") ||
+    message.includes("飞书发布账号已变更，请重新扫描排期") ||
+    message.includes("飞书标题已修改，请重新扫描排期") ||
+    message.includes("飞书原图文内容或附件已更新，请重新扫描排期") ||
+    message.includes("飞书原图文渠道或类型已变更，请重新扫描排期")
+  );
 }
 
 function logBadge(level: string, message: string): { label: string; tone: "ok" | "error" | "info" | "muted" } {
@@ -116,7 +126,7 @@ export function ZhifaScheduleDashboard({
           }
           return [];
         })();
-    return raw.filter(job => !(job.phase === "review" && isDeletedFeishuRecord(job.message)));
+    return raw.filter(job => !(job.phase === "review" && isObsoleteFeishuSnapshot(job.message)));
   }, [scheduler?.activeJobs, scheduler?.currentProgress]);
 
   const processingJobs = useMemo(

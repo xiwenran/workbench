@@ -107,6 +107,7 @@ fn prepare_schedules(backend: &Backend, scan: &Stored, overdue: Option<Option<&s
     let rows = scan.snapshot["rows"]
         .as_array()
         .ok_or("排期扫描结果不可读取")?;
+    let _ = super::close_obsolete_reviews(&backend.engine.app_data, project);
     let (_, queue) = read_queue(&backend.engine.app_data)?;
     let scope = ProjectAnchor::open(backend, project).map_err(|(_, error)| error)?;
     let directory = scope.open_directory()?;
@@ -145,6 +146,8 @@ fn prepare_schedules(backend: &Backend, scan: &Stored, overdue: Option<Option<&s
                 job.approval.project_id == *project
                     && job.approval.record_id == record.record_id
                     && job.approval.platform == record.platform
+                    && !(job.phase == Phase::Cancelled
+                        && super::is_obsolete_feishu_closed(&job.message))
             })
             .collect::<Vec<_>>();
         let result = (|| {

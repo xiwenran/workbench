@@ -42,23 +42,45 @@ pub(super) fn find_lark_cli() -> Option<String> {
     None
 }
 
+fn refresh_token_valid(parsed: &Value) -> bool {
+    let Some(raw) = parsed["refreshExpiresAt"].as_str() else {
+        return true;
+    };
+    time::OffsetDateTime::parse(raw, &time::format_description::well_known::Rfc3339)
+        .map(|exp| exp > time::OffsetDateTime::now_utc())
+        .unwrap_or(true)
+}
+
 fn parse_auth_status(output: &str) -> Value {
     let trimmed = output.trim();
     if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
-        let logged_in = parsed["loggedIn"]
+        let explicit_bool = parsed["loggedIn"]
             .as_bool()
             .or_else(|| parsed["authenticated"].as_bool())
-            .or_else(|| parsed["user"]["loggedIn"].as_bool())
-            .or_else(|| {
-                Some(
-                    parsed["tokenStatus"].as_str() == Some("valid")
-                        && parsed["identity"].as_str() == Some("user"),
-                )
-            })
-            .unwrap_or(false);
-        let identity = parsed["user"]["name"]
+            .or_else(|| parsed["user"]["loggedIn"].as_bool());
+        let user_auth_state = if let Some(ok) = explicit_bool {
+            if ok { "ready" } else { "needsAuthorization" }
+        } else if parsed["identity"].as_str() == Some("user") {
+            match parsed["tokenStatus"].as_str() {
+                Some("valid") => "ready",
+                Some("needs_refresh") => {
+                    if refresh_token_valid(&parsed) {
+                        "ready"
+                    } else {
+                        "needsRefresh"
+                    }
+                }
+                Some("expired") => "needsRefresh",
+                _ => "needsAuthorization",
+            }
+        } else {
+            "needsAuthorization"
+        };
+        let identity = parsed["userName"]
             .as_str()
+            .or_else(|| parsed["user"]["name"].as_str())
             .or_else(|| parsed["user"]["openId"].as_str())
+            .or_else(|| parsed["userOpenId"].as_str())
             .or_else(|| parsed["account"].as_str())
             .or_else(|| parsed["identity"].as_str())
             .map(str::to_owned);
@@ -76,7 +98,7 @@ fn parse_auth_status(output: &str) -> Value {
             Vec::new()
         };
         return json!({
-            "userAuthState": if logged_in { "ready" } else { "needsAuthorization" },
+            "userAuthState": user_auth_state,
             "identity": identity,
             "scopes": scopes,
         });
@@ -142,12 +164,14 @@ pub(crate) fn probe_lark_status() -> Value {
         .output();
     match auth_out {
         Ok(out) => {
-            let combined = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
-            let mut parsed = parse_auth_status(&combined);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let mut parsed = if serde_json::from_str::<Value>(stdout.trim()).is_ok() {
+                parse_auth_status(&stdout)
+            } else {
+                let combined = format!("{stdout}\n{stderr}");
+                parse_auth_status(&combined)
+            };
             parsed["toolAvailable"] = json!(true);
             parsed["version"] = json!(version);
             if !out.status.success() && parsed["userAuthState"] != "ready" {
@@ -518,6 +542,18 @@ mod tests {
 
         let text = parse_auth_status("Status: not logged in");
         assert_eq!(text["userAuthState"], "needsAuthorization");
+
+        let needs_refresh = parse_auth_status(
+            r#"{"identity":"user","tokenStatus":"needs_refresh","refreshExpiresAt":"2099-01-01T00:00:00+08:00","userName":"示例用户","scope":"base:app:read docs:document:readonly offline_access"}"#,
+        );
+        assert_eq!(needs_refresh["userAuthState"], "ready");
+        assert_eq!(needs_refresh["identity"], "示例用户");
+        assert_eq!(needs_refresh["scopes"].as_array().unwrap().len(), 3);
+
+        let expired_refresh = parse_auth_status(
+            r#"{"identity":"user","tokenStatus":"needs_refresh","refreshExpiresAt":"2020-01-01T00:00:00+08:00","userName":"示例用户"}"#,
+        );
+        assert_eq!(expired_refresh["userAuthState"], "needsRefresh");
     }
 
     #[test]

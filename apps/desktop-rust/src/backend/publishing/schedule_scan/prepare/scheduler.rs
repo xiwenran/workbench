@@ -37,11 +37,44 @@ const QUEUE: &str = "publishing-scheduled-approvals.json";
 const FOLLOWUP_MS: i64 = 60_000;
 const MAX_FOLLOWUP_FAILURES: u8 = 3;
 const AUTOMATIC_PLATFORMS: [&str; 2] = ["xiaohongshu", "douyin"];
-const DELETED_FEISHU_RECORD_REASON: &str = "飞书原记录已删除或移出当前数据表";
-const DELETED_FEISHU_RECORD_CLOSED_MESSAGE: &str = "飞书原记录已删除，已自动结束排期";
+const OBSOLETE_FEISHU_CLOSED_MESSAGE: &str = "飞书记录已变更或已删除，旧排期已自动收口";
+const OBSOLETE_FEISHU_REASONS: [&str; 8] = [
+    "飞书原记录已删除或移出当前数据表",
+    "飞书原记录已不存在",
+    "飞书排期时间已调整，请重新扫描排期",
+    "飞书该条已标记发布",
+    "飞书发布账号已变更，请重新扫描排期",
+    "飞书标题已修改，请重新扫描排期",
+    "飞书原图文内容或附件已更新，请重新扫描排期",
+    "飞书原图文渠道或类型已变更，请重新扫描排期",
+];
 
-fn is_deleted_feishu_record(message: &str) -> bool {
-    message.contains(DELETED_FEISHU_RECORD_REASON)
+fn is_obsolete_feishu_snapshot(message: &str) -> bool {
+    OBSOLETE_FEISHU_REASONS
+        .iter()
+        .any(|pattern| message.contains(pattern))
+}
+
+pub(super) fn is_obsolete_feishu_closed(message: &str) -> bool {
+    message == OBSOLETE_FEISHU_CLOSED_MESSAGE
+        || message == "飞书原记录已删除，已自动结束排期"
+}
+
+pub(super) fn close_obsolete_reviews(app_data: &Path, project: &str) -> Result<usize, String> {
+    edit_queue(app_data, |queue| {
+        let mut closed = 0usize;
+        for job in queue.jobs.values_mut() {
+            if job.approval.project_id == project
+                && job.phase == Phase::Review
+                && is_obsolete_feishu_snapshot(&job.message)
+            {
+                job.phase = Phase::Cancelled;
+                job.message = OBSOLETE_FEISHU_CLOSED_MESSAGE.into();
+                closed += 1;
+            }
+        }
+        Ok((closed, closed > 0))
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -680,9 +713,9 @@ fn request_recovery(
 ) -> usize {
     let mut count = 0;
     for job in queue.jobs.values_mut() {
-        if job.phase == Phase::Review && is_deleted_feishu_record(&job.message) {
+        if job.phase == Phase::Review && is_obsolete_feishu_snapshot(&job.message) {
             job.phase = Phase::Cancelled;
-            job.message = DELETED_FEISHU_RECORD_CLOSED_MESSAGE.into();
+            job.message = OBSOLETE_FEISHU_CLOSED_MESSAGE.into();
             continue;
         }
         let eligible = matches!(job.phase, Phase::Queued | Phase::Review)
@@ -794,7 +827,7 @@ fn zhifa_scheduler_view(
         .filter(|job| {
             job.approval.project_id == project
                 && matches!(job.phase, Phase::Running | Phase::Following | Phase::Review)
-                && !(job.phase == Phase::Review && is_deleted_feishu_record(&job.message))
+                && !(job.phase == Phase::Review && is_obsolete_feishu_snapshot(&job.message))
         })
         .collect::<Vec<_>>();
     active_jobs.sort_by_key(|job| {
@@ -869,8 +902,8 @@ fn execute_job(
         Ok(false) => {}
         Ok(true) => return transition(app_data, job, Phase::Queued, now + FOLLOWUP_MS,
             "飞书发布时间已变更，等待按新时间重排"),
-        Err(error) if is_deleted_feishu_record(&error) => return transition(
-            app_data, job, Phase::Cancelled, now, DELETED_FEISHU_RECORD_CLOSED_MESSAGE,
+        Err(error) if is_obsolete_feishu_snapshot(&error) => return transition(
+            app_data, job, Phase::Cancelled, now, OBSOLETE_FEISHU_CLOSED_MESSAGE,
         ),
         Err(error) => return transition(app_data, job, Phase::Queued, now + FOLLOWUP_MS,
             &format!("原排期暂无法核对：{error}")),
@@ -925,8 +958,8 @@ fn execute_job(
             app_data, &running, Phase::Queued, now_ms() + FOLLOWUP_MS,
             "飞书发布时间已变更，等待按新时间重排",
         ),
-        Err(error) if is_deleted_feishu_record(&error) => transition(
-            app_data, &running, Phase::Cancelled, now_ms(), DELETED_FEISHU_RECORD_CLOSED_MESSAGE,
+        Err(error) if is_obsolete_feishu_snapshot(&error) => transition(
+            app_data, &running, Phase::Cancelled, now_ms(), OBSOLETE_FEISHU_CLOSED_MESSAGE,
         ),
         Err(error) => {
             if let Err(log_error) = schedule_log(app_data, &job.approval.project_id, "warn",
@@ -981,8 +1014,8 @@ fn recover_job(backend: &Backend, dir: &Dir, job: &Job, guard: &impl Fn() -> Res
     }
     match result {
         Ok(reply) => handle_receipt(backend, &running, &reply["receipt"], guard),
-        Err(error) if is_deleted_feishu_record(&error) => transition(
-            app, &running, Phase::Cancelled, now_ms(), DELETED_FEISHU_RECORD_CLOSED_MESSAGE,
+        Err(error) if is_obsolete_feishu_snapshot(&error) => transition(
+            app, &running, Phase::Cancelled, now_ms(), OBSOLETE_FEISHU_CLOSED_MESSAGE,
         ),
         Err(error) => transition(app, &running, Phase::Review, now_ms(), &error),
     }
@@ -1077,13 +1110,13 @@ fn follow(
 
 fn retry_followup(backend: &Backend, original: &Job, message: &str) -> Result<(), String> {
     policy::enabled(backend)?;
-    if is_deleted_feishu_record(message) {
+    if is_obsolete_feishu_snapshot(message) {
         return transition(
             &backend.engine.app_data,
             original,
             Phase::Cancelled,
             now_ms(),
-            DELETED_FEISHU_RECORD_CLOSED_MESSAGE,
+            OBSOLETE_FEISHU_CLOSED_MESSAGE,
         );
     }
     update_job(&backend.engine.app_data, original, |job| {
@@ -1460,13 +1493,22 @@ fn deleted_feishu_record_closes_review_and_skips_recovery() {
         followup_failures: 0,
         manual_override: false,
     };
+    let mut rescheduled = deleted.clone();
+    rescheduled.id = Uuid::new_v4().to_string();
+    rescheduled.approval.record_id = "rescheduled-record".into();
+    rescheduled.message = "飞书排期时间已调整，请重新扫描排期".into();
     let mut queue = Queue {
         version: 1,
-        jobs: BTreeMap::from([(deleted.id.clone(), deleted.clone())]),
+        jobs: BTreeMap::from([
+            (deleted.id.clone(), deleted.clone()),
+            (rescheduled.id.clone(), rescheduled.clone()),
+        ]),
         logs: Vec::new(),
     };
     let queued = request_recovery(&mut queue, &project, now, true, |_| true);
-    assert_eq!(queued, 0, "已删飞书记录不应再进入补发核对");
+    assert_eq!(queued, 0, "已删或改期的旧飞书记录不应再进入补发核对");
     assert_eq!(queue.jobs[&deleted.id].phase, Phase::Cancelled);
-    assert_eq!(queue.jobs[&deleted.id].message, DELETED_FEISHU_RECORD_CLOSED_MESSAGE);
+    assert_eq!(queue.jobs[&deleted.id].message, OBSOLETE_FEISHU_CLOSED_MESSAGE);
+    assert_eq!(queue.jobs[&rescheduled.id].phase, Phase::Cancelled);
+    assert_eq!(queue.jobs[&rescheduled.id].message, OBSOLETE_FEISHU_CLOSED_MESSAGE);
 }
