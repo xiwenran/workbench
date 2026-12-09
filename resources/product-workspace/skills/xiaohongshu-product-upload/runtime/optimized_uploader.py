@@ -20,7 +20,7 @@ from product_state import atomic_json, ProductLock, assert_no_terminal
 from operation_control import operation
 from audit_log import record as audit_record
 from browser_pages import assert_page_session, _marker
-from sku_order import apply_spec_order, ordered_names, spec_names, verify_spec_order
+from sku_order import apply_spec_order
 
 BOXES = '[id^="anchor-cell-variantValue"][id$="-value"]'
 TITLE = '系统已自动在商品标题前拼接品牌名称，请勿重复填写品牌名称。'
@@ -1257,6 +1257,7 @@ def _reopen_saved_draft(page, config, data, items, cache, evidence, report, star
     # 草稿重开界面的默认勾选可能覆盖展示，按已保存值重新对齐界面。
     set_services(page, data)
     if 'spec_order' in report:
+        from sku_order import verify_spec_order
         verify_spec_order(page, report['spec_order'])
     report['saved_skus'] = verify(page, data, items, cache)
     report.update(saved=True, draft_url=page.url,
@@ -1370,6 +1371,7 @@ def _legacy_main():
             report['values'] = fill_values(page, data, fresh)
             set_services(page, data)
             report['settings'] = data.get('settings', {})
+            from sku_order import ordered_names, spec_names
             names = spec_names(page)
             if sorted(names) != sorted(sku['name'] for sku in data['skus']):
                 raise RuntimeError('页面规格与创建输入不符')

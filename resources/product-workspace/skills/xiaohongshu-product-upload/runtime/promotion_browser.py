@@ -168,19 +168,26 @@ class PromotionBrowser:
         if target.count()==1 and target.is_visible():return target
         viewport=self._pricing_viewport(product_id)
         viewport.evaluate('(e)=>{e.scrollTop=0}')
-        for _ in range(150):
-            row=self.page.locator('tr').filter(has=self.page.get_by_text('规格ID：'+sku_id,exact=True))
+        for _ in range(200):
+            row=self.page.locator('tr:visible').filter(has=self.page.get_by_text('规格ID：'+sku_id,exact=True))
             if row.count()==1:
                 target=row.get_by_placeholder('请输入促销价',exact=True)
-                target.scroll_into_view_if_needed()
-                expect(target).to_be_visible();return target
-            movement=viewport.evaluate('(e)=>{let old=e.scrollTop;e.scrollTop+=e.clientHeight*.6;return {old,now:e.scrollTop}}')
-            if movement['old']==movement['now']:break
-            self.page.wait_for_timeout(80)
+                if target.count()==1 and target.is_visible():
+                    box=target.bounding_box(); vbox=viewport.bounding_box()
+                    if box and vbox and box['y']>=vbox['y'] and box['y']+box['height']<=vbox['y']+vbox['height']:
+                        return target
+            movement=viewport.evaluate('(e)=>{let old=e.scrollTop;e.scrollTop+=Math.max(80,e.clientHeight*.35);return {old,now:e.scrollTop}}')
+            if movement['old']==movement['now']:
+                row=self.page.locator('tr:visible').filter(has=self.page.get_by_text('规格ID：'+sku_id,exact=True))
+                if row.count()==1:
+                    target=row.get_by_placeholder('请输入促销价',exact=True)
+                    expect(target).to_be_visible();return target
+                break
+            self.page.wait_for_timeout(120)
         raise RuntimeError('促销价列表未找到指定规格：'+sku_id)
 
     def _product_row(self,product_id):
-        group=self.page.locator('tr').filter(has=self.page.get_by_text('商品ID：'+product_id,exact=True)).filter(
+        group=self.page.locator('tr:visible').filter(has=self.page.get_by_text('商品ID：'+product_id,exact=True)).filter(
             has_not=self.page.get_by_text(re.compile('^规格ID：')))
         expect(group).to_have_count(1)
         return group
@@ -188,7 +195,7 @@ class PromotionBrowser:
     def _pricing_viewport(self,product_id):
         if self._pricing_scroller is not None and self._pricing_scroller.evaluate('(e)=>e.isConnected'):
             return self._pricing_scroller
-        rows=self.page.locator('tr').filter(has=self.page.get_by_text('商品ID：'+product_id,exact=True)).filter(
+        rows=self.page.locator('tr:visible').filter(has=self.page.get_by_text('商品ID：'+product_id,exact=True)).filter(
             has=self.page.get_by_text(re.compile('^规格ID：')))
         if rows.count():
             anchor=rows.first
