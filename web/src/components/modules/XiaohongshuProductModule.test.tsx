@@ -104,62 +104,25 @@ test("商品三入口沿用嵌入会话、固定技能，创建模板和参考�
   } finally { await act(async () => root.unmount()); }
 });
 
-test("网盘资料先预览目录清单，再确认上传并回读原批次", async context => {
-  context.mock.method(xiaohongshuProductApi, "workspace", async () => ({
-    ...workspace, bindings: { ...workspace.bindings, drive: { name: "", path: "" } }
-  }));
-  const batchId = "a".repeat(32);
-  const manifestSha256 = "b".repeat(64);
-  const receipt = {
-    projectId: "p", accountId: "42", batchId, manifestSha256, sourcePath: "/project/测试",
-    remoteDirectory: "/我的资源", fileCount: 1, directoryCount: 1
-  };
-  const requests: Array<Record<string, unknown>> = [];
-  let accountLookups = 0;
-  context.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
-    if (url === "/api/xiaohongshu-products/drive/upload/directory-account?projectId=p") {
-      accountLookups++;
-      return Response.json({ projectId: "p", accountId: "42" });
-    }
-    if (url !== "/api/xiaohongshu-products/drive/upload") return Response.json({}, { status: 404 });
-    const request = JSON.parse(String(options.body));
-    requests.push(request);
-    if (request.phase === "run") throw new Error("连接中断");
-    return Response.json({ ...receipt, status: request.phase === "plan" ? "planned" : "complete" });
-  });
+test("网盘资料页签保持纯对话入口，不再渲染顶部整目录上传表单", async context => {
+  context.mock.method(xiaohongshuProductApi, "workspace", async () => workspace);
   context.mock.method(codexAccountApi, "subscribe", () => () => {});
+  context.mock.method(conversationApi, "preferences", async () => ({ pinnedThreads: [], collapsedCwds: [] }));
+  context.mock.method(conversationApi, "savePreferences", async (value: Parameters<typeof conversationApi.savePreferences>[0]) => value);
   context.mock.method(conversationApi, "clientState", async () => ({}));
+  context.mock.method(conversationApi, "saveClientState", async () => ({}));
   context.mock.method(conversationApi, "list", async () => ({ threads: [], nextCursor: null }));
   context.mock.method(conversationApi, "recoveryCandidates", async () => []);
+  context.mock.method(conversationApi, "skills", async (cwd: string) => ({ cwd, skills: [workspace.bindings.drive].map(binding => ({ ...binding, description: binding.name, enabled: true })), errors: [] }));
+  context.mock.method(conversationApi, "events", () => () => {});
   const { host, root } = await mount();
   const bootstrap = { settings: { projectRoot: "/project" }, projects: [{ id: "p", path: "/project", status: "available" }] } as unknown as BootstrapState;
-  const button = (label: string) => {
-    const found = [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === label);
-    assert.ok(found, label);
-    return found;
-  };
   try {
     await act(async () => root.render(<XiaohongshuProductModule bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="p" onSelectProject={() => {}} onOpenSettings={() => {}} />));
-    await act(async () => button("网盘资料").click());
-    assert.equal(accountLookups, 0);
-    await act(async () => button("核对资料授权账号").click());
-    host.querySelector<HTMLInputElement>('input[name="sourcePath"]')!.value = "/project/测试";
-    host.querySelector<HTMLInputElement>('input[name="remoteDirectory"]')!.value = "/我的资源";
-    const submit = (label: string) => act(async () => button(label).closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    await submit("生成上传清单");
-    assert.deepEqual(requests, [{ mode: "directory", projectId: "p", phase: "plan", sourcePath: "/project/测试", remoteDirectory: "/我的资源", accountId: "42" }]);
-    assert.match(host.querySelector('[aria-label="目录上传清单"]')!.textContent!, /待确认.*1 个文件.*\/我的资源/);
-    assert.equal(button("确认执行上传").disabled, true);
-    const confirmation = host.querySelector<HTMLInputElement>('[aria-label="目录上传清单"] input[type=checkbox]')!;
-    await act(async () => { confirmation.checked = true; confirmation.dispatchEvent(new Event("click", { bubbles: true })); });
-    assert.equal(button("确认执行上传").disabled, false);
-    await act(async () => button("确认执行上传").click());
-    assert.deepEqual(requests[1], { mode: "directory", projectId: "p", phase: "run", batchId, manifestSha256, confirmed: true });
-    assert.equal(button("确认执行上传").disabled, true);
-    assert.match(host.textContent!, /请读取原批次进度/);
-    await submit("读取批次进度");
-    assert.deepEqual(requests[2], { mode: "directory", projectId: "p", phase: "status", batchId });
-    assert.match(host.querySelector('[aria-label="目录上传清单"]')!.textContent!, /已核对/);
+    const driveBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === "网盘资料")!;
+    await act(async () => driveBtn.click());
+    assert.doesNotMatch(host.textContent ?? "", /上传整目录|核对资料授权账号|生成上传清单/);
+    assert.equal(host.querySelectorAll(".conversation__composer").length, 1);
   } finally { await act(async () => root.unmount()); }
 });
 
