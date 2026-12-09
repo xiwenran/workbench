@@ -196,6 +196,11 @@ def main():
     try:
         incoming.rename(live)
         verify_sign(live)
+        updates_root = Path.home() / "Library/Application Support/工作台/updates"
+        for stale in ("active", "previous", "state.json"):
+            target = updates_root / stale
+            if target.exists():
+                subprocess.run(["/usr/bin/trash", str(target)], check=True)
         pid, port = start_and_check(live, binary_rel)
     except BaseException:
         if live.exists():
