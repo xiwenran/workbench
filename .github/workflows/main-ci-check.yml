@@ -1,0 +1,50 @@
+name: Main 分支轻量检查（不打包不上传产物）
+on:
+  push:
+    branches:
+      - main
+permissions:
+  contents: read
+concurrency:
+  group: main-ci-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  web-and-scripts:
+    name: 前端构建与增量脚本检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.0'
+          cache: npm
+      - name: 安装依赖并核对前端类型与构建
+        run: |
+          npm ci
+          npm run check
+          npm run build:web
+      - name: 运行增量打包脚本单测
+        run: node --test apps/desktop-rust/build-incremental-update.test.mjs
+
+  windows-rust-check:
+    name: Windows x64 Rust 语法与编译检查
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.tmp/main-ci-cargo
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 检查 Windows x64 编译（不打包不上传 Artifact）
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          cargo check --locked --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Windows x64 Rust 编译检查失败' }

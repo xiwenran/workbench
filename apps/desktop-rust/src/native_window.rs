@@ -52,6 +52,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool, cli_channel: O
 
 pub(crate) fn run_production(resources: PathBuf, renderer: PathBuf, share_background: bool) -> Result<(), Box<dyn Error>> {
     let profile = profile::production_profile()?;
+    let active_renderer = crate::updates::resolve_renderer_dir(&profile.app_data, &renderer, &resources);
     let engine = Engine {
         runtime: codex::Runtime::load(&resources)?,
         codex_home: profile.codex_home,
@@ -59,7 +60,7 @@ pub(crate) fn run_production(resources: PathBuf, renderer: PathBuf, share_backgr
         home: profile.home,
         connection: Mutex::new(None),
     };
-    let server = Server::start_production(renderer.canonicalize()?, engine, profile.projects)?;
+    let server = Server::start_production(active_renderer.canonicalize()?, engine, profile.projects)?;
     let mode = if share_background { WindowMode::ShareBackground } else { WindowMode::Interactive };
     run_window(server, profile.webview, profile.lock, mode)
 }

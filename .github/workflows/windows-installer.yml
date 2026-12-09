@@ -1,20 +1,35 @@
-name: Windows x64 安装包构建与验收
+name: Windows x64 正式版与增量包发布
 on:
+  push:
+    branches:
+      - release
   workflow_dispatch:
     inputs:
       channel:
-        description: 安装包通道（production 正式版 / candidate 候选版）
+        description: 发布通道（production 正式稳定版 / beta 测试版增量包）
         type: choice
         default: production
         options:
           - production
-          - candidate
+          - beta
+      notes:
+        description: 本次更新说明（展示在设置页更新卡片）
+        type: string
+        default: ''
+      requires_host_update:
+        description: 是否包含 Rust 宿主程序变更（勾选则标记为 L2 宿主包更新）
+        type: boolean
+        default: false
+      requires_full_installer:
+        description: 是否包含 Codex/媒体等底层底座变更（勾选则提示完整安装包）
+        type: boolean
+        default: false
       run_full_tests:
         description: 额外运行完整 Rust 单元测试
         type: boolean
         default: false
 permissions:
-  contents: read
+  contents: write
 jobs:
   windows-installer:
     runs-on: windows-latest
@@ -62,10 +77,12 @@ jobs:
           cargo build --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Windows x64 桌面程序编译失败' }
 
-      - name: 运行安装脚本单元测试与可选 Rust 测试
+      - name: 运行安装与增量脚本单元测试及可选 Rust 测试
         run: |
           node --test apps/desktop-rust/build-windows-installer.test.mjs
           if ($LASTEXITCODE -ne 0) { throw '安装脚本单元测试失败' }
+          node --test apps/desktop-rust/build-incremental-update.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw '增量更新脚本单元测试失败' }
           if ('${{ inputs.run_full_tests }}' -eq 'true') {
             cargo test --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc
             if ($LASTEXITCODE -ne 0) { throw 'Rust 单元测试失败' }
@@ -95,7 +112,7 @@ jobs:
           $frontend = (Resolve-Path 'web/dist').Path
           $stageParent = Join-Path $run 'stage'
           New-Item -ItemType Directory -Path $stageParent -Force | Out-Null
-          $channel = '${{ inputs.channel }}'
+          $channel = if ('${{ github.event_name }}' -eq 'push') { 'production' } else { '${{ inputs.channel }}' }
           if ($channel -eq 'production') {
             $stagedDir = Join-Path $stageParent '工作台'
             $receipt = node apps/desktop-rust/stage-candidate.mjs win32-x64 $exe $frontend $resources $stagedDir --production
@@ -108,41 +125,63 @@ jobs:
           $receipt | Set-Content -LiteralPath (Join-Path $run 'stage-receipt.json') -Encoding utf8
           "STAGED_DIR=$stagedDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: 生成 Windows NSIS 安装包与便携 ZIP
+      - name: 生成 Windows NSIS 安装包、轻量宿主包与前端增量包
         run: |
           $run = (Resolve-Path '.tmp/windows-installer').Path
           $distDir = Join-Path $run 'dist'
           New-Item -ItemType Directory -Path $distDir -Force | Out-Null
           $pkgVersion = (Get-Content 'apps/desktop-rust/tauri.conf.json' -Raw | ConvertFrom-Json).version
+          $codexVersion = (Get-Content 'apps/desktop-rust/codex-manifest.json' -Raw | ConvertFrom-Json).version
           $shortSha = (git rev-parse --short=8 HEAD).Trim()
-          $channel = '${{ inputs.channel }}'
-          $slug = if ($channel -eq 'production') { 'ContentWorkbench' } else { 'ContentWorkbench-Candidate' }
+          $channel = if ('${{ github.event_name }}' -eq 'push') { 'production' } else { '${{ inputs.channel }}' }
+          $updateChannel = if ($channel -eq 'production') { 'release' } else { 'main' }
+          $slug = if ($channel -eq 'production') { 'ContentWorkbench' } else { 'ContentWorkbench-Beta' }
           $installerPath = Join-Path $distDir "$slug-$pkgVersion-$shortSha-win32-x64-setup.exe"
-          $zipPath = Join-Path $distDir "$slug-$pkgVersion-$shortSha-win32-x64-portable.zip"
           $receiptPath = Join-Path $distDir 'installer-receipt.json'
+          $exe = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release/workbench-desktop.exe'
+          $frontend = (Resolve-Path 'web/dist').Path
 
           node apps/desktop-rust/build-windows-installer.mjs `
             --source $env:STAGED_DIR `
             --out $installerPath `
             --version $pkgVersion `
-            --channel $channel `
+            --channel $(if ($channel -eq 'production') { 'production' } else { 'candidate' }) `
             --makensis $env:MAKENSIS_BIN `
             --receipt $receiptPath
           if ($LASTEXITCODE -ne 0) { throw 'NSIS 安装包构建失败' }
 
-          Compress-Archive -Path "$env:STAGED_DIR\*" -DestinationPath $zipPath -CompressionLevel Optimal -Force
-          if (-not (Test-Path $zipPath)) { throw '便携 ZIP 打包失败' }
+          $notes = '${{ inputs.notes }}'
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+            $notes = (git log -1 --pretty=%s).Trim()
+          }
+          $incArgs = @(
+            'apps/desktop-rust/build-incremental-update.mjs',
+            '--renderer', $frontend,
+            '--out-dir', $distDir,
+            '--version', $pkgVersion,
+            '--commit', $shortSha,
+            '--channel', $updateChannel,
+            '--min-host-version', $pkgVersion,
+            '--min-runtime-codex', $codexVersion,
+            '--notes', $notes,
+            '--host-exe', $exe,
+            '--full-installer', $installerPath
+          )
+          if ('${{ inputs.requires_host_update }}' -eq 'true') { $incArgs += '--requires-host-update' }
+          if ('${{ inputs.requires_full_installer }}' -eq 'true') { $incArgs += '--requires-full-installer' }
+          node @incArgs
+          if ($LASTEXITCODE -ne 0) { throw '轻量增量包与 manifest.json 构建失败' }
 
-          $hashes = @(
-            $installerPath,
-            $zipPath
-          ) | ForEach-Object {
-            $h = (Get-FileHash -Algorithm SHA256 $_).Hash.ToLower()
-            "$h  $(Split-Path -Leaf $_)"
+          $hashes = Get-ChildItem -Path $distDir -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | ForEach-Object {
+            $h = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()
+            "$h  $($_.Name)"
           }
           $hashes | Set-Content -LiteralPath (Join-Path $distDir 'SHA256SUMS.txt') -Encoding utf8
           Get-Content (Join-Path $distDir 'SHA256SUMS.txt')
           "INSTALLER_EXE=$installerPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "RELEASE_VERSION=$pkgVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "RELEASE_SHA=$shortSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "EFFECTIVE_CHANNEL=$channel" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: 真机静默安装、WebView2 启动与卸载验收
         run: |
@@ -163,7 +202,7 @@ jobs:
             if (-not (Test-Path -LiteralPath $f)) { throw "安装后缺少关键文件：$f" }
           }
 
-          if ('${{ inputs.channel }}' -eq 'production') {
+          if ($env:EFFECTIVE_CHANNEL -eq 'production') {
             foreach ($dir in @(
               (Join-Path $env:APPDATA 'content-workbench\state'),
               (Join-Path $env:APPDATA 'content-workbench\codex'),
@@ -187,22 +226,29 @@ jobs:
           if ($uninstallProc.ExitCode -ne 0) { throw "静默卸载失败，退出码：$($uninstallProc.ExitCode)" }
           if (Test-Path -LiteralPath $installedExe) { throw '卸载后主程序仍残留' }
           if (Test-Path -LiteralPath (Join-Path $installRoot 'resources')) { throw '卸载后 resources 目录仍残留' }
-          if ('${{ inputs.channel }}' -eq 'production') {
+          if ($env:EFFECTIVE_CHANNEL -eq 'production') {
             if (-not (Test-Path -LiteralPath (Join-Path $env:APPDATA 'content-workbench\state'))) {
               throw '卸载误删了用户数据目录'
             }
           }
           Write-Host 'Windows 安装包静默安装、启动自检与卸载验收全部通过'
 
-      - name: 上传 Windows 安装包、便携版与验收回执
-        if: ${{ !cancelled() }}
+      - name: 发布到公开成品仓（稳定版保留最近 2 版，测试版滚动覆盖）
+        if: ${{ secrets.PUBLIC_RELEASES_TOKEN != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.PUBLIC_RELEASES_TOKEN }}
+        run: |
+          $run = (Resolve-Path '.tmp/windows-installer').Path
+          $distDir = Join-Path $run 'dist'
+          node apps/desktop-rust/publish-public-release.mjs --dist-dir $distDir
+          if ($LASTEXITCODE -ne 0) { throw '发布到公开成品仓 xiwenran/workbench-runtime-components 失败' }
+
+      - name: 未配置跨仓 Token 时暂存构建产物供本机一键发布
+        if: ${{ secrets.PUBLIC_RELEASES_TOKEN == '' && !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: workbench-windows-x64-installer-${{ inputs.channel }}-${{ github.run_id }}
+          name: workbench-windows-release-${{ env.EFFECTIVE_CHANNEL }}-${{ env.RELEASE_SHA }}
           path: |
             .tmp/windows-installer/dist/*
-            .tmp/windows-installer/stage-receipt.json
-            .tmp/windows-installer/installed-window-output.log
-            .tmp/windows-installer/installed-window-errors.log
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7

@@ -7,6 +7,7 @@ import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { APP_VERSION } from "../lib/app-version.js";
 import { SettingsCard, SettingsFold, SettingsRow, SettingsStatus } from "./SettingsKit.js";
 import { RuntimeComponentsCard, useRuntimeComponentsContext } from "./RuntimeComponents.js";
+import { UpdateSettingsCard } from "./UpdateSettingsCard.js";
 import {
   IMAGE_MODEL_OPTIONS_GENERIC,
   IMAGE_MODEL_OPTIONS_VOLCANO,
@@ -78,6 +79,7 @@ export function SettingsEditor(props: {
               <span className="sc-version">{APP_VERSION}</span>
             </SettingsRow>
           </SettingsCard>
+          <UpdateSettingsCard />
           <RuntimeComponentsCard />
           <SettingsCard title="需要处理的问题">
             {!props.bootstrap ? <SettingsStatus tone="warn">准备情况尚未读取，请重新打开工作台。</SettingsStatus> : <>

@@ -17,6 +17,7 @@ mod model_choice;
 mod native_commands;
 mod native_window;
 mod profile;
+mod updates;
 mod workspace;
 mod visual;
 mod visual_catalog;
