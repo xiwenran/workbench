@@ -122,16 +122,37 @@ export interface ShopOrderSummary {
   top_skus?: ShopOrderSkuItem[];
 }
 
-export interface ShopNoteMetricItem {
-  title: string;
-  author?: string;
-  product?: string;
-  reads: number;
-  clicks: number;
-  likes: number;
-  collects: number;
-  pay_orders: number;
+export interface ShopProductCardReport {
+  period?: string;
+  exposure_users: number;
+  click_users: number;
+  ctr: number;
+  pay_rate: number;
   pay_amount: number;
+  pay_users: number;
+  exposures: number;
+  clicks: number;
+}
+
+export interface ShopSearchOverviewReport {
+  pay_amount: number;
+  pay_amount_share: number;
+  pay_orders: number;
+  pay_buyers: number;
+  click_users: number;
+  click_rate: number;
+  pay_rate: number;
+}
+
+export interface ShopSearchWordItem {
+  word: string;
+  pay_amount: number;
+  pay_orders: number;
+  pay_buyers: number;
+  exposure_users: number;
+  click_users: number;
+  click_rate: number;
+  pay_rate: number;
 }
 
 export interface ShopDatacenterSummary {
@@ -139,13 +160,14 @@ export interface ShopDatacenterSummary {
   collected_at?: string;
   range_preset?: string;
   cards?: [string, string][];
-  note_rows: number;
-  note_reads: number;
-  note_clicks: number;
-  note_pay_orders: number;
-  note_pay_amount: number;
-  top_deal_notes?: ShopNoteMetricItem[];
-  potential_zero_deal_notes?: ShopNoteMetricItem[];
+  product_card?: ShopProductCardReport | null;
+  search_overview?: ShopSearchOverviewReport | null;
+  search_words?: ShopSearchWordItem[];
+  note_rows?: number;
+  note_reads?: number;
+  note_clicks?: number;
+  note_pay_orders?: number;
+  note_pay_amount?: number;
 }
 
 export interface ShopOpsDigest {

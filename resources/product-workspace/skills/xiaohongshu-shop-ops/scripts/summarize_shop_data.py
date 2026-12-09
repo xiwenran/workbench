@@ -278,8 +278,30 @@ def aggregate_orders(orders_dir: Path, big_order_threshold: float = 100.0) -> di
     return summary_by_shop
 
 
+def _to_pct(val: str | float | int | None) -> float:
+    """将 0~1 小数比率或带 % 的数值统一转换为百分比数值（保留 2 位小数）。"""
+    if val is None:
+        return 0.0
+    raw = str(val).strip()
+    if not raw:
+        return 0.0
+    has_percent = "%" in raw
+    num = _to_float(raw)
+    if not has_percent and 0.0 < num <= 1.0:
+        num *= 100.0
+    return round(num, 2)
+
+
+def _is_valid_metric_card(label: str, value: str) -> bool:
+    if not label or not value:
+        return False
+    if value in ("占比", "-", "--", "—", "暂无"):
+        return False
+    return any(ch.isdigit() for ch in value)
+
+
 def aggregate_datacenter(datacenter_dir: Path) -> dict[str, dict]:
-    """读取每家店最新日期目录下的千帆数据中心汇总 JSON 与笔记明细报表。"""
+    """读取每家店最新日期目录下的千帆数据中心汇总 JSON、商品卡、搜索总览与搜索词报表。"""
     if not datacenter_dir.exists():
         return {}
     shop_latest_dir: dict[str, tuple[str, Path]] = {}
@@ -291,7 +313,7 @@ def aggregate_datacenter(datacenter_dir: Path) -> dict[str, dict]:
     for shop, (date_tag, shop_dir) in sorted(shop_latest_dir.items()):
         summary_jsons = sorted(shop_dir.glob("*汇总*.json"), key=lambda p: p.stat().st_mtime)
         cards: list[list[str]] = []
-        seen_cards: set[tuple[str, str]] = set()
+        seen_card_labels: set[str] = set()
         range_preset = ""
         collected_at = ""
         if summary_jsons:
@@ -303,68 +325,100 @@ def aggregate_datacenter(datacenter_dir: Path) -> dict[str, dict]:
                     for card in (view.get("snapshot") or {}).get("cards") or []:
                         lbl = str(card.get("label") or "").strip()
                         val = str(card.get("value") or "").strip()
-                        if lbl and val and (lbl, val) not in seen_cards:
-                            seen_cards.add((lbl, val))
+                        if _is_valid_metric_card(lbl, val) and lbl not in seen_card_labels:
+                            seen_card_labels.add(lbl)
                             cards.append([lbl, val])
 
-        note_deals: list[dict] = []
-        zero_deal_potential: list[dict] = []
+        # 1. 商品卡报表（*_product_card_*.xlsx）
+        product_card: dict | None = None
+        card_files = sorted(shop_dir.glob("*product_card*.xlsx"), key=lambda p: p.stat().st_mtime)
+        if card_files:
+            rows = read_xlsx_dicts(card_files[-1])
+            if rows:
+                r = rows[0]
+                product_card = {
+                    "period": (r.get("统计时间") or "").strip(),
+                    "exposure_users": int(_to_float(r.get("商品卡曝光人数"))),
+                    "click_users": int(_to_float(r.get("商品卡点击人数"))),
+                    "ctr": _to_pct(r.get("商品卡曝光-点击率")),
+                    "pay_rate": _to_pct(r.get("商品卡点击-支付率")),
+                    "pay_amount": round(_to_float(r.get("商品卡支付金额")), 2),
+                    "pay_users": int(_to_float(r.get("商品卡支付人数"))),
+                    "exposures": int(_to_float(r.get("商品卡曝光次数"))),
+                    "clicks": int(_to_float(r.get("商品卡点击次数"))),
+                }
+
+        # 2. 搜索总览（*_search_overview_*.xlsx）
+        search_overview: dict | None = None
+        overview_files = sorted(shop_dir.glob("*search_overview*.xlsx"), key=lambda p: p.stat().st_mtime)
+        if overview_files:
+            rows = read_xlsx_dicts(overview_files[-1])
+            if rows:
+                r = rows[0]
+                search_overview = {
+                    "pay_amount": round(_to_float(r.get("支付金额")), 2),
+                    "pay_amount_share": _to_pct(r.get("搜索支付金额占比")),
+                    "pay_orders": int(_to_float(r.get("支付订单数"))),
+                    "pay_buyers": int(_to_float(r.get("支付买家数"))),
+                    "click_users": int(_to_float(r.get("商品点击人数"))),
+                    "click_rate": _to_pct(r.get("商品点击率")),
+                    "pay_rate": _to_pct(r.get("支付转化率")),
+                }
+
+        # 3. 搜索词明细（*_search_words_*.xlsx）
+        search_words: list[dict] = []
+        word_files = sorted(shop_dir.glob("*search_words*.xlsx"), key=lambda p: p.stat().st_mtime)
+        if word_files:
+            rows = read_xlsx_dicts(word_files[-1])
+            for r in rows:
+                word = (r.get("搜索词") or "").strip()
+                if not word:
+                    continue
+                search_words.append(
+                    {
+                        "word": _shorten(word, 32),
+                        "pay_amount": round(_to_float(r.get("支付金额")), 2),
+                        "pay_orders": int(_to_float(r.get("支付订单数"))),
+                        "pay_buyers": int(_to_float(r.get("支付买家数"))),
+                        "exposure_users": int(_to_float(r.get("商卡曝光人数"))),
+                        "click_users": int(_to_float(r.get("商品点击人数"))),
+                        "click_rate": _to_pct(r.get("商品点击率")),
+                        "pay_rate": _to_pct(r.get("支付转化率")),
+                    }
+                )
+            search_words.sort(
+                key=lambda x: (-x["pay_amount"], -x["pay_orders"], -x["click_users"], -x["exposure_users"])
+            )
+
+        # 4. 兼容保留笔记归因汇总计数
         total_note_rows = 0
         total_note_reads = 0
         total_note_clicks = 0
         total_note_pay_orders = 0
         total_note_pay_amount = 0.0
-
         traffic_files = sorted(shop_dir.glob("*search_traffic*.xlsx"), key=lambda p: p.stat().st_mtime)
         if traffic_files:
             rows = read_xlsx_dicts(traffic_files[-1])
             total_note_rows = len(rows)
             for r in rows:
-                title = _shorten(r.get("笔记标题") or "", 26)
-                author = (r.get("作者昵称") or "").strip()
-                prod = _shorten(r.get("关联商品名称") or "", 20)
-                reads = int(_to_float(r.get("笔记阅读数")))
-                clicks = int(_to_float(r.get("笔记商品点击次数")))
-                pay_orders = int(_to_float(r.get("笔记支付订单数")))
-                pay_amount = round(_to_float(r.get("笔记支付金额")), 2)
-                likes = int(_to_float(r.get("点赞次数")))
-                collects = int(_to_float(r.get("收藏次数")))
-                total_note_reads += reads
-                total_note_clicks += clicks
-                total_note_pay_orders += pay_orders
-                total_note_pay_amount += pay_amount
-
-                item = {
-                    "title": title,
-                    "author": author,
-                    "product": prod,
-                    "reads": reads,
-                    "clicks": clicks,
-                    "likes": likes,
-                    "collects": collects,
-                    "pay_orders": pay_orders,
-                    "pay_amount": pay_amount,
-                }
-                if pay_orders > 0 or pay_amount > 0:
-                    note_deals.append(item)
-                elif reads >= 20 or clicks >= 2 or (likes + collects) >= 3:
-                    zero_deal_potential.append(item)
-
-        note_deals.sort(key=lambda x: (-x["pay_amount"], -x["pay_orders"], -x["clicks"]))
-        zero_deal_potential.sort(key=lambda x: (-x["clicks"], -x["reads"], -(x["likes"] + x["collects"])))
+                total_note_reads += int(_to_float(r.get("笔记阅读数")))
+                total_note_clicks += int(_to_float(r.get("笔记商品点击次数")))
+                total_note_pay_orders += int(_to_float(r.get("笔记支付订单数")))
+                total_note_pay_amount += round(_to_float(r.get("笔记支付金额")), 2)
 
         result[shop] = {
             "date_tag": date_tag,
             "collected_at": collected_at,
             "range_preset": range_preset,
             "cards": cards[:8],
+            "product_card": product_card,
+            "search_overview": search_overview,
+            "search_words": search_words[:15],
             "note_rows": total_note_rows,
             "note_reads": total_note_reads,
             "note_clicks": total_note_clicks,
             "note_pay_orders": total_note_pay_orders,
             "note_pay_amount": round(total_note_pay_amount, 2),
-            "top_deal_notes": note_deals[:5],
-            "potential_zero_deal_notes": zero_deal_potential[:5],
         }
     return result
 

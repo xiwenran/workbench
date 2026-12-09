@@ -129,6 +129,7 @@
   max-width: 680px;
   z-index: 12;
   background: transparent;
+  overflow: visible;
   pointer-events: none;
 }
 :root .skills-page .third-party-skills__conversation:has(.conversation__empty) .conversation {
@@ -136,11 +137,17 @@
   --conversation-gutter: 0px;
   --conversation-reading-width: 100%;
   pointer-events: auto;
-  background: rgba(255, 255, 255, 0.98);
-  border-radius: 18px;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.05);
+  background: transparent;
+  border-radius: 20px;
+  box-shadow: none;
+}
+:root .skills-page .third-party-skills__conversation:has(.conversation__empty) .conversation__main {
+  background: transparent;
+  border-radius: inherit;
 }
 :root .skills-page .third-party-skills__conversation:has(.conversation__empty) .conversation__composer {
   margin-bottom: 0;
+  border-radius: 20px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 

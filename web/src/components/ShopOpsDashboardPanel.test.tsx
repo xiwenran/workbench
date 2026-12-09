@@ -65,16 +65,38 @@ function sampleResponse(): ShopOpsDigestResponse {
         甲店铺: {
           date_tag: "2026-12-08",
           range_preset: "近7天",
-          note_rows: 10,
-          note_reads: 1000,
-          note_clicks: 80,
-          note_pay_orders: 6,
-          note_pay_amount: 180,
-          top_deal_notes: [
-            { title: "爆款成交笔记", author: "作者甲", reads: 400, clicks: 40, likes: 12, collects: 18, pay_orders: 4, pay_amount: 120 },
-          ],
-          potential_zero_deal_notes: [
-            { title: "高点击未转化笔记", author: "作者甲", reads: 300, clicks: 25, likes: 8, collects: 9, pay_orders: 0, pay_amount: 0 },
+          cards: [["商品点击人数", "171"], ["支付转化率", "10.53%"]],
+          product_card: {
+            period: "2026-12-01~2026-12-07",
+            exposure_users: 1537,
+            click_users: 171,
+            ctr: 11.13,
+            pay_rate: 10.53,
+            pay_amount: 236.1,
+            pay_users: 18,
+            exposures: 4398,
+            clicks: 289,
+          },
+          search_overview: {
+            pay_amount: 113.1,
+            pay_amount_share: 47.9,
+            pay_orders: 9,
+            pay_buyers: 9,
+            click_users: 89,
+            click_rate: 8.74,
+            pay_rate: 10.11,
+          },
+          search_words: [
+            {
+              word: "故都的秋PPT",
+              pay_amount: 22.8,
+              pay_orders: 2,
+              pay_buyers: 2,
+              exposure_users: 9,
+              click_users: 3,
+              click_rate: 33.33,
+              pay_rate: 66.67,
+            },
           ],
         },
       },
@@ -82,7 +104,7 @@ function sampleResponse(): ShopOpsDigestResponse {
   };
 }
 
-test("店铺数据看板汇总多店经营概况，并支持点击店铺联动规格与切换目录", async context => {
+test("店铺数据看板单列展示店铺排行，并呈现经营卡片、商品卡、搜索总览与搜索词明细", async context => {
   setupDom();
   context.mock.method(xiaohongshuProductApi, "shopDigest", async () => sampleResponse());
   const saveDir = context.mock.method(xiaohongshuProductApi, "saveShopDataDir", async (_p: string, dir: string | null) => ({
@@ -99,8 +121,12 @@ test("店铺数据看板汇总多店经营概况，并支持点击店铺联动�
     const text = host.textContent ?? "";
     assert.match(text, /¥740\.00/);
     assert.match(text, /31 单/);
-    assert.match(text, /爆款成交笔记/);
-    assert.match(text, /高点击未转化笔记/);
+    assert.match(text, /经营卡片/);
+    assert.match(text, /商品卡报表/);
+    assert.match(text, /搜索总览/);
+    assert.match(text, /故都的秋PPT/);
+    assert.doesNotMatch(text, /高成交笔记|高流量 0 成交潜力笔记/);
+    assert.equal(host.querySelector(".feedback-dashboard__topics"), null);
 
     // 点击「乙店铺」联动右侧 Top 规格
     const shopBtn = [...host.querySelectorAll<HTMLButtonElement>(".feedback-topics__list button")].find(b =>

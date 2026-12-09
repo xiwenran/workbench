@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import {
   xiaohongshuProductApi,
   type ShopDatacenterSummary,
-  type ShopNoteMetricItem,
   type ShopOpsDigestResponse,
   type ShopOrderSkuItem,
   type ShopOrderSummary,
+  type ShopSearchWordItem,
 } from "../lib/xiaohongshu-product-api.js";
 import { getNativeBridge } from "../lib/native-bridge.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
@@ -16,12 +16,13 @@ type ShopWindow = "all" | "7d";
 const money = (value: number) =>
   `¥${value.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const integer = (value: number) => value.toLocaleString("zh-CN");
+const pct = (value: number) => `${value.toFixed(value >= 10 || value === 0 ? 1 : 2)}%`;
 
 function Bar({ value, max }: { value: number; max: number }) {
-  const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
+  const width = max > 0 ? Math.min(100, (value / max) * 100) : 0;
   return (
     <span className="feedback-dashboard__track" aria-hidden="true">
-      <span style={{ width: `${pct}%` }} />
+      <span style={{ width: `${width}%` }} />
     </span>
   );
 }
@@ -86,6 +87,8 @@ export function ShopOpsDashboardPanel({
 
   const visibleShops = selectedShop === "all" ? shopNames : shopNames.filter(name => name === selectedShop);
   const effectiveDetailShop = selectedShop !== "all" ? selectedShop : activeShopDetail;
+  const detailShops =
+    effectiveDetailShop === "all" ? visibleShops : visibleShops.filter(name => name === effectiveDetailShop);
 
   const totals = useMemo(() => {
     let netOrders = 0;
@@ -94,11 +97,15 @@ export function ShopOpsDashboardPanel({
     let recent7dAmount = 0;
     let refundOrders = 0;
     let refundAmount = 0;
-    let noteReads = 0;
-    let noteClicks = 0;
-    let notePayOrders = 0;
-    let notePayAmount = 0;
-    let hasDatacenter = false;
+    let cardExposureUsers = 0;
+    let cardClickUsers = 0;
+    let cardPayAmount = 0;
+    let cardPayUsers = 0;
+    let hasProductCard = false;
+    let searchPayAmount = 0;
+    let searchPayOrders = 0;
+    let searchClickUsers = 0;
+    let hasSearchOverview = false;
     let minDate = "";
     let maxDate = "";
 
@@ -117,18 +124,24 @@ export function ShopOpsDashboardPanel({
         if (end && (!maxDate || end > maxDate)) maxDate = end;
       }
       const dc = dcMap[shop];
-      if (dc) {
-        hasDatacenter = true;
-        noteReads += dc.note_reads || 0;
-        noteClicks += dc.note_clicks || 0;
-        notePayOrders += dc.note_pay_orders || 0;
-        notePayAmount += dc.note_pay_amount || 0;
+      if (dc?.product_card) {
+        hasProductCard = true;
+        cardExposureUsers += dc.product_card.exposure_users || 0;
+        cardClickUsers += dc.product_card.click_users || 0;
+        cardPayAmount += dc.product_card.pay_amount || 0;
+        cardPayUsers += dc.product_card.pay_users || 0;
+      }
+      if (dc?.search_overview) {
+        hasSearchOverview = true;
+        searchPayAmount += dc.search_overview.pay_amount || 0;
+        searchPayOrders += dc.search_overview.pay_orders || 0;
+        searchClickUsers += dc.search_overview.click_users || 0;
       }
     }
     const displayOrders = windowMode === "7d" ? recent7dOrders : netOrders;
     const displayAmount = windowMode === "7d" ? recent7dAmount : netAmount;
     const avgOrder = displayOrders > 0 ? displayAmount / displayOrders : 0;
-    const clickRate = noteReads > 0 ? (noteClicks / noteReads) * 100 : 0;
+    const cardCtr = cardExposureUsers > 0 ? (cardClickUsers / cardExposureUsers) * 100 : 0;
     return {
       netOrders,
       netAmount,
@@ -139,12 +152,16 @@ export function ShopOpsDashboardPanel({
       displayOrders,
       displayAmount,
       avgOrder,
-      noteReads,
-      noteClicks,
-      notePayOrders,
-      notePayAmount,
-      clickRate,
-      hasDatacenter,
+      hasProductCard,
+      cardExposureUsers,
+      cardClickUsers,
+      cardPayAmount,
+      cardPayUsers,
+      cardCtr,
+      hasSearchOverview,
+      searchPayAmount,
+      searchPayOrders,
+      searchClickUsers,
       dateRangeText: minDate && maxDate ? `${minDate} 至 ${maxDate}` : "",
     };
   }, [visibleShops, ordersMap, dcMap, windowMode]);
@@ -152,7 +169,6 @@ export function ShopOpsDashboardPanel({
   const rankedShops = useMemo(() => {
     const items = visibleShops.map(shop => {
       const od = ordersMap[shop];
-      const dc = dcMap[shop];
       const amount = windowMode === "7d" ? (od?.recent_7d_net_amount ?? 0) : (od?.net_amount ?? 0);
       const orders = windowMode === "7d" ? (od?.recent_7d_net_orders ?? 0) : (od?.net_orders ?? 0);
       return {
@@ -160,19 +176,16 @@ export function ShopOpsDashboardPanel({
         amount,
         orders,
         refundOrders: od?.refund_orders ?? 0,
-        noteClicks: dc?.note_clicks ?? 0,
       };
     });
     return items.sort((a, b) => b.amount - a.amount || b.orders - a.orders);
-  }, [visibleShops, ordersMap, dcMap, windowMode]);
+  }, [visibleShops, ordersMap, windowMode]);
 
   const maxShopAmount = Math.max(0, ...rankedShops.map(item => item.amount));
 
   const topSkus = useMemo(() => {
-    const targetShops =
-      effectiveDetailShop === "all" ? visibleShops : visibleShops.filter(name => name === effectiveDetailShop);
     const merged = new Map<string, ShopOrderSkuItem & { shop?: string }>();
-    for (const shop of targetShops) {
+    for (const shop of detailShops) {
       for (const sku of ordersMap[shop]?.top_skus ?? []) {
         const key = effectiveDetailShop === "all" ? `${shop}::${sku.label}` : sku.label;
         const prev = merged.get(key);
@@ -188,23 +201,50 @@ export function ShopOpsDashboardPanel({
     return [...merged.values()]
       .sort((a, b) => b.amount - a.amount || b.orders - a.orders)
       .slice(0, 8);
-  }, [effectiveDetailShop, visibleShops, ordersMap]);
+  }, [detailShops, effectiveDetailShop, ordersMap]);
 
-  const { topDealNotes, zeroDealNotes } = useMemo(() => {
-    const targetShops =
-      effectiveDetailShop === "all" ? visibleShops : visibleShops.filter(name => name === effectiveDetailShop);
-    const deals: Array<ShopNoteMetricItem & { shop: string }> = [];
-    const potentials: Array<ShopNoteMetricItem & { shop: string }> = [];
-    for (const shop of targetShops) {
-      const dc = dcMap[shop];
-      if (!dc) continue;
-      for (const item of dc.top_deal_notes ?? []) deals.push({ ...item, shop });
-      for (const item of dc.potential_zero_deal_notes ?? []) potentials.push({ ...item, shop });
+  const shopMetricCards = useMemo(
+    () =>
+      detailShops
+        .map(shop => ({
+          shop,
+          dateTag: dcMap[shop]?.date_tag ?? "",
+          rangePreset: dcMap[shop]?.range_preset ?? "",
+          cards: (dcMap[shop]?.cards ?? []).filter(
+            ([label, value]) => label && value && value !== "占比",
+          ),
+        }))
+        .filter(item => item.cards.length > 0),
+    [detailShops, dcMap],
+  );
+
+  const productCardRows = useMemo(
+    () =>
+      detailShops
+        .filter(shop => dcMap[shop]?.product_card)
+        .map(shop => ({ shop, report: dcMap[shop]!.product_card! })),
+    [detailShops, dcMap],
+  );
+
+  const searchOverviewRows = useMemo(
+    () =>
+      detailShops
+        .filter(shop => dcMap[shop]?.search_overview)
+        .map(shop => ({ shop, report: dcMap[shop]!.search_overview! })),
+    [detailShops, dcMap],
+  );
+
+  const searchWords = useMemo(() => {
+    const items: Array<ShopSearchWordItem & { shop: string }> = [];
+    for (const shop of detailShops) {
+      for (const item of dcMap[shop]?.search_words ?? []) {
+        items.push({ ...item, shop });
+      }
     }
-    deals.sort((a, b) => b.pay_amount - a.pay_amount || b.pay_orders - a.pay_orders || b.clicks - a.clicks);
-    potentials.sort((a, b) => b.clicks - a.clicks || b.reads - a.reads || (b.likes + b.collects) - (a.likes + a.collects));
-    return { topDealNotes: deals.slice(0, 6), zeroDealNotes: potentials.slice(0, 6) };
-  }, [effectiveDetailShop, visibleShops, dcMap]);
+    return items
+      .sort((a, b) => b.pay_amount - a.pay_amount || b.pay_orders - a.pay_orders || b.click_users - a.click_users)
+      .slice(0, 15);
+  }, [detailShops, dcMap]);
 
   function openDirModal() {
     setDirInput(state?.configuredDataDir ?? state?.dataDir ?? "");
@@ -317,24 +357,28 @@ export function ShopOpsDashboardPanel({
                     <strong>{integer(totals.refundOrders)}</strong>
                     <small>退款金额 {money(totals.refundAmount)}</small>
                   </div>
-                  {totals.hasDatacenter && (
-                    <>
-                      <div className="feedback-dashboard__stat">
-                        <span>笔记阅读 / 点击</span>
-                        <strong>{integer(totals.noteClicks)}</strong>
-                        <small>阅读 {integer(totals.noteReads)} · 点击率 {totals.clickRate.toFixed(1)}%</small>
-                      </div>
-                      <div className="feedback-dashboard__stat">
-                        <span>笔记归因成交</span>
-                        <strong>{money(totals.notePayAmount)}</strong>
-                        <small>{integer(totals.notePayOrders)} 单（千帆数据中心）</small>
-                      </div>
-                    </>
+                  {totals.hasProductCard && (
+                    <div className="feedback-dashboard__stat">
+                      <span>商品卡点击 / 成交</span>
+                      <strong>{money(totals.cardPayAmount)}</strong>
+                      <small>
+                        曝光 {integer(totals.cardExposureUsers)} · 点击 {integer(totals.cardClickUsers)}（{pct(totals.cardCtr)}）
+                      </small>
+                    </div>
+                  )}
+                  {totals.hasSearchOverview && (
+                    <div className="feedback-dashboard__stat">
+                      <span>搜索支付金额</span>
+                      <strong>{money(totals.searchPayAmount)}</strong>
+                      <small>
+                        {integer(totals.searchPayOrders)} 单 · 搜索点击 {integer(totals.searchClickUsers)} 人
+                      </small>
+                    </div>
                   )}
                 </div>
 
                 <div className="feedback-dashboard__charts">
-                  <section className="feedback-dashboard__chart feedback-dashboard__topics" aria-label="店铺成交与商品规格">
+                  <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="店铺成交与商品规格">
                     <div className="feedback-dashboard__heading">
                       <h4>店铺成交排行与 Top 规格</h4>
                       <span>{windowMode === "7d" ? "按近 7 日净成交排序" : "按在表净成交排序"}</span>
@@ -405,56 +449,147 @@ export function ShopOpsDashboardPanel({
                     </div>
                   </section>
 
-                  {totals.hasDatacenter && (
-                    <>
-                      <section className="feedback-dashboard__chart" aria-label="高成交笔记">
-                        <div className="feedback-dashboard__heading">
-                          <h4>高成交笔记</h4>
-                          <span>按笔记归因支付金额排序</span>
-                        </div>
-                        {topDealNotes.length ? (
-                          <ul className="feedback-topics__works">
-                            {topDealNotes.map((note, idx) => (
-                              <li key={`${note.shop}:${note.title}:${idx}`}>
-                                <span>{note.title || "未命名笔记"}</span>
-                                <strong>{money(note.pay_amount)}</strong>
-                                <small>
-                                  {note.shop}
-                                  {note.author ? ` · ${note.author}` : ""} · {integer(note.pay_orders)} 单 · 点击{" "}
-                                  {integer(note.clicks)} · 阅读 {integer(note.reads)}
-                                </small>
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="research-muted">当前范围尚无产生归因成交的笔记记录。</p>
-                        )}
-                      </section>
+                  {shopMetricCards.length > 0 && (
+                    <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="千帆经营卡片">
+                      <div className="feedback-dashboard__heading">
+                        <h4>经营卡片</h4>
+                        <span>各店千帆数据中心核心指标（近 7 天）</span>
+                      </div>
+                      <div className="shop-ops__cards-grid">
+                        {shopMetricCards.map(item => (
+                          <article key={item.shop} className="shop-ops__shop-card">
+                            <div className="shop-ops__shop-card-head">
+                              <strong>{item.shop}</strong>
+                              <small>{[item.dateTag, item.rangePreset].filter(Boolean).join(" · ")}</small>
+                            </div>
+                            <div className="shop-ops__metric-pills">
+                              {item.cards.map(([label, value]) => (
+                                <div key={label} className="shop-ops__metric-pill">
+                                  <span>{label}</span>
+                                  <strong>{value}</strong>
+                                </div>
+                              ))}
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    </section>
+                  )}
 
-                      <section className="feedback-dashboard__chart" aria-label="高流量零成交潜力笔记">
-                        <div className="feedback-dashboard__heading">
-                          <h4>高流量 0 成交潜力笔记</h4>
-                          <span>高点击 / 高阅读但未转化，优先检查商品卡</span>
-                        </div>
-                        {zeroDealNotes.length ? (
-                          <ul className="feedback-topics__works">
-                            {zeroDealNotes.map((note, idx) => (
-                              <li key={`${note.shop}:${note.title}:${idx}`}>
-                                <span>{note.title || "未命名笔记"}</span>
-                                <strong>{integer(note.clicks)} 点击</strong>
-                                <small>
-                                  {note.shop}
-                                  {note.author ? ` · ${note.author}` : ""} · 阅读 {integer(note.reads)} · 赞{" "}
-                                  {integer(note.likes)} / 藏 {integer(note.collects)}
-                                </small>
-                              </li>
+                  {productCardRows.length > 0 && (
+                    <section className="feedback-dashboard__chart" aria-label="商品卡报表">
+                      <div className="feedback-dashboard__heading">
+                        <h4>商品卡报表</h4>
+                        <span>曝光、点击与支付转化</span>
+                      </div>
+                      <div className="research-table-scroll ops-feedback__bounded-table">
+                        <table aria-label="商品卡指标表">
+                          <thead>
+                            <tr>
+                              <th>店铺</th>
+                              <th>曝光人数</th>
+                              <th>点击人数</th>
+                              <th>点击率</th>
+                              <th>点击支付率</th>
+                              <th>支付金额</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {productCardRows.map(({ shop, report }) => (
+                              <tr key={shop}>
+                                <td>
+                                  {shop}
+                                  {report.period && <small>{report.period}</small>}
+                                </td>
+                                <td>{integer(report.exposure_users)}</td>
+                                <td>{integer(report.click_users)}</td>
+                                <td>{pct(report.ctr)}</td>
+                                <td>{pct(report.pay_rate)}</td>
+                                <td>
+                                  <strong>{money(report.pay_amount)}</strong>
+                                  <small>{integer(report.pay_users)} 人</small>
+                                </td>
+                              </tr>
                             ))}
-                          </ul>
-                        ) : (
-                          <p className="research-muted">当前范围暂无高流量 0 成交笔记。</p>
-                        )}
-                      </section>
-                    </>
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  )}
+
+                  {searchOverviewRows.length > 0 && (
+                    <section className="feedback-dashboard__chart" aria-label="搜索总览">
+                      <div className="feedback-dashboard__heading">
+                        <h4>搜索总览</h4>
+                        <span>搜索成交占比与转化</span>
+                      </div>
+                      <div className="research-table-scroll ops-feedback__bounded-table">
+                        <table aria-label="搜索总览指标表">
+                          <thead>
+                            <tr>
+                              <th>店铺</th>
+                              <th>搜索支付</th>
+                              <th>支付占比</th>
+                              <th>点击人数</th>
+                              <th>点击率</th>
+                              <th>支付转化</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {searchOverviewRows.map(({ shop, report }) => (
+                              <tr key={shop}>
+                                <td>{shop}</td>
+                                <td>
+                                  <strong>{money(report.pay_amount)}</strong>
+                                  <small>{integer(report.pay_orders)} 单</small>
+                                </td>
+                                <td>{pct(report.pay_amount_share)}</td>
+                                <td>{integer(report.click_users)}</td>
+                                <td>{pct(report.click_rate)}</td>
+                                <td>{pct(report.pay_rate)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  )}
+
+                  {searchWords.length > 0 && (
+                    <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="搜索词明细">
+                      <div className="feedback-dashboard__heading">
+                        <h4>搜索词明细</h4>
+                        <span>按支付金额与点击排序（前 {searchWords.length} 个词）</span>
+                      </div>
+                      <div className="research-table-scroll ops-feedback__bounded-table">
+                        <table aria-label="搜索词明细表">
+                          <thead>
+                            <tr>
+                              <th>搜索词</th>
+                              <th>店铺</th>
+                              <th>商卡曝光</th>
+                              <th>点击人数</th>
+                              <th>点击率</th>
+                              <th>支付单数</th>
+                              <th>支付金额</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {searchWords.map((item, idx) => (
+                              <tr key={`${item.shop}:${item.word}:${idx}`}>
+                                <td>{item.word}</td>
+                                <td>{item.shop}</td>
+                                <td>{integer(item.exposure_users)}</td>
+                                <td>{integer(item.click_users)}</td>
+                                <td>{pct(item.click_rate)}</td>
+                                <td>{integer(item.pay_orders)}</td>
+                                <td><strong>{money(item.pay_amount)}</strong></td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
                   )}
                 </div>
               </section>
