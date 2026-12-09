@@ -234,6 +234,53 @@
 .zhifa-module--unified .zf-card-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; }
 .zhifa-module--unified .zf-card-head h3 { margin:0; font-size:var(--t-font-14); font-weight:600; }
 .zhifa-module--unified .zf-card-badge { font-size:12px; color:var(--t-text-secondary); font-variant-numeric:tabular-nums; }
+.zhifa-module--unified .zf-dashboard { margin:0; gap:18px; }
+.zhifa-module--unified .zf-dashboard__cards { margin-bottom:0; }
+.zhifa-module--unified .zf-dashboard .feedback-dashboard__chart { background:var(--t-bg-raised, #fff); }
+.zhifa-module--unified .zf-dashboard .feedback-dashboard__heading h4 { margin:0; font-size:14px; font-weight:600; }
+.zhifa-module--unified .zf-stat--warn strong { color:#DC2626; }
+.zhifa-module--unified .zf-active-section { border-color:rgba(90,124,255,0.25); background:rgba(90,124,255,0.03); }
+.zhifa-module--unified .zf-active-list { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+.zhifa-module--unified .zf-active-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; padding:8px 12px; border-radius:8px; background:var(--t-bg-raised, #fff); border:1px solid var(--t-line-hairline); font-size:13px; }
+.zhifa-module--unified .zf-active-row__title { font-weight:500; min-width:0; overflow-wrap:anywhere; }
+.zhifa-module--unified .zf-active-row__msg { color:var(--t-text-secondary); font-size:12px; margin-left:auto; }
+.zhifa-module--unified .zf-badge { display:inline-flex; align-items:center; height:22px; padding:0 8px; border-radius:999px; font-size:11px; font-weight:500; white-space:nowrap; flex-shrink:0; }
+.zhifa-module--unified .zf-badge--running, .zhifa-module--unified .zf-badge--info { background:rgba(90,124,255,0.12); color:#3B5BDB; }
+.zhifa-module--unified .zf-badge--following { background:rgba(245,158,11,0.12); color:#B45309; }
+.zhifa-module--unified .zf-badge--review, .zhifa-module--unified .zf-badge--error { background:rgba(220,38,38,0.1); color:#B91C1C; }
+.zhifa-module--unified .zf-badge--ok { background:rgba(16,185,129,0.12); color:#047857; }
+.zhifa-module--unified .zf-badge--muted { background:var(--t-bg-sunken, #F3F4F6); color:var(--t-text-secondary); }
+.zhifa-module--unified .zf-account-tag { display:inline-flex; align-items:center; height:22px; padding:0 8px; border-radius:6px; background:var(--t-bg-sunken, #F3F4F6); color:var(--t-text-primary); font-size:12px; white-space:nowrap; flex-shrink:0; }
+.zhifa-module--unified .zf-soon-tag { display:inline-flex; align-items:center; height:22px; padding:0 8px; border-radius:999px; background:rgba(16,185,129,0.12); color:#047857; font-size:11px; font-weight:500; white-space:nowrap; flex-shrink:0; margin-left:auto; }
+.zhifa-module--unified .zf-inline-reset { border:0; background:transparent; padding:0; color:var(--t-accent-text, var(--ac, #5A7CFF)); font-size:12px; cursor:pointer; }
+.zhifa-module--unified .zf-inline-reset:hover { text-decoration:underline; background:transparent; }
+.zhifa-module--unified .zf-daily-columns { height:172px; gap:8px; padding-top:6px; }
+:root .app-shell-v2 .zhifa-module.zhifa-module--unified button.zf-daily-col,
+:root .zhifa-module.zhifa-module--unified button.zf-daily-col { border:0; background:transparent; box-shadow:none; padding:4px 2px 0; border-radius:8px; cursor:pointer; color:inherit; }
+:root .app-shell-v2 .zhifa-module.zhifa-module--unified button.zf-daily-col:hover,
+:root .zhifa-module.zhifa-module--unified button.zf-daily-col:hover { background:var(--t-bg-sunken, #F7F8FA); }
+:root .app-shell-v2 .zhifa-module.zhifa-module--unified button.zf-daily-col.is-selected,
+:root .zhifa-module.zhifa-module--unified button.zf-daily-col.is-selected { background:var(--t-accent-tint, rgba(90,124,255,0.1)); }
+.zhifa-module--unified .zf-daily-col.is-zero .feedback-dashboard__column-track { opacity:0.45; }
+.zhifa-module--unified .zf-daily-tick { font-size:11px; color:var(--t-text-secondary); margin-top:6px; font-variant-numeric:tabular-nums; }
+:root .app-shell-v2 .zhifa-module.zhifa-module--unified .feedback-topics__list button,
+:root .zhifa-module.zhifa-module--unified .feedback-topics__list button { background:transparent; box-shadow:none; padding:0; border-radius:0; text-align:left; }
+:root .app-shell-v2 .zhifa-module.zhifa-module--unified .feedback-topics__list button:hover,
+:root .zhifa-module.zhifa-module--unified .feedback-topics__list button:hover { background:transparent; color:var(--t-accent-text, var(--ac, #5A7CFF)); }
+:root .zhifa-module--unified .feedback-topics__list button small { display:block; margin-top:2px; font-size:12px; font-weight:400; color:var(--t-text-secondary); }
+.zhifa-module--unified .zf-timeline-pane { min-width:0; max-height:460px; overflow:auto; padding-right:4px; display:grid; gap:16px; align-content:start; }
+.zhifa-module--unified .zf-day-group__head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; padding-bottom:6px; border-bottom:1px solid var(--t-line-hairline); margin-bottom:4px; }
+.zhifa-module--unified .zf-day-group__head strong { font-size:13px; color:var(--t-text-primary); }
+.zhifa-module--unified .zf-day-group__head span { font-size:12px; color:var(--t-text-secondary); }
+.zhifa-module--unified .zf-timeline-list { list-style:none; margin:0; padding:0; }
+.zhifa-module--unified .zf-timeline-row { display:flex; align-items:center; gap:10px; padding:9px 4px; border-bottom:1px solid var(--t-line-hairline); font-size:13px; }
+.zhifa-module--unified .zf-timeline-row:last-child { border-bottom:0; }
+.zhifa-module--unified .zf-timeline-time { font-variant-numeric:tabular-nums; font-weight:600; color:var(--t-text-primary); width:44px; flex-shrink:0; }
+.zhifa-module--unified .zf-timeline-title { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--t-text-primary); }
+.zhifa-module--unified .zf-log-list { list-style:none; margin:0; padding:0; max-height:300px; overflow:auto; }
+.zhifa-module--unified .zf-log-row { display:flex; align-items:center; gap:10px; padding:9px 0; border-bottom:1px solid var(--t-line-hairline); font-size:13px; }
+.zhifa-module--unified .zf-log-row:last-child { border-bottom:0; }
+.zhifa-module--unified .zf-log-msg { min-width:0; flex:1; overflow-wrap:anywhere; }
 @media(max-width:800px) {
   .zhifa-module--unified .zf-topbar { padding:10px 16px; }
 }

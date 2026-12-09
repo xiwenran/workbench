@@ -773,9 +773,45 @@ fn zhifa_scheduler_view(
     let scheduled_tasks = queued.iter().map(|job| json!({
         "recordId": job.approval.record_id,
         "title": job.title,
+        "account": job.account,
+        "platform": job.approval.platform,
         "publishTime": job.due_at,
         "remainingMs": job.due_at.saturating_sub(now).max(0)
     })).collect::<Vec<_>>();
+    let mut active_jobs = queue.into_iter()
+        .flat_map(|queue| queue.jobs.values())
+        .filter(|job| {
+            job.approval.project_id == project
+                && matches!(job.phase, Phase::Running | Phase::Following | Phase::Review)
+        })
+        .collect::<Vec<_>>();
+    active_jobs.sort_by_key(|job| {
+        let rank = match job.phase {
+            Phase::Running => 0u8,
+            Phase::Following => 1,
+            Phase::Review => 2,
+            _ => 3,
+        };
+        (rank, job.due_at)
+    });
+    let review_count = active_jobs.iter().filter(|job| job.phase == Phase::Review).count();
+    let active_jobs_json = active_jobs.iter().map(|job| {
+        let phase_name = match job.phase {
+            Phase::Running => "running",
+            Phase::Following => "following",
+            Phase::Review => "review",
+            _ => "other",
+        };
+        json!({
+            "recordId": job.approval.record_id,
+            "title": job.title,
+            "account": job.account,
+            "platform": job.approval.platform,
+            "phase": phase_name,
+            "message": job.message,
+            "publishTime": job.due_at
+        })
+    }).collect::<Vec<_>>();
     let recent_logs = queue.into_iter().flat_map(|queue| queue.logs.iter().rev())
         .filter(|entry| entry.project == project).take(25).collect::<Vec<_>>();
     let progress = if progress.is_null() {
@@ -792,6 +828,8 @@ fn zhifa_scheduler_view(
         "nextCheck": if running { policy::next_check(&settings["schedule"], now) } else { None },
         "scheduledCount": scheduled_tasks.len(),
         "scheduledTasks": scheduled_tasks,
+        "activeJobs": active_jobs_json,
+        "reviewCount": review_count,
         "recoveryRequired": [],
         "schedule": settings["schedule"],
         "scheduleRevision": settings["revision"],
