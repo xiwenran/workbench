@@ -33,8 +33,9 @@ test("发布排期以账号数据同款看板展示：概况卡、多条进度�
       activeJobs: [
         { recordId: "a1", title: "赤壁赋课件", account: "示例账号A", platform: "xiaohongshu", phase: "running", message: "正在提交" },
         { recordId: "a2", title: "劝学课件", account: "示例账号C", platform: "xiaohongshu", phase: "following", message: "等待平台回执" },
+        { recordId: "a3", title: "已删测试笔记", account: "示例账号B", platform: "xiaohongshu", phase: "review", message: "飞书原记录已删除或移出当前数据表，已跳过核对" },
       ],
-      reviewCount: 0,
+      reviewCount: 1,
       recentLogs: [
         { level: "info", time: new Date(now - 60_000).toISOString(), message: "定时检查完成：2 条待发布" },
         { level: "info", time: new Date(now - 120_000).toISOString(), message: "小红书（示例账号A）《登泰山记》发布成功" },
@@ -55,7 +56,8 @@ test("发布排期以账号数据同款看板展示：概况卡、多条进度�
     assert.ok(document.querySelector('[aria-label="当前处理进度"]'));
     assert.match(document.body.textContent!, /赤壁赋课件/);
     assert.match(document.body.textContent!, /劝学课件/);
-    assert.match(document.body.textContent!, /未来排期节奏/);
+    assert.doesNotMatch(document.body.textContent!, /已删测试笔记/, "飞书原记录已删除不作为待核对异常刷屏");
+    assert.doesNotMatch(document.body.textContent!, /未来排期节奏/, "已移除冗余按日柱状图模块");
     assert.match(document.body.textContent!, /排期明细与账号分布/);
     assert.match(document.body.textContent!, /15 分钟后/);
     assert.doesNotMatch(document.body.textContent!, /定时检查完成/, "默认折叠心跳刷屏日志");

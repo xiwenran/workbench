@@ -55,6 +55,10 @@ function isHeartbeatLog(message: string): boolean {
   return /定时检查完成|尚未到点|暂无到期|无待发任务|心跳|轮询完成/.test(message);
 }
 
+function isDeletedFeishuRecord(message?: string): boolean {
+  return Boolean(message && message.includes("飞书原记录已删除或移出当前数据表"));
+}
+
 function logBadge(level: string, message: string): { label: string; tone: "ok" | "error" | "info" | "muted" } {
   if (level === "error" || /失败|异常|拦截|过期|未通过/.test(message)) return { label: "失败", tone: "error" };
   if (/发布成功|已完成|已发布/.test(message)) return { label: "成功", tone: "ok" };
@@ -77,7 +81,7 @@ export function ZhifaScheduleDashboard({
   scheduler?: ZhifaSchedulerStatus;
 }) {
   const [selectedAccount, setSelectedAccount] = useState("all");
-  const [selectedDay, setSelectedDay] = useState<string>("all");
+  const [showAllReviews, setShowAllReviews] = useState(false);
   const [showAllLogs, setShowAllLogs] = useState(false);
 
   const now = Date.now();
@@ -88,26 +92,43 @@ export function ZhifaScheduleDashboard({
   const totalCount = scheduler?.scheduledCount ?? tasks.length;
 
   const activeJobs: ZhifaActiveJob[] = useMemo(() => {
-    if (scheduler?.activeJobs?.length) return scheduler.activeJobs;
-    const cp = scheduler?.currentProgress;
-    if (cp && cp.stage && cp.stage !== "idle") {
-      return [
-        {
-          recordId: cp.recordId || "active",
-          title: cp.title || "当前任务",
-          account: cp.account,
-          platform: cp.platform,
-          phase: cp.stage === "failed" || cp.stage === "review" ? "review" : cp.stage === "publishing" ? "running" : "following",
-          message: cp.detail,
-        },
-      ];
-    }
-    return [];
+    const raw: ZhifaActiveJob[] = scheduler?.activeJobs?.length
+      ? scheduler.activeJobs
+      : (() => {
+          const cp = scheduler?.currentProgress;
+          if (cp && cp.stage && cp.stage !== "idle") {
+            return [
+              {
+                recordId: cp.recordId || "active",
+                title: cp.title || "当前任务",
+                account: cp.account,
+                platform: cp.platform,
+                phase:
+                  cp.stage === "failed" || cp.stage === "review"
+                    ? "review"
+                    : cp.stage === "publishing"
+                      ? "running"
+                      : "following",
+                message: cp.detail,
+              },
+            ];
+          }
+          return [];
+        })();
+    return raw.filter(job => !(job.phase === "review" && isDeletedFeishuRecord(job.message)));
   }, [scheduler?.activeJobs, scheduler?.currentProgress]);
 
-  const runningCount = activeJobs.filter(job => job.phase === "running" || job.phase === "publishing").length;
-  const followingCount = activeJobs.filter(job => job.phase === "following" || job.phase === "checking").length;
-  const reviewCount = scheduler?.reviewCount ?? activeJobs.filter(job => job.phase === "review").length;
+  const processingJobs = useMemo(
+    () => activeJobs.filter(job => job.phase !== "review" && job.phase !== "failed"),
+    [activeJobs],
+  );
+  const reviewJobs = useMemo(
+    () => activeJobs.filter(job => job.phase === "review" || job.phase === "failed"),
+    [activeJobs],
+  );
+  const runningCount = processingJobs.filter(job => job.phase === "running" || job.phase === "publishing").length;
+  const followingCount = processingJobs.length - runningCount;
+  const reviewCount = reviewJobs.length;
 
   // 按账号统计待发布分布
   const accountStats = useMemo(() => {
@@ -127,7 +148,7 @@ export function ZhifaScheduleDashboard({
   const effectiveAccount =
     selectedAccount === "all" || accountStats.some(a => a.name === selectedAccount) ? selectedAccount : "all";
 
-  const accountFilteredTasks = useMemo(
+  const visibleTasks = useMemo(
     () =>
       effectiveAccount === "all"
         ? tasks
@@ -135,41 +156,9 @@ export function ZhifaScheduleDashboard({
     [tasks, effectiveAccount],
   );
 
-  // 按北京自然日汇总柱状图（含中间空白日期以便一眼看出断档）
-  const dailyChart = useMemo(() => {
-    const counts = new Map<string, number>();
-    let minDay = todayKey;
-    let maxDay = todayKey;
-    for (const task of accountFilteredTasks) {
-      const key = beijingDayKey(task.publishTime);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-      if (key < minDay) minDay = key;
-      if (key > maxDay) maxDay = key;
-    }
-    if (!accountFilteredTasks.length) return [];
-    const startMs = Date.parse(`${minDay}T00:00:00+08:00`);
-    const endMs = Date.parse(`${maxDay}T00:00:00+08:00`);
-    const spanDays = Math.min(21, Math.max(1, Math.round((endMs - startMs) / DAY_MS) + 1));
-    const points: { dayKey: string; count: number }[] = [];
-    for (let i = 0; i < spanDays; i++) {
-      const key = beijingDayKey(startMs + i * DAY_MS);
-      points.push({ dayKey: key, count: counts.get(key) ?? 0 });
-    }
-    return points;
-  }, [accountFilteredTasks, todayKey]);
-
-  const maxDailyCount = Math.max(1, ...dailyChart.map(p => p.count));
   const todayCount = tasks.filter(t => beijingDayKey(t.publishTime) === todayKey).length;
   const tomorrowCount = tasks.filter(t => beijingDayKey(t.publishTime) === tomorrowKey).length;
   const namedAccountCount = accountStats.filter(a => a.name !== "未标记账号").length;
-
-  const visibleTasks = useMemo(
-    () =>
-      selectedDay === "all"
-        ? accountFilteredTasks
-        : accountFilteredTasks.filter(task => beijingDayKey(task.publishTime) === selectedDay),
-    [accountFilteredTasks, selectedDay],
-  );
 
   // 右侧按日期分组时间轴
   const dayGroups = useMemo(() => {
@@ -190,6 +179,7 @@ export function ZhifaScheduleDashboard({
   );
   const hiddenHeartbeatCount = allLogs.length - allLogs.filter(log => !isHeartbeatLog(log.message)).length;
   const maxAccountCount = Math.max(1, ...accountStats.map(a => a.count));
+  const visibleReviews = showAllReviews ? reviewJobs : reviewJobs.slice(0, 3);
 
   return (
     <div className="feedback-dashboard zf-dashboard" aria-label="发布排期看板">
@@ -204,9 +194,9 @@ export function ZhifaScheduleDashboard({
         </div>
         <div className="feedback-dashboard__stat">
           <span>处理中 / 等回执</span>
-          <strong>{activeJobs.length.toLocaleString("zh-CN")}</strong>
+          <strong>{processingJobs.length.toLocaleString("zh-CN")}</strong>
           <small>
-            {activeJobs.length ? `正在发 ${runningCount} · 等回执 ${followingCount}` : "当前空闲"}
+            {processingJobs.length ? `正在发 ${runningCount} · 等回执 ${followingCount}` : "当前空闲"}
           </small>
         </div>
         <div className="feedback-dashboard__stat">
@@ -221,15 +211,15 @@ export function ZhifaScheduleDashboard({
         </div>
       </div>
 
-      {/* 2. 多条处理中 / 等回执 / 待核对智能横幅（空闲自动隐藏） */}
-      {activeJobs.length > 0 && (
+      {/* 2. 多条处理中 / 等回执进度横幅（空闲自动隐藏） */}
+      {processingJobs.length > 0 && (
         <section className="feedback-dashboard__chart zf-active-section" aria-label="当前处理进度">
           <div className="feedback-dashboard__heading">
             <h4>当前处理进度</h4>
             <span>发笔记串行执行，等待平台回执可同时有多条</span>
           </div>
           <ul className="zf-active-list">
-            {activeJobs.map(job => {
+            {processingJobs.map(job => {
               const info = phaseInfo(job.phase);
               return (
                 <li key={`${job.recordId}:${job.phase}`} className={`zf-active-row zf-active-row--${info.tone}`}>
@@ -244,61 +234,41 @@ export function ZhifaScheduleDashboard({
         </section>
       )}
 
-      <div className="feedback-dashboard__charts">
-        {/* 3. 未来排期节奏按日柱状图（对齐「账号数据 → 发布数量」） */}
-        <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="排期节奏">
+      {/* 2b. 待核对异常紧凑区（仅展示真实需核对异常，默认最多 3 条防霸屏） */}
+      {reviewJobs.length > 0 && (
+        <section className="feedback-dashboard__chart zf-review-section" aria-label="待核对异常">
           <div className="feedback-dashboard__heading">
-            <h4>未来排期节奏</h4>
+            <h4>待核对异常（{reviewJobs.length} 条）</h4>
             <span>
-              按日 · 北京时间（点击柱子可筛选当天）
-              {selectedDay !== "all" && (
-                <>
-                  {" · "}
-                  <button type="button" className="zf-inline-reset" onClick={() => setSelectedDay("all")}>
-                    查看全部日期
-                  </button>
-                </>
+              {reviewJobs.length > 3 ? (
+                <button type="button" className="zf-inline-reset" onClick={() => setShowAllReviews(v => !v)}>
+                  {showAllReviews ? "收起异常列表" : `展开其余 ${reviewJobs.length - 3} 条`}
+                </button>
+              ) : (
+                "请先核对原平台状态再决定是否补发"
               )}
             </span>
           </div>
-          {dailyChart.length ? (
-            <>
-              <div className="feedback-dashboard__columns zf-daily-columns" role="list" aria-label="每日待发布数量">
-                {dailyChart.map(point => {
-                  const active = selectedDay === point.dayKey;
-                  const pctHeight = point.count > 0 ? Math.max(8, (point.count / maxDailyCount) * 100) : 0;
-                  return (
-                    <button
-                      type="button"
-                      key={point.dayKey}
-                      role="listitem"
-                      aria-pressed={active}
-                      className={`feedback-dashboard__column zf-daily-col${active ? " is-selected" : ""}${point.count === 0 ? " is-zero" : ""}`}
-                      onClick={() => setSelectedDay(current => (current === point.dayKey ? "all" : point.dayKey))}
-                      title={`${point.dayKey}：${point.count} 条待发布`}
-                    >
-                      <span className="feedback-dashboard__column-value">{point.count || ""}</span>
-                      <span className="feedback-dashboard__column-track">
-                        <i style={{ height: `${pctHeight}%` }} />
-                      </span>
-                      <span className="zf-daily-tick">{shortDayTick(point.dayKey)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          ) : (
-            <p className="feedback-dashboard__empty">当前没有排队中的笔记。</p>
-          )}
+          <ul className="zf-active-list">
+            {visibleReviews.map(job => (
+              <li key={`${job.recordId}:review`} className="zf-active-row zf-active-row--review">
+                <span className="zf-badge zf-badge--review">待核对</span>
+                {job.account && <span className="zf-account-tag">{job.account}</span>}
+                <span className="zf-active-row__title">{job.title || job.recordId}</span>
+                {job.message && <small className="zf-active-row__msg">{job.message}</small>}
+              </li>
+            ))}
+          </ul>
         </section>
+      )}
 
-        {/* 4. 左账号分布 + 右按日期分组时间轴（对齐「账号数据 → 选题表现与变化」） */}
+      <div className="feedback-dashboard__charts">
+        {/* 3. 左账号分布 + 右按日期分组时间轴（对齐「账号数据 → 选题表现与变化」） */}
         <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="账号排期分布与时间轴">
           <div className="feedback-dashboard__heading">
             <h4>排期明细与账号分布</h4>
             <span>
               {effectiveAccount === "all" ? "全部账号" : effectiveAccount}
-              {selectedDay !== "all" ? ` · ${beijingDayLabel(selectedDay, todayKey, tomorrowKey)}` : ""}
               {` · 共 ${visibleTasks.length} 条`}
             </span>
           </div>
@@ -338,7 +308,7 @@ export function ZhifaScheduleDashboard({
                   ))}
                 </ul>
               </div>
-              <div className="zf-timeline-pane">
+              <div key={effectiveAccount} className="zf-timeline-pane">
                 {dayGroups.length ? (
                   dayGroups.map(([dayKey, items]) => (
                     <div key={dayKey} className="zf-day-group">

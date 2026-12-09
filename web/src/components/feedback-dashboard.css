@@ -65,3 +65,38 @@
   .feedback-dashboard__cards { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .feedback-dashboard__stat strong { font-size: 21px; }
 }
+
+/* 看板统一微动效（账号数据 / 店铺数据 / 发布排期共用）：GPU 合成、克制不打扰 */
+@keyframes fd-card-in { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: translateZ(0); } }
+@keyframes fd-col-grow { from { opacity: 0.25; transform: scaleY(0); } to { opacity: 1; transform: scaleY(1); } }
+@keyframes fd-bar-grow { from { opacity: 0.35; transform: scaleX(0); } to { opacity: 1; transform: scaleX(1); } }
+
+.feedback-dashboard__cards > .feedback-dashboard__stat { animation: fd-card-in 260ms var(--m-out, cubic-bezier(0.215,0.61,0.355,1)) both; }
+.feedback-dashboard__cards > .feedback-dashboard__stat:nth-child(2) { animation-delay: 40ms; }
+.feedback-dashboard__cards > .feedback-dashboard__stat:nth-child(3) { animation-delay: 80ms; }
+.feedback-dashboard__cards > .feedback-dashboard__stat:nth-child(4) { animation-delay: 120ms; }
+.feedback-dashboard__cards > .feedback-dashboard__stat:nth-child(n+5) { animation-delay: 150ms; }
+.feedback-dashboard__charts > .feedback-dashboard__chart { animation: fd-card-in 280ms var(--m-out, cubic-bezier(0.215,0.61,0.355,1)) 60ms both; }
+.feedback-dashboard__column-track i { transform-origin: bottom; animation: fd-col-grow 320ms var(--m-out, cubic-bezier(0.215,0.61,0.355,1)) both; transition: height 220ms var(--m-out, cubic-bezier(0.215,0.61,0.355,1)); }
+.feedback-dashboard__column:nth-child(2) .feedback-dashboard__column-track i { animation-delay: 30ms; }
+.feedback-dashboard__column:nth-child(3) .feedback-dashboard__column-track i { animation-delay: 60ms; }
+.feedback-dashboard__column:nth-child(4) .feedback-dashboard__column-track i { animation-delay: 90ms; }
+.feedback-dashboard__column:nth-child(5) .feedback-dashboard__column-track i { animation-delay: 120ms; }
+.feedback-dashboard__column:nth-child(n+6) .feedback-dashboard__column-track i { animation-delay: 150ms; }
+.feedback-dashboard__track > span { transform-origin: left; animation: fd-bar-grow 340ms var(--m-out, cubic-bezier(0.215,0.61,0.355,1)) both; transition: width 260ms var(--m-out, cubic-bezier(0.215,0.61,0.355,1)); }
+.feedback-dashboard__bars li:nth-child(2) .feedback-dashboard__track > span { animation-delay: 35ms; }
+.feedback-dashboard__bars li:nth-child(3) .feedback-dashboard__track > span { animation-delay: 70ms; }
+.feedback-dashboard__bars li:nth-child(4) .feedback-dashboard__track > span { animation-delay: 105ms; }
+.feedback-dashboard__bars li:nth-child(5) .feedback-dashboard__track > span { animation-delay: 140ms; }
+.feedback-dashboard__bars li:nth-child(n+6) .feedback-dashboard__track > span { animation-delay: 175ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .feedback-dashboard__cards > .feedback-dashboard__stat,
+  .feedback-dashboard__charts > .feedback-dashboard__chart,
+  .feedback-dashboard__column-track i,
+  .feedback-dashboard__track > span { animation: none; transition: none; }
+}
+:root.reduce-motion .feedback-dashboard__cards > .feedback-dashboard__stat,
+:root.reduce-motion .feedback-dashboard__charts > .feedback-dashboard__chart,
+:root.reduce-motion .feedback-dashboard__column-track i,
+:root.reduce-motion .feedback-dashboard__track > span { animation: none; transition: none; }

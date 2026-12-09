@@ -37,6 +37,12 @@ const QUEUE: &str = "publishing-scheduled-approvals.json";
 const FOLLOWUP_MS: i64 = 60_000;
 const MAX_FOLLOWUP_FAILURES: u8 = 3;
 const AUTOMATIC_PLATFORMS: [&str; 2] = ["xiaohongshu", "douyin"];
+const DELETED_FEISHU_RECORD_REASON: &str = "飞书原记录已删除或移出当前数据表";
+const DELETED_FEISHU_RECORD_CLOSED_MESSAGE: &str = "飞书原记录已删除，已自动结束排期";
+
+fn is_deleted_feishu_record(message: &str) -> bool {
+    message.contains(DELETED_FEISHU_RECORD_REASON)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::backend) enum ScheduleAction {
@@ -674,6 +680,11 @@ fn request_recovery(
 ) -> usize {
     let mut count = 0;
     for job in queue.jobs.values_mut() {
+        if job.phase == Phase::Review && is_deleted_feishu_record(&job.message) {
+            job.phase = Phase::Cancelled;
+            job.message = DELETED_FEISHU_RECORD_CLOSED_MESSAGE.into();
+            continue;
+        }
         let eligible = matches!(job.phase, Phase::Queued | Phase::Review)
             || (job.phase == Phase::Completed && job.message == "发布失败，飞书已同步")
             || (manual_override && job.phase == Phase::RetryQueued && !job.manual_override);
@@ -783,6 +794,7 @@ fn zhifa_scheduler_view(
         .filter(|job| {
             job.approval.project_id == project
                 && matches!(job.phase, Phase::Running | Phase::Following | Phase::Review)
+                && !(job.phase == Phase::Review && is_deleted_feishu_record(&job.message))
         })
         .collect::<Vec<_>>();
     active_jobs.sort_by_key(|job| {
@@ -857,6 +869,9 @@ fn execute_job(
         Ok(false) => {}
         Ok(true) => return transition(app_data, job, Phase::Queued, now + FOLLOWUP_MS,
             "飞书发布时间已变更，等待按新时间重排"),
+        Err(error) if is_deleted_feishu_record(&error) => return transition(
+            app_data, job, Phase::Cancelled, now, DELETED_FEISHU_RECORD_CLOSED_MESSAGE,
+        ),
         Err(error) => return transition(app_data, job, Phase::Queued, now + FOLLOWUP_MS,
             &format!("原排期暂无法核对：{error}")),
     }
@@ -909,6 +924,9 @@ fn execute_job(
         Err(_) if verified_change => transition(
             app_data, &running, Phase::Queued, now_ms() + FOLLOWUP_MS,
             "飞书发布时间已变更，等待按新时间重排",
+        ),
+        Err(error) if is_deleted_feishu_record(&error) => transition(
+            app_data, &running, Phase::Cancelled, now_ms(), DELETED_FEISHU_RECORD_CLOSED_MESSAGE,
         ),
         Err(error) => {
             if let Err(log_error) = schedule_log(app_data, &job.approval.project_id, "warn",
@@ -963,6 +981,9 @@ fn recover_job(backend: &Backend, dir: &Dir, job: &Job, guard: &impl Fn() -> Res
     }
     match result {
         Ok(reply) => handle_receipt(backend, &running, &reply["receipt"], guard),
+        Err(error) if is_deleted_feishu_record(&error) => transition(
+            app, &running, Phase::Cancelled, now_ms(), DELETED_FEISHU_RECORD_CLOSED_MESSAGE,
+        ),
         Err(error) => transition(app, &running, Phase::Review, now_ms(), &error),
     }
 }
@@ -1056,6 +1077,15 @@ fn follow(
 
 fn retry_followup(backend: &Backend, original: &Job, message: &str) -> Result<(), String> {
     policy::enabled(backend)?;
+    if is_deleted_feishu_record(message) {
+        return transition(
+            &backend.engine.app_data,
+            original,
+            Phase::Cancelled,
+            now_ms(),
+            DELETED_FEISHU_RECORD_CLOSED_MESSAGE,
+        );
+    }
     update_job(&backend.engine.app_data, original, |job| {
         job.followup_failures = job.followup_failures.saturating_add(1);
         job.message = message.to_owned();
@@ -1403,4 +1433,40 @@ fn feishu_reschedule_replaces_only_the_unsubmitted_original_and_persists_logs() 
         assert!(store_job(&mut queue, replacement.clone(), Some(changed())).is_err());
         assert_eq!(queue.jobs[&original.id].phase, phase);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn deleted_feishu_record_closes_review_and_skips_recovery() {
+    let now = 1_780_000_000_000;
+    let project = Uuid::new_v4().to_string();
+    let deleted = Job {
+        id: Uuid::new_v4().to_string(),
+        approval: Submit {
+            project_id: project.clone(),
+            id: Uuid::new_v4().to_string(),
+            record_id: "deleted-record".into(),
+            platform: "xiaohongshu".into(),
+            dispatch_fingerprint: Some("c".repeat(64)),
+            confirmed: Some(true),
+            approved_music: None,
+        },
+        account: "示例账号".into(),
+        title: "已删笔记".into(),
+        due_at: now - 60_000,
+        next_at: now - 60_000,
+        phase: Phase::Review,
+        message: "飞书原记录已删除或移出当前数据表，已跳过核对".into(),
+        followup_failures: 0,
+        manual_override: false,
+    };
+    let mut queue = Queue {
+        version: 1,
+        jobs: BTreeMap::from([(deleted.id.clone(), deleted.clone())]),
+        logs: Vec::new(),
+    };
+    let queued = request_recovery(&mut queue, &project, now, true, |_| true);
+    assert_eq!(queued, 0, "已删飞书记录不应再进入补发核对");
+    assert_eq!(queue.jobs[&deleted.id].phase, Phase::Cancelled);
+    assert_eq!(queue.jobs[&deleted.id].message, DELETED_FEISHU_RECORD_CLOSED_MESSAGE);
 }
