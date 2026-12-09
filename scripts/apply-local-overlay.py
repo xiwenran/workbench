@@ -22,7 +22,7 @@ sys.dont_write_bytecode = True
 
 PRODUCT_SKILLS = ("xiaohongshu-product-upload", "xiaohongshu-shop-ops", "baidu-netdisk")
 DEFAULT_APP = Path("/Applications/工作台.app")
-DEFAULT_APP_DATA = Path.home() / "Library/Application Support/工作台"
+DEFAULT_APP_DATA = Path.home() / ".config/content-workbench"
 
 
 def sha256_file(path: Path) -> str:
@@ -223,7 +223,7 @@ def apply_overlay(
         "rendererIndexSha256": index_sha,
         "syncedSkills": synced_skills,
         "restartRequired": True,
-        "message": "轻量热更新已写入 updates/active/，随时关闭并重新打开工作台即可生效（不中断当前定时发布）。",
+        "message": "轻量热更新已写入 ~/.config/content-workbench/updates/active/，随时关闭并重新打开工作台即可生效（不中断当前定时发布）。",
     }
 
 

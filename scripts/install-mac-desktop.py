@@ -196,7 +196,7 @@ def main():
     try:
         incoming.rename(live)
         verify_sign(live)
-        updates_root = Path.home() / "Library/Application Support/工作台/updates"
+        updates_root = cfg_root / "updates"
         for stale in ("active", "previous", "state.json"):
             target = updates_root / stale
             if target.exists():
