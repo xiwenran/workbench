@@ -351,10 +351,14 @@ fn prepare(
                         row.key.platform == batch.source.platform.key() && row.key.record_id == id
                     })
                     .ok_or("飞书回读超出准备范围")?;
-                let old_snapshot =
-                    json!({"scopeHash":old.scope_hash,"recordFingerprint":old.fingerprint});
+                let old_snapshot = json!({
+                    "scopeHash":old.scope_hash,
+                    "recordFingerprint":old.fingerprint,
+                    "coreFingerprint":old.core_fingerprint,
+                    "serverModifiedTime":old.server_modified_time,
+                });
                 let scope = batch.source.scope_hash(id)?;
-                let gate = facts.record(&batch.source, id);
+                let gate = facts.record(&batch.source, id, remote);
                 let current = project_row(
                     batch.source.platform,
                     remote,

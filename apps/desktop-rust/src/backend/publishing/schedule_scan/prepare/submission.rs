@@ -5,8 +5,8 @@ use super::{
 use crate::backend::{
     publishing::{
         schedule_scan::attempt::{
-            check_retry_basis, submit_checked, submit_receipted, FinalOutcome, RetryEvidence,
-            RetryRound, Snapshot, State, WireReceipt,
+            check_retry_basis, submit_checked, submit_new_round, submit_receipted, FinalOutcome,
+            RetryEvidence, RetryRound, Snapshot, State, WireReceipt,
         },
         yixiaoer::{
             receipts::{lookup_recovery, Recovery},
@@ -260,13 +260,23 @@ fn submit_inner(
     {
         return Err("原回执属于其他发布渠道，请核对原尝试".into());
     }
-    if !recovering && facts()?.record(&batch.source, &key.record_id)?.is_some() {
-        return Err("已有发布尝试或其他发布事实，请查询原回执".into());
+    let new_round = if recovering {
+        false
+    } else {
+        let facts = facts()?;
+        let record = batch.source.records.first().ok_or("飞书原记录已不存在")?;
+        if facts.record(&batch.source, &key.record_id, record)?.is_some() {
+            return Err("已有发布尝试或其他发布事实，请查询原回执".into());
+        }
+        facts.has_attempt_state(&batch.source, &key.record_id)?
+    };
+    if new_round && send && !scheduled {
+        return Err("飞书已重设为待发布，请通过原排期队列发布新一轮".into());
     }
     let original = if previous.is_some() {
-        original_record(&batch, row)?
+        original_record(&batch.source, row)?
     } else {
-        ready_record(&batch, row)?
+        ready_record(&batch.source, row)?
     };
     let source_title = original["title"]
         .as_str()
@@ -291,6 +301,7 @@ fn submit_inner(
         Platform::Xiaohongshu => "xiaohongshuStatus",
         Platform::Douyin => "douyinStatus",
     };
+    let observed_version = original["serverModifiedTime"].as_i64();
     let snapshot = Snapshot {
         status: original[status_key]
             .as_str()
@@ -299,7 +310,7 @@ fn submit_inner(
         account_id: &row.account_id,
         account_name: &row.account,
         content_hash: &digest,
-        observed_version: original["serverModifiedTime"].as_i64(),
+        observed_version,
     };
     let response = |receipt: Value| {
         json!({"projectId":request.project_id,"id":request.id,"recordId":key.record_id,
@@ -429,13 +440,7 @@ fn submit_inner(
     let verify_remote = || {
         let latest =
             feishu::MediaBatch::open(backend, platform, std::slice::from_ref(&key.record_id))?;
-        let record = original_record(&latest, row)?;
-        if record["serverModifiedTime"] != original["serverModifiedTime"]
-            || record["recordFingerprint"] != original["recordFingerprint"]
-        {
-            return Err("飞书原图文或版本已变化，请重新核对".into());
-        }
-        Ok(())
+        verify_remote_snapshot(&latest.source, row, observed_version)
     };
     if let Some(found) = recovered_without_attempt {
         let _prevent_cancel = store.lock()?;
@@ -458,7 +463,7 @@ fn submit_inner(
     }
     if let (Some(previous), Some(evidence)) = (&previous, &evidence) {
         check_retry_basis(previous, &snapshot, evidence)?;
-    } else if recovering && facts()?.record(&batch.source, &key.record_id)?.is_some() {
+    } else if recovering && facts()?.record(&batch.source, &key.record_id, original)?.is_some() {
         return Err("已有其他发布事实，请核对原回执后再补发".into());
     }
     let record_account_failure = scheduled && platform == Platform::Xiaohongshu;
@@ -519,9 +524,11 @@ fn submit_inner(
     if approved != Some(approval.as_str()) {
         return Err("发布账号、配乐或准备清单已变化，请重新确认".into());
     }
+    ready_record(&batch.source, row)?;
     if account_failure.is_some() {
         let _prevent_cancel = store.lock()?;
-        let receipt = submit_checked(
+        let checked = if new_round { submit_new_round } else { submit_checked };
+        let receipt = checked(
             &backend.engine.app_data,
             &project,
             &request.project_id,
@@ -596,6 +603,10 @@ fn submit_inner(
         through_commit()?;
         Ok(None)
     };
+    let before_wire = || {
+        through_commit()?;
+        verify_remote()
+    };
     let post = || match sender.post_once(&payload.borrow()) {
         SubmissionReceipt::Accepted(id) => WireReceipt::Accepted(id),
         SubmissionReceipt::Rejected {
@@ -620,11 +631,12 @@ fn submit_inner(
                 snapshot,
             },
             || verify_before_claim().map(|_| ()),
-            &through_commit,
+            before_wire,
             post,
         )?
     } else {
-        submit_checked(
+        let checked = if new_round { submit_new_round } else { submit_checked };
+        checked(
             &backend.engine.app_data,
             &project,
             &request.project_id,
@@ -634,7 +646,7 @@ fn submit_inner(
             None,
             &through_commit,
             verify_before_claim,
-            &through_commit,
+            before_wire,
             || Ok(post()),
         )?
     };
@@ -644,36 +656,45 @@ fn submit_inner(
 }
 
 pub(super) fn ready_record<'a>(
-    batch: &'a feishu::MediaBatch,
+    source: &'a feishu::ScanSource,
     prepared: &PlanRow,
 ) -> Result<&'a Value, String> {
-    let remote = original_record(batch, prepared)?;
-    let status = match batch.source.platform {
+    let remote = original_record(source, prepared)?;
+    let status = match source.platform {
         Platform::Xiaohongshu => "xiaohongshuStatus",
         Platform::Douyin => "douyinStatus",
     };
     if remote[status] != "待发布" {
         return Err("飞书该条已标记发布或非待发布状态，已跳过补发".into());
     }
-    if remote["recordFingerprint"] != prepared.fingerprint {
+    if !prepared.matches_fingerprint(remote) {
         return Err("飞书原图文内容或附件已更新，请重新扫描排期".into());
     }
     Ok(remote)
 }
 
+fn verify_remote_snapshot(
+    source: &feishu::ScanSource,
+    prepared: &PlanRow,
+    version: Option<i64>,
+) -> Result<(), String> {
+    let remote = ready_record(source, prepared)?;
+    if version.is_none() || remote["serverModifiedTime"].as_i64() != version {
+        return Err("飞书原图文或版本已变化，请重新核对".into());
+    }
+    Ok(())
+}
+
 fn original_record<'a>(
-    batch: &'a feishu::MediaBatch,
+    source: &'a feishu::ScanSource,
     prepared: &PlanRow,
 ) -> Result<&'a Value, String> {
     let id = &prepared.key.record_id;
-    let remote = batch.source.records.first().ok_or("飞书原记录已不存在")?;
-    let account = match batch.source.platform {
+    let remote = source.records.first().ok_or("飞书原记录已不存在")?;
+    let account = match source.platform {
         Platform::Xiaohongshu => "xiaohongshuAccount",
         Platform::Douyin => "douyinAccount",
     };
-    if remote["published"] == true {
-        return Err("飞书该条已标记发布，无需补发".into());
-    }
     if remote[account] != prepared.account {
         return Err("飞书发布账号已变更，请重新扫描排期".into());
     }
@@ -684,8 +705,8 @@ fn original_record<'a>(
         return Err("飞书排期时间已调整，请重新扫描排期".into());
     }
     if remote["recordId"] != *id
-        || batch.source.scope_hash(id)? != prepared.scope_hash
-        || (batch.source.platform == Platform::Xiaohongshu
+        || source.scope_hash(id)? != prepared.scope_hash
+        || (source.platform == Platform::Xiaohongshu
             && remote["xiaohongshuPublishChannel"] != prepared.channel)
         || remote["contentType"] != "图文"
     {
@@ -721,6 +742,8 @@ fn preview_confirmation_is_bound_to_the_original_platform_account() {
         publish_time: "2026-11-19T11:00:00Z".into(),
         scope_hash: "fixture".into(),
         fingerprint: "remote-fingerprint".into(),
+        core_fingerprint: None,
+        server_modified_time: None,
     };
     let plan = Plan {
         version: 1,
@@ -783,4 +806,44 @@ fn preview_confirmation_is_bound_to_the_original_platform_account() {
         original,
         fingerprint(&plan, row, ("author-a", "team-a", None), None, None).unwrap()
     );
+}
+
+#[cfg(test)]
+#[test]
+fn old_preparation_keeps_its_dispatch_fingerprint_and_passes_submission_checks() {
+    let mut source = feishu::ScanSource::fixture();
+    let scope = source.scope_hash("rec-example").unwrap();
+    let legacy = format!(r#"{{"version":1,"id":"plan-a","projectId":"project-a","scanId":"scan-a","createdAt":"2026-11-19T09:00:00Z","phase":"materials_ready","cancelledAt":null,"rows":[{{"key":{{"platform":"xiaohongshu","recordId":"rec-example"}},"title":"样例","account":"示例号","accountId":"account-a","channel":"蚁小二","publishTime":"2026-11-19T11:00:00Z","scopeHash":"{scope}","fingerprint":"legacy"}}]}}"#);
+    let plan: Plan = serde_json::from_str(&legacy).unwrap();
+    let mut plan_row = plan.rows.first().unwrap();
+    assert_eq!(serde_json::to_string(&plan).unwrap(), legacy);
+    let approval_bytes = format!(
+        r#"[{legacy},{{"platform":"xiaohongshu","recordId":"rec-example"}},["author-a","team-a",null]]"#
+    );
+    assert_eq!(
+        fingerprint(&plan, plan_row, ("author-a", "team-a", None), None, None).unwrap(),
+        format!("{:x}", Sha256::digest(approval_bytes))
+    );
+    source.records.push(json!({
+        "recordId":"rec-example","xiaohongshuAccount":"示例号","title":"样例",
+        "contentType":"图文","xiaohongshuPublishChannel":"蚁小二","publishTime":"2026-11-19T11:00:00Z",
+        "xiaohongshuStatus":"待发布","published":true,"recordFingerprint":"legacy",
+        "coreFingerprint":"core","serverModifiedTime":200
+    }));
+    assert!(ready_record(&source, plan_row).is_ok());
+    assert!(verify_remote_snapshot(&source, plan_row, Some(200)).is_ok());
+    assert!(verify_remote_snapshot(&source, plan_row, Some(199)).is_err());
+    assert!(verify_remote_snapshot(&source, plan_row, None).is_err());
+    source.records[0]["recordFingerprint"] = json!("only-note- or-other-status-changed");
+    assert!(ready_record(&source, plan_row).is_err());
+
+    let mut current = plan;
+    current.rows[0].core_fingerprint = Some("core".into());
+    plan_row = &current.rows[0];
+    assert!(ready_record(&source, plan_row).is_ok());
+    source.records[0]["xiaohongshuStatus"] = json!("已发布");
+    assert!(verify_remote_snapshot(&source, plan_row, Some(200)).is_err());
+    source.records[0]["xiaohongshuStatus"] = json!("待发布");
+    source.records[0]["coreFingerprint"] = json!("different-content");
+    assert!(verify_remote_snapshot(&source, plan_row, Some(200)).is_err());
 }

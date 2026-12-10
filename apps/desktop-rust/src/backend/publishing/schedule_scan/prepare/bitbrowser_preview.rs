@@ -200,9 +200,9 @@ fn prepare(
 
     current()?;
     let remote = feishu::MediaBatch::open(backend, Platform::Xiaohongshu, &[record.into()])?;
-    let record_view = super::submission::ready_record(&remote, row)?;
+    let record_view = super::submission::ready_record(&remote.source, row)?;
     let facts = Facts::open(&backend.engine.app_data, &project, project_id)?;
-    if facts.record(&remote.source, record)?.is_some() {
+    if facts.record(&remote.source, record, record_view)?.is_some() {
         return Err("原记录已有发布事实，请先核对原任务".into());
     }
     let title = record_view["title"]
@@ -341,7 +341,7 @@ fn prepare(
                     account_current()?;
                     let latest =
                         feishu::MediaBatch::open(backend, Platform::Xiaohongshu, &[record.into()])?;
-                    super::submission::ready_record(&latest, row)?;
+                    super::submission::ready_record(&latest.source, row)?;
                     Ok(())
                 },
                 || match bitbrowser::publish_prepared(

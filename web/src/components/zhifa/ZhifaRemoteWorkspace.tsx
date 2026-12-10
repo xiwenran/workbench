@@ -84,7 +84,11 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
   const selectedNote = notes.find((note) => note.noteKey === workspace.state.selectedNoteKey);
   const noteDraft = selectedNote ? workspace.state.noteDrafts[selectedNote.noteKey] ?? { title: "", body: "", tags: [], imageIndexes: selectedNote.images.map((media) => media.imageIndex), skipped: false } : undefined;
   const remoteTopic = scan?.topics.find((topic) => `${topic.sourceId}:${topic.topic}` === workspace.state.activeTopic) ?? scan?.topics[0];
-  const filteredRecords = records.filter((record) => (!search || record.title.toLowerCase().includes(search.toLowerCase())) && (showCompleted || !record.published));
+  const filteredRecords = records.filter((record) => {
+    const recordPlatform = platformOfRecord(record) ?? platform;
+    const status = recordPlatform === "xiaohongshu" ? record.xiaohongshuStatus : record.douyinStatus;
+    return (!search || record.title.toLowerCase().includes(search.toLowerCase())) && (showCompleted || status !== "已发布");
+  });
   const recordGroups = new Map<string, ZhifaRecord[]>();
   for (const record of filteredRecords) {
     const key = `${record.xiaohongshuAccount ? `小红书：${record.xiaohongshuAccount}` : ""}${record.douyinAccount ? ` 抖音：${record.douyinAccount}` : ""}`.trim() || "未设置账号";

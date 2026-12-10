@@ -1088,6 +1088,34 @@ fn record(value: &Value, platform: Platform) -> Result<Value, String> {
         "{:x}",
         Sha256::digest(material.to_string().as_bytes())
     ));
+    let core_fields = [
+        "title",
+        "description",
+        "tags",
+        "contentType",
+        "xiaohongshuAccount",
+        "douyinAccount",
+        "xiaohongshuPublishChannel",
+        "publishTime",
+        "topic",
+        "musicKeyword",
+        "musicSongName",
+        "xiaohongshuCartSkuId",
+    ]
+    .into_iter()
+    .map(|key| &output[key])
+    .collect::<Vec<_>>();
+    let file_tokens = |key: &str| {
+        field(key)
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| &entry["file_token"])
+            .collect::<Vec<_>>()
+    };
+    let core = json!([core_fields, file_tokens("素材"), file_tokens("视频封面")]);
+    output["coreFingerprint"] =
+        json!(format!("{:x}", Sha256::digest(core.to_string().as_bytes())));
     Ok(output)
 }
 
@@ -1153,6 +1181,10 @@ fn publishing_preparation_batches_only_requested_records_with_stable_materials()
         Platform::Xiaohongshu,
     )
     .unwrap();
+    assert_eq!(
+        same["recordFingerprint"],
+        "a97b4201a0611ee45423f313b77399bf37e3be23fd9b11118a340a5f6d2daaee"
+    );
     assert_eq!(same["recordFingerprint"], twice["recordFingerprint"]);
     assert_ne!(same["recordFingerprint"], changed["recordFingerprint"]);
     let mut with_card = fixture("rec-one", "asset-a", "url-first");
@@ -1197,6 +1229,52 @@ fn publishing_preparation_batches_only_requested_records_with_stable_materials()
         Ok(Reply { status: 200, data })
     });
     assert!(wrong.is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn core_fingerprint_uses_business_fields_and_file_tokens() {
+    let raw = json!({"record_id":"rec-one","last_modified_time":100,"fields":{
+        "标题":"原文","发布时间":1795000000000_i64,"小红书账号":"样例号","小红书发布状态":"待发布",
+        "素材":[{"name":"图片.png","file_token":"asset-a","size":100,"type":"image/png"}],
+        "视频封面":[{"name":"封面.png","file_token":"cover-a"}]
+    }});
+    let original = record(&raw, Platform::Xiaohongshu).unwrap();
+    let mut workflow = raw.clone();
+    workflow["record_id"] = json!("rec-two");
+    workflow["last_modified_time"] = json!(200);
+    workflow["fields"]["小红书发布状态"] = json!("发布失败");
+    workflow["fields"]["抖音发布状态"] = json!("已发布");
+    workflow["fields"]["发布状态"] = json!("已发布");
+    workflow["fields"]["备注"] = json!("发布回执");
+    workflow["fields"]["素材"] = json!([
+        {"name":"新文件名.png","file_token":"asset-a","size":200,"type":"image/jpeg","tmp_url":"renewed"}
+    ]);
+    let changed = record(&workflow, Platform::Xiaohongshu).unwrap();
+    assert_ne!(changed["recordFingerprint"], original["recordFingerprint"]);
+    assert_eq!(changed["coreFingerprint"], original["coreFingerprint"]);
+
+    for (field, value) in [
+        ("标题", json!("新标题")),
+        ("正文", json!("新正文")),
+        ("标签", json!(["新标签"])),
+        ("内容类型", json!("视频")),
+        ("小红书账号", json!("新账号")),
+        ("抖音账号", json!("抖音账号")),
+        ("小红书发布渠道", json!("比特浏览器")),
+        ("发布时间", json!(1795000300000_i64)),
+        ("笔记主题", json!("新主题")),
+        ("配乐关键词", json!("钢琴")),
+        ("指定歌曲名", json!("样例歌曲")),
+        ("素材", json!([{"file_token":"asset-b"}])),
+        ("视频封面", json!([{"file_token":"cover-b"}])),
+        ("小红书挂车规格ID", json!("sku-1")),
+    ] {
+        let mut edited = raw.clone();
+        edited["fields"][field] = value;
+        let changed = record(&edited, Platform::Xiaohongshu).unwrap();
+        assert_ne!(changed["coreFingerprint"], original["coreFingerprint"], "{field}");
+    }
 }
 
 fn text(value: &Value) -> String {

@@ -516,7 +516,7 @@ mod tests {
         assert_eq!(ticket.turn, "turn-one");
         assert_eq!(
             preview_summary(&view, true),
-            json!({"status":"needs_confirmation","summary":{"ready":1},"failures":[]})
+            json!({"status":"needs_confirmation","previewId":id,"summary":{"ready":1},"failures":[]})
         );
         ticket.receipt.set(json!({"jobId":id})).unwrap();
         assert_eq!(

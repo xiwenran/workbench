@@ -1,5 +1,6 @@
 use super::{
-    legacy_bytes, now_ms, read_current, Facts, OrderedObject, SavedReceipt, INVALID, WRITE,
+    legacy_bytes, mark_final_sync_pending, now_ms, read_current, Facts, OrderedObject,
+    SavedReceipt, INVALID, WRITE,
 };
 use crate::backend::publishing::schedule_scan::attempt::{
     self, Attempt, Receipt, Snapshot, State, WireReceipt, FAILED_TASK,
@@ -75,6 +76,9 @@ impl Facts {
             item.replace("events", &events)?;
             item.replace("taskId", task_id)?;
             item.replace("state", &state)?;
+            if matches!(state, State::FailedConfirmed | State::Published) {
+                mark_final_sync_pending(&mut item)?;
+            }
             attempts.replace(&expected.attempt_id, &item)?;
             document.replace("attempts", &attempts)?;
             encode(&document).map(Some)
@@ -110,21 +114,14 @@ impl Facts {
             let mut attempts: OrderedObject = document.read("attempts")?;
             let mut permits: OrderedObject = document.read("permits")?;
             let prior: Value = serde_json::from_str(raw.get()).map_err(|_| INVALID)?;
+            let created_at = now_ms();
             if attempt::validated_attempts(&prior)?
                 .iter()
-                .any(|(id, entry)| {
-                    id != &expected.attempt_id && entry["state"] != "failed_confirmed"
-                })
-                || attempt::existing_attempt(root, |other, entry| {
-                    other.platform == scope.platform
-                        && other != &scope
-                        && entry["state"] != "failed_confirmed"
-                        && entry["snapshot"]["contentHash"] == snapshot.content_hash
-                })?
+                .any(|(id, entry)| id != &expected.attempt_id && !attempt::terminal(entry))
+                || attempt::duplicate_content(root, &scope, snapshot.content_hash, created_at)?
             {
                 return Err("其他发布尝试仍保留原内容，请核对后重试".into());
             }
-            let created_at = now_ms();
             let recovery = recovery_evidence(expected, &snapshot, &evidence, created_at)?;
             if matches!(evidence, RetryEvidence::Absent { .. })
                 && expected.state != "failed_confirmed"
@@ -230,10 +227,9 @@ fn recovery_evidence(
         RetryEvidence::Absent {
             task_list_hash,
             checked_at,
-        } if matches!(
-            expected.state.as_str(),
-            "unknown" | "submitting"
-        ) && expected.task_id.is_none() && attempt::hash_name(task_list_hash)
+        } if matches!(expected.state.as_str(), "unknown" | "submitting")
+            && expected.task_id.is_none()
+            && attempt::hash_name(task_list_hash)
             && (expected.created_at.unwrap_or(now)..=now).contains(checked_at)
             && expected
                 .created_at
@@ -302,6 +298,10 @@ fn recovery_evidence(
         return Err(MANUAL_REVIEW_CHANGED.into());
     }
 
+    if expected.state == "failed_confirmed" && !attempt::synced(&expected.sync) {
+        return Err("原发布失败尚未回写飞书，请先同步原回执".into());
+    }
+
     evidence_result
 }
 
@@ -355,8 +355,13 @@ mod tests {
         let mut deleted = sample_receipt("failed_confirmed", created_at);
         deleted.sync["state"] = json!("record_deleted");
         assert_eq!(
-            recovery_evidence(&deleted, &sample_snapshot(created_at - 60_000), &evidence, now)
-                .unwrap_err(),
+            recovery_evidence(
+                &deleted,
+                &sample_snapshot(created_at - 60_000),
+                &evidence,
+                now
+            )
+            .unwrap_err(),
             "飞书原记录已删除或移出当前数据表"
         );
 
@@ -398,8 +403,13 @@ mod tests {
         let mut with_write = sample_receipt("failed_confirmed", created_at);
         with_write.sync["feishuWrite"] = json!({"status": "发布中"});
         assert_eq!(
-            recovery_evidence(&with_write, &rescheduled, &RetryEvidence::ConfirmedFailure, now)
-                .unwrap_err(),
+            recovery_evidence(
+                &with_write,
+                &rescheduled,
+                &RetryEvidence::ConfirmedFailure,
+                now
+            )
+            .unwrap_err(),
             MANUAL_REVIEW_CHANGED
         );
 
@@ -410,8 +420,13 @@ mod tests {
             profile_id: "prof-1".into(),
         });
         assert_eq!(
-            recovery_evidence(&with_browser, &rescheduled, &RetryEvidence::ConfirmedFailure, now)
-                .unwrap_err(),
+            recovery_evidence(
+                &with_browser,
+                &rescheduled,
+                &RetryEvidence::ConfirmedFailure,
+                now
+            )
+            .unwrap_err(),
             MANUAL_REVIEW_CHANGED
         );
 
@@ -424,5 +439,20 @@ mod tests {
             recovery_evidence(&too_fresh, &rescheduled, &absent, now).unwrap_err(),
             MANUAL_REVIEW_CHANGED
         );
+    }
+
+    #[test]
+    fn confirmed_failure_must_be_synced_before_retry() {
+        let now = 1_780_000_600_000;
+        let created_at = now - 600_000;
+        let mut failed = sample_receipt("failed_confirmed", created_at);
+        let snapshot = sample_snapshot(created_at - 60_000);
+        let evidence = RetryEvidence::ConfirmedFailure;
+        assert_eq!(
+            recovery_evidence(&failed, &snapshot, &evidence, now).unwrap_err(),
+            "原发布失败尚未回写飞书，请先同步原回执"
+        );
+        failed.sync["state"] = json!("synced");
+        assert!(recovery_evidence(&failed, &snapshot, &evidence, now).is_ok());
     }
 }

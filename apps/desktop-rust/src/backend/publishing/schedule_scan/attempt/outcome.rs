@@ -1,8 +1,11 @@
 use super::{
-    acquire, child, digest, directory, hash_name, now_ms, release, root_is_current, save,
-    validated_attempts, Facts, SavedReceipt, INVALID, WRITE,
+    acquire, allows_new_round, child, digest, directory, hash_name, latest_attempt, now_ms,
+    release, root_is_current, save, Attempt, Facts, Receipt, SavedReceipt, Snapshot, INVALID,
+    WRITE,
 };
-use crate::backend::publishing::{feishu::PublicationScope, read_json};
+use crate::backend::publishing::{
+    feishu::PublicationScope, read_json, yixiaoer::submission::AccountPreflightFailure,
+};
 use cap_std::fs::Dir;
 use serde::{
     de::{self, MapAccess, Visitor},
@@ -32,6 +35,124 @@ impl FinalOutcome {
             Self::Published => "published",
             Self::Failed => "failed_confirmed",
         }
+    }
+}
+
+pub(super) struct NewRound {
+    document: OrderedObject,
+    permits: OrderedObject,
+    attempts: OrderedObject,
+    baseline: Option<OrderedObject>,
+    previous_attempt: String,
+    permit_id: String,
+    source: &'static str,
+    observed_version: i64,
+    pub(super) before_hash: String,
+}
+
+impl NewRound {
+    pub(super) fn open(
+        root: &Dir,
+        scope_hash: &str,
+        scope: &PublicationScope,
+        snapshot: &Snapshot<'_>,
+    ) -> Result<Self, String> {
+        let dir = child(root, scope_hash)?.ok_or(INVALID)?;
+        let raw: Box<RawValue> = read_json(Some(&dir), "state.json")?.ok_or(INVALID)?;
+        let prior: Value = serde_json::from_str(raw.get()).map_err(|_| INVALID)?;
+        let document: OrderedObject = serde_json::from_str(raw.get()).map_err(|_| INVALID)?;
+        let stored_scope: Box<RawValue> = document.read("scope")?;
+        if prior["schema"] != 1
+            || legacy_bytes(&stored_scope)? != serde_json::to_vec(scope).map_err(|_| INVALID)?
+        {
+            return Err(INVALID.into());
+        }
+        if !allows_new_round(
+            &prior,
+            snapshot.status,
+            Some(snapshot.publish_time_ms),
+            snapshot.observed_version,
+        )? {
+            return Err("原尝试尚未同步，或飞书记录未超过发布水位线".into());
+        }
+        let latest = latest_attempt(&prior)?.ok_or(INVALID)?;
+        let previous_attempt = latest["attemptId"].as_str().ok_or(INVALID)?;
+        let observed_version = snapshot.observed_version.ok_or(INVALID)?;
+        let baseline = if latest["state"] == "published" && prior["baseline"].is_object() {
+            Some(document.read("baseline")?)
+        } else {
+            None
+        };
+        let source = if baseline.is_some() {
+            "baseline"
+        } else {
+            "manual"
+        };
+        let permit_id = digest(
+            &serde_json::to_vec(&(scope, source, previous_attempt, observed_version))
+                .map_err(|_| WRITE)?,
+        );
+        if prior["permits"].get(&permit_id).is_some() {
+            return Err("该飞书版本的发布许可已使用".into());
+        }
+        Ok(Self {
+            permits: document.read("permits")?,
+            attempts: document.read("attempts")?,
+            document,
+            baseline,
+            previous_attempt: previous_attempt.to_owned(),
+            permit_id,
+            source,
+            observed_version,
+            before_hash: digest(&legacy_bytes(&raw)?),
+        })
+    }
+
+    pub(super) fn encode(
+        &self,
+        snapshot: &Snapshot<'_>,
+        receipt: &Receipt,
+        created_at: i64,
+        events: &[Value],
+        preflight_failure: Option<AccountPreflightFailure>,
+    ) -> Result<Vec<u8>, String> {
+        let mut document = self.document.clone();
+        let mut permits = self.permits.clone();
+        let mut attempts = self.attempts.clone();
+        let mut permit = json!({
+            "permitId": self.permit_id,
+            "round": permits.0.len() + 1,
+            "source": self.source,
+            "previousAttemptId": self.previous_attempt,
+            "observedVersion": self.observed_version,
+            "issuedAt": created_at,
+            "attemptId": receipt.attempt_id
+        });
+        if let Some(mut baseline) = self.baseline.clone() {
+            permit["baselineVersion"] = baseline.read("version")?;
+            permit["baselineAttemptId"] = baseline.read("attemptId")?;
+            baseline.set("consumedByPermit", &self.permit_id)?;
+            document.replace("baseline", &baseline)?;
+        }
+        permits.set(&self.permit_id, &permit)?;
+        attempts.set(
+            &receipt.attempt_id,
+            &Attempt {
+                receipt,
+                permit_id: &self.permit_id,
+                snapshot,
+                created_at,
+                events,
+                sync: json!({"state":"pending"}),
+                browser_origin: None,
+                preflight_failure: preflight_failure
+                    .map(|failure| json!({"code": failure.code(), "reason": failure.reason()})),
+            },
+        )?;
+        document.replace("currentPermitId", &self.permit_id)?;
+        document.replace("permits", &permits)?;
+        document.replace("attempts", &attempts)?;
+        legacy_bytes(&to_raw_value(&document).map_err(|_| WRITE)?)
     }
 }
 
@@ -155,15 +276,11 @@ fn read_current(
     let document: Value = serde_json::from_str(raw.get()).map_err(|_| INVALID)?;
     let scope: PublicationScope =
         serde_json::from_value(document["scope"].clone()).map_err(|_| INVALID)?;
-    let attempt = validated_attempts(&document)?
-        .get(&expected.attempt_id)
-        .ok_or(INVALID)?;
-    let permit = document["currentPermitId"].as_str().ok_or(INVALID)?;
+    let attempt = latest_attempt(&document)?.ok_or(INVALID)?;
     if document["schema"] != 1
         || scope.digest()? != scope_hash
         || digest(raw.get().as_bytes()) != expected.revision
-        || document["permits"][permit]["attemptId"] != expected.attempt_id
-        || attempt["permitId"] != permit
+        || attempt["attemptId"] != expected.attempt_id
         || attempt["state"] != expected.state
         || attempt["taskId"].as_str() != expected.task_id.as_deref()
     {
@@ -190,6 +307,7 @@ fn append_outcome(
     events.push(to_raw_value(&event).map_err(|_| WRITE)?);
     attempt.replace("state", state)?;
     attempt.replace("events", &events)?;
+    mark_final_sync_pending(&mut attempt)?;
     attempts.replace(attempt_id, &attempt)?;
     document.replace("attempts", &attempts)?;
     legacy_bytes(&to_raw_value(&document).map_err(|_| WRITE)?)
@@ -199,6 +317,19 @@ fn legacy_bytes(raw: &RawValue) -> Result<Vec<u8>, String> {
     let mut output = Vec::new();
     write_legacy_json(raw, &mut output)?;
     Ok(output)
+}
+
+fn mark_final_sync_pending(attempt: &mut OrderedObject) -> Result<(), String> {
+    let Some((_, raw)) = attempt.0.iter().find(|(name, _)| name == "sync") else {
+        return Ok(());
+    };
+    let prior: Value = serde_json::from_str(raw.get()).map_err(|_| INVALID)?;
+    if prior["state"] != "synced" {
+        return Ok(());
+    }
+    let mut sync: OrderedObject = attempt.read("sync")?;
+    sync.set("state", &"pending")?;
+    attempt.replace("sync", &sync)
 }
 
 fn write_legacy_json(raw: &RawValue, output: &mut Vec<u8>) -> Result<(), String> {
@@ -253,7 +384,7 @@ fn write_legacy_json(raw: &RawValue, output: &mut Vec<u8>) -> Result<(), String>
     Ok(())
 }
 
-// The legacy store uses insertion order to find the latest attempt. Keep keys
+// Legacy lock recovery hashes JSON.stringify(parsedState). Keep existing keys
 // and untouched subtrees in their original order when appending an outcome.
 #[derive(Clone)]
 struct OrderedObject(Vec<(String, Box<RawValue>)>);
@@ -278,7 +409,7 @@ impl OrderedObject {
         Ok(())
     }
 
-    fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
+    fn set(&mut self, key: &str, value: &(impl Serialize + ?Sized)) -> Result<(), String> {
         let encoded = to_raw_value(value).map_err(|_| WRITE)?;
         if let Some((_, current)) = self.0.iter_mut().find(|(field, _)| field == key) {
             *current = encoded;

@@ -4,7 +4,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { workbenchApi } from "../../lib/workbench-api.js";
-import type { ZhifaIntegrationStatus, ZhifaWorkspaceState } from "@core/zhifa-integration-types.js";
+import type { ZhifaIntegrationStatus, ZhifaRecord, ZhifaWorkspaceState } from "@core/zhifa-integration-types.js";
 import { useZhifaRemoteWorkspace } from "./ZhifaRemoteWorkspace.js";
 import { createZhifaWorkspace, useZhifaWorkspaceState, ZHIFA_WORKSPACE_RESTORED } from "./zhifa-workspace-types.js";
 
@@ -74,6 +74,69 @@ test("原工作台接真实typed业务桥：恢复项目草稿、审批阻断、
   } finally {
     await act(async () => root.unmount());
     for (const name of methods) Object.assign(workbenchApi, { [name]: originals[name] });
+  }
+});
+
+test("飞书发布记录按各平台状态折叠已发布，忽略旧总列", async () => {
+  const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, HTMLButtonElement: window.HTMLButtonElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
+  window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 20, top: 20, bottom: 40, right: 200, height: 20, width: 180, x: 20, y: 20, toJSON: () => ({}) });
+  Object.defineProperty(window, "innerWidth", { value: 1280 });
+  Object.defineProperty(window, "innerHeight", { value: 900 });
+  const original = { status: workbenchApi.getZhifaStatus, workspace: workbenchApi.getZhifaWorkspaceState, records: workbenchApi.listZhifaRecords };
+  workbenchApi.getZhifaStatus = async () => ({
+    capabilities: { sourceScan: true, remoteAccounts: true, remoteRecords: true, import: true, publisherControl: true, musicValidation: true, schedulerPlatforms: ["xiaohongshu"] },
+    configured: { feishu: true, yixiaoer: true },
+    scheduler: { running: false, activePlatforms: [], nextCheck: null, scheduledCount: 0, schedule: {}, recentLogs: [], currentProgress: null },
+    imports: [],
+  });
+  workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 0, state: null });
+  workbenchApi.listZhifaRecords = async (_project, { platform } = {}) => {
+    const isDouyin = platform === "douyin";
+    const record = (pending: boolean): ZhifaRecord => {
+      const status = pending ? "待发布" : "已发布";
+      const otherStatus = pending ? "已发布" : "待发布";
+      return {
+        recordId: pending ? "pending" : "done", platform: isDouyin ? "抖音" : "小红书",
+        title: pending ? "本平台仍待发布" : "本平台已经发布", description: "", tags: [], contentType: "图文", attachments: [],
+        xiaohongshuAccount: "图文号", douyinAccount: "抖音号",
+        xiaohongshuStatus: isDouyin ? otherStatus : status, douyinStatus: isDouyin ? status : otherStatus,
+        publishTime: null, published: pending, note: "", topic: "",
+      };
+    };
+    return { records: [record(true), record(false)], nextCursor: null, hasMore: false };
+  };
+  function Harness() {
+    const workspace = useZhifaWorkspaceState("p1");
+    const remote = useZhifaRemoteWorkspace({ projectId: "p1", tab: "publish", workspace, onOpenSettings() {}, onSelectRemote() {} });
+    return <>{remote.recordsMain}{remote.recordsPreview}</>;
+  }
+  const root = createRoot(document.getElementById("root")!);
+  const click = (selector: string) => {
+    const button = document.querySelector<HTMLButtonElement>(selector);
+    assert.ok(button, selector);
+    button.click();
+  };
+  const assertPendingOnly = () => {
+    assert.match(document.body.textContent!, /本平台仍待发布/);
+    assert.doesNotMatch(document.body.textContent!, /本平台已经发布/);
+  };
+  try {
+    await act(async () => root.render(<Harness />));
+    await act(async () => click(".zf-nav-list button"));
+    assertPendingOnly();
+    const toggle = () => click(".zf-remote-records > .zf-actions:last-child button:last-child");
+    await act(async () => toggle());
+    assert.match(document.body.textContent!, /本平台已经发布/);
+    await act(async () => toggle());
+    await act(async () => click('button[aria-label="记录平台"]'));
+    await act(async () => click('button[data-value="douyin"]'));
+    assertPendingOnly();
+  } finally {
+    await act(async () => root.unmount());
+    workbenchApi.getZhifaStatus = original.status;
+    workbenchApi.getZhifaWorkspaceState = original.workspace;
+    workbenchApi.listZhifaRecords = original.records;
   }
 });
 

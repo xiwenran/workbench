@@ -162,7 +162,7 @@ fn scan(backend: &Backend, input: Input, keep_snapshot: bool) -> Result<Stored, 
     for source in &sources {
         for item in &source.records {
             let id = item["recordId"].as_str().ok_or("飞书记录缺少编号")?;
-            let fact = facts.record(source, id);
+            let fact = facts.record(source, id, item);
             let mut row = project_row(source.platform, item, &authorization, &mappings, fact, now);
             row["scopeHash"] = json!(source.scope_hash(id)?);
             rows.push(row);
@@ -263,26 +263,32 @@ impl Facts {
         })
     }
 
-    fn record(&self, source: &ScanSource, id: &str) -> Result<Option<Gate>, String> {
-        if self.legacy {
-            return Ok(Some(Gate::OldProjectFacts));
-        }
+    fn record(&self, source: &ScanSource, id: &str, row: &Value) -> Result<Option<Gate>, String> {
         if let Some(attempts) = &self.attempts {
             if exists(attempts, "mutation.lock")? {
                 return Ok(Some(Gate::Busy));
             }
-            let key = source.scope_hash(id)?;
-            if let Some(dir) = child(attempts, &key)? {
-                let state = optional_json(Some(&dir), "state.json")?.ok_or("发布尝试记录缺失")?;
-                if let Some(gate) = attempt_gate(source, id, &state)? {
-                    return Ok(Some(gate));
-                }
-            }
+            let decision = child(attempts, &source.scope_hash(id)?)?
+                .map(|dir| {
+                    let state = optional_json(Some(&dir), "state.json")?.ok_or("发布尝试记录缺失")?;
+                    attempt_gate(source, id, &state, row)
+                })
+                .transpose()?;
             if exists(attempts, "mutation.lock")? {
                 return Ok(Some(Gate::Busy));
             }
+            if let Some(gate) = decision {
+                return Ok(gate.or(self.legacy.then_some(Gate::OldProjectFacts)));
+            }
         }
         self.prior_record(source, id)
+    }
+
+    fn has_attempt_state(&self, source: &ScanSource, id: &str) -> Result<bool, String> {
+        let Some(attempts) = &self.attempts else {
+            return Ok(false);
+        };
+        Ok(child(attempts, &source.scope_hash(id)?)?.is_some())
     }
 
     fn prior_record(&self, source: &ScanSource, id: &str) -> Result<Option<Gate>, String> {
@@ -311,23 +317,40 @@ impl Facts {
     }
 }
 
-fn attempt_gate(source: &ScanSource, id: &str, state: &Value) -> Result<Option<Gate>, String> {
+fn attempt_gate(source: &ScanSource, id: &str, state: &Value, row: &Value) -> Result<Option<Gate>, String> {
     if state["schema"] != 1 || !source.matches_scope(&state["scope"], id) {
         return Err("发布尝试归属不符".into());
     }
-    let mut result = None;
-    for attempt in attempt::validated_attempts(state)?.values() {
-        match attempt["state"].as_str() {
-            Some("published") => result = Some(Gate::Released),
-            Some("failed_confirmed") if result.is_none() => result = Some(Gate::ConfirmedFailure),
-            Some("claimed" | "submitting" | "accepted" | "unknown") => {
-                return Ok(Some(Gate::PendingReceipt))
-            }
-            Some("failed_confirmed") => (),
-            _ => return Err("发布尝试状态无效".into()),
-        }
+    if attempt::has_unsettled_attempts(state)? {
+        return Ok(Some(Gate::PendingReceipt));
     }
-    Ok(result)
+    let Some(latest) = attempt::latest_attempt(state)? else {
+        return Ok(Some(Gate::PendingReceipt));
+    };
+    if source.platform == Platform::Xiaohongshu
+        && row["xiaohongshuPublishChannel"] == "蚁小二"
+        && row["contentType"] == "图文"
+        && attempt::allows_new_round(
+            state,
+            row["xiaohongshuStatus"].as_str().unwrap_or_default(),
+            record_publish_time(row).map(|time| (time.unix_timestamp_nanos() / 1_000_000) as i64),
+            row["serverModifiedTime"].as_i64(),
+        )?
+    {
+        return Ok(None);
+    }
+    match latest["state"].as_str() {
+        Some("published") => Ok(Some(Gate::Released)),
+        Some("failed_confirmed") => Ok(Some(Gate::ConfirmedFailure)),
+        _ => Err("发布尝试状态无效".into()),
+    }
+}
+
+fn record_publish_time(row: &Value) -> Option<OffsetDateTime> {
+    row["publishTime"]
+        .as_str()
+        .and_then(|raw| OffsetDateTime::parse(raw, &Rfc3339).ok())
+        .filter(|time| *time > OffsetDateTime::UNIX_EPOCH)
 }
 
 fn project_row(
@@ -350,13 +373,11 @@ fn project_row(
         &row["douyinAccount"]
     };
     let account = account.as_str().unwrap_or_default().trim();
-    let when = row["publishTime"]
-        .as_str()
-        .and_then(|raw| OffsetDateTime::parse(raw, &Rfc3339).ok());
+    let when = record_publish_time(row);
     let (classification, reason) = match fact {
         Err(_) => ("review", "发布事实无法核对"),
         Ok(Some(gate)) => ("review", gate.message()),
-        Ok(None) if row["published"] == true || status != "待发布" => {
+        Ok(None) if status != "待发布" => {
             ("review", "飞书记录状态待核对")
         }
         Ok(None) if account.is_empty() => ("review", "飞书记录缺少发布账号"),
@@ -376,7 +397,9 @@ fn project_row(
         "account":account,"publishTime":row["publishTime"],"publishTimeDisplay":row["publishTimeDisplay"],
         "contentType":row["contentType"],
         "channel":if key == "xiaohongshu" { row["xiaohongshuPublishChannel"].clone() } else { json!("蚁小二") },
-        "recordFingerprint":row["recordFingerprint"],"status":classification,"reason":reason})
+        "recordFingerprint":row["recordFingerprint"],"coreFingerprint":row["coreFingerprint"],
+        "platformStatus":status,"serverModifiedTime":row["serverModifiedTime"],
+        "status":classification,"reason":reason})
 }
 
 fn project_tasks(
@@ -486,31 +509,36 @@ fn schedule_scan_keeps_unknown_old_and_failed_receipts_out_of_due_rows() {
         .join("publish-attempts")
         .join(source.scope_hash("old").unwrap());
     fs::create_dir(&path).unwrap();
-    let record = |state: &str| {
+    let record = |state: &str, sync: Value| {
         json!({"schema":1,"scope":scope,"currentPermitId":"permit",
-        "permits":{"permit":{"permitId":"permit","source":"initial"}},
-        "attempts":{"job":{"attemptId":"job","permitId":"permit","state":state}}})
+        "permits":{"permit":{"permitId":"permit","source":"initial","attemptId":"job"}},
+        "attempts":{"job":{"attemptId":"job","permitId":"permit","state":state,"sync":sync}}})
     };
     let authorization = json!({"xiaohongshu":["示例号"]});
     let maps = json!({"xiaohongshu":{"示例号":"sample-account"}});
     let now = OffsetDateTime::parse("2026-11-19T10:30:00Z", &Rfc3339).unwrap();
     let row = |id: &str, time: &str| {
         json!({"recordId":id,"title":"排期样例",
-        "xiaohongshuStatus":"待发布","xiaohongshuAccount":"示例号","publishTime":time,"publishTimeDisplay":"2026-11-19 18:29"})
+        "xiaohongshuStatus":"待发布","xiaohongshuAccount":"示例号","publishTime":time,
+        "xiaohongshuPublishChannel":"蚁小二","contentType":"图文","serverModifiedTime":200,
+        "publishTimeDisplay":"2026-11-19 18:29","published":true})
     };
-    for (state, expected) in [
-        ("unknown", Gate::PendingReceipt),
-        ("accepted", Gate::PendingReceipt),
-        ("failed_confirmed", Gate::ConfirmedFailure),
-        ("published", Gate::Released),
+    let due_row = row("old", "2026-11-19T10:29:00Z");
+    for (state, sync, expected) in [
+        ("unknown", json!({"state":"pending"}), Gate::PendingReceipt),
+        ("accepted", json!({"state":"pending"}), Gate::PendingReceipt),
+        ("failed_confirmed", json!({"state":"pending"}), Gate::PendingReceipt),
+        ("published", json!({"state":"synced","feishuWrite":{}}), Gate::PendingReceipt),
+        ("failed_confirmed", json!({"state":"synced","expectedVersion":200}), Gate::ConfirmedFailure),
+        ("published", json!({"state":"synced"}), Gate::Released),
     ] {
-        fs::write(path.join("state.json"), record(state).to_string()).unwrap();
+        fs::write(path.join("state.json"), record(state, sync).to_string()).unwrap();
         let facts = Facts::open(&app_data, &project, "fixture-project").unwrap();
-        let gate = facts.record(&source, "old").unwrap();
+        let gate = facts.record(&source, "old", &due_row).unwrap();
         assert_eq!(gate, Some(expected));
         let task = project_row(
             source.platform,
-            &row("old", "2026-11-19T10:29:00Z"),
+            &due_row,
             &authorization,
             &maps,
             Ok(gate),
@@ -519,28 +547,62 @@ fn schedule_scan_keeps_unknown_old_and_failed_receipts_out_of_due_rows() {
         assert_eq!(task["status"], "review");
         assert_eq!(task["reason"], expected.message());
     }
+    for terminal in ["published", "failed_confirmed"] {
+        fs::write(
+            path.join("state.json"),
+            record(terminal, json!({"state":"synced","expectedVersion":199})).to_string(),
+        )
+        .unwrap();
+        let facts = Facts::open(&app_data, &project, "fixture-project").unwrap();
+        assert!(facts.has_attempt_state(&source, "old").unwrap());
+        assert!(facts.record(&source, "old", &due_row).unwrap().is_none());
+        for (field, value) in [
+            ("publishTime", Value::Null),
+            ("xiaohongshuStatus", json!("已发布")),
+            ("xiaohongshuPublishChannel", json!("比特浏览器")),
+            ("contentType", json!("视频")),
+            ("serverModifiedTime", json!(198)),
+        ] {
+            let mut changed = due_row.clone();
+            changed[field] = value;
+            assert!(facts.record(&source, "old", &changed).unwrap().is_some());
+        }
+    }
     let facts = Facts::open(&app_data, &project, "fixture-project").unwrap();
     for (time, status) in [
         ("2026-11-19T10:29:00Z", "due"),
         ("2026-11-19T10:31:00Z", "waiting"),
     ] {
+        let row = row("new", time);
         let task = project_row(
             source.platform,
-            &row("new", time),
+            &row,
             &authorization,
             &maps,
-            facts.record(&source, "new"),
+            facts.record(&source, "new", &row),
             now,
         );
         assert_eq!(task["status"], status);
         assert!(!task.to_string().contains("fixture-base"));
     }
+    let no_time = row("new", "");
+    let missing = project_row(
+        source.platform,
+        &no_time,
+        &authorization,
+        &maps,
+        facts.record(&source, "new", &no_time),
+        now,
+    );
+    assert_eq!(missing["status"], "review");
+    assert_eq!(missing["reason"], "排期时间无效");
+    let fresh = row("new", "2026-11-19T10:29:00Z");
     let unauthorized = project_row(
         source.platform,
-        &row("new", "2026-11-19T10:29:00Z"),
+        &fresh,
         &authorization,
         &json!({}),
-        facts.record(&source, "new"),
+        facts.record(&source, "new", &fresh),
         now,
     );
     assert_eq!(unauthorized["status"], "review");
@@ -551,7 +613,7 @@ fn schedule_scan_keeps_unknown_old_and_failed_receipts_out_of_due_rows() {
     .unwrap();
     let facts = Facts::open(&app_data, &project, "fixture-project").unwrap();
     assert_eq!(
-        facts.record(&source, "new").unwrap(),
+        facts.record(&source, "new", &fresh).unwrap(),
         Some(Gate::OldProjectFacts)
     );
 }

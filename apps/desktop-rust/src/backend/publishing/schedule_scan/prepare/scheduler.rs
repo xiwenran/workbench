@@ -38,8 +38,12 @@ const FOLLOWUP_MS: i64 = 60_000;
 const INITIAL_FOLLOWUP_MS: i64 = 20_000;
 const PENDING_FOLLOWUP_MS: i64 = 30_000;
 const MAX_FOLLOWUP_FAILURES: u8 = 3;
+const TERMINAL_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+const MAX_TERMINAL_JOBS: usize = 200;
 const AUTOMATIC_PLATFORMS: [&str; 2] = ["xiaohongshu", "douyin"];
 const OBSOLETE_FEISHU_CLOSED_MESSAGE: &str = "飞书记录已变更或已删除，旧排期已自动收口";
+const FAILED_SYNCED_MESSAGE: &str = "发布失败，飞书已同步";
+const SUPERSEDED_MESSAGE: &str = "已由新轮排期替代";
 const OBSOLETE_FEISHU_REASONS: [&str; 8] = [
     "飞书原记录已删除或移出当前数据表",
     "飞书原记录已不存在",
@@ -57,20 +61,16 @@ fn is_obsolete_feishu_snapshot(message: &str) -> bool {
         .any(|pattern| message.contains(pattern))
 }
 
-pub(super) fn is_obsolete_feishu_closed(message: &str) -> bool {
-    message == OBSOLETE_FEISHU_CLOSED_MESSAGE
-        || message == "飞书原记录已删除，已自动结束排期"
-}
-
 pub(super) fn close_obsolete_reviews(app_data: &Path, project: &str) -> Result<usize, String> {
     edit_queue(app_data, |queue| {
         let mut closed = 0usize;
+        let now = now_ms();
         for job in queue.jobs.values_mut() {
             if job.approval.project_id == project
                 && job.phase == Phase::Review
                 && is_obsolete_feishu_snapshot(&job.message)
             {
-                job.phase = Phase::Cancelled;
+                job.set_phase(Phase::Cancelled, now);
                 job.message = OBSOLETE_FEISHU_CLOSED_MESSAGE.into();
                 closed += 1;
             }
@@ -134,6 +134,19 @@ enum Phase {
     Cancelled,
 }
 
+impl Phase {
+    fn active_slot(self) -> bool {
+        matches!(
+            self,
+            Self::Queued | Self::RetryQueued | Self::Running | Self::Following
+        )
+    }
+
+    fn terminal(self) -> bool {
+        matches!(self, Self::Completed | Self::Cancelled)
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Job {
@@ -149,14 +162,39 @@ struct Job {
     followup_failures: u8,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     manual_override: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finished_at: Option<i64>,
 }
 
 impl Job {
-    fn matches_original(&self, approval: &Submit) -> bool {
+    fn matches_record(&self, approval: &Submit) -> bool {
         self.approval.project_id == approval.project_id
-            && self.approval.id == approval.id
             && self.approval.record_id == approval.record_id
             && self.approval.platform == approval.platform
+    }
+
+    fn matches_original(&self, approval: &Submit) -> bool {
+        self.matches_record(approval) && self.approval.id == approval.id
+    }
+
+    fn cancelled_revision(&self, preparation_id: &str) -> bool {
+        self.phase == Phase::Cancelled
+            && self.approval.id == preparation_id
+            && matches!(self.message.as_str(), "已人工核对收口" | "已取消排期")
+    }
+
+    fn failed_completed(&self) -> bool {
+        self.phase == Phase::Completed && self.message == FAILED_SYNCED_MESSAGE
+    }
+
+    fn set_phase(&mut self, phase: Phase, now: i64) {
+        self.phase = phase;
+        self.finished_at = phase.terminal().then_some(now);
+    }
+
+    fn terminal_time(&self) -> i64 {
+        // The old completion and cancellation paths stored their final check time here.
+        self.finished_at.unwrap_or(self.next_at)
     }
 
     fn view(&self) -> Value {
@@ -167,10 +205,7 @@ impl Job {
     }
 
     fn waiting(&self, now: i64) -> bool {
-        matches!(
-            self.phase,
-            Phase::Queued | Phase::RetryQueued | Phase::Running | Phase::Following
-        ) && self.next_at <= now
+        self.phase.active_slot() && self.next_at <= now
     }
 
     fn progress(&self) -> Value {
@@ -212,6 +247,32 @@ struct ScheduleLog {
 }
 
 impl Queue {
+    fn prune_terminal(&mut self, now: i64, preserve_id: Option<&str>) {
+        let cutoff = now.saturating_sub(TERMINAL_RETENTION_MS);
+        self.jobs.retain(|id, job| {
+            !job.phase.terminal()
+                || job.terminal_time() >= cutoff
+                || preserve_id == Some(id.as_str())
+        });
+        let mut terminal = self
+            .jobs
+            .values()
+            .filter(|job| job.phase.terminal())
+            .map(|job| (job.terminal_time(), job.id.clone()))
+            .collect::<Vec<_>>();
+        let excess = terminal.len().saturating_sub(MAX_TERMINAL_JOBS);
+        if excess > 0 {
+            terminal.sort_unstable();
+            for (_, id) in terminal
+                .into_iter()
+                .filter(|(_, id)| preserve_id != Some(id.as_str()))
+                .take(excess)
+            {
+                self.jobs.remove(&id);
+            }
+        }
+    }
+
     fn log(&mut self, project: &str, level: &str, message: String) {
         self.logs.push(ScheduleLog {
             project: project.into(),
@@ -332,27 +393,25 @@ fn enqueue_checked(
         .and_then(|raw| OffsetDateTime::parse(raw, &Rfc3339).ok())
         .map(epoch_ms)
         .ok_or("原任务缺少有效发布时间")?;
+    let now = now_ms();
     if let Some(scan) = &discovery {
         if scan.due != due {
             return Err("飞书排期再次变化，等待重新扫描".into());
         }
-    } else if due <= now_ms() {
-        return Err("自动排期需要未来的原发布时间".into());
     }
     let app_data = &backend.engine.app_data;
-    let check_original = discovery.as_ref().is_some_and(|scan| scan.replaces.is_none()
-        && scan.due <= now_ms() && approval.platform == "xiaohongshu");
     let job = Job {
         id: Uuid::new_v4().to_string(),
         approval,
         account: checked["account"].as_str().ok_or("原发布账号不可读取")?.to_owned(),
         title: checked["title"].as_str().ok_or("原发布标题不可读取")?.to_owned(),
         due_at: due,
-        next_at: due.max(now_ms()),
-        phase: if check_original { Phase::RetryQueued } else { Phase::Queued },
+        next_at: due.max(now),
+        phase: Phase::Queued,
         message: String::new(),
         followup_failures: 0,
         manual_override: false,
+        finished_at: None,
     };
     edit_queue(app_data, |queue| {
         guard()?;
@@ -363,8 +422,14 @@ fn enqueue_checked(
 
 fn store_job(queue: &mut Queue, mut job: Job, discovery: Option<Discovered<'_>>) -> Result<(Value, bool), String> {
     let mut action = "已进入排期";
+    let now = now_ms();
     if let Some(scan) = discovery {
         verify_discovery_slot(queue, &job.approval, scan.replaces)?;
+        if queue.jobs.values().any(|old| {
+            old.matches_record(&job.approval) && old.cancelled_revision(&job.approval.id)
+        }) {
+            return Err("该版本的飞书排期已人工取消".into());
+        }
         if let Some(old) = scan.replaces {
             job.id = old.id.clone();
             action = "飞书改期，已更新原队列";
@@ -377,6 +442,20 @@ fn store_job(queue: &mut Queue, mut job: Job, discovery: Option<Discovered<'_>>)
             return Err("该原任务已有排期，请检查现有记录".into());
         }
         return Ok((existing.view(), false));
+    } else {
+        verify_discovery_slot(queue, &job.approval, None)?;
+        if job.due_at > now.saturating_add(discovery::SCHEDULE_WINDOW_MS) {
+            return Err("自动排期需在未来 24 小时内".into());
+        }
+        if job.due_at <= now && job.approval.platform != "xiaohongshu" {
+            return Err("自动排期需要未来的原发布时间".into());
+        }
+    }
+    for old in queue.jobs.values_mut().filter(|old| {
+        old.matches_record(&job.approval) && (old.phase == Phase::Review || old.failed_completed())
+    }) {
+        old.set_phase(Phase::Cancelled, now);
+        old.message = SUPERSEDED_MESSAGE.into();
     }
     let view = job.view();
     queue.log(&job.approval.project_id, "info", format!("{} · {}", job.title, action));
@@ -389,16 +468,16 @@ fn verify_discovery_slot(
     approval: &Submit,
     expected: Option<&Job>,
 ) -> Result<(), String> {
-    let matching = queue.jobs.values().filter(|other| {
-        other.approval.project_id == approval.project_id
-            && other.approval.record_id == approval.record_id
-            && other.approval.platform == approval.platform
-    }).collect::<Vec<_>>();
-    match (matching.as_slice(), expected) {
-        ([], None) => Ok(()),
-        ([live], Some(old))
-            if live.id == old.id && live.phase == Phase::Queued
-                && live.approval == old.approval && live.due_at == old.due_at => Ok(()),
+    let mut matching = queue.jobs.values()
+        .filter(|other| other.matches_record(approval) && other.phase.active_slot());
+    match (matching.next(), expected) {
+        (None, None) => Ok(()),
+        (Some(live), Some(old))
+            if live.id == old.id
+                && live.phase == Phase::Queued
+                && live.approval == old.approval
+                && live.due_at == old.due_at
+                && matching.next().is_none() => Ok(()),
         _ => Err("原排期已更新、取消或提交，保留原回执".into()),
     }
 }
@@ -450,7 +529,7 @@ fn query(backend: &Backend, input: Filter, action: ScheduleAction) -> Result<Val
         .as_deref()
         .filter(|id| super::is_thread_id(id))
         .ok_or("排期编号无效")?;
-    edit_queue(app_data, |queue| {
+    edit_queue_preserving(app_data, Some(id), |queue| {
         super::verify_scope(backend, &anchor, &input.project_id)?;
         let job = queue
             .jobs
@@ -463,8 +542,14 @@ fn query(backend: &Backend, input: Filter, action: ScheduleAction) -> Result<Val
         let was_review = job.phase == Phase::Review;
         let changed = job.phase != Phase::Cancelled;
         if changed {
-            job.phase = Phase::Cancelled;
-            job.next_at = now_ms();
+            if job.approval.platform == "xiaohongshu" {
+                discovery::cancel_automatic_revision(&anchor.open_directory()?, &job.approval, || {
+                    super::verify_scope(backend, &anchor, &input.project_id)
+                })?;
+            }
+            let now = now_ms();
+            job.set_phase(Phase::Cancelled, now);
+            job.next_at = now;
             job.message = if was_review {
                 "已人工核对收口"
             } else {
@@ -692,7 +777,8 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
     let (window_open, _) = policy::window(backend)?;
     let discover = target.is_none_or(|(record, platform)| {
         platform.is_none_or(|value| value == "xiaohongshu") && !queue.jobs.values().any(|job|
-            job.approval.project_id == project && job.approval.record_id == record)
+            job.approval.project_id == project && job.approval.record_id == record
+                && job.approval.platform == "xiaohongshu" && job.phase.active_slot())
     });
     let mut discovery_error = None;
     if discover {
@@ -711,8 +797,9 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
     };
     let queued = edit_queue(app_data, |queue| {
         current()?;
-        let count = request_recovery(queue, project, now, true, |job| picked.is_none_or(|id| id == job.id));
-        Ok((count, count > 0))
+        Ok(request_recovery(queue, project, now, true, |job| {
+            job.phase != Phase::Queued && picked.is_none_or(|id| id == job.id)
+        }))
     })?;
     if queued > 0 {
         if let Some(worker) = backend.publishing_scheduler.get() { worker.thread().unpark(); }
@@ -754,20 +841,26 @@ fn request_recovery(
     now: i64,
     manual_override: bool,
     selected: impl Fn(&Job) -> bool,
-) -> usize {
+) -> (usize, bool) {
     let mut count = 0;
+    let mut closed = false;
     for job in queue.jobs.values_mut() {
-        if job.phase == Phase::Review && is_obsolete_feishu_snapshot(&job.message) {
-            job.phase = Phase::Cancelled;
-            job.message = OBSOLETE_FEISHU_CLOSED_MESSAGE.into();
+        if job.approval.project_id != project || job.approval.platform != "xiaohongshu"
+            || job.phase == Phase::Cancelled || !selected(job)
+        {
             continue;
         }
-        let eligible = matches!(job.phase, Phase::Queued | Phase::Review)
-            || (job.phase == Phase::Completed && job.message == "发布失败，飞书已同步")
+        if job.phase == Phase::Review && is_obsolete_feishu_snapshot(&job.message) {
+            job.set_phase(Phase::Cancelled, now);
+            job.message = OBSOLETE_FEISHU_CLOSED_MESSAGE.into();
+            closed = true;
+            continue;
+        }
+        let eligible = job.phase == Phase::Review || job.failed_completed()
+            || (job.phase == Phase::Queued && job.next_at <= now)
             || (manual_override && job.phase == Phase::RetryQueued && !job.manual_override);
-        if eligible && job.due_at <= now && job.approval.project_id == project
-            && job.approval.platform == "xiaohongshu" && selected(job) {
-            job.phase = Phase::RetryQueued;
+        if eligible && job.due_at <= now {
+            job.set_phase(Phase::RetryQueued, now);
             job.next_at = now;
             job.followup_failures = 0;
             job.manual_override = manual_override;
@@ -776,7 +869,7 @@ fn request_recovery(
         }
     }
     if count > 0 { queue.log(project, "info", format!("已安排核对 {count} 条到期原排期")); }
-    count
+    (count, closed || count > 0)
 }
 
 pub(in crate::backend) fn recover_records(backend: &Backend, project: &str, ids: &[String]) -> Result<Value, String> {
@@ -791,8 +884,7 @@ pub(in crate::backend) fn recover_records(backend: &Backend, project: &str, ids:
         for id in ids {
             zhifa_job(queue, project, Some((id.as_str(), Some("xiaohongshu"))), now, true)?;
         }
-        let count = request_recovery(queue, project, now, true, |job| ids.contains(&job.approval.record_id));
-        Ok((count, count > 0))
+        Ok(request_recovery(queue, project, now, true, |job| ids.contains(&job.approval.record_id)))
     })?;
     if let Some(worker) = backend.publishing_scheduler.get() { worker.thread().unpark(); }
     Ok(json!({"projectId":project,"queuedForRecovery":count}))
@@ -811,15 +903,23 @@ fn zhifa_job<'a>(
             .filter(|job| job.due_at <= now && job.waiting(now) && (job.phase != Phase::Queued || window_open))
             .min_by_key(|job| (job.next_at, job.due_at)));
     };
-    let mut matches = candidates.filter(|job| {
+    let matches = candidates.filter(|job| {
         job.approval.record_id == record
             && platform.is_none_or(|platform| job.approval.platform == platform)
             && job.phase != Phase::Cancelled
-    });
-    let job = matches.next().ok_or("本项目没有该记录已确认的发布排期")?;
-    if matches.next().is_some() {
+    }).collect::<Vec<_>>();
+    let first = matches.first().ok_or("本项目没有该记录已确认的发布排期")?;
+    let mut actionable = matches.iter().copied()
+        .filter(|job| job.phase != Phase::Completed || job.failed_completed());
+    let current = actionable.next();
+    if actionable.next().is_some()
+        || matches.iter().any(|job| job.approval.platform != first.approval.platform)
+    {
         return Err("该记录对应多条原排期，请核对发布平台与原任务".into());
     }
+    let job = current.unwrap_or_else(|| matches.into_iter().max_by_key(|job| {
+        (job.terminal_time(), &job.id)
+    }).expect("matching jobs are nonempty"));
     if job.due_at > now {
         return Err("该记录尚未到发布时间".into());
     }
@@ -1139,7 +1239,7 @@ fn follow(
                     if reply["status"] == "published" {
                         "发布成功，飞书已同步"
                     } else {
-                        "发布失败，飞书已同步"
+                        FAILED_SYNCED_MESSAGE
                     },
                 ),
                 Err(error) => retry_followup(backend, job, &error),
@@ -1188,7 +1288,7 @@ fn transition(
     message: &str,
 ) -> Result<(), String> {
     update_job(app_data, original, |current| {
-        current.phase = phase;
+        current.set_phase(phase, now_ms());
         current.next_at = next_at;
         current.message = message.into();
         current.followup_failures = 0;
@@ -1200,7 +1300,7 @@ fn update_job(
     original: &Job,
     update: impl FnOnce(&mut Job),
 ) -> Result<(), String> {
-    edit_queue(app_data, |queue| {
+    edit_queue_preserving(app_data, Some(&original.id), |queue| {
         let current = queue
             .jobs
             .get_mut(&original.id)
@@ -1254,11 +1354,20 @@ fn edit_queue<T>(
     app_data: &Path,
     action: impl FnOnce(&mut Queue) -> Result<(T, bool), String>,
 ) -> Result<T, String> {
+    edit_queue_preserving(app_data, None, action)
+}
+
+fn edit_queue_preserving<T>(
+    app_data: &Path,
+    preserve_id: Option<&str>,
+    action: impl FnOnce(&mut Queue) -> Result<(T, bool), String>,
+) -> Result<T, String> {
     let (dir, _) = read_queue(app_data)?;
     let _lease = lock(&dir, ".publishing-schedule-write.lock")?;
     let (_, mut queue) = read_queue(app_data)?;
     let (result, changed) = action(&mut queue)?;
     if changed {
+        queue.prune_terminal(now_ms(), preserve_id);
         save(app_data, &dir, QUEUE, &queue)?;
     }
     Ok(result)
@@ -1338,6 +1447,7 @@ fn zhifa_dispatch_selects_only_the_project_record_and_platform() {
         message: String::new(),
         followup_failures: 0,
         manual_override: false,
+        finished_at: None,
     };
     let mut queue = Queue {
         version: 1,
@@ -1379,11 +1489,11 @@ fn zhifa_dispatch_selects_only_the_project_record_and_platform() {
     failed.approval.record_id = "failed".into();
     failed.message = "发布失败，飞书已同步".into();
     queue.jobs.insert(failed.id.clone(), failed);
-    assert_eq!(request_recovery(&mut queue, &this_project, now, false, |_| true), 2);
-    assert_eq!(request_recovery(&mut queue, &this_project, now, false, |_| true), 0);
+    assert_eq!(request_recovery(&mut queue, &this_project, now, false, |_| true), (2, true));
+    assert_eq!(request_recovery(&mut queue, &this_project, now, false, |_| true), (0, false));
     // Manual override should also upgrade already-RetryQueued jobs so they can run outside the window.
-    assert_eq!(request_recovery(&mut queue, &this_project, now, true, |_| true), 2);
-    assert_eq!(request_recovery(&mut queue, &this_project, now, true, |_| true), 0);
+    assert_eq!(request_recovery(&mut queue, &this_project, now, true, |_| true), (2, true));
+    assert_eq!(request_recovery(&mut queue, &this_project, now, true, |_| true), (0, false));
     assert_eq!(next_job(&queue, now, false).unwrap().phase, Phase::RetryQueued);
     let recovered: Vec<_> = queue.jobs.values().filter(|job| job.phase == Phase::RetryQueued)
         .map(|job| job.approval.record_id.as_str()).collect();
@@ -1417,6 +1527,7 @@ fn scheduled_queue_reopens_without_resubmitting_a_running_job() {
         message: String::new(),
         followup_failures: 0,
         manual_override: false,
+        finished_at: None,
     };
     let mut douyin = job.approval.clone();
     douyin.platform = "douyin".into();
@@ -1486,8 +1597,17 @@ fn feishu_reschedule_replaces_only_the_unsubmitted_original_and_persists_logs() 
         message: String::new(),
         followup_failures: 0,
         manual_override: false,
+        finished_at: None,
     };
     edit_queue(&path, |queue| store_job(queue, original.clone(), Some(Discovered { due, replaces: None }))).unwrap();
+    let cooling_until = due + 30 * 60_000;
+    transition(&path, &original, Phase::Queued, cooling_until, "等待账号发布间隔").unwrap();
+    let mut duplicate = original.clone();
+    duplicate.id = Uuid::new_v4().to_string();
+    assert!(edit_queue(&path, |queue| store_job(queue, duplicate, Some(Discovered { due, replaces: None }))).is_err());
+    let (_, cooling) = read_queue(&path).unwrap();
+    assert_eq!(cooling.jobs.len(), 1);
+    assert_eq!(cooling.jobs[&original.id].next_at, cooling_until);
     let mut replacement = original.clone();
     replacement.id = Uuid::new_v4().to_string();
     replacement.approval.id = Uuid::new_v4().to_string();
@@ -1504,13 +1624,140 @@ fn feishu_reschedule_replaces_only_the_unsubmitted_original_and_persists_logs() 
     assert!(current.approval == replacement.approval);
     assert!(reopened.logs.last().unwrap().message.contains("飞书改期"));
     assert!(transition(&path, &original, Phase::Running, due, "旧排期").is_err());
-    for phase in [Phase::Running, Phase::Following, Phase::Completed, Phase::Review, Phase::Cancelled] {
+    for phase in [Phase::RetryQueued, Phase::Running, Phase::Following, Phase::Completed, Phase::Review, Phase::Cancelled] {
         let mut blocked = original.clone();
         blocked.phase = phase;
         let mut queue = Queue { version: 1, jobs: BTreeMap::from([(blocked.id.clone(), blocked)]), logs: Vec::new() };
         assert!(store_job(&mut queue, replacement.clone(), Some(changed())).is_err());
         assert_eq!(queue.jobs[&original.id].phase, phase);
     }
+}
+
+#[cfg(test)]
+fn scheduler_fixture_job(now: i64) -> Job {
+    Job {
+        id: Uuid::new_v4().to_string(),
+        approval: Submit {
+            project_id: Uuid::new_v4().to_string(),
+            id: Uuid::new_v4().to_string(),
+            record_id: "rec-example".into(),
+            platform: "xiaohongshu".into(),
+            dispatch_fingerprint: Some("a".repeat(64)),
+            confirmed: Some(true),
+            approved_music: None,
+        },
+        account: "原账号".into(),
+        title: "原笔记".into(),
+        due_at: now - 60_000,
+        next_at: now,
+        phase: Phase::Queued,
+        message: String::new(),
+        followup_failures: 0,
+        manual_override: false,
+        finished_at: None,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn scheduled_round_ignores_cancelled_history_and_retires_old_attention_jobs() {
+    let fixture = tempfile::tempdir().unwrap();
+    let path = dunce::canonicalize(fixture.path()).unwrap();
+    let now = now_ms();
+    let new = scheduler_fixture_job(now);
+    let previous = |phase, message: &str| {
+        let mut old = new.clone();
+        old.id = Uuid::new_v4().to_string();
+        old.approval.id = Uuid::new_v4().to_string();
+        old.set_phase(phase, now - 1);
+        old.message = message.into();
+        old
+    };
+    let review = previous(Phase::Review, "待核对");
+    let failed = previous(Phase::Completed, FAILED_SYNCED_MESSAGE);
+    let successful = previous(Phase::Completed, "发布成功，飞书已同步");
+    let cancelled = previous(Phase::Cancelled, "已取消排期");
+    let reviewed = previous(Phase::Cancelled, "已人工核对收口");
+    edit_queue(&path, |queue| {
+        for old in [&review, &failed, &successful, &cancelled, &reviewed] {
+            queue.jobs.insert(old.id.clone(), old.clone());
+        }
+        Ok(((), true))
+    }).unwrap();
+    let discover = || Some(Discovered { due: new.due_at, replaces: None });
+    for old in [&cancelled, &reviewed] {
+        let mut same_revision = new.clone();
+        same_revision.approval.id = old.approval.id.clone();
+        assert!(edit_queue(&path, |queue| store_job(queue, same_revision, discover())).is_err());
+    }
+    edit_queue(&path, |queue| store_job(queue, new.clone(), discover())).unwrap();
+    let (_, reopened) = read_queue(&path).unwrap();
+    for old in [&review, &failed] {
+        let closed = &reopened.jobs[&old.id];
+        assert_eq!(closed.phase, Phase::Cancelled);
+        assert_eq!(closed.message, SUPERSEDED_MESSAGE);
+        assert!(closed.finished_at.is_some());
+    }
+    for old in [&cancelled, &reviewed, &successful] {
+        assert_eq!(reopened.jobs[&old.id].phase, old.phase);
+        assert_eq!(reopened.jobs[&old.id].message, old.message);
+    }
+    let selected = zhifa_job(&reopened, &new.approval.project_id,
+        Some((&new.approval.record_id, Some("xiaohongshu"))), now, true).unwrap().unwrap();
+    assert_eq!(selected.id, new.id);
+    assert_eq!(selected.phase, Phase::Queued);
+}
+
+#[cfg(test)]
+#[test]
+fn queue_writes_prune_expired_and_excess_terminal_jobs_without_losing_processed_job_or_logs() {
+    let fixture = tempfile::tempdir().unwrap();
+    let path = dunce::canonicalize(fixture.path()).unwrap();
+    let (dir, mut queue) = read_queue(&path).unwrap();
+    let now = now_ms();
+    let active = scheduler_fixture_job(now - TERMINAL_RETENTION_MS * 2);
+    let old_jobs = |phase, finished_at| {
+        let mut job = active.clone();
+        job.id = Uuid::new_v4().to_string();
+        job.phase = phase;
+        job.finished_at = finished_at;
+        job
+    };
+    let expired = old_jobs(Phase::Completed, Some(now - TERMINAL_RETENTION_MS - 60_000));
+    let expired_legacy = old_jobs(Phase::Cancelled, None);
+    let protected = old_jobs(Phase::Cancelled, Some(now - TERMINAL_RETENTION_MS - 60_000));
+    let review = old_jobs(Phase::Review, None);
+    let oldest_recent = old_jobs(Phase::Completed, Some(now - TERMINAL_RETENTION_MS / 2));
+    let recent_legacy = {
+        let mut job = old_jobs(Phase::Completed, None);
+        job.next_at = now;
+        job
+    };
+    for job in [&active, &expired, &expired_legacy, &protected, &review, &oldest_recent, &recent_legacy] {
+        queue.jobs.insert(job.id.clone(), job.clone());
+    }
+    for index in 0..MAX_TERMINAL_JOBS - 2 {
+        let job = old_jobs(Phase::Completed, Some(now - index as i64));
+        queue.jobs.insert(job.id.clone(), job);
+    }
+    queue.log(&active.approval.project_id, "info", "历史日志".into());
+    save(&path, &dir, QUEUE, &queue).unwrap();
+    edit_queue_preserving(&path, Some(&protected.id), |_| Ok(((), true))).unwrap();
+    let (_, trimmed) = read_queue(&path).unwrap();
+    assert_eq!(trimmed.jobs.values().filter(|job| job.phase.terminal()).count(), MAX_TERMINAL_JOBS);
+    for retained in [&active, &review, &protected, &recent_legacy] {
+        assert!(trimmed.jobs.contains_key(&retained.id));
+    }
+    for removed in [&expired, &expired_legacy, &oldest_recent] {
+        assert!(!trimmed.jobs.contains_key(&removed.id));
+    }
+    assert!(serde_json::to_value(&trimmed.jobs[&recent_legacy.id]).unwrap().get("finishedAt").is_none());
+    assert_eq!(trimmed.logs.len(), 1);
+    assert_eq!(trimmed.logs[0].message, "历史日志");
+    transition(&path, &active, Phase::Completed, now, "发布成功，飞书已同步").unwrap();
+    let (_, completed) = read_queue(&path).unwrap();
+    assert!(completed.jobs[&active.id].finished_at.is_some_and(|at| at >= now));
+    assert!(!completed.jobs.contains_key(&protected.id));
 }
 
 #[cfg(test)]
@@ -1537,6 +1784,7 @@ fn deleted_feishu_record_closes_review_and_skips_recovery() {
         message: "飞书原记录已删除或移出当前数据表，已跳过核对".into(),
         followup_failures: 0,
         manual_override: false,
+        finished_at: None,
     };
     let mut rescheduled = deleted.clone();
     rescheduled.id = Uuid::new_v4().to_string();
@@ -1551,8 +1799,9 @@ fn deleted_feishu_record_closes_review_and_skips_recovery() {
         logs: Vec::new(),
     };
     let queued = request_recovery(&mut queue, &project, now, true, |_| true);
-    assert_eq!(queued, 0, "已删或改期的旧飞书记录不应再进入补发核对");
+    assert_eq!(queued, (0, true), "已删或改期的旧飞书记录应收口，且不应再进入补发核对");
     assert_eq!(queue.jobs[&deleted.id].phase, Phase::Cancelled);
+    assert_eq!(queue.jobs[&deleted.id].finished_at, Some(now));
     assert_eq!(queue.jobs[&deleted.id].message, OBSOLETE_FEISHU_CLOSED_MESSAGE);
     assert_eq!(queue.jobs[&rescheduled.id].phase, Phase::Cancelled);
     assert_eq!(queue.jobs[&rescheduled.id].message, OBSOLETE_FEISHU_CLOSED_MESSAGE);
@@ -1582,6 +1831,7 @@ fn compute_sleep_secs_clamps_to_next_future_deadline() {
         message: String::new(),
         followup_failures: 0,
         manual_override: false,
+        finished_at: None,
     };
 
     let empty = Queue { version: 1, jobs: BTreeMap::new(), logs: Vec::new() };

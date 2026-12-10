@@ -62,6 +62,23 @@ struct PlanRow {
     publish_time: String,
     scope_hash: String,
     fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    core_fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    server_modified_time: Option<i64>,
+}
+
+impl PlanRow {
+    fn matches_fingerprint(&self, remote: &Value) -> bool {
+        matches_fingerprint(remote, self.core_fingerprint.as_deref(), &self.fingerprint)
+    }
+}
+
+fn matches_fingerprint(remote: &Value, core: Option<&str>, legacy: &str) -> bool {
+    match core {
+        Some(core) => remote["coreFingerprint"] == core,
+        None => remote["recordFingerprint"] == legacy,
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -340,6 +357,7 @@ fn prepare(backend: &Backend, mut input: Create, independent: Option<super::Stor
     let facts = Facts::open(&backend.engine.app_data, &directory, &input.project_id)?;
     let now_time = OffsetDateTime::now_utc();
     let mut rows = Vec::new();
+    let mut new_rounds = HashSet::new();
     for source in &sources {
         for row in &source.records {
             let record_id = row["recordId"].as_str().ok_or("飞书回读记录缺少编号")?;
@@ -349,12 +367,16 @@ fn prepare(backend: &Backend, mut input: Create, independent: Option<super::Stor
             };
             let before = expected.get(&key).ok_or("飞书回读的记录超出选择范围")?;
             let scope_hash = source.scope_hash(record_id)?;
+            let gate = facts.record(source, record_id, row);
+            if automatic && matches!(&gate, Ok(None)) && facts.has_attempt_state(source, record_id)? {
+                new_rounds.insert(scope_hash.clone());
+            }
             let projected = project_row(
                 source.platform,
                 row,
                 &authorization,
                 &mappings,
-                facts.record(source, record_id),
+                gate,
                 now_time,
             );
             rows.push(freeze(key, before, row, &projected, &mappings, scope_hash)?);
@@ -384,10 +406,10 @@ fn prepare(backend: &Backend, mut input: Create, independent: Option<super::Stor
     let mut plans = read_files(&store.dir, &input.project_id)?;
     if automatic {
         // Older automatic revisions are retained for receipts. Explicit preparations still reserve
-        // their original records and cannot be replaced by discovery.
+        // the current round unless the ledger authorizes a newer one.
         plans.retain(|older| !scheduler::discovery::is_automatic(older));
     }
-    reject_overlap(&plans, &plan)?;
+    reject_overlap(&plans, &plan, &new_rounds)?;
     store.write(&plan, false, verify)?;
     Ok(plan.view())
 }
@@ -424,7 +446,16 @@ fn freeze(
         .as_str()
         .filter(|value| hex_digest(value))
         .ok_or("飞书记录快照无效")?;
-    if before["recordFingerprint"] != fingerprint || before["scopeHash"] != scope_hash {
+    let core_fingerprint = remote["coreFingerprint"]
+        .as_str()
+        .filter(|value| hex_digest(value));
+    if before["scopeHash"] != scope_hash
+        || !matches_fingerprint(
+            remote,
+            before["coreFingerprint"].as_str(),
+            before["recordFingerprint"].as_str().unwrap_or_default(),
+        )
+    {
         return Err("飞书记录或数据表已变化，请重新扫描后核对".into());
     }
     if !matches!(projected["status"].as_str(), Some("waiting" | "due")) {
@@ -458,21 +489,24 @@ fn freeze(
             .into(),
         scope_hash,
         fingerprint: fingerprint.into(),
+        core_fingerprint: core_fingerprint.map(str::to_owned),
+        server_modified_time: before["serverModifiedTime"].as_i64(),
     })
 }
 
-fn reject_overlap(plans: &[Plan], plan: &Plan) -> Result<(), String> {
-    let reserved: HashSet<_> = plans
+fn reject_overlap(plans: &[Plan], plan: &Plan, new_rounds: &HashSet<String>) -> Result<(), String> {
+    let reserved = plans
         .iter()
         .filter(|plan| plan.phase != Phase::Cancelled)
-        .flat_map(|plan| plan.rows.iter().map(|row| row.scope_hash.as_str()))
-        .collect();
-    if plan
-        .rows
-        .iter()
-        .any(|row| reserved.contains(row.scope_hash.as_str()))
-    {
-        return Err("所选记录已在其他准备清单中，请先核对原清单".into());
+        .flat_map(|plan| &plan.rows);
+    for older in reserved {
+        if plan.rows.iter().any(|row| {
+            row.scope_hash == older.scope_hash
+                && !(new_rounds.contains(&row.scope_hash)
+                    && older.server_modified_time < row.server_modified_time)
+        }) {
+            return Err("所选记录已在其他准备清单中，请先核对原清单".into());
+        }
     }
     Ok(())
 }
@@ -741,12 +775,61 @@ fn publishing_preparation_reopens_replays_and_releases_only_cancelled_rows() {
     let restored = &plans[0];
     assert_eq!(restored.replay(scan, &[key.clone()]).unwrap(), item.view());
     assert!(restored.replay(request, &[key]).is_err());
-    assert!(reject_overlap(&plans, &item).is_err());
+    assert!(reject_overlap(&plans, &item, &HashSet::new()).is_err());
     assert!(!restored.view().to_string().contains("example-account-id"));
+    let new_rounds = HashSet::from([item.rows[0].scope_hash.clone()]);
+    assert!(reject_overlap(&plans, &item, &new_rounds).is_err());
+    item.rows[0].server_modified_time = Some(200);
+    assert!(reject_overlap(&plans, &item, &HashSet::new()).is_err());
+    assert!(reject_overlap(&plans, &item, &new_rounds).is_ok());
     item.phase = Phase::Cancelled;
     item.cancelled_at = Some(now().unwrap());
     store.write(&item, true, || Ok(())).unwrap();
     let cancelled = read_all(&directory, project).unwrap();
     assert_eq!(cancelled[0].view()["phase"], "cancelled");
-    assert!(reject_overlap(&cancelled, &item).is_ok());
+    assert!(reject_overlap(&cancelled, &item, &HashSet::new()).is_ok());
+}
+
+#[cfg(test)]
+#[test]
+fn freeze_accepts_workflow_field_changes_when_core_fingerprint_matches() {
+    let key = Key {
+        platform: "xiaohongshu".into(),
+        record_id: "rec-id".into(),
+    };
+    let hash = "b".repeat(64);
+    let core = "d".repeat(64);
+    let expected = json!({
+        "scopeHash": hash,
+        "recordFingerprint": "c".repeat(64),
+        "coreFingerprint": core,
+        "serverModifiedTime": 100,
+    });
+    let remote = json!({
+        "title": "待发布样例",
+        "recordFingerprint": "f".repeat(64),
+        "coreFingerprint": core,
+        "xiaohongshuPublishChannel": "蚁小二",
+        "serverModifiedTime": 200,
+    });
+    let projected =
+        json!({"account":"示例号","publishTime":"2026-11-19T18:30:00+08:00","status":"waiting"});
+    let mappings = json!({"xiaohongshu":{"示例号":"example-account-id"}});
+    let row = freeze(
+        key.clone(),
+        &expected,
+        &remote,
+        &projected,
+        &mappings,
+        hash.clone(),
+    )
+    .unwrap();
+    assert_eq!(row.core_fingerprint.as_deref(), Some(core.as_str()));
+    assert_eq!(row.server_modified_time, Some(100));
+    assert!(row.matches_fingerprint(&remote));
+
+    let mut changed = remote;
+    changed["coreFingerprint"] = json!("e".repeat(64));
+    assert!(!row.matches_fingerprint(&changed));
+    assert!(freeze(key, &expected, &changed, &projected, &mappings, hash).is_err());
 }

@@ -1,4 +1,5 @@
 use super::{legacy_bytes, now_ms, Facts, OrderedObject, SavedReceipt, INVALID, WRITE};
+use crate::backend::publishing::schedule_scan::attempt::valid_version;
 use serde_json::{json, value::to_raw_value, Value};
 use std::path::Path;
 
@@ -11,10 +12,6 @@ pub(in crate::backend::publishing::schedule_scan) struct SyncBasis {
     pub(in crate::backend::publishing::schedule_scan) publish_time_ms: i64,
     pub(in crate::backend::publishing::schedule_scan) write_pending: bool,
     pub(in crate::backend::publishing::schedule_scan) failure_note: Option<String>,
-}
-
-fn valid_version(version: i64) -> bool {
-    (1..=9_007_199_254_740_991).contains(&version)
 }
 
 impl Facts {
