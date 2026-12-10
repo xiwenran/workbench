@@ -284,13 +284,6 @@ impl Facts {
         self.prior_record(source, id)
     }
 
-    fn has_attempt_state(&self, source: &ScanSource, id: &str) -> Result<bool, String> {
-        let Some(attempts) = &self.attempts else {
-            return Ok(false);
-        };
-        Ok(child(attempts, &source.scope_hash(id)?)?.is_some())
-    }
-
     fn prior_record(&self, source: &ScanSource, id: &str) -> Result<Option<Gate>, String> {
         if self.legacy {
             return Ok(Some(Gate::OldProjectFacts));
@@ -324,7 +317,10 @@ fn attempt_gate(source: &ScanSource, id: &str, state: &Value, row: &Value) -> Re
     if attempt::has_unsettled_attempts(state)? {
         return Ok(Some(Gate::PendingReceipt));
     }
-    let Some(latest) = attempt::latest_attempt(state)? else {
+    let Some(latest) = attempt::latest_effective_attempt(state)? else {
+        if state["baseline"].is_null() && attempt::latest_attempt(state)?.is_some() {
+            return Ok(None);
+        }
         return Ok(Some(Gate::PendingReceipt));
     };
     if source.platform == Platform::Xiaohongshu
@@ -377,7 +373,9 @@ fn project_row(
     let (classification, reason) = match fact {
         Err(_) => ("review", "发布事实无法核对"),
         Ok(Some(gate)) => ("review", gate.message()),
-        Ok(None) if status != "待发布" => {
+        Ok(None)
+            if status != "待发布" || (platform == Platform::Douyin && row["published"] == true) =>
+        {
             ("review", "飞书记录状态待核对")
         }
         Ok(None) if account.is_empty() => ("review", "飞书记录缺少发布账号"),
@@ -554,7 +552,9 @@ fn schedule_scan_keeps_unknown_old_and_failed_receipts_out_of_due_rows() {
         )
         .unwrap();
         let facts = Facts::open(&app_data, &project, "fixture-project").unwrap();
-        assert!(facts.has_attempt_state(&source, "old").unwrap());
+        assert!(facts
+            .has_attempt_state(&source.scope_hash("old").unwrap())
+            .unwrap());
         assert!(facts.record(&source, "old", &due_row).unwrap().is_none());
         for (field, value) in [
             ("publishTime", Value::Null),
@@ -616,4 +616,26 @@ fn schedule_scan_keeps_unknown_old_and_failed_receipts_out_of_due_rows() {
         facts.record(&source, "new", &fresh).unwrap(),
         Some(Gate::OldProjectFacts)
     );
+}
+
+#[cfg(test)]
+#[test]
+fn schedule_scan_only_xiaohongshu_can_override_the_aggregate_published_flag() {
+    let mut row = json!({
+        "recordId":"fixture-record","publishTime":"2026-11-19T10:29:00Z","published":true,
+        "xiaohongshuStatus":"待发布","xiaohongshuAccount":"示例号","xiaohongshuPublishChannel":"蚁小二",
+        "douyinStatus":"待发布","douyinAccount":"示例号"
+    });
+    let authorization = json!({"xiaohongshu":["示例号"],"douyin":["示例号"]});
+    let mappings = json!({"xiaohongshu":{"示例号":"xhs"},"douyin":{"示例号":"dy"}});
+    let now = OffsetDateTime::parse("2026-11-19T10:30:00Z", &Rfc3339).unwrap();
+    let scan = |platform, row: &Value| {
+        project_row(platform, row, &authorization, &mappings, Ok(None), now)
+    };
+    assert_eq!(scan(Platform::Xiaohongshu, &row)["status"], "due");
+    let douyin = scan(Platform::Douyin, &row);
+    assert_eq!(douyin["status"], "review");
+    assert_eq!(douyin["reason"], "飞书记录状态待核对");
+    row["published"] = json!(false);
+    assert_eq!(scan(Platform::Douyin, &row)["status"], "due");
 }

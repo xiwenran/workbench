@@ -164,6 +164,7 @@ fn check(
             &input.record_id,
             account_id,
             &row.account,
+            Some(&input.id),
         )?;
         if receipt
             .as_ref()

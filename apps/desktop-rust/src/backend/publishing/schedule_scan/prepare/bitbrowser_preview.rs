@@ -333,6 +333,7 @@ fn prepare(
                     account_name: &row.account,
                     content_hash: &hash,
                     observed_version: record_view["serverModifiedTime"].as_i64(),
+                    preparation_id: Some(plan_id),
                 },
                 Some(&browser_origin),
                 &account_current,

@@ -373,7 +373,7 @@ fn prepare(backend: &Backend, mut input: Create, independent: Option<super::Stor
             let before = expected.get(&key).ok_or("飞书回读的记录超出选择范围")?;
             let scope_hash = source.scope_hash(record_id)?;
             let gate = facts.record(source, record_id, row);
-            if automatic && matches!(&gate, Ok(None)) && facts.has_attempt_state(source, record_id)? {
+            if automatic && matches!(&gate, Ok(None)) && facts.has_attempt_state(&scope_hash)? {
                 new_rounds.insert(scope_hash.clone());
             }
             let projected = project_row(

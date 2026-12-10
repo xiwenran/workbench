@@ -38,6 +38,8 @@ pub(super) struct Snapshot<'a> {
     pub(super) account_name: &'a str,
     pub(super) content_hash: &'a str,
     pub(super) observed_version: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) preparation_id: Option<&'a str>,
 }
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +50,8 @@ pub(super) enum State {
     Unknown,
     FailedConfirmed,
     Published,
+    #[serde(rename = "aborted")]
+    Aborted,
 }
 
 #[derive(Serialize)]
@@ -116,6 +120,16 @@ impl BrowserOrigin {
 }
 
 impl Facts {
+    pub(super) fn has_attempt_state(&self, scope_hash: &str) -> Result<bool, String> {
+        if !hash_name(scope_hash) {
+            return Err(INVALID.into());
+        }
+        let Some(root) = &self.attempts else {
+            return Ok(false);
+        };
+        Ok(child(root, scope_hash)?.is_some())
+    }
+
     pub(super) fn saved_receipt(
         &self,
         scope_hash: &str,
@@ -123,6 +137,7 @@ impl Facts {
         record_id: &str,
         account_id: &str,
         account: &str,
+        preparation_id: Option<&str>,
     ) -> Result<Option<SavedReceipt>, String> {
         if !hash_name(scope_hash) {
             return Err(INVALID.into());
@@ -147,7 +162,31 @@ impl Facts {
         {
             return Err(INVALID.into());
         }
-        let Some(attempt) = latest_attempt(&state)? else {
+        let attempts = validated_attempts(&state)?;
+        let latest = pointed_attempt(&state, attempts)?;
+        let selected = if let Some(id) = preparation_id {
+            let matches = |attempt: &Value| attempt["snapshot"]["preparationId"] == id;
+            latest
+                .filter(|attempt| matches(attempt))
+                .or_else(|| {
+                    attempts
+                        .values()
+                        .filter(|attempt| matches(attempt))
+                        .max_by_key(|attempt| {
+                            let permit = attempt["permitId"].as_str().unwrap_or_default();
+                            state["permits"][permit]["round"].as_u64()
+                        })
+                })
+                .or_else(|| {
+                    latest.filter(|attempt| attempt["snapshot"].get("preparationId").is_none())
+                })
+        } else {
+            latest
+        };
+        if super::exists(root, LOCK)? {
+            return Err(BUSY.into());
+        }
+        let Some(attempt) = selected else {
             return Ok(None);
         };
         let attempt_id = attempt["attemptId"].as_str().ok_or(INVALID)?;
@@ -161,9 +200,6 @@ impl Facts {
             Value::String(id) if !id.is_empty() => Some(id.clone()),
             _ => return Err(INVALID.into()),
         };
-        if super::exists(root, LOCK)? {
-            return Err(BUSY.into());
-        }
         Ok(Some(SavedReceipt {
             attempt_id: attempt_id.to_owned(),
             state: attempt["state"].as_str().ok_or(INVALID)?.to_owned(),
@@ -458,18 +494,18 @@ fn submit_round(
     let lock = acquire(&root, &retired, &scope)?;
     let available = (|| {
         let facts = Facts::open(app_data, project, project_id)?;
-        let prior = if new_round {
+        let prior = if new_round || child(&root, &key)?.is_some() {
             if facts.legacy {
                 return Err("存在旧版发布事实，请核对原记录".into());
             }
-            Some(NewRound::open(&root, &key, &scope, &snapshot)?)
+            Some(NewRound::open(&root, &key, &scope, &snapshot, new_round)?)
         } else {
-            if child(&root, &key)?.is_some() || facts.prior_record(source, record_id)?.is_some() {
+            if facts.prior_record(source, record_id)?.is_some() {
                 return Err("已有发布许可或尝试，请核对原记录".into());
             }
             None
         };
-        if duplicate_content(&root, &scope, snapshot.content_hash, now)? {
+        if duplicate_content(&root, &scope, snapshot.content_hash, browser_origin, now)? {
             return Err("已有发布许可、尝试或相同内容，请核对原记录".into());
         }
         preflight()?;
@@ -494,7 +530,7 @@ fn submit_round(
     }
     let mut events = vec![event];
     let encode_round = |receipt: &Receipt, events: &[Value], failure| match &prior {
-        Some(round) => round.encode(&snapshot, receipt, now, events, failure),
+        Some(round) => round.encode(&snapshot, receipt, now, events, browser_origin, failure),
         None => encode(
             &scope,
             &permit_id,
@@ -522,8 +558,17 @@ fn submit_round(
         release(&root, &retired, &lock)?;
         return Ok(receipt);
     }
-    let outcome = before_wire().and_then(|_| preflight()).and_then(|_| post());
-    events.push(wire_event(&root, &mut receipt, &outcome)?);
+    let outcome = match before_wire() {
+        Ok(()) => {
+            let result = preflight().and_then(|_| post());
+            events.push(wire_event(&root, &mut receipt, &result)?);
+            result.map(|_| ())
+        }
+        Err(error) => {
+            events.push(abort_event(&mut receipt, &error));
+            Err(error)
+        }
+    };
     let updated = encode_round(&receipt, &events, None)?;
     save(
         &root,
@@ -563,6 +608,9 @@ fn receipt_reason(attempt: &Value) -> Option<String> {
                             .as_str()
                             .or_else(|| event["reason"].as_str());
                     }
+                    if event["state"] == "aborted" && attempt["state"] == "aborted" {
+                        return event["reason"].as_str();
+                    }
                     // Older unknown events can contain raw provider errors.
                     if attempt["state"] == "unknown"
                         && event["state"] == "unknown"
@@ -575,6 +623,12 @@ fn receipt_reason(attempt: &Value) -> Option<String> {
         })
         .filter(|reason| !reason.is_empty())
         .map(str::to_owned)
+}
+
+fn abort_event(receipt: &mut Receipt, error: &str) -> Value {
+    receipt.state = State::Aborted;
+    receipt.reason = Some(error.into());
+    json!({"state":receipt.state,"at":now_ms(),"taskId":receipt.task_id,"reason":error})
 }
 
 fn wire_event(
@@ -846,15 +900,18 @@ fn duplicate_content(
     root: &Dir,
     scope: &PublicationScope,
     content_hash: &str,
+    browser_origin: Option<&BrowserOrigin>,
     now: i64,
 ) -> Result<bool, String> {
+    let expires = scope.platform == "xiaohongshu" && browser_origin.is_none();
     existing_attempt(root, |other, attempt| {
         other != scope
             && other.platform == scope.platform
             && attempt["snapshot"]["contentHash"] == content_hash
             && match attempt["state"].as_str() {
-                Some("failed_confirmed") => false,
-                Some("published") => attempt["createdAt"]
+                Some("failed_confirmed" | "aborted") => false,
+                Some("published") if expires && attempt.get("browserOrigin").is_none() => attempt
+                    ["createdAt"]
                     .as_i64()
                     .filter(|value| valid_version(*value))
                     .is_none_or(|at| at >= now - CONTENT_WINDOW_MS),
@@ -866,13 +923,49 @@ fn duplicate_content(
 fn terminal(attempt: &Value) -> bool {
     matches!(
         attempt["state"].as_str(),
-        Some("published" | "failed_confirmed")
+        Some("published" | "failed_confirmed" | "aborted")
     )
 }
 
 pub(super) fn latest_attempt(state: &Value) -> Result<Option<&Value>, String> {
     let attempts = validated_attempts(state)?;
     pointed_attempt(state, attempts)
+}
+
+pub(super) fn latest_effective_attempt(state: &Value) -> Result<Option<&Value>, String> {
+    effective_attempt(state, validated_attempts(state)?)
+}
+
+fn effective_attempt<'a>(
+    state: &Value,
+    attempts: &'a serde_json::Map<String, Value>,
+) -> Result<Option<&'a Value>, String> {
+    let Some(mut current) = pointed_attempt(state, attempts)? else {
+        return Ok(None);
+    };
+    if current["state"] != "aborted" {
+        return Ok(Some(current));
+    }
+    for _ in 0..attempts.len() {
+        // A retry can have closed an earlier unknown attempt by confirming no task existed.
+        let absent = current["state"] == "failed_confirmed"
+            && current["taskId"].is_null()
+            && current["events"]
+                .as_array()
+                .and_then(|events| events.last())
+                .is_some_and(|event| event["recovery"]["source"] == "task-lookup-absent");
+        if current["state"] != "aborted" && !absent {
+            return Ok(Some(current));
+        }
+        let permit_id = current["permitId"].as_str().ok_or(INVALID)?;
+        let permit = &state["permits"][permit_id];
+        if permit["source"] == "initial" && permit["previousAttemptId"].is_null() {
+            return Ok(None);
+        }
+        let previous_id = permit["previousAttemptId"].as_str().ok_or(INVALID)?;
+        current = attempts.get(previous_id).ok_or(INVALID)?;
+    }
+    Err(INVALID.into())
 }
 
 fn pointed_attempt<'a>(
@@ -904,8 +997,9 @@ pub(super) fn has_unsettled_attempts(state: &Value) -> Result<bool, String> {
     if attempts.values().any(|attempt| !terminal(attempt)) {
         return Ok(true);
     }
-    match pointed_attempt(state, attempts)? {
+    match effective_attempt(state, attempts)? {
         Some(latest) => Ok(!synced(&latest["sync"])),
+        None if pointed_attempt(state, attempts)?.is_some() => Ok(false),
         None => Ok(!attempts.is_empty() || !state["currentPermitId"].is_null()),
     }
 }
@@ -924,7 +1018,7 @@ pub(super) fn allows_new_round(
         return Ok(false);
     }
     let attempts = validated_attempts(state)?;
-    let Some(latest) = pointed_attempt(state, attempts)? else {
+    let Some(latest) = effective_attempt(state, attempts)? else {
         return Ok(false);
     };
     if !synced(&latest["sync"]) || attempts.values().any(|attempt| !terminal(attempt)) {
@@ -982,6 +1076,7 @@ pub(super) fn validated_attempts(state: &Value) -> Result<&serde_json::Map<Strin
                         | "unknown"
                         | "published"
                         | "failed_confirmed"
+                        | "aborted"
                 )
             )
         {
@@ -1009,22 +1104,30 @@ fn new_round_claims_a_unique_permit_after_each_synced_terminal_attempt() {
             .join("state.json");
         let content_hash = digest(b"unchanged title and images");
         let publish_time_ms = now_ms() - 60_000;
-        let snapshot = |version| Snapshot {
+        let snapshot = |version, preparation_id| Snapshot {
             status: "待发布",
             publish_time_ms,
             account_id: "account",
             account_name: "示例账号",
             content_hash: &content_hash,
             observed_version: Some(version),
+            preparation_id,
         };
         let parse = || serde_json::from_slice::<Value>(&fs::read(&state_path).unwrap()).unwrap();
         let facts = || Facts::open(&data, &project, "fixture-project").unwrap();
-        let read_receipt = || {
+        let read_for = |preparation_id| {
             facts()
-                .saved_receipt(&scope, "xiaohongshu", id, "account", "示例账号")
-                .unwrap()
+                .saved_receipt(
+                    &scope,
+                    "xiaohongshu",
+                    id,
+                    "account",
+                    "示例账号",
+                    preparation_id,
+                )
                 .unwrap()
         };
+        let read_receipt = || read_for(None).unwrap();
         let synchronize = |version| {
             let original = read_receipt();
             facts()
@@ -1034,13 +1137,15 @@ fn new_round_claims_a_unique_permit_after_each_synced_terminal_attempt() {
                 })
                 .unwrap()
         };
+        let first_preparation = "first-preparation";
+        let first_binding = (first_state == State::Published).then_some(first_preparation);
         let first = submit_checked(
             &data,
             &project,
             "fixture-project",
             &source,
             id,
-            snapshot(100),
+            snapshot(100, first_binding),
             None,
             || Ok(()),
             || Ok(None),
@@ -1053,6 +1158,16 @@ fn new_round_claims_a_unique_permit_after_each_synced_terminal_attempt() {
             },
         )
         .unwrap();
+        let first_view = read_for(Some(first_preparation)).unwrap();
+        assert_eq!(first_view.attempt_id, first.attempt_id);
+        assert_eq!(first_view.task_id.as_deref(), Some("first-task"));
+        assert_eq!(
+            first_view
+                .snapshot
+                .get("preparationId")
+                .and_then(Value::as_str),
+            first_binding
+        );
         let submissions = Cell::new(0);
         let reround = |version| {
             submit_new_round(
@@ -1061,7 +1176,14 @@ fn new_round_claims_a_unique_permit_after_each_synced_terminal_attempt() {
                 "fixture-project",
                 &source,
                 id,
-                snapshot(version),
+                snapshot(
+                    version,
+                    Some(if version == 104 {
+                        "third-preparation"
+                    } else {
+                        "second-preparation"
+                    }),
+                ),
                 None,
                 || Ok(()),
                 || Ok(None),
@@ -1086,6 +1208,22 @@ fn new_round_claims_a_unique_permit_after_each_synced_terminal_attempt() {
         let prior = parse();
         let second = reround(102).unwrap();
         assert_ne!(first.attempt_id, second.attempt_id);
+        let second_view = read_for(Some("second-preparation")).unwrap();
+        assert_eq!(second_view.attempt_id, second.attempt_id);
+        assert_eq!(second_view.task_id.as_deref(), Some("next-task-102"));
+        assert!(read_for(Some("unrelated-preparation")).is_none());
+        if first_binding.is_some() {
+            let old = read_for(Some(first_preparation)).unwrap();
+            assert_eq!(old.attempt_id, first.attempt_id);
+            assert_eq!(old.task_id.as_deref(), Some("first-task"));
+            assert!(facts()
+                .sync_final_outcome(&data, &scope, &old, |_, _| {
+                    panic!("A historical receipt must not overwrite the new round in Feishu")
+                })
+                .is_err());
+        } else {
+            assert!(read_for(Some(first_preparation)).is_none());
+        }
         let state = parse();
         assert_eq!(
             state["attempts"][&first.attempt_id],
@@ -1126,66 +1264,227 @@ fn new_round_claims_a_unique_permit_after_each_synced_terminal_attempt() {
 
 #[cfg(test)]
 #[test]
+fn before_wire_reschedule_preserves_the_last_effective_publication_version() {
+    use crate::backend::publishing::schedule_scan::Gate;
+    use std::{cell::Cell, fs};
+
+    for prior_state in [None, Some(State::Published), Some(State::FailedConfirmed)] {
+        let fixture = tempfile::tempdir().unwrap();
+        let data = dunce::canonicalize(fixture.path()).unwrap();
+        let project = Dir::open_ambient_dir(&data, cap_std::ambient_authority()).unwrap();
+        let source = ScanSource::fixture();
+        let id = "rescheduled";
+        let scope = source.scope_hash(id).unwrap();
+        let hash = digest(b"note about to be rescheduled");
+        let due = now_ms() - 60_000;
+        let snapshot = |version, time| Snapshot {
+            status: "待发布",
+            publish_time_ms: time,
+            account_id: "account",
+            account_name: "示例账号",
+            content_hash: &hash,
+            observed_version: Some(version),
+            preparation_id: None,
+        };
+        let facts = || Facts::open(&data, &project, "fixture-project").unwrap();
+        let path = data
+            .join("zhifa/publish-facts/publish-attempts")
+            .join(&scope)
+            .join("state.json");
+        let read = || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap();
+        let prior = prior_state.map(|state| {
+            let receipt = submit_checked(
+                &data,
+                &project,
+                "fixture-project",
+                &source,
+                id,
+                snapshot(100, due),
+                None,
+                || Ok(()),
+                || Ok(None),
+                || Ok(()),
+                || {
+                    Ok(WireReceipt::Found {
+                        task_id: "original-task".into(),
+                        state,
+                    })
+                },
+            )
+            .unwrap();
+            let expected = facts()
+                .saved_receipt(&scope, "xiaohongshu", id, "account", "示例账号", None)
+                .unwrap()
+                .unwrap();
+            facts()
+                .sync_final_outcome(&data, &scope, &expected, |_, mark| {
+                    mark()?;
+                    Ok(101)
+                })
+                .unwrap();
+            (receipt.attempt_id, read())
+        });
+        let error = "飞书排期时间已调整，请重新扫描排期";
+        let submit = if prior.is_some() {
+            submit_new_round
+        } else {
+            submit_checked
+        };
+        let preflights = Cell::new(0);
+        let result = submit(
+            &data,
+            &project,
+            "fixture-project",
+            &source,
+            id,
+            snapshot(103, due),
+            None,
+            || {
+                preflights.set(preflights.get() + 1);
+                Ok(())
+            },
+            || Ok(None),
+            || Err(error.into()),
+            || panic!("改期后禁止发出渠道 POST"),
+        );
+        assert_eq!(result.err().as_deref(), Some(error));
+        assert_eq!(preflights.get(), 1);
+        let saved = read();
+        let aborted = latest_attempt(&saved).unwrap().unwrap();
+        assert_eq!(aborted["state"], "aborted");
+        assert_eq!(aborted["events"][0]["state"], "submitting");
+        assert_eq!(aborted["events"][1]["reason"], error);
+        assert!(aborted["taskId"].is_null());
+        assert!(!has_unsettled_attempts(&saved).unwrap());
+        let row = |version| {
+            json!({
+                "xiaohongshuStatus":"待发布", "xiaohongshuPublishChannel":"蚁小二",
+                "contentType":"图文", "serverModifiedTime":version,
+                "publishTime":OffsetDateTime::from_unix_timestamp((due + 1_000) / 1_000).unwrap()
+                    .format(&time::format_description::well_known::Rfc3339).unwrap(),
+            })
+        };
+        if let Some((id_of_prior, previous)) = prior {
+            assert_eq!(
+                saved["attempts"][&id_of_prior],
+                previous["attempts"][&id_of_prior]
+            );
+            assert_eq!(
+                saved["baseline"]["version"],
+                previous["baseline"]["version"]
+            );
+            let gate = if prior_state == Some(State::Published) {
+                Gate::Released
+            } else {
+                Gate::ConfirmedFailure
+            };
+            assert_eq!(facts().record(&source, id, &row(101)).unwrap(), Some(gate));
+            assert_eq!(facts().record(&source, id, &row(102)).unwrap(), None);
+        }
+        assert_eq!(facts().record(&source, id, &row(104)).unwrap(), None);
+        let next = submit_new_round(
+            &data,
+            &project,
+            "fixture-project",
+            &source,
+            id,
+            snapshot(104, due + 1_000),
+            None,
+            || Ok(()),
+            || Ok(None),
+            || Ok(()),
+            || Ok(WireReceipt::Accepted("new-task".into())),
+        )
+        .unwrap();
+        assert_eq!(next.task_id.as_deref(), Some("new-task"));
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn duplicate_content_checks_only_other_scopes_and_expires_published_history() {
+    use crate::backend::publishing::feishu::Platform;
     use std::fs;
 
-    let fixture = tempfile::tempdir().unwrap();
-    let data = dunce::canonicalize(fixture.path()).unwrap();
-    let project = Dir::open_ambient_dir(&data, cap_std::ambient_authority()).unwrap();
-    let source = ScanSource::fixture();
-    let initial_scope = source.publication_scope("initial");
-    let other_scope = source.publication_scope("other");
-    let content_hash = digest(b"same content");
-    let receipt = submit_checked(
-        &data,
-        &project,
-        "fixture-project",
-        &source,
-        "initial",
-        Snapshot {
-            status: "待发布",
-            publish_time_ms: now_ms() - 60_000,
-            account_id: "account",
-            account_name: "示例号",
-            content_hash: &content_hash,
-            observed_version: Some(100),
-        },
-        None,
-        || Ok(()),
-        || Ok(None),
-        || Ok(()),
-        || {
-            Ok(WireReceipt::Found {
-                task_id: "published-task".into(),
-                state: State::Published,
-            })
-        },
-    )
-    .unwrap();
-    let root = root(&data).unwrap();
-    let state_path = data
-        .join("zhifa/publish-facts/publish-attempts")
-        .join(initial_scope.digest().unwrap())
-        .join("state.json");
-    let mut state: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
-    let created_at = state["attempts"][&receipt.attempt_id]["createdAt"]
-        .as_i64()
+    let browser = BrowserOrigin {
+        preparation_id: "fixture-preparation".into(),
+        binding_id: "binding".into(),
+        profile_id: "profile".into(),
+    };
+    for (platform, previous_browser, next_browser, expires) in [
+        (Platform::Xiaohongshu, None, None, true),
+        (Platform::Xiaohongshu, None, Some(&browser), false),
+        (Platform::Xiaohongshu, Some(&browser), None, false),
+        (Platform::Xiaohongshu, Some(&browser), Some(&browser), false),
+        (Platform::Douyin, None, None, false),
+    ] {
+        let fixture = tempfile::tempdir().unwrap();
+        let data = dunce::canonicalize(fixture.path()).unwrap();
+        let project = Dir::open_ambient_dir(&data, cap_std::ambient_authority()).unwrap();
+        let mut source = ScanSource::fixture();
+        source.platform = platform;
+        let initial_scope = source.publication_scope("initial");
+        let other_scope = source.publication_scope("other");
+        let content_hash = digest(b"same content");
+        let receipt = submit_checked(
+            &data,
+            &project,
+            "fixture-project",
+            &source,
+            "initial",
+            Snapshot {
+                status: "待发布",
+                publish_time_ms: now_ms() - 60_000,
+                account_id: "account",
+                account_name: "示例号",
+                content_hash: &content_hash,
+                observed_version: Some(100),
+                preparation_id: None,
+            },
+            previous_browser,
+            || Ok(()),
+            || Ok(None),
+            || Ok(()),
+            || {
+                Ok(WireReceipt::Found {
+                    task_id: "published-task".into(),
+                    state: State::Published,
+                })
+            },
+        )
         .unwrap();
-    let duplicate = |scope, now| duplicate_content(&root, scope, &content_hash, now).unwrap();
-    assert!(!duplicate(&initial_scope, created_at));
-    assert!(duplicate(&other_scope, created_at + CONTENT_WINDOW_MS - 1));
-    assert!(!duplicate(&other_scope, created_at + CONTENT_WINDOW_MS + 1));
-    state["attempts"][&receipt.attempt_id]
-        .as_object_mut()
-        .unwrap()
-        .remove("createdAt");
-    fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
-    assert!(duplicate(&other_scope, created_at + 2 * CONTENT_WINDOW_MS));
-    let item = &mut state["attempts"][&receipt.attempt_id];
-    item["createdAt"] = json!(created_at);
-    item["state"] = json!("unknown");
-    fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
-    assert!(duplicate(&other_scope, created_at + 2 * CONTENT_WINDOW_MS));
+        let root = root(&data).unwrap();
+        let state_path = data
+            .join("zhifa/publish-facts/publish-attempts")
+            .join(initial_scope.digest().unwrap())
+            .join("state.json");
+        let mut state: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+        let created_at = state["attempts"][&receipt.attempt_id]["createdAt"]
+            .as_i64()
+            .unwrap();
+        let duplicate =
+            |scope, now| duplicate_content(&root, scope, &content_hash, next_browser, now).unwrap();
+        assert!(!duplicate(&initial_scope, created_at));
+        assert!(duplicate(&other_scope, created_at + CONTENT_WINDOW_MS - 1));
+        assert_eq!(
+            duplicate(&other_scope, created_at + CONTENT_WINDOW_MS + 1),
+            !expires
+        );
+        state["attempts"][&receipt.attempt_id]
+            .as_object_mut()
+            .unwrap()
+            .remove("createdAt");
+        fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+        assert!(duplicate(&other_scope, created_at + 2 * CONTENT_WINDOW_MS));
+        let item = &mut state["attempts"][&receipt.attempt_id];
+        item["createdAt"] = json!(created_at);
+        item["state"] = json!("unknown");
+        fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+        assert!(duplicate(&other_scope, created_at + 2 * CONTENT_WINDOW_MS));
+        state["attempts"][&receipt.attempt_id]["state"] = json!("aborted");
+        fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+        assert!(!duplicate(&other_scope, created_at));
+    }
 }
 
 #[cfg(test)]
@@ -1211,6 +1510,7 @@ fn scheduled_account_preflight_saves_only_confirmed_failures_and_syncs_the_origi
                 account_name: "原账号",
                 content_hash: &content,
                 observed_version: Some(100),
+                preparation_id: None,
             },
             None,
             || Ok(()),
@@ -1222,7 +1522,7 @@ fn scheduled_account_preflight_saves_only_confirmed_failures_and_syncs_the_origi
     let facts = || Facts::open(&data, &project, "fixture-project").unwrap();
     let saved = || {
         facts()
-            .saved_receipt(&scope, "xiaohongshu", "original", "account", "原账号")
+            .saved_receipt(&scope, "xiaohongshu", "original", "account", "原账号", None)
             .unwrap()
     };
     for error in ["蚁小二连接失败", "蚁小二账号登录状态待核验"] {
@@ -1238,6 +1538,7 @@ fn scheduled_account_preflight_saves_only_confirmed_failures_and_syncs_the_origi
     let saved_attempt = saved().unwrap();
     assert_eq!(saved_attempt.attempt_id, receipt.attempt_id);
     assert_eq!(saved_attempt.reason.as_deref(), Some(failure.reason()));
+    assert_eq!(saved_attempt.sync["state"], "pending");
     assert!(submit(Ok(Some(AccountPreflightFailure::Frozen))).is_err());
     assert_eq!(saved().unwrap().attempt_id, receipt.attempt_id);
     facts()
@@ -1255,6 +1556,145 @@ fn scheduled_account_preflight_saves_only_confirmed_failures_and_syncs_the_origi
         })
         .unwrap();
     assert_eq!(saved().unwrap().sync["expectedStatus"], "发布失败");
+
+    let before_wire_passed = std::cell::Cell::new(false);
+    let result = submit_new_round(
+        &data,
+        &project,
+        "fixture-project",
+        &source,
+        "original",
+        Snapshot {
+            status: "待发布",
+            publish_time_ms: now_ms() - 60_000,
+            account_id: "account",
+            account_name: "原账号",
+            content_hash: &content,
+            observed_version: Some(102),
+            preparation_id: Some("next-preparation"),
+        },
+        None,
+        || {
+            if before_wire_passed.get() {
+                Err(failure.reason().into())
+            } else {
+                Ok(())
+            }
+        },
+        || Ok(None),
+        || {
+            before_wire_passed.set(true);
+            Ok(())
+        },
+        || panic!("Account preflight failed before POST"),
+    );
+    assert_eq!(result.err().as_deref(), Some(failure.reason()));
+    let late_failure = saved().unwrap();
+    assert_eq!(late_failure.state, "failed_confirmed");
+    assert_eq!(late_failure.sync["state"], "pending");
+    facts()
+        .sync_final_outcome(&data, &scope, &late_failure, |basis, mark| {
+            assert_eq!((basis.target, basis.version), ("发布失败", 102));
+            mark()?;
+            Ok(103)
+        })
+        .unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn aborted_recovery_does_not_block_rescheduling_after_confirmed_task_absence() {
+    use std::fs;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let data = dunce::canonicalize(fixture.path()).unwrap();
+    let project = Dir::open_ambient_dir(&data, cap_std::ambient_authority()).unwrap();
+    let source = ScanSource::fixture();
+    let id = "retry-record";
+    let scope = source.scope_hash(id).unwrap();
+    let due = now_ms() - 360_000;
+    let hash = digest(b"original note with no channel task");
+    let snapshot = |version| Snapshot {
+        status: "待发布",
+        publish_time_ms: due,
+        account_id: "account",
+        account_name: "原账号",
+        content_hash: &hash,
+        observed_version: Some(version),
+        preparation_id: Some("retry-preparation"),
+    };
+    let original = submit_checked(
+        &data,
+        &project,
+        "fixture-project",
+        &source,
+        id,
+        snapshot(100),
+        None,
+        || Ok(()),
+        || Ok(None),
+        || Ok(()),
+        || Ok(WireReceipt::Unknown),
+    )
+    .unwrap();
+    let path = data
+        .join("zhifa/publish-facts/publish-attempts")
+        .join(&scope)
+        .join("state.json");
+    let read = || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap();
+    let created_at = read()["attempts"][&original.attempt_id]["createdAt"]
+        .as_i64()
+        .unwrap();
+    let raw = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        raw.replacen(
+            &format!(r#""createdAt":{created_at}"#),
+            &format!(r#""createdAt":{due}"#),
+            1,
+        ),
+    )
+    .unwrap();
+    let facts = Facts::open(&data, &project, "fixture-project").unwrap();
+    let expected = facts
+        .saved_receipt(&scope, "xiaohongshu", id, "account", "原账号", None)
+        .unwrap()
+        .unwrap();
+    let result = facts.submit_retry(
+        &data,
+        &scope,
+        RetryRound {
+            expected: &expected,
+            evidence: RetryEvidence::Absent {
+                task_list_hash: digest(b"no match"),
+                checked_at: now_ms(),
+            },
+            snapshot: snapshot(100),
+        },
+        || Ok(()),
+        || Err("飞书排期时间已调整，请重新扫描排期".into()),
+        || panic!("The rescheduled retry must not send POST"),
+    );
+    assert!(result.is_err());
+    let state = read();
+    assert_eq!(latest_attempt(&state).unwrap().unwrap()["state"], "aborted");
+    assert!(!has_unsettled_attempts(&state).unwrap());
+    assert!(latest_effective_attempt(&state).unwrap().is_none());
+    let next = submit_new_round(
+        &data,
+        &project,
+        "fixture-project",
+        &source,
+        id,
+        snapshot(101),
+        None,
+        || Ok(()),
+        || Ok(None),
+        || Ok(()),
+        || Ok(WireReceipt::Accepted("rescheduled-task".into())),
+    )
+    .unwrap();
+    assert_eq!(next.task_id.as_deref(), Some("rescheduled-task"));
 }
 
 #[cfg(test)]
@@ -1281,6 +1721,7 @@ fn original_task_recovery_and_retry_preserve_history_and_fence_replays() {
         account_name: "原账号",
         content_hash: &content,
         observed_version: Some(version),
+        preparation_id: None,
     };
     let no_response = "无法建立 HTTPS 连接，请检查网络";
     let initial = submit_receipted(
@@ -1300,7 +1741,7 @@ fn original_task_recovery_and_retry_preserve_history_and_fence_replays() {
     let facts = Facts::open(&data, &project, "fixture-project").unwrap();
     let saved = || {
         facts
-            .saved_receipt(&scope, "xiaohongshu", record_id, "account", "原账号")
+            .saved_receipt(&scope, "xiaohongshu", record_id, "account", "原账号", None)
             .unwrap()
             .unwrap()
     };
@@ -1448,6 +1889,7 @@ fn publish_once_records_attempt_before_post_and_freezes_ambiguous_result() {
                 account_name: "示例号",
                 content_hash: hash,
                 observed_version: Some(100),
+                preparation_id: None,
             },
             || Ok(()),
             || Ok(()),
@@ -1500,6 +1942,7 @@ fn publish_once_records_attempt_before_post_and_freezes_ambiguous_result() {
             account_name: "示例号",
             content_hash: &new_content,
             observed_version: Some(100),
+            preparation_id: None,
         },
         || Ok(()),
         || Err("飞书发布时间变化".into()),
@@ -1519,13 +1962,21 @@ fn publish_once_records_attempt_before_post_and_freezes_ambiguous_result() {
             "first",
             "sample-account",
             "示例号",
+            None,
         )
         .unwrap()
         .unwrap();
     assert_eq!(saved.attempt_id, accepted.attempt_id);
     assert_eq!(saved.task_id.as_deref(), Some("provider-1"));
     assert!(facts
-        .saved_receipt(&first_scope, "xiaohongshu", "first", "different", "示例号")
+        .saved_receipt(
+            &first_scope,
+            "xiaohongshu",
+            "first",
+            "different",
+            "示例号",
+            None
+        )
         .is_err());
     assert!(facts
         .saved_receipt(
@@ -1533,7 +1984,8 @@ fn publish_once_records_attempt_before_post_and_freezes_ambiguous_result() {
             "xiaohongshu",
             "other",
             "sample-account",
-            "示例号"
+            "示例号",
+            None,
         )
         .is_err());
     for id in ["first", "other-content"] {
@@ -1584,6 +2036,7 @@ fn publish_once_records_attempt_before_post_and_freezes_ambiguous_result() {
             "first",
             "sample-account",
             "示例号",
+            None,
         )
         .unwrap()
         .unwrap();
@@ -1633,6 +2086,7 @@ fn publish_once_records_attempt_before_post_and_freezes_ambiguous_result() {
                 "first",
                 "sample-account",
                 "示例号",
+                None,
             )
             .unwrap()
             .unwrap()

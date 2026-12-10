@@ -1,6 +1,7 @@
 use super::{
-    acquire, allows_new_round, child, digest, directory, hash_name, latest_attempt, now_ms,
-    release, root_is_current, save, Attempt, Facts, Receipt, SavedReceipt, Snapshot, INVALID,
+    acquire, allows_new_round, child, digest, directory, has_unsettled_attempts, hash_name,
+    latest_attempt, latest_effective_attempt, now_ms, release, root_is_current, save,
+    valid_version, Attempt, BrowserOrigin, Facts, Receipt, SavedReceipt, Snapshot, State, INVALID,
     WRITE,
 };
 use crate::backend::publishing::{
@@ -56,6 +57,7 @@ impl NewRound {
         scope_hash: &str,
         scope: &PublicationScope,
         snapshot: &Snapshot<'_>,
+        allow_repeat: bool,
     ) -> Result<Self, String> {
         let dir = child(root, scope_hash)?.ok_or(INVALID)?;
         let raw: Box<RawValue> = read_json(Some(&dir), "state.json")?.ok_or(INVALID)?;
@@ -67,18 +69,33 @@ impl NewRound {
         {
             return Err(INVALID.into());
         }
-        if !allows_new_round(
-            &prior,
-            snapshot.status,
-            Some(snapshot.publish_time_ms),
-            snapshot.observed_version,
-        )? {
+        let latest = latest_attempt(&prior)?.ok_or(INVALID)?;
+        let effective = latest_effective_attempt(&prior)?;
+        let resumes_aborted = latest["state"] == "aborted"
+            && effective.is_none()
+            && prior["baseline"].is_null()
+            && !has_unsettled_attempts(&prior)?;
+        if !resumes_aborted && !allow_repeat {
+            return Err("已有发布许可或尝试，请核对原记录".into());
+        }
+        if !resumes_aborted
+            && !allows_new_round(
+                &prior,
+                snapshot.status,
+                Some(snapshot.publish_time_ms),
+                snapshot.observed_version,
+            )?
+        {
             return Err("原尝试尚未同步，或飞书记录未超过发布水位线".into());
         }
-        let latest = latest_attempt(&prior)?.ok_or(INVALID)?;
         let previous_attempt = latest["attemptId"].as_str().ok_or(INVALID)?;
-        let observed_version = snapshot.observed_version.ok_or(INVALID)?;
-        let baseline = if latest["state"] == "published" && prior["baseline"].is_object() {
+        let observed_version = snapshot
+            .observed_version
+            .filter(|version| valid_version(*version))
+            .ok_or(INVALID)?;
+        let baseline = if effective.is_some_and(|attempt| attempt["state"] == "published")
+            && prior["baseline"].is_object()
+        {
             Some(document.read("baseline")?)
         } else {
             None
@@ -114,6 +131,7 @@ impl NewRound {
         receipt: &Receipt,
         created_at: i64,
         events: &[Value],
+        browser_origin: Option<&BrowserOrigin>,
         preflight_failure: Option<AccountPreflightFailure>,
     ) -> Result<Vec<u8>, String> {
         let mut document = self.document.clone();
@@ -131,8 +149,10 @@ impl NewRound {
         if let Some(mut baseline) = self.baseline.clone() {
             permit["baselineVersion"] = baseline.read("version")?;
             permit["baselineAttemptId"] = baseline.read("attemptId")?;
-            baseline.set("consumedByPermit", &self.permit_id)?;
-            document.replace("baseline", &baseline)?;
+            if receipt.state != State::Aborted {
+                baseline.set("consumedByPermit", &self.permit_id)?;
+                document.replace("baseline", &baseline)?;
+            }
         }
         permits.set(&self.permit_id, &permit)?;
         attempts.set(
@@ -144,7 +164,7 @@ impl NewRound {
                 created_at,
                 events,
                 sync: json!({"state":"pending"}),
-                browser_origin: None,
+                browser_origin,
                 preflight_failure: preflight_failure
                     .map(|failure| json!({"code": failure.code(), "reason": failure.reason()})),
             },

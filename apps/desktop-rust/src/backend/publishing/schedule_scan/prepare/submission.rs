@@ -251,6 +251,7 @@ fn submit_inner(
             &key.record_id,
             &row.account_id,
             &row.account,
+            Some(&request.id),
         )
     };
     let mut previous = if recovering { saved(&facts()?)? } else { None };
@@ -268,7 +269,7 @@ fn submit_inner(
         if facts.record(&batch.source, &key.record_id, record)?.is_some() {
             return Err("已有发布尝试或其他发布事实，请查询原回执".into());
         }
-        facts.has_attempt_state(&batch.source, &key.record_id)?
+        platform == Platform::Xiaohongshu && facts.has_attempt_state(&row.scope_hash)?
     };
     if new_round && send && !scheduled {
         return Err("飞书已重设为待发布，请通过原排期队列发布新一轮".into());
@@ -311,6 +312,7 @@ fn submit_inner(
         account_name: &row.account,
         content_hash: &digest,
         observed_version,
+        preparation_id: Some(&request.id),
     };
     let response = |receipt: Value| {
         json!({"projectId":request.project_id,"id":request.id,"recordId":key.record_id,
@@ -320,6 +322,9 @@ fn submit_inner(
     let mut evidence = None;
     if recovering {
         if let Some(previous) = &previous {
+            if previous.state == "aborted" {
+                return Err("原发布尝试已在提交前中止，请在飞书重新确认排期".into());
+            }
             if previous.snapshot["contentHash"] != digest
                 || previous.snapshot["publishTimeMs"] != publish_time_ms
             {
@@ -466,7 +471,8 @@ fn submit_inner(
     } else if recovering && facts()?.record(&batch.source, &key.record_id, original)?.is_some() {
         return Err("已有其他发布事实，请核对原回执后再补发".into());
     }
-    let record_account_failure = scheduled && platform == Platform::Xiaohongshu;
+    let record_account_failure =
+        platform == Platform::Xiaohongshu && (scheduled || (recovering && previous.is_none()));
     let (sender, account_failure) =
         Sender::authorize(backend, platform, &row.account_id, &row.account, &current)?;
     if let Some(failure) = account_failure.filter(|_| !record_account_failure) {
@@ -664,7 +670,10 @@ pub(super) fn ready_record<'a>(
         Platform::Xiaohongshu => "xiaohongshuStatus",
         Platform::Douyin => "douyinStatus",
     };
-    if remote[status] != "待发布" {
+    if remote[status] != "待发布"
+        || (remote["published"] == true
+            && (source.platform == Platform::Douyin || prepared.channel != "蚁小二"))
+    {
         return Err("飞书该条已标记发布或非待发布状态，已跳过补发".into());
     }
     if !prepared.matches_fingerprint(remote) {
@@ -847,4 +856,25 @@ fn old_preparation_keeps_its_dispatch_fingerprint_and_passes_submission_checks()
     source.records[0]["xiaohongshuStatus"] = json!("待发布");
     source.records[0]["coreFingerprint"] = json!("different-content");
     assert!(verify_remote_snapshot(&source, plan_row, Some(200)).is_err());
+
+    for (platform, channel) in [
+        (Platform::Xiaohongshu, "比特浏览器"),
+        (Platform::Douyin, "蚁小二"),
+    ] {
+        source.platform = platform;
+        let row = &mut current.rows[0];
+        row.scope_hash = source.scope_hash(&row.key.record_id).unwrap();
+        row.key.platform = platform.key().into();
+        row.channel = channel.into();
+        source.records[0]["coreFingerprint"] = json!("core");
+        source.records[0]["xiaohongshuPublishChannel"] = json!(channel);
+        source.records[0]["douyinAccount"] = json!("示例号");
+        source.records[0]["douyinStatus"] = json!("待发布");
+        source.records[0]["published"] = json!(true);
+        assert!(ready_record(&source, row)
+            .unwrap_err()
+            .contains("飞书该条已标记发布"));
+        source.records[0]["published"] = json!(false);
+        assert!(ready_record(&source, row).is_ok());
+    }
 }

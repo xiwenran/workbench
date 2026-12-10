@@ -118,7 +118,13 @@ impl Facts {
             if attempt::validated_attempts(&prior)?
                 .iter()
                 .any(|(id, entry)| id != &expected.attempt_id && !attempt::terminal(entry))
-                || attempt::duplicate_content(root, &scope, snapshot.content_hash, created_at)?
+                || attempt::duplicate_content(
+                    root,
+                    &scope,
+                    snapshot.content_hash,
+                    None,
+                    created_at,
+                )?
             {
                 return Err("其他发布尝试仍保留原内容，请核对后重试".into());
             }
@@ -166,10 +172,14 @@ impl Facts {
             }))?;
             document.replace("currentPermitId", &permit_id)?;
             document.replace("permits", &permits)?;
-            if prior["baseline"].is_object() {
-                let mut baseline: OrderedObject = document.read("baseline")?;
-                baseline.set("consumedByPermit", &json!(permit_id))?;
-                document.replace("baseline", &baseline)?;
+            let baseline = prior["baseline"]
+                .is_object()
+                .then(|| document.read::<OrderedObject>("baseline"))
+                .transpose()?;
+            if let Some(baseline) = &baseline {
+                let mut consumed = baseline.clone();
+                consumed.set("consumedByPermit", &json!(permit_id))?;
+                document.replace("baseline", &consumed)?;
             }
             let mut events = vec![json!({"state":State::Submitting,"at":created_at})];
             let store_attempt =
@@ -194,9 +204,16 @@ impl Facts {
             before_claim()?;
             recovery_evidence(expected, &snapshot, &evidence, now_ms())?;
             checkpoint(&encode(&document)?)?;
-            let outcome = before_wire().map(|_| post());
-            events.push(attempt::wire_event(root, &mut receipt, &outcome)?);
-            wire_error = outcome.err();
+            match before_wire() {
+                Ok(()) => events.push(attempt::wire_event(root, &mut receipt, &Ok(post()))?),
+                Err(error) => {
+                    events.push(attempt::abort_event(&mut receipt, &error));
+                    if let Some(baseline) = &baseline {
+                        document.replace("baseline", baseline)?;
+                    }
+                    wire_error = Some(error);
+                }
+            }
             store_attempt(&mut attempts, &receipt, &events)?;
             document.replace("attempts", &attempts)?;
             encode(&document).map(Some)
@@ -342,6 +359,7 @@ mod tests {
             content_hash: "hash-a",
             publish_time_ms,
             observed_version: Some(1),
+            preparation_id: None,
             status: "待发布",
         }
     }

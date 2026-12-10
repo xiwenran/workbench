@@ -171,8 +171,7 @@ fn prepare_schedules(backend: &Backend, scan: &Stored, overdue: Option<Option<&s
                 job.cancelled_revision(&id)
                     || (job.cancelled_revision(&legacy_id)
                         && version.is_none_or(|version| version <= job.terminal_time()))
-                    || (job.phase == Phase::Review && job.approval.id == id
-                        && job.approval.dispatch_fingerprint.is_none())
+                    || job.reviews_revision(&id)
             }) {
                 return Ok(());
             }
@@ -252,7 +251,6 @@ fn prepare_schedules(backend: &Backend, scan: &Stored, overdue: Option<Option<&s
                     return Err("改期后的账号绑定已变化，请重新确认".into());
                 }
             }
-            let discovery = Discovered { due, replaces };
             if should_delay_download(&record.platform, due, now, overdue.is_some()) {
                 let draft = Submit {
                     project_id: project.clone(),
@@ -271,8 +269,17 @@ fn prepare_schedules(backend: &Backend, scan: &Stored, overdue: Option<Option<&s
                 );
                 return edit_queue(&backend.engine.app_data, |queue| {
                     guard()?;
-                    store_job(queue, job, Some(discovery))
-                }).map(|_| ());
+                    store_job(
+                        queue,
+                        job,
+                        Some(Discovered {
+                            due,
+                            replaces,
+                            recover_original: false,
+                        }),
+                    )
+                })
+                .map(|_| ());
             }
             conversation_download(backend, project, &id, &guard)?;
             let (_, approval) = schedule_preview(
@@ -284,10 +291,19 @@ fn prepare_schedules(backend: &Backend, scan: &Stored, overdue: Option<Option<&s
                 false,
                 &guard,
             )?;
+            let recover_original =
+                needs_original_lookup(&record.platform, due, now_ms(), replaces, || {
+                    Facts::open(&backend.engine.app_data, &directory, project)?
+                        .has_attempt_state(scope_hash)
+                })?;
             enqueue_checked(
                 backend,
                 approval,
-                Some(discovery),
+                Some(Discovered {
+                    due,
+                    replaces,
+                    recover_original,
+                }),
                 &guard,
             )
             .map(|_| ())
@@ -302,6 +318,16 @@ fn prepare_schedules(backend: &Backend, scan: &Stored, overdue: Option<Option<&s
     } else {
         Err(errors.join("；"))
     }
+}
+
+fn needs_original_lookup(
+    platform: &str,
+    due: i64,
+    now: i64,
+    replaces: Option<&Job>,
+    has_attempt: impl FnOnce() -> Result<bool, String>,
+) -> Result<bool, String> {
+    Ok(platform == "xiaohongshu" && due <= now && replaces.is_none() && !has_attempt()?)
 }
 
 fn should_delay_download(platform: &str, due: i64, now: i64, overdue: bool) -> bool {
@@ -465,23 +491,26 @@ pub(super) fn cancel_automatic_revision(
     directory: &Dir,
     approval: &Submit,
     guard: impl Fn() -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let Some(store) = Store::open(directory, false)? else {
-        return Ok(());
+        return Ok(false);
     };
     let _lock = store.lock()?;
-    if let Some(mut plan) = plan_file(&store.dir, &approval.project_id, &approval.id)? {
-        if is_automatic(&plan)
-            && plan.phase != super::super::Phase::Cancelled
-            && matches!(plan.rows.as_slice(), [row] if row.key.record_id == approval.record_id
-                && row.key.platform == approval.platform)
-        {
-            plan.phase = super::super::Phase::Cancelled;
-            plan.cancelled_at = Some(now()?);
-            store.write(&plan, true, guard)?;
-        }
+    let Some(mut plan) = plan_file(&store.dir, &approval.project_id, &approval.id)? else {
+        return Ok(false);
+    };
+    if !is_automatic(&plan)
+        || !matches!(plan.rows.as_slice(), [row] if row.key.record_id == approval.record_id
+            && row.key.platform == approval.platform)
+    {
+        return Ok(false);
     }
-    Ok(())
+    if plan.phase != super::super::Phase::Cancelled {
+        plan.phase = super::super::Phase::Cancelled;
+        plan.cancelled_at = Some(now()?);
+        store.write(&plan, true, guard)?;
+    }
+    Ok(true)
 }
 
 pub(super) fn changed(backend: &Backend, job: &Job) -> Result<bool, String> {
@@ -599,6 +628,93 @@ fn discovery_parses_approved_candidates_within_the_existing_scan_horizon() {
 
 #[cfg(test)]
 #[test]
+fn discovery_recovers_overdue_first_takeover_and_dispatches_a_new_round_directly() {
+    use serde_json::json;
+    use std::fs;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let data = dunce::canonicalize(fixture.path()).unwrap();
+    let project_dir = Dir::open_ambient_dir(&data, cap_std::ambient_authority()).unwrap();
+    let now = now_ms();
+    let first = super::scheduler_fixture_job(now);
+    let mut reround = first.clone();
+    reround.id = Uuid::new_v4().to_string();
+    reround.approval.record_id = "rec-reround".into();
+    let project = &first.approval.project_id;
+    let source = feishu::ScanSource::fixture();
+    let id = &reround.approval.record_id;
+    let path = data
+        .join("zhifa/publish-facts/publish-attempts")
+        .join(source.scope_hash(id).unwrap());
+    fs::create_dir_all(&path).unwrap();
+    fs::write(
+        path.join("state.json"),
+        json!({
+            "schema":1,"scope":source.publication_scope(id),"currentPermitId":"permit",
+            "permits":{"permit":{"permitId":"permit","source":"initial","attemptId":"previous"}},
+            "attempts":{"previous":{"attemptId":"previous","permitId":"permit","state":"published",
+                "snapshot":{"observedVersion":100},"sync":{"state":"synced","expectedVersion":101}}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let facts = Facts::open(&data, &project_dir, project).unwrap();
+    let mut queue = Queue {
+        version: 1,
+        jobs: Default::default(),
+        logs: Vec::new(),
+    };
+    for (job, expected) in [(&first, Phase::RetryQueued), (&reround, Phase::Queued)] {
+        let due = job.due_at;
+        let record_id = &job.approval.record_id;
+        let row = json!({
+            "publishTime":OffsetDateTime::from_unix_timestamp(due / 1_000).unwrap().format(&Rfc3339).unwrap(),
+            "xiaohongshuStatus":"待发布","xiaohongshuPublishChannel":"蚁小二","contentType":"图文",
+            "serverModifiedTime":102
+        });
+        assert!(facts.record(&source, record_id, &row).unwrap().is_none());
+        let scope = source.scope_hash(record_id).unwrap();
+        let recover_original = needs_original_lookup("xiaohongshu", due, now, None, || {
+            facts.has_attempt_state(&scope)
+        })
+        .unwrap();
+        store_job(
+            &mut queue,
+            job.clone(),
+            Some(Discovered {
+                due,
+                replaces: None,
+                recover_original,
+            }),
+        )
+        .unwrap();
+        let live = &queue.jobs[&job.id];
+        assert_eq!(live.phase, expected);
+        assert!(!live.window_allows(false));
+    }
+    assert_eq!(
+        super::request_immediate_dispatch(&mut queue, project, now, |job| job.id == first.id),
+        ((0, 1), true)
+    );
+    let live = super::next_job(&queue, now, false, false).unwrap();
+    assert_eq!(live.phase, Phase::RetryQueued);
+    assert!(live.manual_override);
+    assert_eq!(
+        super::request_immediate_dispatch(&mut queue, project, now, |job| job.id == reround.id),
+        ((1, 0), true)
+    );
+    assert_eq!(queue.jobs[&reround.id].phase, Phase::Queued);
+    assert!(queue.jobs[&reround.id].manual_override);
+    assert!(
+        !needs_original_lookup("xiaohongshu", first.due_at, now, Some(&first), || {
+            panic!("Replacing an existing schedule is not a first takeover")
+        })
+        .unwrap()
+    );
+}
+
+#[cfg(test)]
+#[test]
 fn discovery_defers_xiaohongshu_download_and_replaces_pending_revision_in_the_same_slot() {
     let now = now_ms();
     let due = now + PRE_DOWNLOAD_LEAD_MS + 1;
@@ -612,19 +728,50 @@ fn discovery_defers_xiaohongshu_download_and_replaces_pending_revision_in_the_sa
     draft.confirmed = None;
     let make_job = |draft, due| Job::pending_download(draft, due, "图片号".into(), "样例".into());
     let first = make_job(draft.clone(), due);
-    let mut queue = Queue { version: 1, jobs: Default::default(), logs: Vec::new() };
-    store_job(&mut queue, first.clone(), Some(Discovered { due, replaces: None })).unwrap();
+    let mut queue = Queue {
+        version: 1,
+        jobs: Default::default(),
+        logs: Vec::new(),
+    };
+    store_job(
+        &mut queue,
+        first.clone(),
+        Some(Discovered {
+            due,
+            replaces: None,
+            recover_original: false,
+        }),
+    )
+    .unwrap();
     assert!(!replaces_pending_revision(&first, due, &draft.id));
     assert!(replaces_pending_revision(&first, due + 1, &draft.id));
     draft.id = Uuid::new_v4().to_string();
     assert!(replaces_pending_revision(&first, due, &draft.id));
     let replacement = make_job(draft.clone(), due);
-    store_job(&mut queue, replacement, Some(Discovered { due, replaces: Some(&first) })).unwrap();
+    store_job(
+        &mut queue,
+        replacement,
+        Some(Discovered {
+            due,
+            replaces: Some(&first),
+            recover_original: false,
+        }),
+    )
+    .unwrap();
     assert_eq!(queue.jobs.len(), 1);
     let live = &queue.jobs[&first.id];
     assert!(live.approval == draft);
     assert_eq!(live.phase, Phase::PendingDownload);
-    assert!(store_job(&mut queue, first.clone(), Some(Discovered { due, replaces: Some(&first) })).is_err());
+    assert!(store_job(
+        &mut queue,
+        first.clone(),
+        Some(Discovered {
+            due,
+            replaces: Some(&first),
+            recover_original: false
+        })
+    )
+    .is_err());
 }
 
 #[cfg(test)]
@@ -717,20 +864,31 @@ fn cancelled_automatic_revision_stays_closed_after_leaving_the_queue() {
     .unwrap();
     let store = Store::open(&directory, true).unwrap().unwrap();
     store.write(&plan, false, || Ok(())).unwrap();
-    cancel_automatic_revision(
-        &directory,
-        &Submit {
-            project_id: project.into(),
-            id: id.clone(),
-            record_id: key.record_id.clone(),
-            platform: key.platform.clone(),
-            dispatch_fingerprint: None,
-            confirmed: None,
-            approved_music: None,
-        },
-        || Ok(()),
-    )
+    let mut job = super::scheduler_fixture_job(now_ms());
+    job.approval.project_id = project.into();
+    job.approval.id = id.clone();
+    job.approval.record_id = key.record_id.clone();
+    let mut queue = Queue {
+        version: 1,
+        jobs: [(job.id.clone(), job.clone())].into(),
+        logs: Vec::new(),
+    };
+    let (_, changed) = super::cancel_job(&mut queue, project, &job.id, |approval| {
+        cancel_automatic_revision(&directory, approval, || Ok(()))
+    })
     .unwrap();
+    assert!(changed);
+    let cancelled = &queue.jobs[&job.id];
+    assert!(cancelled.revision_cancelled);
+    assert_eq!(
+        serde_json::to_value(cancelled).unwrap()["revisionCancelled"],
+        true
+    );
+    queue.prune_terminal(
+        cancelled.terminal_time() + super::TERMINAL_RETENTION_MS + 1,
+        None,
+    );
+    assert!(queue.jobs.is_empty());
     let reopened = plan_file(&store.dir, project, &id).unwrap().unwrap();
     assert!(reopened.phase == super::super::Phase::Cancelled);
     assert!(reopened.cancelled_at.is_some());

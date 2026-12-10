@@ -225,8 +225,6 @@ pub(super) fn clean_published_materials(
     }
 
     let manifest = plan.materials.as_ref().ok_or("素材文件回执缺失")?;
-    plan.materials_cleaned = true;
-    store.write(&plan, true, &guard)?;
     let [entry] = manifest.rows.as_slice() else {
         return Err("待清理素材归属无法核对".into());
     };
@@ -237,6 +235,8 @@ pub(super) fn clean_published_materials(
     {
         return Err("待清理素材归属无法核对".into());
     }
+    plan.materials_cleaned = true;
+    store.write(&plan, true, &guard)?;
 
     let dir = match store.dir.open_dir_nofollow(&manifest.set) {
         Ok(dir) => dir,
@@ -254,7 +254,7 @@ pub(super) fn clean_published_materials(
     let mut retained = false;
     for asset in &entry.files {
         match dir.symlink_metadata(&asset.file) {
-            Ok(info) if info.is_file() && info.len() == asset.bytes => {
+            Ok(info) if info.is_file() && check_hash(&dir, asset).is_ok() => {
                 if let Err(error) = dir.remove_file(&asset.file) {
                     retained |= error.kind() != ErrorKind::NotFound;
                 }
@@ -744,6 +744,7 @@ impl Drop for Stage<'_> {
 #[cfg(test)]
 fn cleanup_fixture(store: &Store<'_>, automatic: bool, rows: usize) -> (Submit, String) {
     use super::{scheduler::discovery::preparation_id, Key};
+    use sha2::{Digest, Sha256};
 
     let project = Uuid::new_v4().to_string();
     let first = Key { platform: "xiaohongshu".into(), record_id: "rec-1".into() };
@@ -769,7 +770,7 @@ fn cleanup_fixture(store: &Store<'_>, automatic: bool, rows: usize) -> (Submit, 
             "scopeHash":scope,"fingerprint":fingerprint,
         }));
         material_rows.push(json!({"platform":"xiaohongshu","recordId":record,"files":[{
-            "file":file,"originalName":"sample.png","sha256":"c".repeat(64),"bytes":5,
+            "file":file,"originalName":"sample.png","sha256":format!("{:x}", Sha256::digest(b"asset")),"bytes":5,
             "mime":"image/png","cover":false
         }]}));
     }
@@ -857,6 +858,59 @@ fn published_materials_cleanup_never_follows_a_tracked_symlink() {
     assert_eq!(std::fs::read(target).unwrap(), b"asset");
     assert!(plan_file(&store.dir, &approval.project_id, &approval.id)
         .unwrap().unwrap().materials_cleaned);
+}
+
+#[cfg(test)]
+#[test]
+fn published_materials_cleanup_keeps_same_size_replacement() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let project = Dir::open_ambient_dir(root, cap_std::ambient_authority()).unwrap();
+    let store = Store::open(&project, true).unwrap().unwrap();
+    let (approval, set) = cleanup_fixture(&store, true, 1);
+    let dir = store.dir.open_dir_nofollow(&set).unwrap();
+    dir.rename("record-001-001.png", &dir, "original.png")
+        .unwrap();
+    dir.write("record-001-001.png", b"other").unwrap();
+
+    assert!(clean_published_materials(&project, &approval, || Ok(())).is_err());
+    assert_eq!(dir.read("record-001-001.png").unwrap(), b"other");
+    assert_eq!(dir.read("original.png").unwrap(), b"asset");
+}
+
+#[cfg(test)]
+#[test]
+fn published_materials_cleanup_validates_manifest_before_marking_the_plan() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let project = Dir::open_ambient_dir(root, cap_std::ambient_authority()).unwrap();
+    let store = Store::open(&project, true).unwrap().unwrap();
+    let (approval, set) = cleanup_fixture(&store, true, 1);
+    let read = || {
+        plan_file(&store.dir, &approval.project_id, &approval.id)
+            .unwrap()
+            .unwrap()
+    };
+
+    for corrupt in ["record", "set", "file"] {
+        let mut plan = read();
+        let manifest = plan.materials.as_mut().unwrap();
+        manifest.set.clone_from(&set);
+        manifest.rows[0].record_id.clone_from(&approval.record_id);
+        manifest.rows[0].files[0].file = "record-001-001.png".into();
+        match corrupt {
+            "record" => manifest.rows[0].record_id = "other".into(),
+            "set" => manifest.set = "other".into(),
+            _ => manifest.rows[0].files[0].file = "../other".into(),
+        }
+        store.write(&plan, true, || Ok(())).unwrap();
+        assert!(clean_published_materials(&project, &approval, || Ok(())).is_err());
+        assert!(!read().materials_cleaned);
+        assert_eq!(
+            store.dir.read(format!("{set}/record-001-001.png")).unwrap(),
+            b"asset"
+        );
+    }
 }
 
 #[cfg(test)]
