@@ -208,6 +208,10 @@ impl Job {
         self.phase.active_slot() && self.next_at <= now
     }
 
+    fn window_allows(&self, window_open: bool) -> bool {
+        window_open || self.manual_override || !matches!(self.phase, Phase::Queued | Phase::RetryQueued)
+    }
+
     fn progress(&self) -> Value {
         let (stage, fallback) = match self.phase {
             Phase::Queued => ("queued", "原任务正在排队"),
@@ -795,18 +799,28 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
     } else {
         None
     };
-    let queued = edit_queue(app_data, |queue| {
+    let (dispatches, recoveries) = edit_queue(app_data, |queue| {
         current()?;
-        Ok(request_recovery(queue, project, now, true, |job| {
-            job.phase != Phase::Queued && picked.is_none_or(|id| id == job.id)
+        policy::enabled(backend)?;
+        Ok(request_immediate_dispatch(queue, project, now, |job| {
+            picked.is_none_or(|id| id == job.id)
         }))
     })?;
-    if queued > 0 {
+    if dispatches + recoveries > 0 {
         if let Some(worker) = backend.publishing_scheduler.get() { worker.thread().unpark(); }
         let (_, latest) = read_queue(app_data)?;
-        return zhifa_view(backend, Some(&latest), project, json!({
-            "stage":"checking","detail":format!("已安排核对 {queued} 条原排期；已发布的同步飞书，确认未发布的按原账号补发。")
-        }));
+        let progress = match (dispatches, recoveries) {
+            (0, count) => json!({
+                "stage":"checking","detail":format!("已安排核对 {count} 条原排期；已发布的同步飞书，确认未发布的按原账号补发。")
+            }),
+            (count, 0) => json!({
+                "stage":"queued","detail":format!("已安排 {count} 条到期排期发布。")
+            }),
+            (dispatches, recoveries) => json!({
+                "stage":"queued","detail":format!("已安排 {dispatches} 条到期排期发布，{recoveries} 条原排期核对。")
+            }),
+        };
+        return zhifa_view(backend, Some(&latest), project, progress);
     }
     let Some(job) = zhifa_job(&queue, project, target, now, window_open)? else {
         if let Some(error) = discovery_error { return Err(error); }
@@ -820,19 +834,44 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
             "detail": detail
         }));
     };
-    if !job.waiting(now) || (job.phase == Phase::RetryQueued && !window_open && !job.manual_override) {
+    if !job.waiting(now) || !job.window_allows(window_open) {
         return zhifa_view(backend, Some(&queue), project, job.progress());
     }
     let _worker = lock(&dir, ".publishing-schedule-worker.lock")?;
     let (_, locked) = read_queue(app_data)?;
     let live = locked.jobs.get(&job.id).ok_or("原排期已变更")?;
-    if live.waiting(now) && (live.phase != Phase::RetryQueued || window_open || live.manual_override) {
+    if live.waiting(now) && live.window_allows(window_open) {
         execute_job(backend, &dir, live, now, &current)?;
     }
     let (_, queue) = read_queue(app_data)?;
     current()?;
     let job = queue.jobs.get(&job.id).ok_or("原排期记录已变化，请核对回执")?;
     zhifa_view(backend, Some(&queue), project, job.progress())
+}
+
+fn request_immediate_dispatch(
+    queue: &mut Queue,
+    project: &str,
+    now: i64,
+    selected: impl Fn(&Job) -> bool,
+) -> ((usize, usize), bool) {
+    let mut dispatches = 0;
+    for job in queue.jobs.values_mut() {
+        if job.phase == Phase::Queued
+            && job.approval.project_id == project
+            && job.approval.platform == "xiaohongshu"
+            && job.due_at <= now
+            && !job.manual_override
+            && selected(job)
+        {
+            job.manual_override = true;
+            dispatches += 1;
+        }
+    }
+    let (recoveries, changed) = request_recovery(queue, project, now, true, |job| {
+        job.phase != Phase::Queued && selected(job)
+    });
+    ((dispatches, recoveries), changed || dispatches > 0)
 }
 
 fn request_recovery(
@@ -900,7 +939,7 @@ fn zhifa_job<'a>(
     let candidates = queue.jobs.values().filter(|job| job.approval.project_id == project);
     let Some((record, platform)) = target else {
         return Ok(candidates
-            .filter(|job| job.due_at <= now && job.waiting(now) && (job.phase != Phase::Queued || window_open))
+            .filter(|job| job.due_at <= now && job.waiting(now) && job.window_allows(window_open))
             .min_by_key(|job| (job.next_at, job.due_at)));
     };
     let matches = candidates.filter(|job| {
@@ -923,7 +962,7 @@ fn zhifa_job<'a>(
     if job.due_at > now {
         return Err("该记录尚未到发布时间".into());
     }
-    if job.phase == Phase::Queued && job.waiting(now) && !window_open {
+    if job.phase == Phase::Queued && job.waiting(now) && !job.window_allows(window_open) {
         return Err("当前不在配置的发布时段".into());
     }
     Ok(Some(job))
@@ -1074,7 +1113,11 @@ fn execute_job(
     let current =
         || {
             scope_is_current()?;
-            policy::open_now(backend)?;
+            if running.manual_override {
+                policy::enabled(backend)?;
+            } else {
+                policy::open_now(backend)?;
+            }
             if let Some(reservation) = &reservation {
                 reservation.current(dir)?;
             }
@@ -1187,12 +1230,7 @@ fn next_job(queue: &Queue, now: i64, window_open: bool) -> Option<&Job> {
     queue
         .jobs
         .values()
-        .filter(|job| job.waiting(now))
-        .filter(|job| {
-            window_open
-                || job.manual_override
-                || !matches!(job.phase, Phase::Queued | Phase::RetryQueued)
-        })
+        .filter(|job| job.waiting(now) && job.window_allows(window_open))
         .min_by_key(|job| (job.phase != Phase::Queued, job.next_at, job.due_at))
 }
 
@@ -1655,6 +1693,68 @@ fn scheduler_fixture_job(now: i64) -> Job {
         followup_failures: 0,
         manual_override: false,
         finished_at: None,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn immediate_xiaohongshu_dispatch_preserves_queued_round_outside_window() {
+    let fixture = tempfile::tempdir().unwrap();
+    let path = dunce::canonicalize(fixture.path()).unwrap();
+    let now = now_ms();
+    let job = scheduler_fixture_job(now);
+    let variant = |record: &str| {
+        let mut other = job.clone();
+        other.id = Uuid::new_v4().to_string();
+        other.approval.record_id = record.into();
+        other
+    };
+    let mut cooling = variant("cooling");
+    cooling.next_at = now + 30 * 60_000;
+    let mut future = variant("future");
+    future.due_at = now + 60_000;
+    future.next_at = future.due_at;
+    let mut douyin = variant(&job.approval.record_id);
+    douyin.approval.platform = "douyin".into();
+    let foreign = scheduler_fixture_job(now);
+    edit_queue(&path, |queue| {
+        for other in [&cooling, &future, &douyin, &foreign] {
+            queue.jobs.insert(other.id.clone(), other.clone());
+        }
+        store_job(queue, job.clone(), Some(Discovered { due: job.due_at, replaces: None }))
+    }).unwrap();
+
+    let project = &job.approval.project_id;
+    let target = Some((job.approval.record_id.as_str(), Some("xiaohongshu")));
+    let (_, queue) = read_queue(&path).unwrap();
+    assert!(next_job(&queue, now, false).is_none());
+    assert!(zhifa_job(&queue, project, target, now, false).is_err());
+    let picked = &zhifa_job(&queue, project, target, now, true).unwrap().unwrap().id;
+    assert_eq!(
+        edit_queue(&path, |queue| Ok(request_immediate_dispatch(queue, project, now, |job| &job.id == picked))).unwrap(),
+        (1, 0)
+    );
+    let (_, queue) = read_queue(&path).unwrap();
+    assert_eq!(next_job(&queue, now, false).unwrap().phase, Phase::Queued);
+    for selection in [target, None] {
+        let selected = zhifa_job(&queue, project, selection, now, false).unwrap().unwrap();
+        assert_eq!(selected.id, job.id);
+        assert_eq!(selected.phase, Phase::Queued);
+        assert!(selected.manual_override);
+        assert_eq!(selected.next_at, job.next_at);
+    }
+    assert!(!queue.jobs[&cooling.id].manual_override);
+
+    assert_eq!(
+        edit_queue(&path, |queue| Ok(request_immediate_dispatch(queue, project, now, |_| true))).unwrap(),
+        (1, 0)
+    );
+    let (_, queue) = read_queue(&path).unwrap();
+    assert!(queue.jobs[&cooling.id].manual_override);
+    assert_eq!(queue.jobs[&cooling.id].next_at, cooling.next_at);
+    assert!(!queue.jobs[&cooling.id].waiting(now));
+    for untouched in [&future, &douyin, &foreign] {
+        assert!(!queue.jobs[&untouched.id].manual_override);
     }
 }
 
