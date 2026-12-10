@@ -35,6 +35,8 @@ mod policy;
 
 const QUEUE: &str = "publishing-scheduled-approvals.json";
 const FOLLOWUP_MS: i64 = 60_000;
+const INITIAL_FOLLOWUP_MS: i64 = 20_000;
+const PENDING_FOLLOWUP_MS: i64 = 30_000;
 const MAX_FOLLOWUP_FAILURES: u8 = 3;
 const AUTOMATIC_PLATFORMS: [&str; 2] = ["xiaohongshu", "douyin"];
 const OBSOLETE_FEISHU_CLOSED_MESSAGE: &str = "飞书记录已变更或已删除，旧排期已自动收口";
@@ -455,18 +457,28 @@ fn query(backend: &Backend, input: Filter, action: ScheduleAction) -> Result<Val
             .get_mut(id)
             .filter(|job| job.approval.project_id == input.project_id)
             .ok_or("未找到本项目排期")?;
-        if !matches!(job.phase, Phase::Queued | Phase::Cancelled) {
+        if !matches!(job.phase, Phase::Queued | Phase::Review | Phase::Cancelled) {
             return Err("任务已进入执行或核对，请查询原回执".into());
         }
+        let was_review = job.phase == Phase::Review;
         let changed = job.phase != Phase::Cancelled;
         if changed {
             job.phase = Phase::Cancelled;
             job.next_at = now_ms();
-            job.message = "已取消排期".into();
+            job.message = if was_review {
+                "已人工核对收口"
+            } else {
+                "已取消排期"
+            }
+            .into();
         }
         let view = job.view();
         if changed {
-            let message = format!("《{}》已取消排期", job.title);
+            let message = if was_review {
+                format!("《{}》已人工核对收口", job.title)
+            } else {
+                format!("《{}》已取消排期", job.title)
+            };
             queue.log(&input.project_id, "info", message);
         }
         Ok((view, changed))
@@ -485,6 +497,7 @@ pub(in crate::backend) fn start(backend: &Arc<Backend>) -> std::io::Result<std::
                     break;
                 }
                 let mut worked = false;
+                let mut sleep_secs = 15u64;
                 if backend.engine.app_data.join(QUEUE).exists() {
                     let failure = match tick(&backend) {
                         Ok(did_work) => {
@@ -499,12 +512,43 @@ pub(in crate::backend) fn start(backend: &Arc<Backend>) -> std::io::Result<std::
                         }
                         previous_error = failure;
                     }
+                    sleep_secs = if worked {
+                        1
+                    } else {
+                        next_sleep_secs(&backend.engine.app_data, now_ms())
+                    };
                 }
                 drop(backend);
-                let sleep_secs = if worked { 1 } else { 15 };
                 std::thread::park_timeout(std::time::Duration::from_secs(sleep_secs));
             }
         })
+}
+
+fn compute_sleep_secs(queue: &Queue, now: i64) -> u64 {
+    let Some(next_at) = queue
+        .jobs
+        .values()
+        .filter(|job| {
+            matches!(
+                job.phase,
+                Phase::Queued | Phase::RetryQueued | Phase::Running | Phase::Following
+            ) && job.next_at > now
+        })
+        .map(|job| job.next_at)
+        .min()
+    else {
+        return 15;
+    };
+    let remaining_ms = next_at.saturating_sub(now);
+    let secs = ((remaining_ms + 999) / 1000) as u64;
+    secs.clamp(1, 15)
+}
+
+fn next_sleep_secs(app_data: &Path, now: i64) -> u64 {
+    match read_queue(app_data) {
+        Ok((_, queue)) => compute_sleep_secs(&queue, now),
+        Err(_) => 15,
+    }
 }
 
 pub(in crate::backend::publishing) fn state(backend: &Backend) -> &'static str {
@@ -848,6 +892,7 @@ fn zhifa_scheduler_view(
             _ => "other",
         };
         json!({
+            "id": job.id,
             "recordId": job.approval.record_id,
             "title": job.title,
             "account": job.account,
@@ -1031,7 +1076,7 @@ fn handle_receipt(backend: &Backend, job: &Job, receipt: &Value, guard: &impl Fn
                 Ok(_) => "已受理，飞书已同步发布中，等待原任务结果".into(),
                 Err(error) => format!("已受理，飞书发布中待同步：{error}"),
             };
-            transition(app, job, Phase::Following, now_ms() + FOLLOWUP_MS, &message)
+            transition(app, job, Phase::Following, now_ms() + INITIAL_FOLLOWUP_MS, &message)
         }
         Some("published" | "failed_confirmed") => follow(backend, job, guard),
         _ => transition(app, job, Phase::Review, now_ms(), receipt["reason"].as_str().unwrap_or("蚁小二提交结果待核对")),
@@ -1080,7 +1125,7 @@ fn follow(
             app_data,
             job,
             Phase::Following,
-            now_ms() + FOLLOWUP_MS,
+            now_ms() + PENDING_FOLLOWUP_MS,
             "原任务仍在处理",
         ),
         Ok(reply) if reply["recorded"] == true && matches!(reply["status"].as_str(), Some("published" | "failed")) => {
@@ -1511,4 +1556,70 @@ fn deleted_feishu_record_closes_review_and_skips_recovery() {
     assert_eq!(queue.jobs[&deleted.id].message, OBSOLETE_FEISHU_CLOSED_MESSAGE);
     assert_eq!(queue.jobs[&rescheduled.id].phase, Phase::Cancelled);
     assert_eq!(queue.jobs[&rescheduled.id].message, OBSOLETE_FEISHU_CLOSED_MESSAGE);
+}
+
+#[cfg(test)]
+#[test]
+fn compute_sleep_secs_clamps_to_next_future_deadline() {
+    let now = 1_780_000_000_000;
+    let project = Uuid::new_v4().to_string();
+    let make_job = |record: &str, next_at: i64, phase: Phase| Job {
+        id: Uuid::new_v4().to_string(),
+        approval: Submit {
+            project_id: project.clone(),
+            id: Uuid::new_v4().to_string(),
+            record_id: record.into(),
+            platform: "xiaohongshu".into(),
+            dispatch_fingerprint: Some("d".repeat(64)),
+            confirmed: Some(true),
+            approved_music: None,
+        },
+        account: "测试账号".into(),
+        title: "休眠测试".into(),
+        due_at: now,
+        next_at,
+        phase,
+        message: String::new(),
+        followup_failures: 0,
+        manual_override: false,
+    };
+
+    let empty = Queue { version: 1, jobs: BTreeMap::new(), logs: Vec::new() };
+    assert_eq!(compute_sleep_secs(&empty, now), 15);
+    assert_eq!(INITIAL_FOLLOWUP_MS, 20_000);
+    assert_eq!(PENDING_FOLLOWUP_MS, 30_000);
+    assert_eq!(FOLLOWUP_MS, 60_000);
+
+    // 4.2 秒后到点 -> 精准睡 5 秒
+    let soon = make_job("soon", now + 4_200, Phase::Following);
+    let far = make_job("far", now + 25_000, Phase::Queued);
+    let past_blocked = make_job("past", now - 5_000, Phase::Queued);
+    let q = Queue {
+        version: 1,
+        jobs: BTreeMap::from([
+            (soon.id.clone(), soon),
+            (far.id.clone(), far),
+            (past_blocked.id.clone(), past_blocked),
+        ]),
+        logs: Vec::new(),
+    };
+    assert_eq!(compute_sleep_secs(&q, now), 5);
+
+    // 只有 25 秒后的任务 -> 夹在 15 秒
+    let far_only = make_job("far2", now + 25_000, Phase::Following);
+    let q_far = Queue {
+        version: 1,
+        jobs: BTreeMap::from([(far_only.id.clone(), far_only)]),
+        logs: Vec::new(),
+    };
+    assert_eq!(compute_sleep_secs(&q_far, now), 15);
+
+    // 只有已过时被阻塞（如非发布时段）的任务 -> 回退 15 秒避免 1s 空转
+    let blocked_only = make_job("blocked", now - 1_000, Phase::Queued);
+    let q_blocked = Queue {
+        version: 1,
+        jobs: BTreeMap::from([(blocked_only.id.clone(), blocked_only)]),
+        logs: Vec::new(),
+    };
+    assert_eq!(compute_sleep_secs(&q_blocked, now), 15);
 }

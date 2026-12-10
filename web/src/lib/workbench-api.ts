@@ -289,6 +289,7 @@ export const workbenchApi = {
   startZhifaScheduler: (projectId: string, platforms: ZhifaPlatform[], expectedRevision?: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/start", { projectId, platforms, expectedRevision }),
   stopZhifaScheduler: (projectId: string, expectedRevision?: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/stop", { projectId, expectedRevision }),
   publishZhifaRecord: (projectId: string, recordId?: string, recovery?: import("@core/zhifa-integration-types.js").ZhifaRecoveryConfirmation, platform?: ZhifaPlatform) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/publish", { projectId, recordId, recovery, platform }),
+  cancelZhifaScheduledJob: (projectId: string, id: string) => api<unknown>("POST", "/api/publishing/schedule/cancel", { projectId, id }),
   createRongjingBackup: () => api<RongjingBackupResult>("POST", "/api/rongjing/backups"),
   getRongjingCachePreferences: (signal?: AbortSignal) => api<RongjingSettings["cache"]>("GET", "/api/rongjing/cache/preferences", undefined, signal),
   saveRongjingCachePreferences: (cache: RongjingSettings["cache"]) => api<RongjingSettings["cache"]>("POST", "/api/rongjing/cache/preferences", cache),

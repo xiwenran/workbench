@@ -69,7 +69,7 @@ pub(super) struct SavedReceipt {
     pub(super) snapshot: Value,
     pub(super) sync: Value,
     pub(super) reason: Option<String>,
-    revision: String,
+    pub(super) revision: String,
 }
 
 impl SavedReceipt {

@@ -49,7 +49,10 @@ export function ZhifaModule(props: { projectId: string | null; onOpenSettings: (
           {remote.feedback}
           {workspace.error && <p className="zf-feedback zf-error" role="alert">{workspace.error}<button type="button" onClick={workspace.retry}>重试保存</button></p>}
           {!props.projectId && <p className="zf-feedback">请先选择一个工作台项目。</p>}
-          <ZhifaScheduleDashboard scheduler={remote.status?.scheduler} />
+          <ZhifaScheduleDashboard
+            scheduler={remote.status?.scheduler}
+            onDismissReview={remote.dismissReviewJob}
+          />
         </div>
       </div>
     </div>

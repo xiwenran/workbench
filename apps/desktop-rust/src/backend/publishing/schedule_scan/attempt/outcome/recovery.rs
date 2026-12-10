@@ -215,36 +215,15 @@ fn encode(document: &OrderedObject) -> Result<Vec<u8>, String> {
     legacy_bytes(&to_raw_value(document).map_err(|_| WRITE)?)
 }
 
+const MANUAL_REVIEW_CHANGED: &str = "飞书原发布版本、排期、账号或内容已变化，请重新核对";
+
 fn recovery_evidence(
     expected: &SavedReceipt,
     snapshot: &Snapshot<'_>,
     evidence: &RetryEvidence,
     now: i64,
 ) -> Result<Value, String> {
-    if expected.browser_origin.is_some()
-        || !expected.sync["feishuWrite"].is_null()
-        || expected.sync["state"] == "record_deleted"
-        || !matches!(snapshot.status, "待发布" | "发布中" | "发布失败")
-        || !(1..=now).contains(&snapshot.publish_time_ms)
-        || expected.snapshot["accountId"] != snapshot.account_id
-        || expected.snapshot["accountName"] != snapshot.account_name
-        || expected.snapshot["contentHash"] != snapshot.content_hash
-        || expected.snapshot["publishTimeMs"] != snapshot.publish_time_ms
-        || expected.sync["expectedVersion"]
-            .as_i64()
-            .or_else(|| expected.snapshot["observedVersion"].as_i64())
-            != snapshot.observed_version
-        || expected.sync["expectedStatus"]
-            .as_str()
-            .or_else(|| expected.snapshot["status"].as_str())
-            != Some(snapshot.status)
-        || snapshot
-            .observed_version
-            .is_none_or(|version| !(1..=9_007_199_254_740_991).contains(&version))
-    {
-        return Err("飞书原发布版本、排期、账号或内容已变化，请重新核对".into());
-    }
-    match evidence {
+    let evidence_result = match evidence {
         RetryEvidence::ConfirmedFailure if expected.state == "failed_confirmed" => {
             Ok(json!({"source":"confirmed-failure"}))
         }
@@ -266,5 +245,184 @@ fn recovery_evidence(
             )
         }
         _ => Err("尚未取得可补发的原任务结果，五分钟后重新核对".into()),
+    };
+
+    // 有浏览器来源或飞书写入残留时，一律留待人工核对，不得自动收口。
+    if expected.browser_origin.is_some() || !expected.sync["feishuWrite"].is_null() {
+        return Err(MANUAL_REVIEW_CHANGED.into());
+    }
+
+    let deleted = expected.sync["state"] == "record_deleted";
+    let already_published = snapshot.status == "已发布";
+    let schedule_changed = expected.snapshot["publishTimeMs"] != snapshot.publish_time_ms
+        || !(1..=now).contains(&snapshot.publish_time_ms);
+    let account_changed = expected.snapshot["accountId"] != snapshot.account_id
+        || expected.snapshot["accountName"] != snapshot.account_name;
+    let content_changed = expected.snapshot["contentHash"] != snapshot.content_hash;
+    let status_invalid = !matches!(snapshot.status, "待发布" | "发布中" | "发布失败");
+    let version_changed = expected.sync["expectedVersion"]
+        .as_i64()
+        .or_else(|| expected.snapshot["observedVersion"].as_i64())
+        != snapshot.observed_version
+        || snapshot
+            .observed_version
+            .is_none_or(|version| !(1..=9_007_199_254_740_991).contains(&version));
+    let expected_status_changed = expected.sync["expectedStatus"]
+        .as_str()
+        .or_else(|| expected.snapshot["status"].as_str())
+        != Some(snapshot.status);
+
+    // 原任务已确认未发出且无残留写入时，仅因飞书已删除/已发布/排期/账号/内容变更，拆出明确过时文案自动收口。
+    if evidence_result.is_ok() {
+        if deleted {
+            return Err("飞书原记录已删除或移出当前数据表".into());
+        }
+        if already_published {
+            return Err("飞书该条已标记发布".into());
+        }
+        if schedule_changed {
+            return Err("飞书排期时间已调整，请重新扫描排期".into());
+        }
+        if account_changed {
+            return Err("飞书发布账号已变更，请重新扫描排期".into());
+        }
+        if content_changed {
+            return Err("飞书原图文内容或附件已更新，请重新扫描排期".into());
+        }
+    }
+
+    if deleted
+        || status_invalid
+        || schedule_changed
+        || account_changed
+        || content_changed
+        || version_changed
+        || expected_status_changed
+    {
+        return Err(MANUAL_REVIEW_CHANGED.into());
+    }
+
+    evidence_result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_receipt(state: &str, created_at: i64) -> SavedReceipt {
+        SavedReceipt {
+            attempt_id: "attempt-1".into(),
+            state: state.into(),
+            task_id: None,
+            created_at: Some(created_at),
+            snapshot: json!({
+                "accountId": "acc-1",
+                "accountName": "测试账号",
+                "contentHash": "hash-a",
+                "publishTimeMs": created_at - 60_000,
+                "observedVersion": 1,
+                "status": "待发布"
+            }),
+            sync: json!({
+                "state": "pending",
+                "feishuWrite": null,
+                "expectedVersion": 1,
+                "expectedStatus": "待发布"
+            }),
+            browser_origin: None,
+            reason: None,
+            revision: "rev-1".into(),
+        }
+    }
+
+    fn sample_snapshot(publish_time_ms: i64) -> Snapshot<'static> {
+        Snapshot {
+            account_id: "acc-1",
+            account_name: "测试账号",
+            content_hash: "hash-a",
+            publish_time_ms,
+            observed_version: Some(1),
+            status: "待发布",
+        }
+    }
+
+    #[test]
+    fn confirmed_unsent_with_obsolete_feishu_returns_specific_close_reason() {
+        let now = 1_780_000_600_000;
+        let created_at = now - 600_000;
+        let evidence = RetryEvidence::ConfirmedFailure;
+
+        let mut deleted = sample_receipt("failed_confirmed", created_at);
+        deleted.sync["state"] = json!("record_deleted");
+        assert_eq!(
+            recovery_evidence(&deleted, &sample_snapshot(created_at - 60_000), &evidence, now)
+                .unwrap_err(),
+            "飞书原记录已删除或移出当前数据表"
+        );
+
+        let base = sample_receipt("failed_confirmed", created_at);
+        let mut published = sample_snapshot(created_at - 60_000);
+        published.status = "已发布";
+        assert_eq!(
+            recovery_evidence(&base, &published, &evidence, now).unwrap_err(),
+            "飞书该条已标记发布"
+        );
+
+        let rescheduled = sample_snapshot(now + 3_600_000);
+        assert_eq!(
+            recovery_evidence(&base, &rescheduled, &evidence, now).unwrap_err(),
+            "飞书排期时间已调整，请重新扫描排期"
+        );
+
+        let mut reaccounted = sample_snapshot(created_at - 60_000);
+        reaccounted.account_name = "新账号";
+        assert_eq!(
+            recovery_evidence(&base, &reaccounted, &evidence, now).unwrap_err(),
+            "飞书发布账号已变更，请重新扫描排期"
+        );
+
+        let mut edited = sample_snapshot(created_at - 60_000);
+        edited.content_hash = "hash-b";
+        assert_eq!(
+            recovery_evidence(&base, &edited, &evidence, now).unwrap_err(),
+            "飞书原图文内容或附件已更新，请重新扫描排期"
+        );
+    }
+
+    #[test]
+    fn ambiguous_or_dirty_write_stays_manual_review() {
+        let now = 1_780_000_600_000;
+        let created_at = now - 600_000;
+        let rescheduled = sample_snapshot(now + 3_600_000);
+
+        let mut with_write = sample_receipt("failed_confirmed", created_at);
+        with_write.sync["feishuWrite"] = json!({"status": "发布中"});
+        assert_eq!(
+            recovery_evidence(&with_write, &rescheduled, &RetryEvidence::ConfirmedFailure, now)
+                .unwrap_err(),
+            MANUAL_REVIEW_CHANGED
+        );
+
+        let mut with_browser = sample_receipt("failed_confirmed", created_at);
+        with_browser.browser_origin = Some(attempt::BrowserOrigin {
+            preparation_id: "prep-1".into(),
+            binding_id: "bind-1".into(),
+            profile_id: "prof-1".into(),
+        });
+        assert_eq!(
+            recovery_evidence(&with_browser, &rescheduled, &RetryEvidence::ConfirmedFailure, now)
+                .unwrap_err(),
+            MANUAL_REVIEW_CHANGED
+        );
+
+        let too_fresh = sample_receipt("submitting", now - 60_000);
+        let absent = RetryEvidence::Absent {
+            task_list_hash: "a".repeat(64),
+            checked_at: now,
+        };
+        assert_eq!(
+            recovery_evidence(&too_fresh, &rescheduled, &absent, now).unwrap_err(),
+            MANUAL_REVIEW_CHANGED
+        );
     }
 }

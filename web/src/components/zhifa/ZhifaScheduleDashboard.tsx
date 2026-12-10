@@ -4,6 +4,16 @@ import type { ZhifaActiveJob, ZhifaScheduledTask, ZhifaSchedulerStatus } from "@
 const DAY_MS = 86_400_000;
 const BJ_OFFSET_MS = 8 * 3_600_000;
 
+type RawLog = ZhifaSchedulerStatus["recentLogs"][number];
+type BadgeTone = "ok" | "error" | "info" | "muted";
+type LogRowItem = {
+  key: string;
+  time?: string;
+  message: string;
+  badge: { label: string; tone: BadgeTone };
+  mergedCount: number;
+};
+
 function beijingDayKey(ms: number): string {
   const d = new Date(ms + BJ_OFFSET_MS);
   const y = d.getUTCFullYear();
@@ -55,6 +65,10 @@ function isHeartbeatLog(message: string): boolean {
   return /定时检查完成|尚未到点|暂无到期|无待发任务|心跳|轮询完成/.test(message);
 }
 
+function isClosedLog(message: string): boolean {
+  return /已取消排期|已自动收口|已人工核对收口|已自动结束排期/.test(message);
+}
+
 function isObsoleteFeishuSnapshot(message?: string): boolean {
   if (!message) return false;
   return (
@@ -69,11 +83,74 @@ function isObsoleteFeishuSnapshot(message?: string): boolean {
   );
 }
 
-function logBadge(level: string, message: string): { label: string; tone: "ok" | "error" | "info" | "muted" } {
-  if (level === "error" || /失败|异常|拦截|过期|未通过/.test(message)) return { label: "失败", tone: "error" };
+function logBadge(level: string, message: string): { label: string; tone: BadgeTone } {
+  if (isClosedLog(message)) return { label: "已收口", tone: "muted" };
+  if (level === "error" || /失败|异常|拦截|过期|未通过|待核对|暂无法|出错/.test(message)) {
+    return { label: "失败", tone: "error" };
+  }
   if (/发布成功|已完成|已发布/.test(message)) return { label: "成功", tone: "ok" };
-  if (/已提交|发布中|补发|回执|正在/.test(message)) return { label: "进行中", tone: "info" };
+  if (/已提交|发布中|补发|回执|正在|已受理|仍在处理|已进入排期|已更新原队列/.test(message)) {
+    return { label: "进行中", tone: "info" };
+  }
   return { label: "系统", tone: "muted" };
+}
+
+function extractLogNoteKey(message: string): string | null {
+  const quoted = message.match(/《([^》]+)》/);
+  if (quoted?.[1]?.trim()) return quoted[1].trim();
+  const queued = message.match(/^(.+?)\s*·\s*(?:已进入排期|飞书改期)/);
+  if (queued?.[1]?.trim()) return queued[1].trim();
+  return null;
+}
+
+function isTerminalBadge(badge: { label: string; tone: BadgeTone }, message: string): boolean {
+  return badge.tone === "ok" || badge.tone === "error" || isClosedLog(message);
+}
+
+function buildSummaryLogs(logs: RawLog[], activeTitleSet: Set<string>): LogRowItem[] {
+  const nonHeartbeat = logs.filter(log => !isHeartbeatLog(log.message));
+  type Group = {
+    key: string;
+    noteKey: string | null;
+    entries: Array<{ log: RawLog; badge: { label: string; tone: BadgeTone } }>;
+  };
+  const groups: Group[] = [];
+  const noteGroupMap = new Map<string, Group>();
+
+  nonHeartbeat.forEach((log, idx) => {
+    const badge = logBadge(log.level, log.message);
+    const noteKey = extractLogNoteKey(log.message);
+    if (!noteKey) {
+      groups.push({ key: `sys:${idx}`, noteKey: null, entries: [{ log, badge }] });
+      return;
+    }
+    const existing = noteGroupMap.get(noteKey);
+    if (existing) {
+      existing.entries.push({ log, badge });
+    } else {
+      const group: Group = { key: `note:${noteKey}`, noteKey, entries: [{ log, badge }] };
+      noteGroupMap.set(noteKey, group);
+      groups.push(group);
+    }
+  });
+
+  return groups.map(group => {
+    // 日志默认倒序（最新在前），优先取最新一条终态；无终态时取最新一条过程日志
+    const terminal = group.entries.find(item => isTerminalBadge(item.badge, item.log.message));
+    const latest = group.entries[0]!;
+    const chosen = terminal ?? latest;
+    let badge = chosen.badge;
+    if (!terminal && badge.tone === "info" && group.noteKey && !activeTitleSet.has(group.noteKey)) {
+      badge = { label: "历史", tone: "muted" };
+    }
+    return {
+      key: group.key,
+      time: chosen.log.time || chosen.log.timestamp,
+      message: chosen.log.message,
+      badge,
+      mergedCount: group.entries.length,
+    };
+  });
 }
 
 function logTime(raw?: string): string {
@@ -87,13 +164,16 @@ function logTime(raw?: string): string {
 
 export function ZhifaScheduleDashboard({
   scheduler,
+  onDismissReview,
 }: {
   scheduler?: ZhifaSchedulerStatus;
+  onDismissReview?: (job: ZhifaActiveJob) => Promise<void> | void;
 }) {
   const [selectedAccount, setSelectedAccount] = useState("all");
   const [dayBucket, setDayBucket] = useState<"all" | "today" | "tomorrow" | "later">("all");
   const [logGroup, setLogGroup] = useState<"all" | "ok" | "info" | "error">("all");
-  const [showAllLogs, setShowAllLogs] = useState(false);
+  const [logViewMode, setLogViewMode] = useState<"summary" | "raw">("summary");
+  const [dismissingKey, setDismissingKey] = useState<string | null>(null);
 
   const now = Date.now();
   const todayKey = beijingDayKey(now);
@@ -141,6 +221,17 @@ export function ZhifaScheduleDashboard({
   const followingCount = processingJobs.length - runningCount;
   const reviewCount = reviewJobs.length;
 
+  const activeTitleSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const job of processingJobs) {
+      if (job.title?.trim()) set.add(job.title.trim());
+    }
+    for (const task of tasks) {
+      if (task.title?.trim()) set.add(task.title.trim());
+    }
+    return set;
+  }, [processingJobs, tasks]);
+
   // 按账号统计待发布分布
   const accountStats = useMemo(() => {
     const map = new Map<string, { name: string; count: number; platform: string }>();
@@ -185,7 +276,7 @@ export function ZhifaScheduleDashboard({
   const tomorrowCount = tasks.filter(t => beijingDayKey(t.publishTime) === tomorrowKey).length;
   const namedAccountCount = accountStats.filter(a => a.name !== "未标记账号").length;
 
-  // 右侧按日期分组时间轴
+  // 右上按日期分组时间轴
   const dayGroups = useMemo(() => {
     const map = new Map<string, ZhifaScheduledTask[]>();
     for (const task of visibleTasks) {
@@ -198,35 +289,52 @@ export function ZhifaScheduleDashboard({
   }, [visibleTasks]);
 
   const allLogs = scheduler?.recentLogs ?? [];
-  const baseLogs = useMemo(
-    () => (showAllLogs ? allLogs : allLogs.filter(log => !isHeartbeatLog(log.message))),
-    [allLogs, showAllLogs],
-  );
+  const displayLogs: LogRowItem[] = useMemo(() => {
+    if (logViewMode === "summary") {
+      return buildSummaryLogs(allLogs, activeTitleSet);
+    }
+    return allLogs.map((log, idx) => ({
+      key: `raw:${idx}`,
+      time: log.time || log.timestamp,
+      message: log.message,
+      badge: logBadge(log.level, log.message),
+      mergedCount: 1,
+    }));
+  }, [allLogs, activeTitleSet, logViewMode]);
+
   const logCounts = useMemo(() => {
     let ok = 0;
     let info = 0;
     let error = 0;
-    for (const log of baseLogs) {
-      const tone = logBadge(log.level, log.message).tone;
-      if (tone === "ok") ok += 1;
-      else if (tone === "info") info += 1;
-      else if (tone === "error") error += 1;
+    for (const log of displayLogs) {
+      if (log.badge.tone === "ok") ok += 1;
+      else if (log.badge.tone === "info") info += 1;
+      else if (log.badge.tone === "error") error += 1;
     }
-    return { all: baseLogs.length, ok, info, error };
-  }, [baseLogs]);
+    return { all: displayLogs.length, ok, info, error };
+  }, [displayLogs]);
+
   const filteredLogs = useMemo(
-    () =>
-      logGroup === "all"
-        ? baseLogs
-        : baseLogs.filter(log => logBadge(log.level, log.message).tone === logGroup),
-    [baseLogs, logGroup],
+    () => (logGroup === "all" ? displayLogs : displayLogs.filter(log => log.badge.tone === logGroup)),
+    [displayLogs, logGroup],
   );
-  const hiddenHeartbeatCount = allLogs.length - allLogs.filter(log => !isHeartbeatLog(log.message)).length;
+
   const maxAccountCount = Math.max(1, ...accountStats.map(a => a.count));
+
+  async function handleDismissReview(job: ZhifaActiveJob) {
+    if (!onDismissReview) return;
+    const key = job.id || job.recordId;
+    setDismissingKey(key);
+    try {
+      await onDismissReview(job);
+    } finally {
+      setDismissingKey(current => (current === key ? null : current));
+    }
+  }
 
   return (
     <div className="feedback-dashboard zf-dashboard" aria-label="发布排期看板">
-      {/* 1. 顶部 4 张概况大数字卡片（固定置顶） */}
+      {/* 顶部 4 张概况大数字卡片（固定置顶） */}
       <div className="feedback-dashboard__cards zf-dashboard__cards">
         <div className="feedback-dashboard__stat">
           <span>待发布笔记</span>
@@ -254,55 +362,73 @@ export function ZhifaScheduleDashboard({
         </div>
       </div>
 
-      {/* 2. 多条处理中 / 等回执进度横幅（固定高度组内滚动，空闲自动隐藏） */}
-      {processingJobs.length > 0 && (
-        <section className="feedback-dashboard__chart zf-active-section zf-fixed-band" aria-label="当前处理进度">
-          <div className="feedback-dashboard__heading">
-            <h4>当前处理进度（{processingJobs.length} 条）</h4>
-            <span>发笔记串行执行，等回执可多条并行 · 组内滚动查看</span>
-          </div>
-          <ul className="zf-active-list">
-            {processingJobs.map(job => {
-              const info = phaseInfo(job.phase);
-              return (
-                <li key={`${job.recordId}:${job.phase}`} className={`zf-active-row zf-active-row--${info.tone}`}>
-                  <span className={`zf-badge zf-badge--${info.tone}`}>{info.label}</span>
-                  {job.account && <span className="zf-account-tag">{job.account}</span>}
-                  <span className="zf-active-row__title">{job.title || job.recordId}</span>
-                  {job.message && <small className="zf-active-row__msg">{job.message}</small>}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
-
-      {/* 2b. 待核对异常区（固定高度组内滚动，仅展示真实需核对异常） */}
-      {reviewJobs.length > 0 && (
-        <section className="feedback-dashboard__chart zf-review-section zf-fixed-band" aria-label="待核对异常">
-          <div className="feedback-dashboard__heading">
-            <h4>待核对异常（{reviewJobs.length} 条）</h4>
-            <span>请核对原平台状态 · 组内滚动查看</span>
-          </div>
-          <ul className="zf-active-list">
-            {reviewJobs.map(job => (
-              <li key={`${job.recordId}:review`} className="zf-active-row zf-active-row--review">
-                <span className="zf-badge zf-badge--review">待核对</span>
-                {job.account && <span className="zf-account-tag">{job.account}</span>}
-                <span className="zf-active-row__title">{job.title || job.recordId}</span>
-                {job.message && <small className="zf-active-row__msg">{job.message}</small>}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <div className="zf-dashboard__panels">
-        {/* 3. 左账号分布 + 右按日期分组时间轴（固定区域，左右各自组内独立滚动） */}
-        <section className="feedback-dashboard__chart zf-panel zf-panel--schedule" aria-label="账号排期分布与时间轴">
+      {/* 下方 2×2 四宫格主区（左右 4:6，固定在一屏内，每格内部独立滚动） */}
+      <div className="zf-dashboard__grid">
+        {/* 左上（40%）：账号分布 */}
+        <section className="feedback-dashboard__chart zf-panel zf-panel--accounts" aria-label="账号分布">
           <div className="feedback-dashboard__heading zf-panel__head">
             <div className="zf-panel__title-group">
-              <h4>排期明细与账号分布</h4>
+              <h4>账号分布</h4>
+              <span className="zf-panel__meta">
+                {accountStats.length} 个账号 · {tasks.length} 条
+              </span>
+            </div>
+            {effectiveAccount !== "all" && (
+              <button type="button" className="zf-inline-reset" onClick={() => setSelectedAccount("all")}>
+                查看全部
+              </button>
+            )}
+          </div>
+          {tasks.length ? (
+            <div className="zf-panel__body feedback-topics__list">
+              <ul className="feedback-dashboard__bars">
+                <li>
+                  <button
+                    type="button"
+                    aria-pressed={effectiveAccount === "all"}
+                    onClick={() => setSelectedAccount("all")}
+                  >
+                    全部账号
+                    <small>{accountStats.length} 个账号</small>
+                  </button>
+                  <strong>{tasks.length} 条</strong>
+                  <span className="feedback-dashboard__track" aria-hidden="true">
+                    <span style={{ width: "100%" }} />
+                  </span>
+                </li>
+                {accountStats.map(acc => (
+                  <li key={acc.name}>
+                    <button
+                      type="button"
+                      aria-pressed={effectiveAccount === acc.name}
+                      onClick={() => setSelectedAccount(current => (current === acc.name ? "all" : acc.name))}
+                    >
+                      {acc.name}
+                      {acc.platform && <small>{acc.platform}</small>}
+                    </button>
+                    <strong>{acc.count} 条</strong>
+                    <span className="feedback-dashboard__track" aria-hidden="true">
+                      <span style={{ width: `${(acc.count / maxAccountCount) * 100}%` }} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <div className="zf-panel__body zf-empty-placeholder">
+              <p className="zf-empty-placeholder__title">
+                {scheduler ? "当前没有排队中的账号" : "正在读取排期分布…"}
+              </p>
+              <span className="zf-empty-placeholder__hint">导入并排期笔记后，将按账号统计待发布分布</span>
+            </div>
+          )}
+        </section>
+
+        {/* 右上（60%）：排期明细时间轴 */}
+        <section className="feedback-dashboard__chart zf-panel zf-panel--timeline" aria-label="排期明细">
+          <div className="feedback-dashboard__heading zf-panel__head">
+            <div className="zf-panel__title-group">
+              <h4>排期明细</h4>
               <span className="zf-panel__meta">
                 {effectiveAccount === "all" ? "全部账号" : effectiveAccount} · 共 {visibleTasks.length} 条
               </span>
@@ -341,84 +467,134 @@ export function ZhifaScheduleDashboard({
             </div>
           </div>
           {tasks.length ? (
-            <div className="feedback-topics__layout">
-              <div className="feedback-topics__list">
-                <ul className="feedback-dashboard__bars">
-                  <li>
-                    <button
-                      type="button"
-                      aria-pressed={effectiveAccount === "all"}
-                      onClick={() => setSelectedAccount("all")}
-                    >
-                      全部账号
-                      <small>{accountStats.length} 个账号</small>
-                    </button>
-                    <strong>{tasks.length} 条</strong>
-                    <span className="feedback-dashboard__track" aria-hidden="true">
-                      <span style={{ width: "100%" }} />
-                    </span>
-                  </li>
-                  {accountStats.map(acc => (
-                    <li key={acc.name}>
-                      <button
-                        type="button"
-                        aria-pressed={effectiveAccount === acc.name}
-                        onClick={() => setSelectedAccount(current => (current === acc.name ? "all" : acc.name))}
-                      >
-                        {acc.name}
-                        {acc.platform && <small>{acc.platform}</small>}
-                      </button>
-                      <strong>{acc.count} 条</strong>
-                      <span className="feedback-dashboard__track" aria-hidden="true">
-                        <span style={{ width: `${(acc.count / maxAccountCount) * 100}%` }} />
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <div key={`${effectiveAccount}:${dayBucket}`} className="zf-timeline-pane">
-                {dayGroups.length ? (
-                  dayGroups.map(([dayKey, items]) => (
-                    <div key={dayKey} className="zf-day-group">
-                      <div className="zf-day-group__head">
-                        <strong>{beijingDayLabel(dayKey, todayKey, tomorrowKey)}</strong>
-                        <span>{items.length} 条</span>
-                      </div>
-                      <ol className="zf-timeline-list">
-                        {items.map(task => {
-                          const soon = soonBadge(task.remainingMs);
-                          return (
-                            <li key={`${task.recordId}:${task.publishTime}`} className="zf-timeline-row">
-                              <span className="zf-timeline-time">{beijingClock(task.publishTime)}</span>
-                              {task.account && <span className="zf-account-tag">{task.account}</span>}
-                              <span className="zf-timeline-title">{task.title || task.recordId}</span>
-                              {soon && <span className="zf-soon-tag">{soon}</span>}
-                            </li>
-                          );
-                        })}
-                      </ol>
+            <div key={`${effectiveAccount}:${dayBucket}`} className="zf-panel__body zf-timeline-pane">
+              {dayGroups.length ? (
+                dayGroups.map(([dayKey, items]) => (
+                  <div key={dayKey} className="zf-day-group">
+                    <div className="zf-day-group__head">
+                      <strong>{beijingDayLabel(dayKey, todayKey, tomorrowKey)}</strong>
+                      <span>{items.length} 条</span>
                     </div>
-                  ))
-                ) : (
-                  <p className="zf-intro">当前筛选条件下没有待发布笔记。</p>
-                )}
-              </div>
+                    <ol className="zf-timeline-list">
+                      {items.map(task => {
+                        const soon = soonBadge(task.remainingMs);
+                        return (
+                          <li key={`${task.recordId}:${task.publishTime}`} className="zf-timeline-row">
+                            <span className="zf-timeline-time">{beijingClock(task.publishTime)}</span>
+                            {task.account && <span className="zf-account-tag">{task.account}</span>}
+                            <span className="zf-timeline-title">{task.title || task.recordId}</span>
+                            {soon && <span className="zf-soon-tag">{soon}</span>}
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </div>
+                ))
+              ) : (
+                <div className="zf-empty-placeholder">
+                  <p className="zf-empty-placeholder__title">当前筛选条件下没有待发布笔记</p>
+                  <span className="zf-empty-placeholder__hint">可切换上方日期或左侧账号查看其他排期</span>
+                </div>
+              )}
             </div>
           ) : (
-            <p className="zf-intro">{scheduler ? "当前没有排队中的笔记。" : "正在读取排队列表…"}</p>
+            <div className="zf-panel__body zf-empty-placeholder">
+              <p className="zf-empty-placeholder__title">
+                {scheduler ? "当前没有排队中的笔记" : "正在读取排队列表…"}
+              </p>
+            </div>
           )}
         </section>
 
-        {/* 4. 最近发布记录（固定卡片组内滚动，按状态分组筛选） */}
+        {/* 左下（40%）：实时处理进度 + 待核对异常（固定占位，不引发页面跳动） */}
+        <section className="feedback-dashboard__chart zf-panel zf-panel--status" aria-label="实时进度与待核对异常">
+          <div className="feedback-dashboard__heading zf-panel__head">
+            <div className="zf-panel__title-group">
+              <h4>实时进度与待核对</h4>
+              <span className="zf-panel__meta">
+                {processingJobs.length || reviewJobs.length
+                  ? `处理中 ${processingJobs.length} · 待核对 ${reviewJobs.length}`
+                  : "当前空闲"}
+              </span>
+            </div>
+          </div>
+          <div className="zf-panel__body zf-status-pane">
+            {processingJobs.length > 0 && (
+              <div className="zf-status-group" aria-label="当前处理进度">
+                <div className="zf-status-group__head">
+                  <span>当前处理进度（{processingJobs.length}）</span>
+                </div>
+                <ul className="zf-active-list">
+                  {processingJobs.map(job => {
+                    const info = phaseInfo(job.phase);
+                    return (
+                      <li key={`${job.id || job.recordId}:${job.phase}`} className={`zf-active-row zf-active-row--${info.tone}`}>
+                        <span className={`zf-badge zf-badge--${info.tone}`}>{info.label}</span>
+                        {job.account && <span className="zf-account-tag">{job.account}</span>}
+                        <span className="zf-active-row__title">{job.title || job.recordId}</span>
+                        {job.message && <small className="zf-active-row__msg">{job.message}</small>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
+            {reviewJobs.length > 0 && (
+              <div className="zf-status-group zf-status-group--review" aria-label="待核对异常">
+                <div className="zf-status-group__head">
+                  <span>待核对异常（{reviewJobs.length}）</span>
+                </div>
+                <ul className="zf-active-list">
+                  {reviewJobs.map(job => {
+                    const jobKey = job.id || job.recordId;
+                    const busy = dismissingKey === jobKey;
+                    return (
+                      <li key={`${jobKey}:review`} className="zf-active-row zf-active-row--review">
+                        <span className="zf-badge zf-badge--review">待核对</span>
+                        {job.account && <span className="zf-account-tag">{job.account}</span>}
+                        <span className="zf-active-row__title">{job.title || job.recordId}</span>
+                        {onDismissReview && job.id && (
+                          <button
+                            type="button"
+                            className="zf-dismiss-btn"
+                            disabled={busy}
+                            title="标记已人工核对并收口此异常"
+                            onClick={() => void handleDismissReview(job)}
+                          >
+                            {busy ? "收口中…" : "已核对"}
+                          </button>
+                        )}
+                        {job.message && <small className="zf-active-row__msg zf-active-row__msg--full">{job.message}</small>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
+            {processingJobs.length === 0 && reviewJobs.length === 0 && (
+              <div className="zf-empty-placeholder" role="status">
+                <p className="zf-empty-placeholder__title">当前无执行中任务，暂无待核对异常</p>
+                <span className="zf-empty-placeholder__hint">到达排期时间后，实时提交与平台回执进度会在此展示</span>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* 右下（60%）：最近发布记录 */}
         <section className="feedback-dashboard__chart zf-panel zf-panel--logs" aria-label="最近发布记录">
           <div className="feedback-dashboard__heading zf-panel__head">
             <div className="zf-panel__title-group">
               <h4>最近发布记录</h4>
-              {hiddenHeartbeatCount > 0 && (
-                <button type="button" className="zf-inline-reset" onClick={() => setShowAllLogs(v => !v)}>
-                  {showAllLogs ? "隐藏心跳" : `含 ${hiddenHeartbeatCount} 条已折叠心跳`}
-                </button>
-              )}
+              <button
+                type="button"
+                className="zf-inline-reset"
+                aria-pressed={logViewMode === "raw"}
+                onClick={() => setLogViewMode(mode => (mode === "summary" ? "raw" : "summary"))}
+              >
+                {logViewMode === "summary" ? "完整流水" : "返回结果视图"}
+              </button>
             </div>
             <div className="zf-filter-pills" role="group" aria-label="按状态分组筛选日志">
               <button
@@ -452,20 +628,24 @@ export function ZhifaScheduleDashboard({
             </div>
           </div>
           {filteredLogs.length ? (
-            <ul key={`${logGroup}:${showAllLogs}`} className="zf-log-list">
-              {filteredLogs.map((log, idx) => {
-                const badge = logBadge(log.level, log.message);
-                return (
-                  <li key={idx} className="zf-log-row">
-                    <span className="zf-activity-time">{logTime(log.time || log.timestamp)}</span>
-                    <span className={`zf-badge zf-badge--${badge.tone}`}>{badge.label}</span>
-                    <span className="zf-log-msg">{log.message}</span>
-                  </li>
-                );
-              })}
+            <ul key={`${logGroup}:${logViewMode}`} className="zf-panel__body zf-log-list">
+              {filteredLogs.map(log => (
+                <li key={log.key} className="zf-log-row">
+                  <span className="zf-activity-time">{logTime(log.time)}</span>
+                  <span className={`zf-badge zf-badge--${log.badge.tone}`}>{log.badge.label}</span>
+                  <span className="zf-log-msg">{log.message}</span>
+                  {logViewMode === "summary" && log.mergedCount > 1 && (
+                    <span className="zf-log-merged" title={`已合并该任务 ${log.mergedCount} 条过程日志`}>
+                      {log.mergedCount} 条
+                    </span>
+                  )}
+                </li>
+              ))}
             </ul>
           ) : (
-            <p className="zf-intro">当前分组下暂无发布记录。</p>
+            <div className="zf-panel__body zf-empty-placeholder">
+              <p className="zf-empty-placeholder__title">当前分组下暂无发布记录</p>
+            </div>
           )}
         </section>
       </div>

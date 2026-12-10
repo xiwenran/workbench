@@ -12,12 +12,14 @@ test("时间窗口跨日分配按北京时间，拒绝无效窗口", () => {
   assert.throws(() => zhifaTimeSlots(1, [{ start: "10:00", end: "11:00" }], 30, "2026-02-30"), /日期无效/);
 });
 
-test("发布排期以账号数据同款看板展示：概况卡、多条进度、按日柱状图、账号分布时间轴与去噪记录", async () => {
+test("发布排期以 2x2 四宫格展示：账号分布联动排期明细、左下实时进度与异常单条收口、右下日志结果折叠与完整流水切换", async () => {
   const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, HTMLButtonElement: window.HTMLButtonElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
-  const methods = ["getZhifaStatus", "getZhifaWorkspaceState", "saveZhifaWorkspaceState"] as const;
+  const methods = ["getZhifaStatus", "getZhifaWorkspaceState", "saveZhifaWorkspaceState", "cancelZhifaScheduledJob"] as const;
   const originals = Object.fromEntries(methods.map(name => [name, workbenchApi[name]]));
   const now = Date.now();
+  const cancelledIds: string[] = [];
+  let reviewDismissed = false;
   workbenchApi.getZhifaStatus = async () => ({
     capabilities: { publisherControl: true, schedulerPlatforms: ["xiaohongshu"] },
     configured: { feishu: true, yixiaoer: true },
@@ -31,15 +33,21 @@ test("发布排期以账号数据同款看板展示：概况卡、多条进度�
         { recordId: "r2", title: "英语语法课件", account: "示例账号B", platform: "xiaohongshu", publishTime: now + 24 * 3600_000, remainingMs: 24 * 3600_000 },
       ],
       activeJobs: [
-        { recordId: "a1", title: "赤壁赋课件", account: "示例账号A", platform: "xiaohongshu", phase: "running", message: "正在提交" },
-        { recordId: "a2", title: "劝学课件", account: "示例账号C", platform: "xiaohongshu", phase: "following", message: "等待平台回执" },
-        { recordId: "a3", title: "已删测试笔记", account: "示例账号B", platform: "xiaohongshu", phase: "review", message: "飞书原记录已删除或移出当前数据表，已跳过核对" },
-        { recordId: "a4", title: "已改期旧笔记", account: "示例账号C", platform: "xiaohongshu", phase: "review", message: "飞书排期时间已调整，请重新扫描排期" },
+        { id: "job-a1", recordId: "a1", title: "赤壁赋课件", account: "示例账号A", platform: "xiaohongshu", phase: "running", message: "正在提交" },
+        { id: "job-a2", recordId: "a2", title: "劝学课件", account: "示例账号C", platform: "xiaohongshu", phase: "following", message: "等待平台回执" },
+        { id: "job-a3", recordId: "a3", title: "已删测试笔记", account: "示例账号B", platform: "xiaohongshu", phase: "review", message: "飞书原记录已删除或移出当前数据表，已跳过核对" },
+        { id: "job-a4", recordId: "a4", title: "已改期旧笔记", account: "示例账号C", platform: "xiaohongshu", phase: "review", message: "飞书排期时间已调整，请重新扫描排期" },
+        ...(reviewDismissed
+          ? []
+          : [{ id: "job-real-review", recordId: "a5", title: "需人工核对笔记", account: "示例账号A", platform: "xiaohongshu", phase: "review", message: "原渠道回执待核对" }]),
       ],
-      reviewCount: 2,
+      reviewCount: reviewDismissed ? 0 : 1,
       recentLogs: [
-        { level: "info", time: new Date(now - 60_000).toISOString(), message: "定时检查完成：2 条待发布" },
-        { level: "info", time: new Date(now - 120_000).toISOString(), message: "小红书（示例账号A）《登泰山记》发布成功" },
+        { level: "info", time: new Date(now - 30_000).toISOString(), message: "定时检查完成：2 条待发布" },
+        { level: "info", time: new Date(now - 60_000).toISOString(), message: "《登泰山记》发布成功，飞书已同步" },
+        { level: "info", time: new Date(now - 90_000).toISOString(), message: "《登泰山记》已受理，飞书已同步发布中，等待原任务结果" },
+        { level: "info", time: new Date(now - 120_000).toISOString(), message: "《孤立历史笔记》正在执行原排期" },
+        { level: "info", time: new Date(now - 10_000).toISOString(), message: "《赤壁赋课件》正在执行原排期" },
       ],
       currentProgress: null,
       schedule: { periods: [{ startTime: "06:00", endTime: "23:52", intervalMinutes: 10 }] },
@@ -48,24 +56,51 @@ test("发布排期以账号数据同款看板展示：概况卡、多条进度�
   } as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
   workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 0, state: null });
   workbenchApi.saveZhifaWorkspaceState = async (_project, revision, state) => ({ revision: revision + 1, state });
+  workbenchApi.cancelZhifaScheduledJob = async (_project, id) => {
+    cancelledIds.push(id);
+    reviewDismissed = true;
+    return { id, phase: "cancelled" };
+  };
   const root = createRoot(document.getElementById("root")!); let settings = 0;
   const button = (name: string) => [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === name)!;
   try {
     await act(async () => root.render(<ZhifaModule projectId="p1" onOpenSettings={() => settings++} />));
     assert.equal(document.querySelector(".zf-nav-list"), null, "不再有左侧四页签切换栏");
-    assert.ok(document.querySelector('[aria-label="发布排期看板"]'));
+    assert.ok(document.querySelector(".zf-dashboard__grid"), "应渲染 2x2 四宫格网格");
+    assert.ok(document.querySelector('[aria-label="账号分布"]'));
+    assert.ok(document.querySelector('[aria-label="排期明细"]'));
+    assert.ok(document.querySelector('[aria-label="实时进度与待核对异常"]'));
+    assert.ok(document.querySelector('[aria-label="最近发布记录"]'));
     assert.ok(document.querySelector('[aria-label="当前处理进度"]'));
+    assert.ok(document.querySelector('[aria-label="待核对异常"]'));
     assert.match(document.body.textContent!, /赤壁赋课件/);
     assert.match(document.body.textContent!, /劝学课件/);
+    assert.match(document.body.textContent!, /需人工核对笔记/);
     assert.doesNotMatch(document.body.textContent!, /已删测试笔记/, "飞书原记录已删除不作为待核对异常刷屏");
     assert.doesNotMatch(document.body.textContent!, /已改期旧笔记/, "飞书排期时间已调整的旧快照不作为待核对异常刷屏");
-    assert.doesNotMatch(document.body.textContent!, /未来排期节奏/, "已移除冗余按日柱状图模块");
-    assert.match(document.body.textContent!, /排期明细与账号分布/);
     assert.ok(document.querySelector('[aria-label="按日期分组筛选"]'));
     assert.ok(document.querySelector('[aria-label="按状态分组筛选日志"]'));
     assert.match(document.body.textContent!, /15 分钟后/);
-    assert.doesNotMatch(document.body.textContent!, /定时检查完成/, "默认折叠心跳刷屏日志");
-    assert.match(document.body.textContent!, /登泰山记/);
+
+    // 默认结果视图：心跳隐藏；《登泰山记》折叠为 1 条成功；《孤立历史笔记》不误标进行中；仅《赤壁赋课件》标进行中
+    const logListText = document.querySelector(".zf-log-list")?.textContent ?? "";
+    assert.doesNotMatch(logListText, /定时检查完成/, "结果视图不显示心跳日志");
+    assert.match(logListText, /登泰山记/);
+    assert.equal(document.querySelectorAll(".zf-log-row").length, 3, "《登泰山记》2条应折叠为1条，共3条任务摘要");
+    const infoFilterBtn = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="按状态分组筛选日志"] button')].find(b => (b.textContent ?? "").startsWith("进行中"))!;
+    assert.equal(infoFilterBtn.textContent?.trim(), "进行中 (1)", "只有当前活跃的《赤壁赋课件》计入进行中");
+
+    // 切换到「完整流水」后能看到所有 5 条原始日志
+    await act(async () => button("完整流水").click());
+    assert.equal(document.querySelectorAll(".zf-log-row").length, 5);
+    assert.match(document.querySelector(".zf-log-list")?.textContent ?? "", /定时检查完成/);
+    await act(async () => button("返回结果视图").click());
+    assert.equal(document.querySelectorAll(".zf-log-row").length, 3);
+
+    // 点击「已核对」按钮单条关闭待核对异常
+    await act(async () => button("已核对").click());
+    assert.deepEqual(cancelledIds, ["job-real-review"]);
+    assert.equal(document.querySelector('[aria-label="待核对异常"]'), null, "收口后待核对异常区消失");
 
     // 点击「今天」日期分组筛选
     const todayBtn = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="按日期分组筛选"] button')].find(b => (b.textContent ?? "").startsWith("今天"))!;
@@ -75,7 +110,7 @@ test("发布排期以账号数据同款看板展示：概况卡、多条进度�
     const allDayBtn = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="按日期分组筛选"] button')].find(b => (b.textContent ?? "").startsWith("全部"))!;
     await act(async () => allDayBtn.click());
 
-    // 点击左侧「示例账号B」筛选时间轴
+    // 点击左上「示例账号B」联动筛选右上时间轴
     const accountBtn = [...document.querySelectorAll<HTMLButtonElement>(".feedback-topics__list button")].find(b => (b.textContent ?? "").includes("示例账号B"))!;
     await act(async () => accountBtn.click());
     const timelineText = document.querySelector(".zf-timeline-pane")?.textContent ?? "";
@@ -84,6 +119,42 @@ test("发布排期以账号数据同款看板展示：概况卡、多条进度�
 
     await act(async () => button("发布账号").click()); assert.equal(settings, 1);
     await act(async () => button("发布设置").click()); assert.equal(settings, 2);
+  } finally {
+    await act(async () => root.unmount());
+    for (const name of methods) Object.assign(workbenchApi, { [name]: originals[name] });
+  }
+});
+
+test("无执行任务且无待核对异常时，左下宫格渲染固定空态占位", async () => {
+  const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, HTMLButtonElement: window.HTMLButtonElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
+  const methods = ["getZhifaStatus", "getZhifaWorkspaceState", "saveZhifaWorkspaceState"] as const;
+  const originals = Object.fromEntries(methods.map(name => [name, workbenchApi[name]]));
+  workbenchApi.getZhifaStatus = async () => ({
+    capabilities: { publisherControl: true, schedulerPlatforms: ["xiaohongshu"] },
+    configured: { feishu: true, yixiaoer: true },
+    scheduler: {
+      running: true,
+      activePlatforms: ["xiaohongshu"],
+      nextCheck: null,
+      scheduledCount: 0,
+      scheduledTasks: [],
+      activeJobs: [],
+      reviewCount: 0,
+      recentLogs: [],
+      currentProgress: null,
+      schedule: { periods: [] },
+    },
+    imports: [],
+  } as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
+  workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 0, state: null });
+  workbenchApi.saveZhifaWorkspaceState = async (_project, revision, state) => ({ revision: revision + 1, state });
+  const root = createRoot(document.getElementById("root")!);
+  try {
+    await act(async () => root.render(<ZhifaModule projectId="p1" onOpenSettings={() => undefined} />));
+    const statusPanel = document.querySelector('[aria-label="实时进度与待核对异常"]');
+    assert.ok(statusPanel, "左下宫格在空态时仍固定占位");
+    assert.match(statusPanel.textContent ?? "", /当前无执行中任务，暂无待核对异常/);
   } finally {
     await act(async () => root.unmount());
     for (const name of methods) Object.assign(workbenchApi, { [name]: originals[name] });
