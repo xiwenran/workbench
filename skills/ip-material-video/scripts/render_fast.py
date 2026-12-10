@@ -186,6 +186,9 @@ async def _render_segment_async(cfg: dict) -> dict:
                 browser = await pw.chromium.launch(channel="chrome")
             page = await browser.new_page(viewport={"width": view_w, "height": view_h}, device_scale_factor=1)
             if plan_json is not None:
+                avatar_rig_js = Path(__file__).resolve().parent / "avatar_rig.js"
+                if '"avatar"' in plan_json and avatar_rig_js.exists():
+                    await page.add_init_script(path=str(avatar_rig_js))
                 await page.add_init_script(f"window.__INLINE_PLAN__ = {plan_json};")
             await page.goto(html_uri, wait_until="load")
             if plan_json is not None:

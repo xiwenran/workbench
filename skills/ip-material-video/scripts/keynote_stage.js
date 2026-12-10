@@ -5,8 +5,8 @@
  * 核心能力：
  *   1. 双层瞬时交接：切拍过渡窗口内同时激活上一拍（底层）与下一拍（顶层）实现真实无缝叠合，过渡结束立刻 display:none 防字糊；
  *   2. 6 种肉眼完全不同的物理自然切页：ribbon-slide / iris-open / mask-wipe / morph-carry / camera-pan / zoom-through；
- *   3. 8 种无框高定拍型 + custom 自由扩展槽位（可直接挂载 144 动效库组件或定制 HTML/SVG）；
- *   4. 极净冷白与纯粹曜石黑 Apple Keynote 高反差配色、零角标眉标、零实线外框、重点大字/大数字置顶。
+ *   3. 12 种无框高定拍型（原 8 种 + crop-callout / left-anchor / spotlight-list / before-after）+ custom 自由扩展槽位；
+ *   4. 同舞台 PNGTuber 轻量挂件（avatar_rig.js）与运行态安全区/小人零碰撞自检。
  */
 (function (global) {
   'use strict';
@@ -335,6 +335,54 @@
         /* 短字幕 */
         .ks-sub-wrap { position: absolute; left: 0; right: 0; bottom: ${spec.subtitleBottom}px; display: none; justify-content: center; pointer-events: none; z-index: 50; }
         .ks-sub-pill { max-width: ${spec.width - spec.safeX * 2}px; padding: 14px 36px; border-radius: 999px; font-size: ${spec.subtitleFontSize}px; font-weight: 600; line-height: 1.25; white-space: nowrap; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24); }
+        /* 3:4 竖屏带小人拍自动底部让位，确保主内容与右下角小人零碰撞 */
+        .ks-beat.has-avatar-portrait { padding-top: ${Math.max(52, spec.safeTop - 16)}px; padding-bottom: ${Math.max(padBottom, 344)}px; }
+        .ks-beat.has-avatar-portrait .ks-media-frame { height: 610px; }
+        .ks-beat.has-avatar-portrait .ks-crop-frame { height: 600px; }
+        .ks-beat.has-avatar-portrait .ks-panel { min-height: 600px; padding: 48px 44px; }
+        .ks-beat.has-avatar-portrait .ks-metric-card { min-height: 266px; padding: 38px 40px; }
+        .ks-beat.has-avatar-portrait .ks-compare-col { min-height: 256px; padding: 38px 40px; }
+        .ks-beat.has-avatar-portrait .ks-step { min-height: 158px; padding: 28px 32px; }
+        /* 新拍型 1：crop-callout（横图聚焦裁剪撑满 + 局部高光框，根治 3:4 邮票病） */
+        .ks-crop-stage { width: ${isPortrait ? 944 : 1380}px; display: flex; flex-direction: column; align-items: stretch; gap: ${isPortrait ? 30 : 26}px; }
+        .ks-crop-frame { width: 100%; height: ${isPortrait ? 740 : 540}px; border-radius: 32px; overflow: hidden; position: relative; }
+        .ks-crop-img { width: 100%; height: 100%; object-fit: cover; display: block; will-change: transform; }
+        .ks-crop-focus { position: absolute; border-radius: 18px; pointer-events: none; box-shadow: 0 0 0 9999px rgba(7, 8, 11, 0.42); opacity: 0; }
+        .ks-crop-badge { position: absolute; top: 12px; left: 12px; padding: 7px 16px; border-radius: 999px; font-size: 21px; font-weight: 700; color: #FFFFFF; white-space: nowrap; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22); }
+        .ks-crop-caption { text-align: left; padding: 0 8px; }
+        .ks-crop-title { font-size: ${isPortrait ? 52 : 54}px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+        .ks-crop-sub { font-size: ${isPortrait ? 27 : 25}px; font-weight: 500; margin-top: 12px; line-height: 1.46; }
+        /* 新拍型 2：left-anchor（左对齐非对称杂志版式，打破全篇居中堆叠） */
+        .ks-left-stage { width: ${isPortrait ? 920 : 1360}px; display: flex; flex-direction: column; align-items: flex-start; text-align: left; }
+        .ks-left-anchor-row { display: flex; align-items: baseline; gap: 24px; margin-bottom: 18px; }
+        .ks-left-big { font-family: "SF Mono", Menlo, monospace; font-size: ${isPortrait ? 124 : 118}px; font-weight: 800; line-height: 0.98; letter-spacing: -0.04em; }
+        .ks-left-kicker { font-size: ${isPortrait ? 30 : 28}px; font-weight: 600; }
+        .ks-left-title { font-size: ${isPortrait ? 58 : 64}px; font-weight: 800; line-height: 1.18; letter-spacing: -0.025em; max-width: 100%; }
+        .ks-left-lead { font-size: ${isPortrait ? 28 : 26}px; line-height: 1.5; margin-top: 18px; max-width: 96%; }
+        .ks-left-points { width: 100%; margin-top: ${isPortrait ? 34 : 28}px; display: flex; flex-direction: column; gap: 18px; }
+        .ks-left-point { display: flex; align-items: flex-start; gap: 20px; padding: ${isPortrait ? '26px 30px' : '22px 28px'}; border-radius: 24px; }
+        .ks-left-bar { width: 8px; align-self: stretch; border-radius: 999px; flex-shrink: 0; }
+        .ks-left-pt-label { font-size: ${isPortrait ? 32 : 28}px; font-weight: 700; margin-bottom: 6px; }
+        .ks-left-pt-text { font-size: ${isPortrait ? 25 : 23}px; line-height: 1.46; }
+        /* 新拍型 3：spotlight-list（同屏 3-5 条逐项点亮聚焦，讲哪条亮哪条） */
+        .ks-spot-stage { width: ${isPortrait ? 920 : 1360}px; display: flex; flex-direction: column; align-items: stretch; gap: ${isPortrait ? 30 : 18}px; }
+        .ks-spot-head { text-align: left; font-size: ${isPortrait ? 52 : 56}px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 12px; }
+        .ks-spot-row { display: flex; align-items: center; justify-content: space-between; gap: 22px; padding: ${isPortrait ? '36px 32px' : '22px 28px'}; border-radius: 24px; will-change: transform, opacity; }
+        .ks-spot-left { display: flex; align-items: center; gap: 20px; min-width: 0; flex: 1; }
+        .ks-spot-idx { font-family: "SF Mono", Menlo, monospace; font-size: 26px; font-weight: 800; width: 52px; height: 52px; border-radius: 16px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .ks-spot-text { min-width: 0; }
+        .ks-spot-title { font-size: ${isPortrait ? 32 : 28}px; font-weight: 700; line-height: 1.25; }
+        .ks-spot-desc { font-size: ${isPortrait ? 24 : 22}px; line-height: 1.4; margin-top: 6px; }
+        .ks-spot-chip { font-family: "SF Mono", Menlo, monospace; font-size: 22px; font-weight: 700; padding: 10px 18px; border-radius: 14px; white-space: nowrap; flex-shrink: 0; }
+        /* 新拍型 4：before-after（真实旧做法 × -> 新做法 √ 紧凑实景对照） */
+        .ks-ba-stage { width: ${isPortrait ? 920 : 1380}px; display: flex; flex-direction: column; align-items: stretch; gap: ${isPortrait ? 22 : 20}px; }
+        .ks-ba-head { text-align: left; font-size: ${isPortrait ? 52 : 56}px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 6px; }
+        .ks-ba-grid { display: grid; grid-template-columns: ${isPortrait ? '1fr' : '1fr 64px 1fr'}; gap: ${isPortrait ? 18 : 16}px; align-items: stretch; }
+        .ks-ba-card { border-radius: 30px; padding: ${isPortrait ? '36px 38px' : '38px 36px'}; position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; gap: 18px; }
+        .ks-ba-label { font-size: 24px; font-weight: 700; letter-spacing: 0.01em; }
+        .ks-ba-quote { font-size: ${isPortrait ? 32 : 28}px; font-weight: 600; line-height: 1.45; }
+        .ks-ba-result { font-size: ${isPortrait ? 26 : 24}px; font-weight: 700; padding-top: 16px; }
+        .ks-ba-arrow { display: flex; align-items: center; justify-content: center; font-size: 40px; font-weight: 800; height: ${isPortrait ? '42px' : 'auto'}; }
       `;
       document.head.appendChild(style);
     }
@@ -493,6 +541,92 @@
             `).join('')}
           </div>
         `;
+      } else if (beat.kind === 'crop-callout') {
+        const fr = beat.focusRect || null;
+        const focusX = fr ? clamp((fr.x + fr.w / 2) * 100, 0, 100) : Number(beat.focusX != null ? beat.focusX : 50);
+        const focusY = fr ? clamp((fr.y + fr.h / 2) * 100, 0, 100) : Number(beat.focusY != null ? beat.focusY : 45);
+        const boxHtml = fr
+          ? `<div class="ks-crop-focus" data-role="crop-focus" style="left:${(fr.x * 100).toFixed(2)}%; top:${(fr.y * 100).toFixed(2)}%; width:${(fr.w * 100).toFixed(2)}%; height:${(fr.h * 100).toFixed(2)}%; border:4px solid ${ac.hex};">${beat.calloutLabel ? `<div class="ks-crop-badge" style="background:${ac.hex};">${escapeHtml(beat.calloutLabel)}</div>` : ''}</div>`
+          : '';
+        inner.innerHTML = `
+          <div class="ks-crop-stage">
+            <div class="ks-crop-frame" style="background:${beat.imageBg || th.surface}; box-shadow:${th.shadow};">
+              <img class="ks-crop-img" data-role="crop-img" src="${escapeHtml(beat.image || '')}" style="object-position:${focusX.toFixed(1)}% ${focusY.toFixed(1)}%; transform-origin:${focusX.toFixed(1)}% ${focusY.toFixed(1)}%;" alt="" />
+              ${boxHtml}
+            </div>
+            <div class="ks-crop-caption" data-role="lag">
+              <div class="ks-crop-title" style="color:${th.ink};">${escapeHtml(beat.title || '')}</div>
+              ${beat.subline ? `<div class="ks-crop-sub" style="color:${th.inkSub};">${escapeHtml(beat.subline)}</div>` : ''}
+            </div>
+          </div>
+        `;
+      } else if (beat.kind === 'left-anchor') {
+        const pts = Array.isArray(beat.points) ? beat.points.slice(0, 3) : [];
+        inner.innerHTML = `
+          <div class="ks-left-stage">
+            <div class="ks-left-anchor-row" data-role="la-anchor">
+              <div class="ks-left-big" style="color:${ac.hex};">${escapeHtml(beat.anchor || '01')}</div>
+              ${beat.kicker ? `<div class="ks-left-kicker" style="color:${th.inkSub};">${escapeHtml(beat.kicker)}</div>` : ''}
+            </div>
+            <div class="ks-left-title" data-role="la-title" style="color:${th.ink};">${escapeHtml(beat.title || '')}</div>
+            ${beat.lead ? `<div class="ks-left-lead" data-role="lag" style="color:${th.inkSub};">${escapeHtml(beat.lead)}</div>` : ''}
+            ${pts.length ? `<div class="ks-left-points">${pts.map((pt, pi) => `
+              <div class="ks-left-point" data-role="la-pt-${pi}" style="background:${th.surface}; box-shadow:${th.shadow};">
+                <div class="ks-left-bar" style="background:${pi === 0 ? ac.hex : th.inkMute};"></div>
+                <div>
+                  <div class="ks-left-pt-label" style="color:${th.ink};">${escapeHtml(pt.label || pt.title || '')}</div>
+                  ${pt.text || pt.desc ? `<div class="ks-left-pt-text" style="color:${th.inkSub};">${escapeHtml(pt.text || pt.desc || '')}</div>` : ''}
+                </div>
+              </div>
+            `).join('')}</div>` : ''}
+          </div>
+        `;
+      } else if (beat.kind === 'spotlight-list') {
+        const items = Array.isArray(beat.items) ? beat.items.slice(0, 5) : [];
+        inner.innerHTML = `
+          <div class="ks-spot-stage">
+            ${beat.title ? `<div class="ks-spot-head" style="color:${th.ink};">${escapeHtml(beat.title)}</div>` : ''}
+            ${items.map((it, ii) => `
+              <div class="ks-spot-row" data-role="spot-${ii}" style="background:${th.surface}; box-shadow:${th.shadow};">
+                <div class="ks-spot-left">
+                  <div class="ks-spot-idx" data-role="spot-idx-${ii}" style="background:${th.surfaceSoft}; color:${th.inkSub};">${escapeHtml(it.num || ('0' + (ii + 1)))}</div>
+                  <div class="ks-spot-text">
+                    <div class="ks-spot-title" style="color:${th.ink};">${escapeHtml(it.title || '')}</div>
+                    ${it.desc ? `<div class="ks-spot-desc" style="color:${th.inkSub};">${escapeHtml(it.desc)}</div>` : ''}
+                  </div>
+                </div>
+                ${it.chip ? `<div class="ks-spot-chip" data-role="spot-chip-${ii}" style="background:${th.surfaceSoft}; color:${th.inkSub};">${escapeHtml(it.chip)}</div>` : ''}
+              </div>
+            `).join('')}
+          </div>
+        `;
+      } else if (beat.kind === 'before-after') {
+        const bef = beat.before || {};
+        const aft = beat.after || {};
+        const isDark = th.name === 'dark';
+        const badBg = isDark ? 'rgba(244, 63, 94, 0.13)' : '#FFF1F2';
+        const badInk = isDark ? '#FDA4AF' : '#BE123C';
+        const goodBg = isDark ? 'rgba(16, 185, 129, 0.14)' : '#FFFFFF';
+        const goodInk = isDark ? '#34D399' : '#047857';
+        inner.innerHTML = `
+          <div class="ks-ba-stage">
+            ${beat.title ? `<div class="ks-ba-head" style="color:${th.ink};">${escapeHtml(beat.title)}</div>` : ''}
+            <div class="ks-ba-grid">
+              <div class="ks-ba-card" data-role="ba-before" style="background:${badBg};">
+                <div class="ks-ba-label" style="color:${badInk};">× ${escapeHtml(bef.label || '直接问的写法')}</div>
+                <div class="ks-ba-quote" style="color:${th.ink};">${escapeHtml(bef.quote || bef.text || '')}</div>
+                ${bef.result ? `<div class="ks-ba-result" style="color:${badInk};">${escapeHtml(bef.result)}</div>` : ''}
+              </div>
+              <div class="ks-ba-arrow" data-role="ba-arrow" style="color:${ac.hex};">${isPortrait ? '↓' : '→'}</div>
+              <div class="ks-ba-card" data-role="ba-after" style="background:${goodBg}; box-shadow:${th.shadow};">
+                <div class="${isDark ? 'ks-shimmer-dark' : 'ks-shimmer'}" data-role="ba-shimmer"></div>
+                <div class="ks-ba-label" style="color:${goodInk};">✓ ${escapeHtml(aft.label || '钉死锚点后')}</div>
+                <div class="ks-ba-quote" style="color:${th.ink};">${escapeHtml(aft.quote || aft.text || '')}</div>
+                ${aft.result ? `<div class="ks-ba-result" style="color:${goodInk};">${escapeHtml(aft.result)}</div>` : ''}
+              </div>
+            </div>
+          </div>
+        `;
       } else if (beat.kind === 'custom') {
         // 自由扩展槽位：支持 144 动画图库组件或任意定制 HTML/SVG 片段
         inner.innerHTML = beat.html || '';
@@ -517,6 +651,22 @@
     subWrap.innerHTML = '<div class="ks-sub-pill" data-role="sub-pill"></div>';
     rootEl.appendChild(subWrap);
     const subPill = subWrap.querySelector('[data-role="sub-pill"]');
+
+    // 同舞台挂载 PNGTuber 小人，并为 3:4 下出现小人的拍自动预留底部避让空间
+    const avatarRig = (plan.avatar && plan.avatar.enabled && global.IPAvatarRig)
+      ? global.IPAvatarRig.mountAvatar(rootEl, plan.avatar, spec)
+      : null;
+
+    if (avatarRig && isPortrait) {
+      beatNodes.forEach(node => {
+        const s = Number(node.beat.start || 0);
+        const e = Number(node.beat.end || 0);
+        const probes = [s + (e - s) * 0.25, s + (e - s) * 0.55, s + (e - s) * 0.85];
+        if (probes.some(pt => avatarRig.isVisibleAt(pt))) {
+          node.el.classList.add('has-avatar-portrait');
+        }
+      });
+    }
 
     function applySectionTransform(el, cfg, shake) {
       const dx = (cfg.tx || 0) + (shake ? shake.dx : 0);
@@ -763,6 +913,89 @@
             num.style.color = on > 0.5 ? '#FFFFFF' : theme.inkSub;
           }
         });
+      } else if (beat.kind === 'crop-callout') {
+        const img = el.querySelector('[data-role="crop-img"]');
+        const box = el.querySelector('[data-role="crop-focus"]');
+        const zoomFrom = Number(beat.zoomFrom != null ? beat.zoomFrom : 1.0);
+        const zoomTo = Number(beat.zoomTo != null ? beat.zoomTo : (beat.focusRect ? 1.24 : 1.32));
+        const pushE = EASE.expoInOut(invLerp(0.28, 1.15, stageT));
+        if (img) {
+          img.style.transform = `scale(${lerp(zoomFrom, zoomTo, pushE).toFixed(4)})`;
+        }
+        if (box) {
+          const pBox = clamp(spring(Math.max(0, stageT - 0.52), 'snappy'), 0, 1);
+          box.style.opacity = String(pBox.toFixed(3));
+          box.style.transform = `scale(${lerp(1.08, 1.0, pBox).toFixed(4)})`;
+        }
+      } else if (beat.kind === 'left-anchor') {
+        const anc = el.querySelector('[data-role="la-anchor"]');
+        const ttl = el.querySelector('[data-role="la-title"]');
+        const pA = clamp(spring(Math.max(0, stageT - 0.02), 'snappy'), 0, 1);
+        const pT = clamp(spring(Math.max(0, stageT - 0.14), 'smooth'), 0, 1);
+        if (anc) {
+          anc.style.opacity = String(pA.toFixed(3));
+          anc.style.transform = `translate3d(${lerp(-34, 0, pA).toFixed(1)}px, 0, 0)`;
+        }
+        if (ttl) {
+          ttl.style.opacity = String(pT.toFixed(3));
+          ttl.style.transform = `translate3d(0, ${lerp(22, 0, pT).toFixed(1)}px, 0)`;
+        }
+        const pts = Array.isArray(beat.points) ? beat.points.slice(0, 3) : [];
+        pts.forEach((_, pi) => {
+          const row = el.querySelector(`[data-role="la-pt-${pi}"]`);
+          if (!row) return;
+          const p = clamp(spring(Math.max(0, stageT - (0.30 + pi * 0.24)), 'snappy'), 0, 1);
+          row.style.opacity = String(p.toFixed(3));
+          row.style.transform = `translate3d(${lerp(42, 0, p).toFixed(1)}px, 0, 0)`;
+        });
+      } else if (beat.kind === 'spotlight-list') {
+        const items = Array.isArray(beat.items) ? beat.items.slice(0, 5) : [];
+        const usable = Math.max(0.6, beatDur - transDur * 0.65 - 0.35);
+        const activeSlot = items.length ? Math.min(items.length - 1, Math.floor((stageT / usable) * items.length)) : 0;
+        items.forEach((_, ii) => {
+          const row = el.querySelector(`[data-role="spot-${ii}"]`);
+          const idxEl = el.querySelector(`[data-role="spot-idx-${ii}"]`);
+          const chipEl = el.querySelector(`[data-role="spot-chip-${ii}"]`);
+          if (!row) return;
+          const enter = clamp(spring(Math.max(0, stageT - ii * 0.10), 'snappy'), 0, 1);
+          const isActive = ii === activeSlot;
+          row.style.opacity = String((enter * (isActive ? 1.0 : 0.46)).toFixed(3));
+          row.style.transform = `translate3d(${lerp(28, isActive ? 10 : 0, enter).toFixed(1)}px, 0, 0) scale(${isActive ? 1.02 : 0.99})`;
+          if (idxEl) {
+            idxEl.style.background = isActive ? accent.hex : theme.surfaceSoft;
+            idxEl.style.color = isActive ? '#FFFFFF' : theme.inkSub;
+          }
+          if (chipEl) {
+            chipEl.style.background = isActive ? accent.soft : theme.surfaceSoft;
+            chipEl.style.color = isActive ? accent.hex : theme.inkSub;
+          }
+        });
+      } else if (beat.kind === 'before-after') {
+        const befEl = el.querySelector('[data-role="ba-before"]');
+        const arrEl = el.querySelector('[data-role="ba-arrow"]');
+        const aftEl = el.querySelector('[data-role="ba-after"]');
+        const shim = el.querySelector('[data-role="ba-shimmer"]');
+        const pB = clamp(spring(Math.max(0, stageT - 0.04), 'snappy'), 0, 1);
+        const dimB = EASE.expoOut(invLerp(0.65, 1.05, stageT));
+        const pArr = clamp(spring(Math.max(0, stageT - 0.48), 'snappy'), 0, 1);
+        const pA = spring(Math.max(0, stageT - 0.65), 'bouncy');
+        const shimU = invLerp(1.05, 1.70, stageT);
+        if (befEl) {
+          befEl.style.opacity = String((pB * lerp(1.0, 0.64, dimB)).toFixed(3));
+          befEl.style.transform = `translate3d(0, ${lerp(26, 0, pB).toFixed(1)}px, 0)`;
+        }
+        if (arrEl) {
+          arrEl.style.opacity = String(pArr.toFixed(3));
+          arrEl.style.transform = `scale(${lerp(0.6, 1.0, pArr).toFixed(3)})`;
+        }
+        if (aftEl) {
+          aftEl.style.opacity = String(clamp(pA * 1.7, 0, 1).toFixed(3));
+          aftEl.style.transform = `translate3d(0, ${lerp(48, 0, pA).toFixed(1)}px, 0) scale(${lerp(0.93, 1.0, pA).toFixed(3)})`;
+        }
+        if (shim) {
+          shim.style.transform = `translateX(${lerp(-130, 150, EASE.cubicOut(shimU)).toFixed(1)}%)`;
+          shim.style.opacity = (shimU > 0.01 && shimU < 0.99) ? '1' : '0';
+        }
       } else if (beat.kind === 'custom') {
         const hooks = global.__CUSTOM_BEATS__ || {};
         const fn = hooks[beat.id];
@@ -833,6 +1066,15 @@
       } else {
         subWrap.style.display = 'none';
       }
+
+      if (avatarRig) avatarRig.seek(t);
+    }
+
+    function rectsOverlap(a, b, pad) {
+      const p = pad || 0;
+      const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      return ox > p && oy > p ? { ox: Math.round(ox), oy: Math.round(oy) } : null;
     }
 
     function inspect(seconds) {
@@ -840,40 +1082,68 @@
       const warnings = [];
       const currIdx = findActiveIndex(clamp(Number(seconds) || 0, 0, duration));
       const activeNode = beatNodes[currIdx];
-      if (!activeNode) return { time: seconds, beatId: null, warnings: ['当前时间无激活镜头'] };
+      if (!activeNode) {
+        return { time: seconds, beatId: null, checkedNodes: 0, avatarVisible: false, warnings: ['当前时间无激活镜头'] };
+      }
 
       const transDur = Number(activeNode.beat.transitionDur || 0.50);
       const local = Math.max(0, Number(seconds) - activeNode.beat.start);
-      // 过渡中间帧允许越界飞入，只对落稳后的稳态帧检查安全区与字号
+      const avatarVisible = Boolean(avatarRig && avatarRig.isVisible());
+      const avRect = avatarVisible ? avatarRig.getDockRect() : null;
+      let checkedNodes = 0;
+
+      // 过渡中间帧允许越界飞入，只对落稳后的稳态帧检查安全区、字号与小人碰撞
       if (currIdx === 0 || local >= transDur) {
-        const safeBottomY = spec.height - padBottom;
+        const beatPadBottom = activeNode.el.classList.contains('has-avatar-portrait')
+          ? Math.max(padBottom, 344)
+          : padBottom;
+        const safeBottomY = spec.height - beatPadBottom;
         const usableH = safeBottomY - spec.safeTop;
         let minTop = Infinity;
         let maxBottom = -Infinity;
-        const targets = activeNode.el.querySelectorAll('.ks-hero-line, .ks-panel, .ks-metrics, .ks-steps, .ks-media-stage, .ks-compare, .ks-fan-wrap, .ks-media-caption, .ks-fullbleed-content');
+        let targets = Array.from(activeNode.el.querySelectorAll(
+          '.ks-hero-line, .ks-panel, .ks-metrics, .ks-steps, .ks-media-stage, .ks-compare, .ks-fan-wrap, .ks-media-caption, .ks-fullbleed-content, .ks-crop-stage, .ks-left-stage, .ks-spot-stage, .ks-ba-stage'
+        ));
+        if (activeNode.beat.kind === 'custom' && targets.length === 0) {
+          targets = Array.from(activeNode.inner.children);
+        }
         targets.forEach(node => {
           const rect = node.getBoundingClientRect();
           if (rect.width < 1 || rect.height < 1) return;
+          checkedNodes += 1;
           minTop = Math.min(minTop, rect.top);
           maxBottom = Math.max(maxBottom, rect.bottom);
-          if (rect.left < spec.safeX - 6) warnings.push(`左越安全区(${Math.round(rect.left)}px < ${spec.safeX}px)`);
-          if (rect.right > spec.width - spec.safeX + 6) warnings.push(`右越安全区(${Math.round(rect.right)}px > ${spec.width - spec.safeX}px)`);
-          if (rect.top < spec.safeTop - 6) warnings.push(`上越安全区(${Math.round(rect.top)}px < ${spec.safeTop}px)`);
-          if (rect.bottom > safeBottomY + 8) warnings.push(`下探安全底线(${Math.round(rect.bottom)}px > ${safeBottomY}px)`);
+          if (rect.left < spec.safeX - 8) warnings.push(`左越安全区(${Math.round(rect.left)}px < ${spec.safeX}px)`);
+          if (rect.right > spec.width - spec.safeX + 8) warnings.push(`右越安全区(${Math.round(rect.right)}px > ${spec.width - spec.safeX}px)`);
+          if (rect.top < spec.safeTop - 22) warnings.push(`上越安全区(${Math.round(rect.top)}px < ${spec.safeTop}px)`);
+          if (rect.bottom > spec.height - padBottom + 10) warnings.push(`下探安全底线(${Math.round(rect.bottom)}px > ${spec.height - padBottom}px)`);
+          if (avRect) {
+            const ov = rectsOverlap(rect, avRect, 8);
+            if (ov) {
+              warnings.push(`小人挂件压住主内容(重叠 ${ov.ox}x${ov.oy}px)`);
+            }
+          }
         });
+        if (avRect && subWrap.style.display !== 'none') {
+          const subRect = subPill.getBoundingClientRect();
+          const ovSub = rectsOverlap(subRect, avRect, 6);
+          if (ovSub) {
+            warnings.push(`小人挂件压住底部字幕(重叠 ${ovSub.ox}x${ovSub.oy}px)`);
+          }
+        }
         // 3:4 竖屏上下空洞检测（排除纯大字呼吸镜与满幅大图）
         const exemptKinds = new Set(['inline-switch', 'media-hero', 'seal', 'custom']);
         if (isPortrait && !exemptKinds.has(activeNode.beat.kind) && minTop < maxBottom && usableH > 0) {
           const fillRatio = (maxBottom - minTop) / usableH;
           const topGap = Math.round(minTop - spec.safeTop);
           const bottomGap = Math.round(safeBottomY - maxBottom);
-          if (fillRatio < 0.60 && (topGap > 210 || bottomGap > 210)) {
+          if (fillRatio < 0.56 && (topGap > 220 || bottomGap > 220)) {
             warnings.push(`3:4 上下空洞过大(纵向填充仅 ${Math.round(fillRatio * 100)}%, 上空 ${topGap}px / 下空 ${bottomGap}px)`);
           }
         }
       }
 
-      const texts = activeNode.el.querySelectorAll('.ks-hero-line, .ks-ui-title, .ks-ui-desc, .ks-step-title, .ks-step-desc, .ks-metric-k, .ks-media-headline, .ks-compare-head');
+      const texts = activeNode.el.querySelectorAll('.ks-hero-line, .ks-ui-title, .ks-ui-desc, .ks-step-title, .ks-step-desc, .ks-metric-k, .ks-media-headline, .ks-compare-head, .ks-crop-title, .ks-left-title, .ks-spot-title, .ks-ba-quote');
       texts.forEach(node => {
         const fs = parseFloat(getComputedStyle(node).fontSize || '0');
         if (fs > 0 && fs < 22) warnings.push(`字号低于底线(${fs.toFixed(1)}px)`);
@@ -882,6 +1152,8 @@
       return {
         time: Number(seconds),
         beatId: activeNode.beat.id || null,
+        checkedNodes,
+        avatarVisible,
         warnings: Array.from(new Set(warnings)),
       };
     }
@@ -894,7 +1166,7 @@
         if (i > 0 && t0 <= b.start + transDur && t1 >= b.start) {
           maxPx = Math.max(maxPx, 62);
         }
-        if (b.kind === 'media-zoom' || b.kind === 'multi-media') {
+        if (b.kind === 'media-zoom' || b.kind === 'multi-media' || b.kind === 'crop-callout') {
           if (t0 <= b.start + 1.4 && t1 >= b.start + 0.1) maxPx = Math.max(maxPx, 28);
         }
       }

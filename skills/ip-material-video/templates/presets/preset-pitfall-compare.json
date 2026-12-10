@@ -1,0 +1,93 @@
+{
+  "_preset": {
+    "id": "preset-pitfall-compare",
+    "scenario": "个人 IP（西里Talk）痛点避坑与前后对照拆解",
+    "visualMotif": "句内活组件贯穿 + 真图聚焦对照",
+    "avatarPolicy": "个人 IP 默认开启（55%-65% 陪伴，crop-callout/media-hero 暂隐）"
+  },
+  "aspect": "3:4",
+  "skin": "apple-light",
+  "accent": "appleBlue",
+  "duration": 32.0,
+  "avatar": {
+    "enabled": true
+  },
+  "beats": [
+    {
+      "id": "b01-hook",
+      "kind": "inline-switch",
+      "theme": "light",
+      "start": 0.0,
+      "end": 5.0,
+      "transition": "none",
+      "prefix": "写材料别再直接问 AI",
+      "beforeWord": "套话空洞",
+      "afterWord": "真像人话",
+      "subline": "差在开局前这一步，免费工具就能用",
+      "flipAt": 1.2
+    },
+    {
+      "id": "b02-pain",
+      "kind": "before-after",
+      "theme": "dark",
+      "start": 5.0,
+      "end": 11.2,
+      "transition": "iris-open",
+      "title": "同一件事，一词之差天差地别",
+      "before": {
+        "label": "直接扔一句话",
+        "quote": "「帮我写份专业大气的年终总结」",
+        "result": "全是赋能、抓手、闭环，还顺手编业绩"
+      },
+      "after": {
+        "label": "喂真碎片 + 定死 3 条规矩",
+        "quote": "「只按附上的周报写，缺数字留 [待核对]」",
+        "result": "句句有实据，领导一眼看懂你干了啥"
+      }
+    },
+    {
+      "id": "b03-evidence",
+      "kind": "crop-callout",
+      "theme": "light",
+      "start": 11.2,
+      "end": 17.8,
+      "transition": "ribbon-slide",
+      "image": "<替换为真实横屏截图路径>",
+      "focusRect": { "x": 0.14, "y": 0.18, "w": 0.72, "h": 0.52 },
+      "calloutLabel": "真实碎片原件",
+      "title": "先把今年零散记录直接打包喂进去",
+      "subline": "周报、纪要、微信备忘录，越口语越真实"
+    },
+    {
+      "id": "b04-method",
+      "kind": "spotlight-list",
+      "theme": "dark",
+      "start": 17.8,
+      "end": 25.0,
+      "transition": "mask-wipe",
+      "title": "开局直接粘这 3 句死规矩",
+      "items": [
+        { "num": "01", "title": "禁止编造业绩", "desc": "没写的数字一律留 [待补充]", "chip": "零瞎编" },
+        { "num": "02", "title": "拉黑套话黑名单", "desc": "禁用赋能、抓手、闭环", "chip": "去AI味" },
+        { "num": "03", "title": "写完只做局部改", "desc": "哪段太端着，单划哪段改大白话", "chip": "不重写" }
+      ]
+    },
+    {
+      "id": "b05-close",
+      "kind": "left-anchor",
+      "theme": "light",
+      "start": 25.0,
+      "end": 32.0,
+      "transition": "camera-pan",
+      "anchor": "¥0",
+      "kicker": "不花一分钱买套壳会员",
+      "title": "今晚写总结直接照抄这套顺序",
+      "lead": "免费豆包 / DeepSeek 都能跑通，先收藏防找不到",
+      "points": [
+        { "label": "先喂真碎片", "text": "没有原材料，再强的模型也只能瞎编" },
+        { "label": "再粘 3 句规矩", "text": "用数字和禁区把 AI 锁回人话轨道" }
+      ]
+    }
+  ],
+  "subtitles": []
+}

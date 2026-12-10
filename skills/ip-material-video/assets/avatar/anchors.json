@@ -1,0 +1,74 @@
+{
+  "canvasSize": 512,
+  "poses": {
+    "idle": {
+      "file": "idle_nomouth.png",
+      "mx": 250,
+      "my": 290,
+      "lx": 208,
+      "ly": 250,
+      "rx": 292,
+      "ry": 250
+    },
+    "talk": {
+      "file": "talk_nomouth.png",
+      "mx": 240,
+      "my": 294,
+      "lx": 198,
+      "ly": 250,
+      "rx": 282,
+      "ry": 250
+    },
+    "think": {
+      "file": "think_nomouth.png",
+      "mx": 276,
+      "my": 294,
+      "lx": 224,
+      "ly": 250,
+      "rx": 304,
+      "ry": 248
+    },
+    "point": {
+      "file": "point_nomouth.png",
+      "mx": 262,
+      "my": 296,
+      "lx": 224,
+      "ly": 250,
+      "rx": 302,
+      "ry": 250
+    }
+  },
+  "accents": {
+    "blue": {
+      "hex": "#3B82F6",
+      "ring": "rgba(59, 130, 246, 0.72)",
+      "glow": "rgba(59, 130, 246, 0.30)"
+    },
+    "amber": {
+      "hex": "#F59E0B",
+      "ring": "rgba(245, 158, 11, 0.78)",
+      "glow": "rgba(245, 158, 11, 0.32)"
+    },
+    "coral": {
+      "hex": "#F43F5E",
+      "ring": "rgba(244, 63, 94, 0.76)",
+      "glow": "rgba(244, 63, 94, 0.30)"
+    },
+    "emerald": {
+      "hex": "#10B981",
+      "ring": "rgba(16, 185, 129, 0.74)",
+      "glow": "rgba(16, 185, 129, 0.30)"
+    },
+    "ochre": {
+      "hex": "#D97706",
+      "ring": "rgba(217, 119, 6, 0.74)",
+      "glow": "rgba(217, 119, 6, 0.28)"
+    }
+  },
+  "defaultPoseAccent": {
+    "idle": "blue",
+    "talk": "blue",
+    "think": "amber",
+    "point": "emerald"
+  }
+}

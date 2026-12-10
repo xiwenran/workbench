@@ -1,0 +1,94 @@
+{
+  "_preset": {
+    "id": "preset-opinion-ip",
+    "scenario": "个人 IP（西里Talk）方法论观点拆解与高收藏速查清单",
+    "visualMotif": "单组件因果连跳 + 左对齐锚点与逐项点亮",
+    "avatarPolicy": "个人 IP 高频陪伴（约 65%-75%，仅全屏实证镜暂隐）"
+  },
+  "aspect": "3:4",
+  "skin": "apple-dark",
+  "accent": "appleBlue",
+  "duration": 31.0,
+  "avatar": {
+    "enabled": true
+  },
+  "beats": [
+    {
+      "id": "b01-thesis",
+      "kind": "left-anchor",
+      "theme": "dark",
+      "start": 0.0,
+      "end": 5.5,
+      "transition": "none",
+      "anchor": "≤3",
+      "kicker": "为什么 AI 越改越乱？",
+      "title": "不是模型太笨，是你没给它定死数字上限",
+      "lead": "用 3 原则锁死过度发挥，比堆一堆抽象形容词管用十倍",
+      "points": [
+        { "label": "视觉防乱", "text": "颜色 ≤3 层、字阶 ≤3 档、单屏重心 ≤3 组" },
+        { "label": "纠错防崩", "text": "单次改动 ≤3 处、方案拍板 ≤3 选" }
+      ]
+    },
+    {
+      "id": "b02-compare",
+      "kind": "before-after",
+      "theme": "light",
+      "start": 5.5,
+      "end": 12.2,
+      "transition": "iris-open",
+      "title": "扔掉八股角色设定，改用四锚点大白话",
+      "before": {
+        "label": "空泛形容词",
+        "quote": "「你是 20 年资深专家，帮我优化得高级专业一点」",
+        "result": "AI 自动用最平庸的公文均值填空"
+      },
+      "after": {
+        "label": "对象 + 动词禁区 + 1 份真样板",
+        "quote": "「给财务总监批预算，保留全部数字只删铺垫，对照这份样稿」",
+        "result": "一词定死改动半径，拿来就能用"
+      }
+    },
+    {
+      "id": "b03-metric",
+      "kind": "metric-tick",
+      "theme": "dark",
+      "start": 12.2,
+      "end": 18.0,
+      "transition": "morph-carry",
+      "title": "把单次调教沉淀成复利",
+      "metrics": [
+        { "prefix": "≤", "value": 3, "suffix": " 组", "label": "单屏核心重心上限", "note": "超即拆页，手机端一眼聚焦", "barPct": 78 },
+        { "prefix": "", "value": 100, "suffix": "%", "label": "规则落盘唯一真相源", "note": "不再每次开新窗口从头教一遍", "barPct": 96 }
+      ]
+    },
+    {
+      "id": "b04-checklist",
+      "kind": "spotlight-list",
+      "theme": "light",
+      "start": 18.0,
+      "end": 25.4,
+      "transition": "ribbon-slide",
+      "title": "一页带走：防失控 4 步实战闭环",
+      "items": [
+        { "num": "01", "title": "先 1 后 N", "desc": "先磨透第 1 份样板，满意再批量放大", "chip": "样板先行" },
+        { "num": "02", "title": "单一真相源", "desc": "规则只存一处，其余只留指针防打架", "chip": "零副本" },
+        { "num": "03", "title": "交叉盲审", "desc": "换干净新会话挑硬伤，打破自己护短", "chip": "防报喜" },
+        { "num": "04", "title": "收尾沉淀", "desc": "把改对的那几条直接写回系统规则", "chip": "滚复利" }
+      ]
+    },
+    {
+      "id": "b05-close",
+      "kind": "inline-switch",
+      "theme": "dark",
+      "start": 25.4,
+      "end": 31.0,
+      "transition": "camera-pan",
+      "prefix": "用好 AI 的分水岭",
+      "beforeWord": "碰运气抽卡",
+      "afterWord": "稳稳滚复利",
+      "subline": "规则管下限，实战定上限，今晚挑一件手头小活练一遍",
+      "flipAt": 1.1
+    }
+  ],
+  "subtitles": []
+}

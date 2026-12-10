@@ -1,0 +1,90 @@
+{
+  "_preset": {
+    "id": "preset-tool-demo",
+    "scenario": "商业变现线（豆包工作 / 工具实操）产品演示与工作流拆解",
+    "visualMotif": "真图大比例聚焦推拉 + 单组件操作实证",
+    "avatarPolicy": "商业变现线默认关闭（保持账号视觉隔离）"
+  },
+  "aspect": "3:4",
+  "skin": "apple-dark",
+  "accent": "appleBlue",
+  "duration": 30.0,
+  "avatar": {
+    "enabled": false
+  },
+  "beats": [
+    {
+      "id": "b01-hook",
+      "kind": "left-anchor",
+      "theme": "dark",
+      "start": 0.0,
+      "end": 4.8,
+      "transition": "none",
+      "anchor": "3步",
+      "kicker": "告别改不了字的死图 PPT",
+      "title": "把年终汇报做成能点、能单页改的演示",
+      "lead": "不用装插件、不用写代码，打开现成工作台直接开工"
+    },
+    {
+      "id": "b02-contrast",
+      "kind": "split-compare",
+      "theme": "light",
+      "start": 4.8,
+      "end": 10.6,
+      "transition": "iris-open",
+      "title": "同样让 AI 做 PPT，差在入口",
+      "left": {
+        "title": "聊天框盲抽",
+        "desc": "整页导出死图，错一个字就要整张重生成"
+      },
+      "right": {
+        "title": "专属工作台",
+        "desc": "结构化分块可编辑，哪页不满意只改那一页"
+      }
+    },
+    {
+      "id": "b03-focus",
+      "kind": "crop-callout",
+      "theme": "light",
+      "start": 10.6,
+      "end": 17.0,
+      "transition": "ribbon-slide",
+      "image": "<替换为官方工作台界面横图>",
+      "focusRect": { "x": 0.10, "y": 0.16, "w": 0.78, "h": 0.56 },
+      "calloutLabel": "内置 21 个工作台",
+      "title": "直接选现成汇报工作台，不用从零配置",
+      "subline": "技能与格式规则提前挂好，把资料一起 @ 进来"
+    },
+    {
+      "id": "b04-action",
+      "kind": "ui-press",
+      "theme": "dark",
+      "start": 17.0,
+      "end": 23.2,
+      "transition": "morph-carry",
+      "title": "锁死目标模式，一次交齐 5 条边界",
+      "desc": "定页数骨架、硬结论标题、对比出图表、每页配讲稿、交付前自检溢出",
+      "command": "@年终总结.docx  @业绩表.xlsx",
+      "buttonIdle": "开启目标模式",
+      "buttonDone": "已生成可编辑文稿",
+      "resultLeft": "支持单页局部精修",
+      "resultRight": "0 叠字溢出"
+    },
+    {
+      "id": "b05-gallery",
+      "kind": "multi-media",
+      "theme": "light",
+      "start": 23.2,
+      "end": 30.0,
+      "transition": "mask-wipe",
+      "images": [
+        "<替换为成品截图1>",
+        "<替换为成品截图2>",
+        "<替换为成品截图3>"
+      ],
+      "title": "做完直接存成专属模板，周报月报一键复用",
+      "subline": "你年底要交哪种汇报？评论区告诉我优先出模板"
+    }
+  ],
+  "subtitles": []
+}
