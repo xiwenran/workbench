@@ -101,6 +101,8 @@ struct Plan {
     cancelled_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     materials: Option<Manifest>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    materials_cleaned: bool,
     rows: Vec<PlanRow>,
 }
 
@@ -124,6 +126,21 @@ impl Plan {
             return Err("准备请求编号已经用于其他选择".into());
         }
         Ok(self.view())
+    }
+
+    fn list_view(&self, store: Option<&Store<'_>>) -> Value {
+        let mut view = self.view();
+        if self.phase == Phase::MaterialsReady
+            && !self.materials_cleaned
+            && store.is_none_or(|store| {
+                self.materials.as_ref().is_none_or(|manifest| {
+                    manifest.check_files(store, self, false).is_err()
+                })
+            })
+        {
+            view["phase"] = json!("materials_need_check");
+        }
+        view
     }
 }
 
@@ -165,19 +182,7 @@ pub(in crate::backend::publishing) fn list_preparation_views(backend: &Backend, 
         let store = Store::open(&source, false)?;
         let view = plans
             .iter()
-            .map(|plan| {
-                let mut row = plan.view();
-                if plan.phase == Phase::MaterialsReady
-                    && store.as_ref().is_none_or(|store| {
-                        plan.materials.as_ref().is_none_or(|manifest| {
-                            manifest.check_files(store, plan, false).is_err()
-                        })
-                    })
-                {
-                    row["phase"] = json!("materials_need_check");
-                }
-                row
-            })
+            .map(|plan| plan.list_view(store.as_ref()))
             .collect::<Vec<_>>();
         Ok(json!({"projectId":project,"preparations":view }))
 }
@@ -395,6 +400,7 @@ fn prepare(backend: &Backend, mut input: Create, independent: Option<super::Stor
         phase: Phase::AwaitingMaterials,
         cancelled_at: None,
         materials: None,
+        materials_cleaned: false,
         rows,
     };
     verify()?;
@@ -766,6 +772,7 @@ fn publishing_preparation_reopens_replays_and_releases_only_cancelled_rows() {
         phase: Phase::AwaitingMaterials,
         cancelled_at: None,
         materials: None,
+        materials_cleaned: false,
         rows: vec![frozen],
     };
     let store = Store::open(&directory, true).unwrap().unwrap();

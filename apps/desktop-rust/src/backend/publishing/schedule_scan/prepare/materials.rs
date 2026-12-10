@@ -1,5 +1,6 @@
 use super::{
-    body_json, freeze, now, plan_file, platform, respond, verify_scope, Cancel, Phase, Plan, Store,
+    body_json, freeze, now, plan_file, platform, respond, scheduler::discovery::is_automatic,
+    submission::Submit, verify_scope, Cancel, Phase, Plan, Store,
 };
 use crate::{
     backend::{
@@ -20,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     fs::File,
-    io::{BufReader, Read, Seek, Write},
+    io::{BufReader, ErrorKind, Read, Seek, Write},
     path::Path,
     sync::{atomic::Ordering, Arc},
 };
@@ -147,12 +148,7 @@ impl Manifest {
         plan: &Plan,
         digest: bool,
     ) -> Result<(), String> {
-        if self
-            .set
-            .strip_prefix("assets-")
-            .is_none_or(|id| !is_thread_id(id))
-            || self.rows.len() != plan.rows.len()
-        {
+        if !valid_asset_set(&self.set) || self.rows.len() != plan.rows.len() {
             return Err("准备素材回执格式无效".into());
         }
         let dir = store
@@ -171,11 +167,7 @@ impl Manifest {
                 return Err("准备素材归属无法核对".into());
             }
             for file in &row.files {
-                if !file.file.starts_with("record-")
-                    || !file
-                        .file
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.'))
+                if !valid_asset_file(&file.file)
                     || !files.insert(file.file.as_str())
                     || file.bytes == 0
                     || !super::hex_digest(&file.sha256)
@@ -195,6 +187,100 @@ impl Manifest {
         }
         Ok(())
     }
+}
+
+fn valid_asset_set(name: &str) -> bool {
+    name.strip_prefix("assets-").is_some_and(is_thread_id)
+}
+
+fn valid_asset_file(name: &str) -> bool {
+    name.starts_with("record-") && name.bytes().all(|byte| {
+        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.')
+    })
+}
+
+pub(super) fn clean_published_materials(
+    project: &Dir,
+    approval: &Submit,
+    guard: impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    if approval.platform != "xiaohongshu" {
+        return Ok(());
+    }
+    let store = Store::open(project, false)?.ok_or("准备任务不存在")?;
+    let _lock = store.lock()?;
+    let mut plan = plan_file(&store.dir, &approval.project_id, &approval.id)?
+        .ok_or("准备任务不存在")?;
+    let [row] = plan.rows.as_slice() else {
+        return Ok(());
+    };
+    if plan.phase != Phase::MaterialsReady
+        || plan.materials_cleaned
+        || row.key.platform != approval.platform
+        || row.key.record_id != approval.record_id
+        || row.channel != "蚁小二"
+        || !is_automatic(&plan)
+    {
+        return Ok(());
+    }
+
+    let manifest = plan.materials.as_ref().ok_or("素材文件回执缺失")?;
+    plan.materials_cleaned = true;
+    store.write(&plan, true, &guard)?;
+    let [entry] = manifest.rows.as_slice() else {
+        return Err("待清理素材归属无法核对".into());
+    };
+    if entry.platform != row.key.platform
+        || entry.record_id != row.key.record_id
+        || !valid_asset_set(&manifest.set)
+        || entry.files.iter().any(|asset| !valid_asset_file(&asset.file))
+    {
+        return Err("待清理素材归属无法核对".into());
+    }
+
+    let dir = match store.dir.open_dir_nofollow(&manifest.set) {
+        Ok(dir) => dir,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err("待清理素材目录不可读取".into()),
+    };
+    let identity = |dir: &Dir| {
+        dir.try_clone()
+            .and_then(|dir| identify(&dir.into_std_file()))
+            .map_err(|_| "待清理素材目录无法核对")
+    };
+    let original = identity(&dir)?;
+    guard()?;
+    store.current()?;
+    let mut retained = false;
+    for asset in &entry.files {
+        match dir.symlink_metadata(&asset.file) {
+            Ok(info) if info.is_file() && info.len() == asset.bytes => {
+                if let Err(error) = dir.remove_file(&asset.file) {
+                    retained |= error.kind() != ErrorKind::NotFound;
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => (),
+            _ => retained = true,
+        }
+    }
+    let reopened = store.dir.open_dir_nofollow(&manifest.set)
+        .map_err(|_| "待清理素材目录已变化")?;
+    let current = identity(&reopened)?;
+    if current.device != original.device || current.inode != original.inode {
+        return Err("待清理素材目录已变化".into());
+    }
+    // Release directory handles before removing the empty directory on Windows.
+    drop(reopened);
+    drop(dir);
+    match store.dir.remove_dir(&manifest.set) {
+        Ok(()) => (),
+        Err(error) if matches!(error.kind(), ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound) => (),
+        Err(_) => retained = true,
+    }
+    if retained {
+        return Err("部分登记素材已变化或无法清理".into());
+    }
+    Ok(())
 }
 
 fn check_hash(dir: &Dir, caption: &Captured) -> Result<(), String> {
@@ -290,6 +376,9 @@ fn prepare(
     verify_scope(backend, &anchor, &request.project_id)?;
     match plan.phase {
         Phase::Cancelled => return Err("准备任务已取消".into()),
+        Phase::MaterialsReady if plan.materials_cleaned => {
+            return Err("本轮已发布并清理素材，请按飞书最新记录重新准备".into());
+        }
         Phase::MaterialsReady => {
             plan.materials
                 .as_ref()
@@ -351,6 +440,12 @@ fn prepare(
                         row.key.platform == batch.source.platform.key() && row.key.record_id == id
                     })
                     .ok_or("飞书回读超出准备范围")?;
+                if old.key.platform == "xiaohongshu"
+                    && old.channel == "蚁小二"
+                    && remote["xiaohongshuStatus"] != "待发布"
+                {
+                    return Err("飞书记录已不再待发布".into());
+                }
                 let old_snapshot = json!({
                     "scopeHash":old.scope_hash,
                     "recordFingerprint":old.fingerprint,
@@ -644,6 +739,124 @@ impl Drop for Stage<'_> {
             let _ = self.parent.remove_dir(&self.name);
         }
     }
+}
+
+#[cfg(test)]
+fn cleanup_fixture(store: &Store<'_>, automatic: bool, rows: usize) -> (Submit, String) {
+    use super::{scheduler::discovery::preparation_id, Key};
+
+    let project = Uuid::new_v4().to_string();
+    let first = Key { platform: "xiaohongshu".into(), record_id: "rec-1".into() };
+    let scope = "a".repeat(64);
+    let fingerprint = "b".repeat(64);
+    let id = if automatic {
+        preparation_id(&project, &first, &scope, &fingerprint, None)
+    } else {
+        Uuid::new_v4().to_string()
+    };
+    let set = format!("assets-{}", Uuid::new_v4());
+    store.dir.create_dir(&set).unwrap();
+    let dir = store.dir.open_dir_nofollow(&set).unwrap();
+    let mut plan_rows = Vec::new();
+    let mut material_rows = Vec::new();
+    for index in 1..=rows {
+        let record = format!("rec-{index}");
+        let file = format!("record-{index:03}-001.png");
+        dir.write(&file, b"asset").unwrap();
+        plan_rows.push(json!({
+            "key":{"platform":"xiaohongshu","recordId":record},"title":"样例","account":"图片号",
+            "accountId":"example","channel":"蚁小二","publishTime":"2026-12-09T12:00:00Z",
+            "scopeHash":scope,"fingerprint":fingerprint,
+        }));
+        material_rows.push(json!({"platform":"xiaohongshu","recordId":record,"files":[{
+            "file":file,"originalName":"sample.png","sha256":"c".repeat(64),"bytes":5,
+            "mime":"image/png","cover":false
+        }]}));
+    }
+    let plan: Plan = serde_json::from_value(json!({
+        "version":1,"id":id,"projectId":project,"scanId":Uuid::new_v4().to_string(),
+        "createdAt":"2026-12-09T11:00:00Z","phase":"materials_ready","cancelledAt":null,
+        "materials":{"set":set,"preparedAt":"2026-12-09T11:30:00Z","rows":material_rows},
+        "rows":plan_rows,
+    })).unwrap();
+    store.write(&plan, false, || Ok(())).unwrap();
+    (Submit {
+        project_id: project,
+        id,
+        record_id: first.record_id,
+        platform: first.platform,
+        dispatch_fingerprint: Some("d".repeat(64)),
+        confirmed: Some(true),
+        approved_music: None,
+    }, set)
+}
+
+#[cfg(test)]
+#[test]
+fn published_materials_cleanup_keeps_manifest_and_leaves_untracked_or_manual_materials() {
+    use std::cell::Cell;
+    for (automatic, rows, keep_extra) in [
+        (true, 1, false),
+        (true, 1, true),
+        (false, 1, false),
+        (true, 2, false),
+    ] {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(fixture.path()).unwrap();
+        let project = Dir::open_ambient_dir(root, cap_std::ambient_authority()).unwrap();
+        let store = Store::open(&project, true).unwrap().unwrap();
+        let (approval, set) = cleanup_fixture(&store, automatic, rows);
+        let tracked = format!("{set}/record-001-001.png");
+        let extra = format!("{set}/record-untracked.png");
+        if keep_extra {
+            store.dir.write(&extra, b"untracked").unwrap();
+        }
+        let read = || plan_file(&store.dir, &approval.project_id, &approval.id).unwrap().unwrap();
+        let before = read();
+        assert_eq!(before.list_view(Some(&store))["phase"], "materials_ready");
+        assert!(serde_json::to_value(&before).unwrap().get("materialsCleaned").is_none());
+        let flag_before_removal = Cell::new(false);
+        clean_published_materials(&project, &approval, || {
+            if read().materials_cleaned {
+                assert!(store.dir.is_file(&tracked));
+                flag_before_removal.set(true);
+            }
+            Ok(())
+        }).unwrap();
+        let after = read();
+        let cleaned = automatic && rows == 1;
+        assert_eq!(after.materials_cleaned, cleaned);
+        assert_eq!(flag_before_removal.get(), cleaned);
+        assert_eq!(store.dir.is_file(&tracked), !cleaned);
+        assert_eq!(store.dir.is_dir(&set), keep_extra || !cleaned);
+        assert_eq!(serde_json::to_value(&before.materials).unwrap(),
+            serde_json::to_value(&after.materials).unwrap());
+        assert_eq!(after.list_view(Some(&store))["phase"], "materials_ready");
+        if keep_extra {
+            assert_eq!(store.dir.read(&extra).unwrap(), b"untracked");
+        }
+        clean_published_materials(&project, &approval, || Ok(())).unwrap();
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn published_materials_cleanup_never_follows_a_tracked_symlink() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let project = Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap();
+    let store = Store::open(&project, true).unwrap().unwrap();
+    let (approval, set) = cleanup_fixture(&store, true, 1);
+    let tracked = root.join(".publishing").join(super::COLLECTION).join(&set).join("record-001-001.png");
+    let target = root.join("keep.png");
+    std::fs::write(&target, b"asset").unwrap();
+    std::fs::remove_file(&tracked).unwrap();
+    std::os::unix::fs::symlink(&target, &tracked).unwrap();
+    assert!(clean_published_materials(&project, &approval, || Ok(())).is_err());
+    assert!(std::fs::symlink_metadata(tracked).unwrap().is_symlink());
+    assert_eq!(std::fs::read(target).unwrap(), b"asset");
+    assert!(plan_file(&store.dir, &approval.project_id, &approval.id)
+        .unwrap().unwrap().materials_cleaned);
 }
 
 #[cfg(test)]

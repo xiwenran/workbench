@@ -754,6 +754,7 @@ fn preview_confirmation_is_bound_to_the_original_platform_account() {
         phase: Phase::MaterialsReady,
         cancelled_at: None,
         materials: None,
+        materials_cleaned: false,
         rows: vec![row],
     };
     let row = &plan.rows[0];

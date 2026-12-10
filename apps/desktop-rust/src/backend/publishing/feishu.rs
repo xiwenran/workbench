@@ -725,11 +725,28 @@ pub(super) fn selected_records(
     platform: Platform,
     ids: &[String],
 ) -> Result<ScanSource, String> {
+    selected_records_with_missing(backend, platform, ids, false)
+}
+
+pub(super) fn selected_records_allow_missing(
+    backend: &Backend,
+    platform: Platform,
+    ids: &[String],
+) -> Result<ScanSource, String> {
+    selected_records_with_missing(backend, platform, ids, true)
+}
+
+fn selected_records_with_missing(
+    backend: &Backend,
+    platform: Platform,
+    ids: &[String],
+    allow_missing: bool,
+) -> Result<ScanSource, String> {
     if ids.is_empty() || ids.len() > 100 || ids.iter().any(|id| !valid_id(id)) {
         return Err("请选择 1 至 100 条有效飞书记录".into());
     }
     let (profile, generation) = connection::resolve(backend, platform)?;
-    let records = fetch_selected(&profile, platform, ids, &transport::post)?;
+    let records = fetch_selected(&profile, platform, ids, allow_missing, &transport::post)?;
     if !connection::unchanged(backend, generation) {
         return Err("飞书连接已变化，请重新核对".into());
     }
@@ -745,9 +762,10 @@ fn fetch_selected(
     profile: &Profile,
     platform: Platform,
     ids: &[String],
+    allow_missing: bool,
     transport: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
 ) -> Result<Vec<Value>, String> {
-    fetch_raw_selected(profile, ids, transport, &mut None)?
+    fetch_raw_selected_with_missing(profile, ids, transport, &mut None, allow_missing)?
         .iter()
         .map(|row| record(row, platform))
         .collect()
@@ -758,6 +776,16 @@ fn fetch_raw_selected(
     ids: &[String],
     transport: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
     token: &mut Option<String>,
+) -> Result<Vec<Value>, String> {
+    fetch_raw_selected_with_missing(profile, ids, transport, token, false)
+}
+
+fn fetch_raw_selected_with_missing(
+    profile: &Profile,
+    ids: &[String],
+    transport: &impl Fn(&Url, Option<&str>, &Value) -> Result<Reply, String>,
+    token: &mut Option<String>,
+    allow_missing: bool,
 ) -> Result<Vec<Value>, String> {
     let url = Url::parse(&format!(
         "{FEISHU}/open-apis/bitable/v1/apps/{}/tables/{}/records/batch_get",
@@ -787,7 +815,7 @@ fn fetch_raw_selected(
         }
         result.push(raw.clone());
     }
-    if found.len() != ids.len() {
+    if !allow_missing && found.len() != ids.len() {
         return Err("飞书原记录已删除或移出当前数据表，已跳过核对".into());
     }
     Ok(result)
@@ -1208,7 +1236,7 @@ fn publishing_preparation_batches_only_requested_records_with_stable_materials()
             .contains("小红书挂车规格ID"));
     }
     let ids = vec!["rec-one".into()];
-    let loaded = fetch_selected(&profile,Platform::Xiaohongshu,&ids,&|url,token,body| {
+    let loaded = fetch_selected(&profile,Platform::Xiaohongshu,&ids,false,&|url,token,body| {
         if url.path().ends_with("/internal") {
             assert!(token.is_none());
             return Ok(Reply {status:200,data:json!({"code":0,"tenant_access_token":"fixture-access"})});
@@ -1220,7 +1248,7 @@ fn publishing_preparation_batches_only_requested_records_with_stable_materials()
     }).unwrap();
     assert_eq!(loaded[0]["recordFingerprint"], same["recordFingerprint"]);
     assert!(!json!(loaded).to_string().contains("asset-a"));
-    let wrong = fetch_selected(&profile, Platform::Xiaohongshu, &ids, &|url, _, _| {
+    let wrong = fetch_selected(&profile, Platform::Xiaohongshu, &ids, false, &|url, _, _| {
         let data = if url.path().ends_with("/internal") {
             json!({"code":0,"tenant_access_token":"fixture-access"})
         } else {
@@ -1229,6 +1257,36 @@ fn publishing_preparation_batches_only_requested_records_with_stable_materials()
         Ok(Reply { status: 200, data })
     });
     assert!(wrong.is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn feishu_batch_confirmation_distinguishes_absence_from_failed_readback() {
+    let profile = Profile {
+        app_id: "example-app".into(),
+        app_secret: "fixture-key".into(),
+        app_token: "example-base".into(),
+        table_id: "tbl-example".into(),
+    };
+    let ids = vec!["rec-present".into(), "rec-deleted".into()];
+    let transport = |url: &Url, _: Option<&str>, _: &Value| {
+        let data = if url.path().ends_with("/tenant_access_token/internal") {
+            json!({"code":0,"tenant_access_token":"example-access"})
+        } else {
+            json!({"code":0,"data":{"records":[{
+                "record_id":"rec-present","fields":{"小红书发布状态":"待发布"}
+            }]}})
+        };
+        Ok(Reply { status: 200, data })
+    };
+    let rows = fetch_selected(&profile, Platform::Xiaohongshu, &ids, true, &transport).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["recordId"], "rec-present");
+    assert!(fetch_selected(&profile, Platform::Xiaohongshu, &ids, false, &transport)
+        .unwrap_err().contains("已删除或移出"));
+    assert!(fetch_selected(&profile, Platform::Xiaohongshu, &ids, true, &|_, _, _| {
+        Err("模拟回读网络失败".into())
+    }).is_err());
 }
 
 #[cfg(test)]

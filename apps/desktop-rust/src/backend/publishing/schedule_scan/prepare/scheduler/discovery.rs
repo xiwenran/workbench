@@ -3,14 +3,15 @@ use super::super::{
     submission::{schedule_preview, Submit}, Create, Facts, Key, Plan, ProjectAnchor, Store,
 };
 use super::{
-    enqueue_checked, epoch_ms, now_ms, policy, read_queue, schedule_log, Backend, Discovered, Job,
-    Ordering, Phase, AUTOMATIC_PLATFORMS,
+    edit_queue, enqueue_checked, epoch_ms, now_ms, policy, read_queue, schedule_log, store_job,
+    Backend, Discovered, Job, Ordering, Phase, Queue, AUTOMATIC_PLATFORMS,
+    OBSOLETE_FEISHU_CLOSED_MESSAGE, PRE_DOWNLOAD_LEAD_MS,
 };
 use crate::backend::publishing::schedule_scan::{scan_for_preparation, Stored};
 use cap_std::fs::Dir;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{sync::Weak, thread, time::Duration};
+use std::{collections::HashSet, sync::Weak, thread, time::Duration};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 
@@ -70,8 +71,13 @@ fn discover(backend: &Backend) -> Result<(), String> {
     let mut errors = Vec::new();
     for platform in AUTOMATIC_PLATFORMS {
         policy::enabled(backend)?;
-        let result = scan_for_preparation(backend, &project, vec![platform.into()])
-            .and_then(|scan| prepare_schedules(backend, &scan, None));
+        let result = scan_for_preparation(backend, &project, vec![platform.into()]).and_then(|scan| {
+            let prepared = prepare_schedules(backend, &scan, None);
+            if platform == "xiaohongshu" {
+                close_missing_pending_downloads(backend, &scan)?;
+            }
+            prepared
+        });
         if let Err(error) = result {
             errors.push(format!("{platform}：{error}"));
         }
@@ -131,7 +137,8 @@ fn prepare_schedules(backend: &Backend, scan: &Stored, overdue: Option<Option<&s
     let mut errors = Vec::new();
     for row in rows {
         guard()?;
-        let Some((record, due)) = candidate(row, now_ms()) else {
+        let now = now_ms();
+        let Some((record, due)) = candidate(row, now) else {
             continue;
         };
         if let Some(selected) = overdue {
@@ -164,13 +171,15 @@ fn prepare_schedules(backend: &Backend, scan: &Stored, overdue: Option<Option<&s
                 job.cancelled_revision(&id)
                     || (job.cancelled_revision(&legacy_id)
                         && version.is_none_or(|version| version <= job.terminal_time()))
+                    || (job.phase == Phase::Review && job.approval.id == id
+                        && job.approval.dispatch_fingerprint.is_none())
             }) {
                 return Ok(());
             }
             let mut previous_account = None;
             let replaces = match active.as_slice() {
                 [] => None,
-                [job] if job.phase == Phase::Queued && job.due_at != due => {
+                [job] if replaces_pending_revision(job, due, &id) => {
                     let store = Store::open(&directory, false)?.ok_or("原准备目录不存在")?;
                     let old = plan_file(&store.dir, project, &job.approval.id)?
                         .ok_or("原排期准备不存在")?;
@@ -181,11 +190,15 @@ fn prepare_schedules(backend: &Backend, scan: &Stored, overdue: Option<Option<&s
                         || !is_automatic(&old)
                         || entry.key != record
                         || row["scopeHash"] != entry.scope_hash
-                        || row["account"] != entry.account
                     {
                         return Ok(());
                     }
-                    previous_account = Some(entry.account_id.clone());
+                    if job.phase == Phase::Queued {
+                        if row["account"] != entry.account {
+                            return Ok(());
+                        }
+                        previous_account = Some(entry.account_id.clone());
+                    }
                     Some(*job)
                 }
                 _ => return Ok(()),
@@ -239,6 +252,28 @@ fn prepare_schedules(backend: &Backend, scan: &Stored, overdue: Option<Option<&s
                     return Err("改期后的账号绑定已变化，请重新确认".into());
                 }
             }
+            let discovery = Discovered { due, replaces };
+            if should_delay_download(&record.platform, due, now, overdue.is_some()) {
+                let draft = Submit {
+                    project_id: project.clone(),
+                    id,
+                    record_id: record.record_id.clone(),
+                    platform: record.platform.clone(),
+                    dispatch_fingerprint: None,
+                    confirmed: None,
+                    approved_music: None,
+                };
+                let job = Job::pending_download(
+                    draft,
+                    due,
+                    row["account"].as_str().ok_or("原发布账号不可读取")?.into(),
+                    row["title"].as_str().ok_or("原发布标题不可读取")?.into(),
+                );
+                return edit_queue(&backend.engine.app_data, |queue| {
+                    guard()?;
+                    store_job(queue, job, Some(discovery))
+                }).map(|_| ());
+            }
             conversation_download(backend, project, &id, &guard)?;
             let (_, approval) = schedule_preview(
                 backend,
@@ -252,7 +287,7 @@ fn prepare_schedules(backend: &Backend, scan: &Stored, overdue: Option<Option<&s
             enqueue_checked(
                 backend,
                 approval,
-                Some(Discovered { due, replaces }),
+                Some(discovery),
                 &guard,
             )
             .map(|_| ())
@@ -267,6 +302,117 @@ fn prepare_schedules(backend: &Backend, scan: &Stored, overdue: Option<Option<&s
     } else {
         Err(errors.join("；"))
     }
+}
+
+fn should_delay_download(platform: &str, due: i64, now: i64, overdue: bool) -> bool {
+    platform == "xiaohongshu" && !overdue && due > now.saturating_add(PRE_DOWNLOAD_LEAD_MS)
+}
+
+fn replaces_pending_revision(job: &Job, due: i64, preparation_id: &str) -> bool {
+    match job.phase {
+        Phase::Queued => job.due_at != due,
+        Phase::PendingDownload => job.due_at != due || job.approval.id != preparation_id,
+        _ => false,
+    }
+}
+
+fn close_missing_pending_downloads(backend: &Backend, scan: &Stored) -> Result<(), String> {
+    let project = &scan.project;
+    let scanned = scan.snapshot["rows"].as_array().ok_or("排期扫描结果不可读取")?
+        .iter().map(|row| row["recordId"].as_str().ok_or("飞书记录缺少编号"))
+        .collect::<Result<HashSet<_>, _>>()?;
+    let app_data = &backend.engine.app_data;
+    let (_, queue) = read_queue(app_data)?;
+    let missing = queue.jobs.values().filter(|job| {
+        job.approval.project_id == *project
+            && job.approval.platform == "xiaohongshu"
+            && job.phase == Phase::PendingDownload
+            && !scanned.contains(job.approval.record_id.as_str())
+    }).collect::<Vec<_>>();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let scope = ProjectAnchor::open(backend, project).map_err(|(_, error)| error)?;
+    let directory = scope.open_directory()?;
+    let store = Store::open(&directory, false)?.ok_or("原准备目录不存在")?;
+    let guard = || -> Result<(), String> {
+        policy::enabled(backend)?;
+        super::super::verify_scope(backend, &scope, project)?;
+        if backend.workspace.registered_business_id("publishing")
+            .map_err(|_| "发布工作区归属无法核对")?.as_ref() != Some(project)
+        {
+            return Err("登记的发布工作区已变化".into());
+        }
+        if feishu::integration_state(backend)?.generation() != scan.generation {
+            return Err("飞书连接已变化，请重新扫描".into());
+        }
+        store.current()
+    };
+    let mut pending = Vec::new();
+    for job in missing {
+        let Some(plan) = plan_file(&store.dir, project, &job.approval.id)? else {
+            continue;
+        };
+        if let [row] = plan.rows.as_slice() {
+            if is_automatic(&plan) && row.key.record_id == job.approval.record_id
+                && row.key.platform == job.approval.platform
+                && row.channel == "蚁小二"
+            {
+                pending.push((job, row.scope_hash.clone()));
+            }
+        }
+    }
+    let expired = verify_missing_pending(&pending, |ids| {
+        guard()?;
+        feishu::selected_records_allow_missing(backend, feishu::Platform::Xiaohongshu, ids)
+    })?;
+    if expired.is_empty() {
+        return Ok(());
+    }
+    edit_queue(app_data, |queue| {
+        guard()?;
+        let count = cancel_expired_pending(queue, &expired, now_ms());
+        if count > 0 {
+            queue.log(project, "info", format!("已收口 {count} 条失效的素材预下载排期"));
+        }
+        Ok(((), count > 0))
+    })
+}
+
+fn verify_missing_pending<'a>(
+    pending: &[(&'a Job, String)],
+    mut readback: impl FnMut(&[String]) -> Result<feishu::ScanSource, String>,
+) -> Result<Vec<&'a Job>, String> {
+    let mut expired = Vec::new();
+    for batch in pending.chunks(100) {
+        let ids = batch.iter().map(|(job, _)| job.approval.record_id.clone()).collect::<Vec<_>>();
+        let source = readback(&ids)?;
+        for (job, scope_hash) in batch {
+            let id = &job.approval.record_id;
+            let remote = source.records.iter().find(|row| row["recordId"] == *id);
+            if remote.is_none_or(|row| row["xiaohongshuStatus"] != "待发布")
+                || source.scope_hash(id)? != *scope_hash
+            {
+                expired.push(*job);
+            }
+        }
+    }
+    Ok(expired)
+}
+
+fn cancel_expired_pending(queue: &mut Queue, expired: &[&Job], now: i64) -> usize {
+    let mut count = 0;
+    for original in expired {
+        if let Some(live) = queue.jobs.get_mut(&original.id).filter(|job| {
+            job.phase == Phase::PendingDownload && job.approval == original.approval
+        }) {
+            live.set_phase(Phase::Cancelled, now);
+            live.next_at = now;
+            live.message = OBSOLETE_FEISHU_CLOSED_MESSAGE.into();
+            count += 1;
+        }
+    }
+    count
 }
 
 fn candidate(row: &Value, now: i64) -> Option<(Key, i64)> {
@@ -377,7 +523,7 @@ pub(super) fn changed(backend: &Backend, job: &Job) -> Result<bool, String> {
     Ok(facts.record(&source, &approval.record_id, remote)?.is_none())
 }
 
-fn preparation_id(
+pub(in crate::backend::publishing::schedule_scan::prepare) fn preparation_id(
     project: &str,
     key: &Key,
     scope: &str,
@@ -449,6 +595,101 @@ fn discovery_parses_approved_candidates_within_the_existing_scan_horizon() {
             "cancelledAt":null,"rows":[entry]})).unwrap();
         assert!(is_automatic(&plan));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn discovery_defers_xiaohongshu_download_and_replaces_pending_revision_in_the_same_slot() {
+    let now = now_ms();
+    let due = now + PRE_DOWNLOAD_LEAD_MS + 1;
+    assert!(should_delay_download("xiaohongshu", due, now, false));
+    assert!(!should_delay_download("xiaohongshu", due - 1, now, false));
+    assert!(!should_delay_download("xiaohongshu", due, now, true));
+    assert!(!should_delay_download("douyin", due, now, false));
+
+    let mut draft = super::scheduler_fixture_job(now).approval;
+    draft.dispatch_fingerprint = None;
+    draft.confirmed = None;
+    let make_job = |draft, due| Job::pending_download(draft, due, "图片号".into(), "样例".into());
+    let first = make_job(draft.clone(), due);
+    let mut queue = Queue { version: 1, jobs: Default::default(), logs: Vec::new() };
+    store_job(&mut queue, first.clone(), Some(Discovered { due, replaces: None })).unwrap();
+    assert!(!replaces_pending_revision(&first, due, &draft.id));
+    assert!(replaces_pending_revision(&first, due + 1, &draft.id));
+    draft.id = Uuid::new_v4().to_string();
+    assert!(replaces_pending_revision(&first, due, &draft.id));
+    let replacement = make_job(draft.clone(), due);
+    store_job(&mut queue, replacement, Some(Discovered { due, replaces: Some(&first) })).unwrap();
+    assert_eq!(queue.jobs.len(), 1);
+    let live = &queue.jobs[&first.id];
+    assert!(live.approval == draft);
+    assert_eq!(live.phase, Phase::PendingDownload);
+    assert!(store_job(&mut queue, first.clone(), Some(Discovered { due, replaces: Some(&first) })).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn pre_download_expiry_requires_successful_readback_and_current_revision() {
+    use serde_json::json;
+    let now = now_ms();
+    let make_job = |id: &str| {
+        let mut draft = super::scheduler_fixture_job(now).approval;
+        draft.record_id = id.into();
+        draft.dispatch_fingerprint = None;
+        draft.confirmed = None;
+        Job::pending_download(draft, now + PRE_DOWNLOAD_LEAD_MS + 1, "图片号".into(), "样例".into())
+    };
+    let deleted = make_job("rec-deleted");
+    let no_longer_pending = make_job("rec-done");
+    let still_pending = make_job("rec-pending");
+    let other_scope = make_job("rec-other-table");
+    let mut source = feishu::ScanSource::fixture();
+    source.records = vec![
+        json!({"recordId":"rec-done","xiaohongshuStatus":"已发布"}),
+        json!({"recordId":"rec-pending","xiaohongshuStatus":"待发布"}),
+        json!({"recordId":"rec-other-table","xiaohongshuStatus":"待发布"}),
+    ];
+    let jobs = [&deleted, &no_longer_pending, &still_pending, &other_scope];
+    let pending = jobs.iter().map(|job| {
+        let scope = if job.id == other_scope.id {
+            "a".repeat(64)
+        } else {
+            source.scope_hash(&job.approval.record_id).unwrap()
+        };
+        (*job, scope)
+    }).collect::<Vec<_>>();
+    let mut queue = Queue {
+        version: 1,
+        jobs: jobs.into_iter().map(|job| (job.id.clone(), job.clone())).collect(),
+        logs: Vec::new(),
+    };
+    assert!(verify_missing_pending(&pending, |_| Err("模拟回读失败".into())).is_err());
+    assert!(queue.jobs.values().all(|job| job.phase == Phase::PendingDownload));
+    let mut response = Some(source);
+    let expired = verify_missing_pending(&pending, |ids| {
+        assert_eq!(ids.len(), 4);
+        Ok(response.take().unwrap())
+    }).unwrap();
+    assert_eq!(expired.len(), 3);
+    queue.jobs.get_mut(&other_scope.id).unwrap().approval.id = Uuid::new_v4().to_string();
+    assert_eq!(cancel_expired_pending(&mut queue, &expired, now), 2);
+    for job in [&deleted, &no_longer_pending] {
+        let live = &queue.jobs[&job.id];
+        assert_eq!(live.phase, Phase::Cancelled);
+        assert_eq!(live.finished_at, Some(now));
+    }
+    for job in [&still_pending, &other_scope] {
+        assert_eq!(queue.jobs[&job.id].phase, Phase::PendingDownload);
+    }
+
+    let many = (0..101).map(|index| make_job(&format!("rec-{index}"))).collect::<Vec<_>>();
+    let mut batches = Vec::new();
+    let pending = many.iter().map(|job| (job, "a".repeat(64))).collect::<Vec<_>>();
+    assert!(verify_missing_pending(&pending, |ids| {
+        batches.push(ids.len());
+        if ids.len() == 100 { Ok(feishu::ScanSource::fixture()) } else { Err("模拟第二批失败".into()) }
+    }).is_err());
+    assert_eq!(batches, [100, 1]);
 }
 
 #[cfg(test)]
