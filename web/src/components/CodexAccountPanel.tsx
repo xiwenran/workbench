@@ -1,4 +1,4 @@
-import { readDefaultApproval, readUiPreference, writeDefaultApproval, writeUiPreference, type DefaultApproval } from "../lib/ui-preferences.js";
+import { readDefaultApproval, readUiPreference, readUiTheme, writeDefaultApproval, writeUiPreference, writeUiTheme, type DefaultApproval, type UiTheme } from "../lib/ui-preferences.js";
 import { useEffect, useRef, useState } from "react";
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
 import { accountPreference, codexAccountApi, remainingPercent, resetTime, validPreference } from "../lib/codex-account-api.js";
@@ -170,9 +170,25 @@ function AiProviderPanel({ section }: { section: "default" | "deepseek" }) {
 }
 
 function UiFeedbackCard() {
+  const [theme, setTheme] = useState<UiTheme>(() => readUiTheme());
   const [notify, setNotify] = useState(() => readUiPreference("notify"));
   const [reduceMotion, setReduceMotion] = useState(() => readUiPreference("reduceMotion"));
   return <SettingsCard title="提示与反馈">
+    <SettingsRow label="界面皮肤">
+      <WorkbenchSelect
+        label="界面皮肤"
+        value={theme}
+        options={[
+          { value: "paper-teal", label: "白纸印刷（默认）" },
+          { value: "classic", label: "经典中性" },
+        ]}
+        onChange={(next) => {
+          const picked: UiTheme = next === "classic" ? "classic" : "paper-teal";
+          setTheme(picked);
+          writeUiTheme(picked);
+        }}
+      />
+    </SettingsRow>
     <SettingsSwitch label="完成时提醒" checked={notify} onChange={(on) => { setNotify(on); writeUiPreference("notify", on); }} />
     <SettingsSwitch label="减少动态效果" checked={reduceMotion} onChange={(on) => { setReduceMotion(on); writeUiPreference("reduceMotion", on); }} />
   </SettingsCard>;

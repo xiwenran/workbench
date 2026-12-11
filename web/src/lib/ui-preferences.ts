@@ -15,6 +15,27 @@ export function applyReduceMotion(on = readUiPreference("reduceMotion")) {
   document.documentElement.classList.toggle("reduce-motion", on);
 }
 
+export type UiTheme = "paper-teal" | "classic";
+const THEME_KEY = "tuyan.ui.theme";
+/** 界面皮肤偏好：默认采用「纸感青蓝」文档风格，可随时切回经典中性。 */
+export function readUiTheme(): UiTheme {
+  try {
+    const value = window.localStorage?.getItem(THEME_KEY);
+    return value === "classic" || value === "paper-teal" ? value : "paper-teal";
+  } catch {
+    return "paper-teal";
+  }
+}
+
+export function writeUiTheme(theme: UiTheme) {
+  try { window.localStorage?.setItem(THEME_KEY, theme); } catch { /* 存储不可用时本次运行内仍生效 */ }
+  applyUiTheme(theme);
+}
+
+export function applyUiTheme(theme = readUiTheme()) {
+  document.documentElement.dataset.uiTheme = theme;
+}
+
 /** 窗口不在前台时，用系统通知提示一轮任务完成。 */
 export function notifyTurnCompleted() {
   if (!readUiPreference("notify") || document.hasFocus() || typeof Notification === "undefined") return;

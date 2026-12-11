@@ -1,0 +1,523 @@
+/* =========================================================
+   界面皮肤：纸感印刷（paper-teal）
+   严格还原印刷纸张叠层参考图：
+   - 三层纯中性无偏色纸面：#F5F5F5（左栏）→ #FAFAFA（中栏）→ #FFFFFF（纯白主纸面）
+   - 纸张叠层阴影：纯中性细腻落影，零蓝灰底色、零硬框感
+   - 标题纯黑 #000000（粗体） / 正文纯中性炭黑 #292929（舒展 1.8 行高） / 辅助灰 #666666
+   - 行内代码：#F0F0F0 无边框纯中性灰底 + #111111 等宽字
+   - 唯一强调色：#07C160 统一绿色（仅作克制点睛，绝不大面积铺底）
+   约束：仅调整色值、字色、字号、边框与纸张阴影质感，不改动任何布局、尺寸与元素位置。
+   ========================================================= */
+
+html[data-ui-theme="paper-teal"] {
+  /* ── 纯中性墨水与纸张阶梯（R=G=B，零蓝偏） ── */
+  --pt-ink-title: #000000;
+  --pt-ink-body: #292929;
+  --pt-ink-muted: #666666;
+  --pt-ink-subtle: #909090;
+
+  --pt-accent: #07C160;
+  --pt-accent-hover: #06AD56;
+  --pt-accent-active: #05964A;
+  --pt-accent-text: #05964A;
+  --pt-accent-tint: rgba(7, 193, 96, 0.08);
+  --pt-accent-tint-strong: rgba(7, 193, 96, 0.14);
+  --pt-accent-line: rgba(7, 193, 96, 0.28);
+  --pt-accent-ring: rgba(7, 193, 96, 0.20);
+
+  --pt-canvas: #F5F5F5;
+  --pt-sidebar: #FAFAFA;
+  --pt-paper: #FFFFFF;
+  --pt-code-bg: #F0F0F0;
+  --pt-user-bg: #F3F3F3;
+
+  --pt-line-hairline: rgba(0, 0, 0, 0.06);
+  --pt-line-subtle: rgba(0, 0, 0, 0.085);
+  --pt-line-strong: rgba(0, 0, 0, 0.16);
+
+  /* 压缩紧致的极轻纸边阴影（零发虚扩散） */
+  --pt-paper-shadow: 0 1px 2px rgba(0, 0, 0, 0.035);
+  --pt-paper-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.045);
+  --pt-popup-shadow: 0 8px 22px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.05);
+
+  /* ── 映射至全局设计令牌 ── */
+  --l1: var(--pt-ink-title);
+  --l2: var(--pt-ink-muted);
+  --l3: var(--pt-ink-subtle);
+  --f3: rgba(0, 0, 0, 0.06);
+
+  --ac: var(--pt-accent);
+  --ac-t: var(--pt-accent-tint);
+  --ac-tx: var(--pt-accent-text);
+  --grad: linear-gradient(135deg, #07C160, #06AD56);
+
+  --t-accent: var(--pt-accent);
+  --t-accent-solid: var(--pt-accent);
+  --t-accent-hover: var(--pt-accent-hover);
+  --t-accent-active: var(--pt-accent-active);
+  --t-accent-on: #FFFFFF;
+  --t-accent-tint: var(--pt-accent-tint);
+  --t-accent-tint-strong: var(--pt-accent-tint-strong);
+  --t-accent-line: var(--pt-accent-line);
+  --t-accent-text: var(--pt-accent-text);
+  --t-accent-ring: var(--pt-accent-ring);
+  --t-accent-gradient: var(--grad);
+  --t-accent-gradient-soft: var(--pt-accent-tint);
+
+  --t-text-primary: var(--pt-ink-title);
+  --t-text-secondary: var(--pt-ink-muted);
+  --t-text-tertiary: var(--pt-ink-subtle);
+  --t-text-disabled: #A3A3A3;
+
+  --t-bg-app: var(--pt-canvas);
+  --t-bg-rail: var(--pt-canvas);
+  --t-bg-sidebar: var(--pt-sidebar);
+  --t-bg-raised: var(--pt-paper);
+  --t-bg-subtle: rgba(0, 0, 0, 0.035);
+  --t-bg-sunken: var(--pt-code-bg);
+
+  --t-line-hairline: var(--pt-line-hairline);
+  --t-line-subtle: var(--pt-line-subtle);
+  --t-line-strong: var(--pt-line-strong);
+
+  --wb-rail-bg: var(--pt-canvas);
+  --wb-middle-bg: var(--pt-sidebar);
+  --wb-main-bg: var(--pt-paper);
+  --wb-rail-line: var(--pt-line-hairline);
+  --wb-hover-bg: rgba(0, 0, 0, 0.04);
+  --wb-select-bg: rgba(0, 0, 0, 0.05);
+  --wb-card-border: 1px solid rgba(0, 0, 0, 0.06);
+  --wb-card-shadow: var(--pt-paper-shadow-sm);
+
+  --sh1: 0 1px 2px rgba(0, 0, 0, 0.035);
+  --sh2: 0 1px 3px rgba(0, 0, 0, 0.05);
+  --sh3: 0 1px 3px rgba(0, 0, 0, 0.06);
+  --shc: 0 1px 2px rgba(0, 0, 0, 0.035);
+  --shch: 0 1px 3px rgba(0, 0, 0, 0.05);
+  --t-shadow-popup: var(--pt-popup-shadow);
+  --t-shadow-composer: 0 1px 2px rgba(0, 0, 0, 0.04), 0 3px 10px rgba(0, 0, 0, 0.035);
+  --t-shadow-primary: 0 2px 6px rgba(7, 193, 96, 0.22);
+
+  --studio-bg-app: var(--pt-canvas);
+  --studio-bg-panel: var(--pt-paper);
+  --studio-bg-stage: var(--pt-paper);
+  --studio-text-primary: var(--pt-ink-title);
+  --studio-text-secondary: var(--pt-ink-muted);
+  --studio-text-muted: var(--pt-ink-subtle);
+  --studio-border-subtle: var(--pt-line-subtle);
+  --studio-accent: var(--pt-accent);
+  --studio-accent-hover: var(--pt-accent-hover);
+  --studio-accent-active: var(--pt-accent-active);
+  --studio-accent-tint: var(--pt-accent-tint);
+  --studio-accent-outline: var(--pt-accent-line);
+
+  --c-ink: var(--pt-ink-title);
+  --c-muted: var(--pt-ink-muted);
+  --c-accent: var(--pt-accent);
+  --c-accent-active: var(--pt-accent-text);
+  --c-field: var(--pt-code-bg);
+}
+
+/* ── 纯中性三层纸张叠层（绝不带蓝色底） ── */
+html[data-ui-theme="paper-teal"],
+html[data-ui-theme="paper-teal"] body {
+  background: var(--pt-canvas);
+  color: var(--pt-ink-body);
+}
+
+html[data-ui-theme="paper-teal"] .app-shell-v2 {
+  background: var(--pt-canvas) !important;
+}
+
+/* 左栏：最底层纯中性浅灰纸 #F5F5F5 */
+html[data-ui-theme="paper-teal"] .nav-rail {
+  background: var(--pt-canvas) !important;
+  border-right: 1px solid rgba(0, 0, 0, 0.06) !important;
+}
+
+/* 中栏：中间层极浅白纸 #FAFAFA，细线分隔无发虚扩散影 */
+html[data-ui-theme="paper-teal"] :is(
+  .conversation__nav,
+  .video-sidebar,
+  .xhs-product__templates,
+  .studio-settings-nav,
+  .native-workflow__settings,
+  .rj-sidebar
+) {
+  background: var(--pt-sidebar) !important;
+  border-right: 1px solid rgba(0, 0, 0, 0.06) !important;
+  box-shadow: none !important;
+}
+
+/* 对话主区：100% 纯白打印纸 #FFFFFF */
+html[data-ui-theme="paper-teal"] .conversation:not(.conversation--embedded) .conversation__main {
+  background: var(--pt-paper) !important;
+  box-shadow: none;
+}
+
+/* 设置页画布：纯中性浅灰底托起纯白纸卡 */
+html[data-ui-theme="paper-teal"] .studio-settings-main,
+html[data-ui-theme="paper-teal"] .studio-settings-main__body {
+  background: var(--pt-canvas) !important;
+}
+
+html[data-ui-theme="paper-teal"] :is(.conversation__header, .nav-rail__toolbar) {
+  background: var(--pt-paper) !important;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06) !important;
+}
+
+html[data-ui-theme="paper-teal"] .studio-settings-main__header,
+html[data-ui-theme="paper-teal"] .studio-settings-footer {
+  background: var(--pt-paper) !important;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06) !important;
+}
+
+/* ── 标题：纯黑 #000000 粗体，与正文形成清脆印刷反差 ── */
+html[data-ui-theme="paper-teal"] :is(
+  .conversation__header strong,
+  .studio-settings-main__header h2,
+  .studio-settings-main__header h3,
+  .conversation__empty h2,
+  .conversation__empty-title--gradient,
+  .workbench-section-heading,
+  .sc__title,
+  .sc h3,
+  .sc h4,
+  .studio-settings-main__body h3,
+  .studio-settings-main__body h4,
+  .project-selector--flat .project-selector__group-label
+) {
+  color: var(--pt-ink-title) !important;
+  font-weight: 600;
+}
+
+/* ── 正文与阅读排版（纯中性炭黑 #292929 + 舒展 1.8 行高 + 呼吸列表间距） ── */
+html[data-ui-theme="paper-teal"] :is(
+  .conversation__item--agent,
+  .conversation__markdown,
+  .conversation__prose,
+  .conversation__item-text
+) {
+  color: var(--pt-ink-body) !important;
+  font-size: 14.5px !important;
+  line-height: 1.8 !important;
+}
+
+html[data-ui-theme="paper-teal"] .conversation__prose :is(h1, h2, h3, h4, strong, b) {
+  color: var(--pt-ink-title);
+  font-weight: 700;
+}
+
+html[data-ui-theme="paper-teal"] .conversation__prose h1 { font-size: 21px; line-height: 1.38; }
+html[data-ui-theme="paper-teal"] .conversation__prose h2 { font-size: 18.5px; line-height: 1.42; }
+html[data-ui-theme="paper-teal"] .conversation__prose h3 { font-size: 16.5px; line-height: 1.45; }
+html[data-ui-theme="paper-teal"] .conversation__prose h4 { font-size: 15px; line-height: 1.48; }
+
+html[data-ui-theme="paper-teal"] .conversation__prose :is(li + li) {
+  margin-top: 4px;
+}
+
+html[data-ui-theme="paper-teal"] .conversation__prose a,
+html[data-ui-theme="paper-teal"] .studio-settings-main__body a,
+html[data-ui-theme="paper-teal"] .sc__fold-body a {
+  color: var(--pt-accent) !important;
+  text-decoration-color: rgba(7, 193, 96, 0.35);
+  text-underline-offset: 3px;
+}
+
+html[data-ui-theme="paper-teal"] .conversation__prose a:hover,
+html[data-ui-theme="paper-teal"] .studio-settings-main__body a:hover,
+html[data-ui-theme="paper-teal"] .sc__fold-body a:hover {
+  color: var(--pt-accent-hover) !important;
+  text-decoration-color: var(--pt-accent-hover);
+}
+
+/* ── 行内代码与代码块（严格还原原图：#F0F0F0 无边框纯灰底 + #111111 等宽字） ── */
+html[data-ui-theme="paper-teal"] :is(.conversation__prose, .conversation__markdown, .studio-settings-main__body) :not(pre) > code {
+  background: var(--pt-code-bg) !important;
+  color: #111111 !important;
+  border: 0 !important;
+  border-radius: 3px;
+  padding: 2px 6px;
+  font-family: var(--t-font-mono);
+  font-size: 0.88em;
+}
+
+html[data-ui-theme="paper-teal"] .conversation__code {
+  background: #F8F8F8 !important;
+  border: 1px solid rgba(0, 0, 0, 0.06) !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+  overflow: hidden;
+}
+
+html[data-ui-theme="paper-teal"] .conversation__code-toolbar {
+  background: #F0F0F0 !important;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05) !important;
+  color: var(--pt-ink-muted) !important;
+  font-size: 12px;
+}
+
+html[data-ui-theme="paper-teal"] .conversation__code-toolbar button {
+  color: var(--pt-accent) !important;
+}
+
+html[data-ui-theme="paper-teal"] .conversation__code-toolbar button:hover {
+  background: var(--pt-accent-tint) !important;
+}
+
+html[data-ui-theme="paper-teal"] .conversation__code pre {
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: #F8F8F8 !important;
+  color: #111111 !important;
+  font-family: var(--t-font-mono);
+  font-size: 13px;
+  line-height: 1.68;
+}
+
+html[data-ui-theme="paper-teal"] :is(.conversation__prose, .conversation__markdown, .studio-settings-main__body) > pre {
+  background: #F4F4F4 !important;
+  color: #111111 !important;
+  border: 0;
+  border-radius: 6px;
+  font-family: var(--t-font-mono);
+  font-size: 13px;
+  line-height: 1.68;
+}
+
+/* ── 用户消息气泡（纯中性浅灰 #F3F3F3，零蓝偏，轻盈贴于白纸） ── */
+html[data-ui-theme="paper-teal"] .conversation__item--user,
+html[data-ui-theme="paper-teal"] .conversation__timeline-row--user {
+  background: var(--pt-user-bg) !important;
+  color: var(--pt-ink-title) !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  font-size: 14.5px !important;
+  line-height: 1.72 !important;
+}
+
+/* ── 输入卡与设置纯白纸张卡片（细腻纸影浮于纸面，不改位置尺寸） ── */
+html[data-ui-theme="paper-teal"] .conversation:not(.conversation--embedded) .conversation__main .conversation__composer,
+html[data-ui-theme="paper-teal"] .conversation__composer {
+  background: var(--pt-paper) !important;
+  border: 1px solid rgba(0, 0, 0, 0.085) !important;
+  box-shadow: var(--t-shadow-composer) !important;
+}
+
+html[data-ui-theme="paper-teal"] .conversation__composer:focus-within {
+  border-color: rgba(7, 193, 96, 0.45) !important;
+  box-shadow: 0 0 0 3px rgba(7, 193, 96, 0.09), var(--t-shadow-composer) !important;
+}
+
+html[data-ui-theme="paper-teal"] .conversation__composer textarea {
+  color: var(--pt-ink-title);
+  font-size: 14.5px;
+  line-height: 1.72;
+}
+
+html[data-ui-theme="paper-teal"] :is(
+  .sc,
+  .settings-service-card,
+  .echo-rule-panel__card,
+  .wechat-settings__card,
+  .knowledge-settings > section,
+  .rj-settings .settings-card,
+  .zhifa-settings .zf-settings-card,
+  .xhs-product-settings .settings-card,
+  .native-skills-panel__card,
+  .archived-conversations,
+  .preset-manager__item,
+  .studio-settings-main__body > .project-selector--flat,
+  .project-selector.project-selector--flat
+) {
+  background: var(--pt-paper) !important;
+  border: 1px solid rgba(0, 0, 0, 0.075) !important;
+  box-shadow: var(--pt-paper-shadow) !important;
+}
+
+/* ── 左侧导航栏（纯中性浅灰底 + 纯白纸片选中 + #07C160 统一绿点睛） ── */
+html[data-ui-theme="paper-teal"] .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn) {
+  color: var(--pt-ink-body) !important;
+}
+
+html[data-ui-theme="paper-teal"] .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn):hover {
+  background: rgba(0, 0, 0, 0.04) !important;
+  color: var(--pt-ink-title) !important;
+}
+
+html[data-ui-theme="paper-teal"] .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn).is-active,
+html[data-ui-theme="paper-teal"] .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn).is-active:hover {
+  background: var(--pt-paper) !important;
+  color: var(--pt-ink-title) !important;
+  box-shadow: var(--pt-paper-shadow-sm) !important;
+  font-weight: 600 !important;
+}
+
+html[data-ui-theme="paper-teal"] .nav-rail .module-icon {
+  color: var(--pt-ink-muted) !important;
+}
+
+html[data-ui-theme="paper-teal"] .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn):hover .module-icon {
+  color: var(--pt-ink-title) !important;
+}
+
+html[data-ui-theme="paper-teal"] .nav-rail .is-active .module-icon,
+html[data-ui-theme="paper-teal"] .nav-rail__group-btn.is-active .module-icon,
+html[data-ui-theme="paper-teal"] .nav-rail__settings-btn.is-active .module-icon {
+  color: var(--pt-accent) !important;
+}
+
+/* 在线状态灯：与全站绿色完全统一 */
+html[data-ui-theme="paper-teal"] .nav-rail__dot.is-on {
+  background: #07C160 !important;
+  box-shadow: 0 0 0 3px rgba(7, 193, 96, 0.18) !important;
+}
+
+/* ── 中栏会话列表与设置页中栏（纯白浮纸选中，不染蓝底） ── */
+html[data-ui-theme="paper-teal"] .conversation__nav--sample .conversation__nav-thread-main {
+  color: var(--pt-ink-body) !important;
+}
+
+html[data-ui-theme="paper-teal"] .conversation__nav--sample .conversation__nav-thread:has(.is-active),
+html[data-ui-theme="paper-teal"] .conversation__nav--sample .conversation__nav-thread:has(.is-active):hover {
+  background: var(--pt-paper) !important;
+  box-shadow: var(--pt-paper-shadow-sm) !important;
+}
+
+html[data-ui-theme="paper-teal"] .conversation__nav--sample .conversation__nav-thread-main.is-active {
+  color: var(--pt-ink-title) !important;
+  font-weight: 600 !important;
+}
+
+html[data-ui-theme="paper-teal"] .conversation__nav--sample .conversation__project-name {
+  color: var(--pt-ink-muted) !important;
+}
+
+html[data-ui-theme="paper-teal"] .studio-settings-nav__item {
+  color: var(--pt-ink-body);
+}
+
+html[data-ui-theme="paper-teal"] .studio-settings-nav__item.is-active {
+  background: var(--pt-paper);
+  color: var(--pt-ink-title) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 0 0 1px rgba(0, 0, 0, 0.05) !important;
+}
+
+html[data-ui-theme="paper-teal"] .studio-settings-nav__item.is-active .settings-nav-icon {
+  background: transparent !important;
+  color: var(--pt-accent) !important;
+}
+
+/* ── 全站顶部标签栏：纯文字 + 统一绿 #07C160 底线 ── */
+html[data-ui-theme="paper-teal"] :is(
+  .rj-workspace > .rj-nav > button[aria-current="page"],
+  .research-nav__items button.is-active,
+  .skills-page__tabs .studio-settings-tabs button.is-active,
+  .studio-settings-tabs button.is-active,
+  .settings-account-switch button.is-active,
+  .knowledge-settings__tabs button.is-active,
+  .zf-topic-tabs button.active,
+  .zhifa-settings .zf-settings-tabs button.active
+) {
+  color: var(--pt-accent) !important;
+}
+
+html[data-ui-theme="paper-teal"] :is(
+  .rj-workspace > .rj-nav > button[aria-current="page"]::after,
+  .research-nav__items button.is-active::after,
+  .skills-page__tabs .studio-settings-tabs button.is-active::after,
+  .studio-settings-tabs button.is-active::after,
+  .settings-account-switch button.is-active::after,
+  .knowledge-settings__tabs button.is-active::after,
+  .zf-topic-tabs button.active::after,
+  .zhifa-settings .zf-settings-tabs button.active::after
+) {
+  background: var(--pt-accent) !important;
+}
+
+/* ── 分段按钮组与筛选胶囊 ── */
+html[data-ui-theme="paper-teal"] :is(.rj-seg, .zf-seg, .segmented) {
+  background: var(--pt-code-bg) !important;
+}
+
+html[data-ui-theme="paper-teal"] :is(
+  .rj-seg button[aria-pressed="true"],
+  .zf-seg button[aria-pressed="true"],
+  .segmented button.active
+) {
+  background: var(--pt-paper) !important;
+  color: var(--pt-accent) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07) !important;
+}
+
+html[data-ui-theme="paper-teal"] :is(
+  .history-workspace__filters button.is-active,
+  .animation-gallery__packs button.is-active
+) {
+  background: var(--pt-code-bg) !important;
+  color: var(--pt-accent) !important;
+}
+
+/* ── 主按钮、发送按钮、开关与复选框 ── */
+html[data-ui-theme="paper-teal"] :is(
+  .primary-button:not(:disabled),
+  .rj-primary:not(:disabled),
+  .zf-primary:not(:disabled),
+  .conversation__send:not(:disabled)
+) {
+  background: var(--pt-accent) !important;
+  color: #FFFFFF !important;
+  border-color: var(--pt-accent) !important;
+  box-shadow: 0 1px 3px rgba(7, 193, 96, 0.22) !important;
+}
+
+html[data-ui-theme="paper-teal"] :is(
+  .primary-button:not(:disabled):hover,
+  .rj-primary:not(:disabled):hover,
+  .zf-primary:not(:disabled):hover,
+  .conversation__send:not(:disabled):hover
+) {
+  background: var(--pt-accent-hover) !important;
+  border-color: var(--pt-accent-hover) !important;
+}
+
+html[data-ui-theme="paper-teal"] .ghost-button:not(:disabled) {
+  background: var(--pt-code-bg);
+  color: var(--pt-ink-title);
+}
+
+html[data-ui-theme="paper-teal"] .ghost-button:not(:disabled):hover {
+  background: #E6E6E6;
+}
+
+html[data-ui-theme="paper-teal"] .sc-switch input:checked + .sc-switch__track,
+html[data-ui-theme="paper-teal"] .zhifa-settings .zf-check input[type="checkbox"]:checked {
+  background: var(--pt-accent) !important;
+}
+
+html[data-ui-theme="paper-teal"] .sc-quota__bar i {
+  background: var(--pt-accent);
+}
+
+/* ── 下拉选择面板与菜单选中态（纯中性轻灰底 + 海蓝字与对勾） ── */
+html[data-ui-theme="paper-teal"] .workbench-choice__option[aria-selected="true"],
+html[data-ui-theme="paper-teal"] .workbench-select__option[aria-selected="true"] {
+  background: #F5F5F5 !important;
+  color: var(--pt-accent) !important;
+  box-shadow: none !important;
+}
+
+html[data-ui-theme="paper-teal"] :is(
+  .workbench-modal__panel,
+  .workbench-select__menu,
+  .workbench-context-menu,
+  .conversation__cwd-menu,
+  .conversation__skill-menu,
+  .conversation__context-content
+) {
+  background: var(--pt-paper) !important;
+  border: 1px solid rgba(0, 0, 0, 0.08) !important;
+  box-shadow: var(--pt-popup-shadow) !important;
+}
