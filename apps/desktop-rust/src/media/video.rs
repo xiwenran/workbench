@@ -167,6 +167,13 @@ struct Probe {
     audio: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PublicationVideoInfo {
+    pub(crate) duration: f64,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
 pub(crate) struct PublicationVideoProbe(Tools);
 
 impl PublicationVideoProbe {
@@ -176,7 +183,7 @@ impl PublicationVideoProbe {
             .map_err(|_| "候选包的视频解析资源不可用")
     }
 
-    pub(crate) fn check(&self, input: &Path) -> Result<(), &'static str> {
+    pub(crate) fn check(&self, input: &Path) -> Result<PublicationVideoInfo, &'static str> {
         let mut command = self.0.command(&self.0.ffprobe);
         command
             .args([
@@ -187,25 +194,77 @@ impl PublicationVideoProbe {
                 "-use_absolute_path",
                 "0",
                 "-show_entries",
-                "format=duration:stream=codec_type",
+                "format=duration:stream=codec_type,width,height:stream_tags=rotate:stream_side_data=rotation",
                 "-of",
                 "json",
             ])
             .arg(input);
         let data: Value = serde_json::from_slice(&run(command).map_err(|_| "视频附件无法解析")?)
             .map_err(|_| "视频附件无法解析")?;
-        let video = data["streams"]
+        let video_stream = data["streams"]
             .as_array()
-            .is_some_and(|streams| streams.iter().any(|stream| stream["codec_type"] == "video"));
+            .and_then(|streams| streams.iter().find(|stream| stream["codec_type"] == "video"));
         let duration = data["format"]["duration"]
             .as_str()
             .and_then(|value| value.parse::<f64>().ok())
-            .is_some_and(|value| value.is_finite() && value > 0.0);
-        if video && duration {
-            Ok(())
-        } else {
-            Err("视频附件缺少有效视频轨道或时长")
+            .filter(|value| value.is_finite() && *value > 0.0);
+        match (video_stream, duration) {
+            (Some(stream), Some(duration)) => {
+                let raw_w = stream["width"].as_u64().and_then(|v| u32::try_from(v).ok()).filter(|&v| v > 0);
+                let raw_h = stream["height"].as_u64().and_then(|v| u32::try_from(v).ok()).filter(|&v| v > 0);
+                let rotated = stream["tags"]["rotate"]
+                    .as_str()
+                    .and_then(|v| v.parse::<i32>().ok())
+                    .or_else(|| {
+                        stream["side_data_list"]
+                            .as_array()
+                            .and_then(|list| list.iter().find_map(|item| item["rotation"].as_i64().map(|v| v as i32)))
+                    })
+                    .is_some_and(|deg| deg.abs() % 180 == 90);
+                let (width, height) = match (raw_w, raw_h) {
+                    (Some(w), Some(h)) if rotated => (h, w),
+                    (Some(w), Some(h)) => (w, h),
+                    _ => (1080, 1920),
+                };
+                Ok(PublicationVideoInfo {
+                    duration,
+                    width,
+                    height,
+                })
+            }
+            _ => Err("视频附件缺少有效视频轨道或时长"),
         }
+    }
+
+    pub(crate) fn extract_cover_jpeg(&self, input: &Path) -> Result<Vec<u8>, &'static str> {
+        let mut command = self.0.command(&self.0.ffmpeg);
+        command
+            .args([
+                "-f",
+                "mov",
+                "-enable_drefs",
+                "0",
+                "-use_absolute_path",
+                "0",
+                "-i",
+            ])
+            .arg(input)
+            .args([
+                "-frames:v",
+                "1",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "mjpeg",
+                "-q:v",
+                "2",
+                "pipe:1",
+            ]);
+        let bytes = run(command).map_err(|_| "无法从视频提取默认封面")?;
+        if bytes.is_empty() {
+            return Err("无法从视频提取默认封面");
+        }
+        Ok(bytes)
     }
 }
 

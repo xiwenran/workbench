@@ -44,6 +44,16 @@ struct MaterialRow {
     files: Vec<Captured>,
 }
 
+const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_VIDEO_BYTES: u64 = 512 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct VideoMeta {
+    pub(super) duration_ms: u64,
+    pub(super) width: u32,
+    pub(super) height: u32,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Captured {
@@ -53,6 +63,12 @@ struct Captured {
     bytes: u64,
     mime: String,
     cover: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    duration: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    height: Option<u32>,
 }
 
 impl Manifest {
@@ -73,12 +89,150 @@ impl Manifest {
                         image.mime.as_str(),
                         "image/png" | "image/jpeg" | "image/webp"
                     )
-                    || image.bytes > 20 * 1024 * 1024
+                    || image.bytes > MAX_IMAGE_BYTES
             })
         {
             return Err("图文发布需使用 1–18 张不超过 20 MiB 的 PNG、JPEG 或 WebP 图片".into());
         }
         Ok(row)
+    }
+
+    fn video_row(
+        &self,
+        platform: Platform,
+        record_id: &str,
+    ) -> Result<(&Captured, Option<&Captured>), String> {
+        let row = self
+            .rows
+            .iter()
+            .find(|row| row.platform == platform.key() && row.record_id == record_id)
+            .ok_or("准备清单缺少所选平台的视频素材")?;
+        let mut videos = row.files.iter().filter(|file| !file.cover);
+        let Some(video) = videos.next() else {
+            return Err("视频发布缺少主视频文件".into());
+        };
+        if videos.next().is_some()
+            || !matches!(video.mime.as_str(), "video/mp4" | "video/quicktime")
+            || video.bytes == 0
+            || video.bytes > MAX_VIDEO_BYTES
+        {
+            return Err("视频发布需使用 1 个不超过 512 MiB 的 MP4 或 MOV 视频".into());
+        }
+        let mut covers = row.files.iter().filter(|file| file.cover);
+        let cover = covers.next();
+        if covers.next().is_some()
+            || cover.is_some_and(|image| {
+                !matches!(
+                    image.mime.as_str(),
+                    "image/png" | "image/jpeg" | "image/webp"
+                ) || image.bytes == 0
+                    || image.bytes > MAX_IMAGE_BYTES
+            })
+        {
+            return Err("视频封面需为不超过 20 MiB 的单张 PNG、JPEG 或 WebP 图片".into());
+        }
+        Ok((video, cover))
+    }
+
+    pub(super) fn video_summary(
+        &self,
+        platform: Platform,
+        record_id: &str,
+    ) -> Result<(u64, bool), String> {
+        let (video, cover) = self.video_row(platform, record_id)?;
+        Ok((video.bytes, cover.is_some()))
+    }
+
+    pub(super) fn visit_video<V, C>(
+        &self,
+        store: &Store<'_>,
+        plan: &Plan,
+        project_root: &Path,
+        platform: Platform,
+        record_id: &str,
+        mut visit_video: impl FnMut(
+            &str,
+            u64,
+            Option<VideoMeta>,
+            &mut File,
+            &Path,
+        ) -> Result<V, String>,
+        mut visit_cover: impl FnMut(&str, &[u8]) -> Result<C, String>,
+    ) -> Result<(V, Option<C>), String> {
+        use sha2::{Digest, Sha256};
+        self.check_files(store, plan, false)?;
+        let (video, cover) = self.video_row(platform, record_id)?;
+        let dir = store
+            .dir
+            .open_dir_nofollow(&self.set)
+            .map_err(|_| "准备素材目录已变化")?;
+        check_hash(&dir, video)?;
+        let mut options = OpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        let mut source = dir
+            .open_with(&video.file, &options)
+            .map_err(|_| "准备视频无法读取")?
+            .into_std();
+        let stamp = identify(&source).map_err(|_| "准备视频无法核对")?;
+        if stamp.links != 1
+            || !source
+                .metadata()
+                .is_ok_and(|info| info.is_file() && info.len() == video.bytes)
+        {
+            return Err("准备视频已变化".into());
+        }
+        let meta = match (video.duration, video.width, video.height) {
+            (Some(duration), Some(width), Some(height))
+                if duration.is_finite() && duration > 0.0 && width > 0 && height > 0 =>
+            {
+                Some(VideoMeta {
+                    duration_ms: (duration * 1000.0).round().max(1.0) as u64,
+                    width,
+                    height,
+                })
+            }
+            _ => None,
+        };
+        let video_path = project_root
+            .join(".publishing")
+            .join(super::COLLECTION)
+            .join(&self.set)
+            .join(&video.file);
+        let uploaded_video =
+            visit_video(&video.mime, video.bytes, meta, &mut source, &video_path)?;
+        let uploaded_cover = if let Some(image) = cover {
+            let source = dir
+                .open_with(&image.file, &options)
+                .map_err(|_| "准备封面无法读取")?
+                .into_std();
+            let stamp = identify(&source).map_err(|_| "准备封面无法核对")?;
+            if stamp.links != 1
+                || !source
+                    .metadata()
+                    .is_ok_and(|info| info.is_file() && info.len() == image.bytes)
+            {
+                return Err("准备封面已变化".into());
+            }
+            let mut bytes = Vec::with_capacity(image.bytes as usize);
+            source
+                .take(image.bytes + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| "准备封面无法读取")?;
+            if bytes.len() as u64 != image.bytes
+                || format!("{:x}", Sha256::digest(&bytes)) != image.sha256
+            {
+                return Err("准备封面内容已变化".into());
+            }
+            Some(visit_cover(&image.mime, &bytes)?)
+        } else {
+            None
+        };
+        Ok((uploaded_video, uploaded_cover))
     }
 
     pub(super) fn picture_count(
@@ -507,7 +661,7 @@ fn prepare(
                     .map_err(|_| "无法保存准备素材")?;
                 drop(target);
                 stage.publish_file(&temporary, &name)?;
-                if mime.starts_with("video/") {
+                let video_info = if mime.starts_with("video/") {
                     current()?;
                     if !stage.current() {
                         return Err("准备素材目录已变化".into());
@@ -523,8 +677,10 @@ fn prepare(
                         .join(super::COLLECTION)
                         .join(&stage.name)
                         .join(&name);
-                    probe.as_ref().ok_or("视频解析资源不可用")?.check(&path)?;
-                }
+                    Some(probe.as_ref().ok_or("视频解析资源不可用")?.check(&path)?)
+                } else {
+                    None
+                };
                 files.push(Captured {
                     file: name,
                     original_name: attachment.name.clone(),
@@ -532,6 +688,9 @@ fn prepare(
                     bytes,
                     mime: mime.into(),
                     cover: attachment.cover,
+                    duration: video_info.map(|info| info.duration),
+                    width: video_info.map(|info| info.width),
+                    height: video_info.map(|info| info.height),
                 });
             }
             captured.push(MaterialRow {
@@ -940,6 +1099,9 @@ fn publishing_materials_stages_valid_png_and_preserves_untracked_file_on_failure
         bytes: contents.len() as u64,
         mime: "image/png".into(),
         cover: false,
+        duration: None,
+        width: None,
+        height: None,
     };
     check_hash(&stage.dir, &reference).unwrap();
     let mut tampered = contents;
@@ -953,4 +1115,74 @@ fn publishing_materials_stages_valid_png_and_preserves_untracked_file_on_failure
         std::fs::read(folder.join("untracked.txt")).unwrap(),
         b"kept"
     );
+}
+
+#[cfg(test)]
+#[test]
+fn video_manifest_validation_enforces_size_mime_and_optional_cover() {
+    let captured = |file: &str, mime: &str, bytes: u64, cover: bool| Captured {
+        file: file.into(),
+        original_name: file.into(),
+        sha256: "a".repeat(64),
+        bytes,
+        mime: mime.into(),
+        cover,
+        duration: (!cover).then_some(18.5),
+        width: (!cover).then_some(1080),
+        height: (!cover).then_some(1440),
+    };
+    let manifest_with = |files: Vec<Captured>| Manifest {
+        set: "assets-1".into(),
+        prepared_at: "2026-12-11T08:00:00Z".into(),
+        rows: vec![MaterialRow {
+            platform: "xiaohongshu".into(),
+            record_id: "rec-video".into(),
+            files,
+        }],
+    };
+    let no_cover = manifest_with(vec![captured(
+        "record-001-001.mp4",
+        "video/mp4",
+        80 * 1024 * 1024,
+        false,
+    )]);
+    assert_eq!(
+        no_cover
+            .video_summary(Platform::Xiaohongshu, "rec-video")
+            .unwrap(),
+        (80 * 1024 * 1024, false)
+    );
+    let with_cover = manifest_with(vec![
+        captured("record-001-001.mov", "video/quicktime", MAX_VIDEO_BYTES, false),
+        captured("record-001-002.jpg", "image/jpeg", 1024 * 1024, true),
+    ]);
+    assert_eq!(
+        with_cover
+            .video_summary(Platform::Xiaohongshu, "rec-video")
+            .unwrap(),
+        (MAX_VIDEO_BYTES, true)
+    );
+    let oversized = manifest_with(vec![captured(
+        "record-001-001.mp4",
+        "video/mp4",
+        MAX_VIDEO_BYTES + 1,
+        false,
+    )]);
+    assert!(oversized
+        .video_summary(Platform::Xiaohongshu, "rec-video")
+        .is_err());
+    let two_videos = manifest_with(vec![
+        captured("record-001-001.mp4", "video/mp4", 1024, false),
+        captured("record-001-002.mp4", "video/mp4", 1024, false),
+    ]);
+    assert!(two_videos
+        .video_summary(Platform::Xiaohongshu, "rec-video")
+        .is_err());
+    let bad_cover = manifest_with(vec![
+        captured("record-001-001.mp4", "video/mp4", 1024, false),
+        captured("record-001-002.png", "image/png", MAX_IMAGE_BYTES + 1, true),
+    ]);
+    assert!(bad_cover
+        .video_summary(Platform::Xiaohongshu, "rec-video")
+        .is_err());
 }

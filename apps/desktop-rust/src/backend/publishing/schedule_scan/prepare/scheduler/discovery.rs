@@ -445,7 +445,7 @@ fn candidate(row: &Value, now: i64) -> Option<(Key, i64)> {
     let platform = row["platform"].as_str()?;
     if !matches!(row["status"].as_str(), Some("waiting" | "due"))
         || row["platformStatus"] != "待发布"
-        || row["contentType"] != "图文"
+        || !matches!(row["contentType"].as_str(), Some("图文" | "视频"))
         || row["channel"] != "蚁小二"
     {
         return None;
@@ -585,10 +585,13 @@ fn discovery_parses_approved_candidates_within_the_existing_scan_horizon() {
     assert_eq!(due, parsed);
     assert!(candidate(&row, due - SCHEDULE_WINDOW_MS).is_some());
     assert!(candidate(&row, due - SCHEDULE_WINDOW_MS - 1).is_none());
+    let mut video_row = row.clone();
+    video_row["contentType"] = json!("视频");
+    assert_eq!(candidate(&video_row, due - 1).unwrap().1, due);
     for (field, value) in [
         ("status", json!("review")),
         ("platformStatus", json!("已发布")),
-        ("contentType", json!("视频")),
+        ("contentType", json!("文章")),
         ("channel", json!("比特浏览器")),
         ("publishTime", Value::Null),
         ("publishTime", json!("无效日期")),

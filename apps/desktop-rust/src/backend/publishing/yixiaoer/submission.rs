@@ -3,7 +3,7 @@ use super::{
     Backend, Connection, Reply,
 };
 use crate::backend::publishing::feishu::{
-    submit_yixiaoer, upload_yixiaoer_asset, valid_yixiaoer_upload, Platform,
+    submit_yixiaoer, upload_yixiaoer_asset, upload_yixiaoer_file, valid_yixiaoer_upload, Platform,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -62,6 +62,16 @@ pub(in crate::backend::publishing) struct Media {
     size: usize,
     width: u32,
     height: u32,
+    format: &'static str,
+}
+
+#[derive(Serialize)]
+pub(in crate::backend::publishing) struct UploadedVideo {
+    key: String,
+    size: u64,
+    width: u32,
+    height: u32,
+    duration: u64,
     format: &'static str,
 }
 
@@ -231,6 +241,46 @@ impl Sender {
         })
     }
 
+    pub(in crate::backend::publishing) fn upload_video(
+        &self,
+        backend: &Backend,
+        mime: &str,
+        size: u64,
+        duration_ms: u64,
+        width: u32,
+        height: u32,
+        file: &mut std::fs::File,
+        guard: &impl Fn() -> Result<(), String>,
+    ) -> Result<UploadedVideo, String> {
+        let format = match mime {
+            "video/mp4" => "mp4",
+            "video/quicktime" => "mov",
+            _ => return Err("蚁小二视频仅支持 MP4 和 MOV".into()),
+        };
+        if size == 0 || width == 0 || height == 0 || duration_ms == 0 {
+            return Err("发布视频元数据无效".into());
+        }
+        let mut url = address("/api/storages/cloud-publish/upload-url")?;
+        url.query_pairs_mut()
+            .append_pair("fileName", &format!("{}.{format}", Uuid::new_v4()))
+            .append_pair("fileSize", &size.to_string())
+            .append_pair("contentType", mime);
+        guard()?;
+        self.current(backend)?;
+        let (remote, key) = upload_ticket(get_yixiaoer(&url, &self.profile.key)?)?;
+        guard()?;
+        self.current(backend)?;
+        upload_yixiaoer_file(&backend.engine.app_data, &remote, file, size, mime)?;
+        Ok(UploadedVideo {
+            key,
+            size,
+            width,
+            height,
+            duration: duration_ms,
+            format,
+        })
+    }
+
     pub(in crate::backend::publishing) fn post_once(&self, payload: &Value) -> SubmissionReceipt {
         super::receipts::invalidate_task_cache();
         let reply = address("/api/taskSets/v2")
@@ -255,6 +305,28 @@ impl Sender {
             description,
             tags,
             media,
+            music,
+        )
+    }
+
+    pub(in crate::backend::publishing) fn video_payload(
+        &self,
+        title: &str,
+        description: &str,
+        tags: &[&str],
+        video: &UploadedVideo,
+        cover: Option<&Media>,
+        music: Option<&music::Track>,
+    ) -> Result<Value, String> {
+        build_video_payload(
+            self.platform,
+            &self.account_id,
+            self.client.as_deref(),
+            title,
+            description,
+            tags,
+            video,
+            cover,
             music,
         )
     }
@@ -490,6 +562,33 @@ pub(in crate::backend::publishing) fn selected_tags<'a>(
     tags
 }
 
+fn format_description(description: &str, tags: &[&str]) -> String {
+    let escape = |text: &str| {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    let mut formatted = description
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| format!("<p>{}</p>", escape(line)))
+        .collect::<String>();
+    if !tags.is_empty() {
+        formatted.push_str("<p>");
+        for tag in tags {
+            let text = escape(tag);
+            let attribute = text.replace('"', "&quot;").replace('\'', "&#39;");
+            formatted.push_str(&format!("<topic text=\"{attribute}\">#{text}</topic>"));
+        }
+        formatted.push_str("</p>");
+    }
+    if formatted.is_empty() {
+        formatted.push_str("<p></p>");
+    }
+    formatted
+}
+
 fn build_payload(
     platform: Platform,
     account_id: &str,
@@ -501,29 +600,7 @@ fn build_payload(
     music: Option<&music::Track>,
 ) -> Result<Value, String> {
     let cover = media.first().ok_or("缺少已上传的发布图片")?;
-    let escape = |text: &str| {
-        text.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-    };
-    let mut description = description
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(|line| format!("<p>{}</p>", escape(line)))
-        .collect::<String>();
-    if !tags.is_empty() {
-        description.push_str("<p>");
-        for tag in tags {
-            let text = escape(tag);
-            let attribute = text.replace('"', "&quot;").replace('\'', "&#39;");
-            description.push_str(&format!("<topic text=\"{attribute}\">#{text}</topic>"));
-        }
-        description.push_str("</p>");
-    }
-    if description.is_empty() {
-        description.push_str("<p></p>");
-    }
+    let description = format_description(description, tags);
     let name = platform.name();
     let mut form = json!({"formType":"task","declaration":0,"title":title,"description":description,
         "images":media,"visibleType":0});
@@ -537,6 +614,57 @@ fn build_payload(
             "accountForms":[{"platformAccountId":account_id,"coverKey":cover.key,"cover":cover,"images":media,
                 "mediaId":"","contentPublishForm":form}],
             "platformForms":{(name):{"formType":"task"}},"content":description
+        }
+    }))
+}
+
+fn build_video_payload(
+    platform: Platform,
+    account_id: &str,
+    client: Option<&str>,
+    title: &str,
+    description: &str,
+    tags: &[&str],
+    video: &UploadedVideo,
+    cover: Option<&Media>,
+    music: Option<&music::Track>,
+) -> Result<Value, String> {
+    let description = format_description(description, tags);
+    let name = platform.name();
+    let mut form = json!({
+        "formType": "task",
+        "declaration": 0,
+        "title": title,
+        "description": description,
+        "visibleType": 0
+    });
+    if let Some(music) = music {
+        form["music"] = serde_json::to_value(music).map_err(|_| "抖音配乐无法写入发布预览")?;
+    }
+    let mut account_form = json!({
+        "platformAccountId": account_id,
+        "video": video,
+        "mediaId": "",
+        "contentPublishForm": form
+    });
+    let cover_key = if let Some(cover) = cover {
+        account_form["coverKey"] = json!(cover.key);
+        account_form["cover"] =
+            serde_json::to_value(cover).map_err(|_| "视频封面无法写入发布任务")?;
+        cover.key.as_str()
+    } else {
+        ""
+    };
+    Ok(json!({
+        "platforms": [name],
+        "publishType": "video",
+        "publishChannel": if client.is_some() { "local" } else { "cloud" },
+        "clientId": client,
+        "coverKey": cover_key,
+        "publishArgs": {
+            "accountForms": [account_form],
+            "platformForms": { (name): { "formType": "task" } },
+            "content": description
         }
     }))
 }
@@ -603,6 +731,57 @@ fn picture_submission_keeps_account_cover_topics_and_exact_provider_receipt() {
         payload["publishArgs"]["accountForms"][0]["contentPublishForm"]["shopping_cart"],
         json!([item])
     );
+    let video = UploadedVideo {
+        key: "cloud-publish/demo.mp4".into(),
+        size: 48_000_000,
+        width: 1080,
+        height: 1440,
+        duration: 21_500,
+        format: "mp4",
+    };
+    let video_with_cover = build_video_payload(
+        Platform::Xiaohongshu,
+        "exact-account",
+        Some("local-machine"),
+        "视频标题",
+        "第一行\n第二行",
+        &["课件", "复习"],
+        &video,
+        Some(&media[0]),
+        None,
+    )
+    .unwrap();
+    assert_eq!(video_with_cover["publishType"], "video");
+    assert_eq!(video_with_cover["publishChannel"], "local");
+    assert_eq!(video_with_cover["coverKey"], "cover");
+    let v_account = &video_with_cover["publishArgs"]["accountForms"][0];
+    assert_eq!(v_account["video"]["key"], "cloud-publish/demo.mp4");
+    assert_eq!(v_account["video"]["duration"], 21_500);
+    assert_eq!(v_account["video"]["format"], "mp4");
+    assert_eq!(v_account["coverKey"], "cover");
+    assert_eq!(v_account["cover"]["key"], "cover");
+    assert!(v_account.get("images").is_none());
+    assert!(v_account["contentPublishForm"].get("images").is_none());
+    assert_eq!(v_account["contentPublishForm"]["visibleType"], 0);
+    assert_eq!(v_account["contentPublishForm"]["declaration"], 0);
+    let video_no_cover = build_video_payload(
+        Platform::Xiaohongshu,
+        "exact-account",
+        None,
+        "视频标题",
+        "正文",
+        &[],
+        &video,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(video_no_cover["publishType"], "video");
+    assert_eq!(video_no_cover["publishChannel"], "cloud");
+    assert_eq!(video_no_cover["coverKey"], "");
+    assert!(video_no_cover["publishArgs"]["accountForms"][0]
+        .get("cover")
+        .is_none());
     assert_eq!(
         remote_task_id(&Reply {
             status: 200,

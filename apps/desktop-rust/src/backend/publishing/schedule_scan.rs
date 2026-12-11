@@ -325,7 +325,7 @@ fn attempt_gate(source: &ScanSource, id: &str, state: &Value, row: &Value) -> Re
     };
     if source.platform == Platform::Xiaohongshu
         && row["xiaohongshuPublishChannel"] == "蚁小二"
-        && row["contentType"] == "图文"
+        && matches!(row["contentType"].as_str(), Some("图文" | "视频"))
         && attempt::allows_new_round(
             state,
             row["xiaohongshuStatus"].as_str().unwrap_or_default(),
@@ -556,11 +556,14 @@ fn schedule_scan_keeps_unknown_old_and_failed_receipts_out_of_due_rows() {
             .has_attempt_state(&source.scope_hash("old").unwrap())
             .unwrap());
         assert!(facts.record(&source, "old", &due_row).unwrap().is_none());
+        let mut video_due = due_row.clone();
+        video_due["contentType"] = json!("视频");
+        assert!(facts.record(&source, "old", &video_due).unwrap().is_none());
         for (field, value) in [
             ("publishTime", Value::Null),
             ("xiaohongshuStatus", json!("已发布")),
             ("xiaohongshuPublishChannel", json!("比特浏览器")),
-            ("contentType", json!("视频")),
+            ("contentType", json!("文章")),
             ("serverModifiedTime", json!(198)),
         ] {
             let mut changed = due_row.clone();

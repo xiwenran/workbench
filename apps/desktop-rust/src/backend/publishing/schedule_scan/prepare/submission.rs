@@ -183,9 +183,6 @@ fn submit_inner(
         return Err("必须确认准备清单中所选的原图文任务".into());
     }
     let platform = super::platform(&request.platform)?;
-    if send && platform == Platform::Douyin && request.approved_music.is_none() {
-        return Err("请先核对抖音图文的配乐预览".into());
-    }
     let anchor = ProjectAnchor::open(backend, &request.project_id).map_err(|(_, error)| error)?;
     let project = anchor.open_directory()?;
     let store = Store::open(&project, false)?.ok_or("准备清单不存在")?;
@@ -205,8 +202,7 @@ fn submit_inner(
     if plan.phase != Phase::MaterialsReady || row.channel != "蚁小二" {
         return Err("所选记录仍需准备素材或渠道不适用".into());
     }
-    let images = plan.materials.as_ref().ok_or("准备清单缺少图片回执")?;
-    let image_count = images.picture_count(platform, &key.record_id)?;
+    let materials = plan.materials.as_ref().ok_or("准备清单缺少素材回执")?;
     let original_plan = serde_json::to_value(&plan).map_err(|_| "准备清单无法核对")?;
     let (authorization, revision, mappings) = saved_authorization(&project)?;
     if !authorization[&key.platform]
@@ -278,6 +274,16 @@ fn submit_inner(
         original_record(&batch.source, row)?
     } else {
         ready_record(&batch.source, row)?
+    };
+    let is_video = original["contentType"] == "视频";
+    if send && platform == Platform::Douyin && !is_video && request.approved_music.is_none() {
+        return Err("请先核对抖音图文的配乐预览".into());
+    }
+    let image_count = if is_video {
+        materials.video_summary(platform, &key.record_id)?;
+        0
+    } else {
+        materials.picture_count(platform, &key.record_id)?
     };
     let source_title = original["title"]
         .as_str()
@@ -498,8 +504,12 @@ fn submit_inner(
         .transpose()
     };
     let approved_product = read_product()?;
-    let music = sender.music(backend, request.approved_music.as_ref(), &current)?;
-    let music_choice = (platform == Platform::Douyin).then(|| {
+    let music = if is_video {
+        None
+    } else {
+        sender.music(backend, request.approved_music.as_ref(), &current)?
+    };
+    let music_choice = (platform == Platform::Douyin && !is_video).then(|| {
         music
             .as_ref()
             .map_or(MusicChoice::Silent, |track| track.choice())
@@ -512,7 +522,7 @@ fn submit_inner(
         approved_product.as_ref(),
     )?;
     if !send {
-        images.check_files(&store, &plan, false)?;
+        materials.check_files(&store, &plan, false)?;
         if let Some(product) = &approved_product {
             sender.resolve_product_card(backend, &row.account, product, &current)?;
         }
@@ -522,6 +532,9 @@ fn submit_inner(
             "dispatchFingerprint":approval,"description":description,"tags":tags,
             "musicName":music.as_ref().map(|track| &track.text),"approvedMusic":music_choice,
             "imageCount":image_count});
+        if is_video {
+            preview["videoCount"] = json!(1);
+        }
         if let Some(product) = approved_product {
             preview["productCard"] = serde_json::to_value(product).map_err(|_| "商品卡无法预览")?;
         }
@@ -574,12 +587,73 @@ fn submit_inner(
     if let Some(before_new_post) = before_new_post.take() {
         before_new_post()?;
     }
-    let uploaded =
-        images.visit_images(&store, &plan, platform, &key.record_id, |mime, bytes| {
-            sender.upload(backend, mime, bytes, &current)
-        })?;
-    let payload =
-        RefCell::new(sender.payload(&title, description, &tags, &uploaded, music.as_ref())?);
+    let payload = if is_video {
+        let mut extracted_cover: Option<Vec<u8>> = None;
+        let (uploaded_video, uploaded_cover) = materials.visit_video(
+            &store,
+            &plan,
+            anchor.path(),
+            platform,
+            &key.record_id,
+            |mime, bytes, meta, file, video_path| {
+                let mut probe = None;
+                let meta = match meta {
+                    Some(meta) => meta,
+                    None => {
+                        let loaded = crate::media::video::PublicationVideoProbe::load(
+                            backend.engine.runtime.resources(),
+                        )?;
+                        let info = loaded.check(video_path)?;
+                        probe = Some(loaded);
+                        super::materials::VideoMeta {
+                            duration_ms: (info.duration * 1000.0).round().max(1.0) as u64,
+                            width: info.width,
+                            height: info.height,
+                        }
+                    }
+                };
+                if !materials.video_summary(platform, &key.record_id)?.1 {
+                    let loaded = match probe {
+                        Some(loaded) => loaded,
+                        None => crate::media::video::PublicationVideoProbe::load(
+                            backend.engine.runtime.resources(),
+                        )?,
+                    };
+                    extracted_cover = Some(loaded.extract_cover_jpeg(video_path)?);
+                }
+                sender.upload_video(
+                    backend,
+                    mime,
+                    bytes,
+                    meta.duration_ms,
+                    meta.width,
+                    meta.height,
+                    file,
+                    &current,
+                )
+            },
+            |mime, bytes| sender.upload(backend, mime, bytes, &current),
+        )?;
+        let uploaded_cover = match (uploaded_cover, extracted_cover) {
+            (Some(cover), _) => Some(cover),
+            (None, Some(jpeg)) => Some(sender.upload(backend, "image/jpeg", &jpeg, &current)?),
+            (None, None) => None,
+        };
+        RefCell::new(sender.video_payload(
+            &title,
+            description,
+            &tags,
+            &uploaded_video,
+            uploaded_cover.as_ref(),
+            music.as_ref(),
+        )?)
+    } else {
+        let uploaded =
+            materials.visit_images(&store, &plan, platform, &key.record_id, |mime, bytes| {
+                sender.upload(backend, mime, bytes, &current)
+            })?;
+        RefCell::new(sender.payload(&title, description, &tags, &uploaded, music.as_ref())?)
+    };
 
     let through_commit = || {
         current()?;
@@ -717,7 +791,7 @@ fn original_record<'a>(
         || source.scope_hash(id)? != prepared.scope_hash
         || (source.platform == Platform::Xiaohongshu
             && remote["xiaohongshuPublishChannel"] != prepared.channel)
-        || remote["contentType"] != "图文"
+        || !matches!(remote["contentType"].as_str(), Some("图文" | "视频"))
     {
         return Err("飞书原图文渠道或类型已变更，请重新扫描排期".into());
     }
@@ -877,4 +951,14 @@ fn old_preparation_keeps_its_dispatch_fingerprint_and_passes_submission_checks()
         source.records[0]["published"] = json!(false);
         assert!(ready_record(&source, row).is_ok());
     }
+    source.platform = Platform::Xiaohongshu;
+    let row = &mut current.rows[0];
+    row.scope_hash = source.scope_hash(&row.key.record_id).unwrap();
+    row.key.platform = "xiaohongshu".into();
+    row.channel = "蚁小二".into();
+    source.records[0]["xiaohongshuPublishChannel"] = json!("蚁小二");
+    source.records[0]["contentType"] = json!("视频");
+    assert!(ready_record(&source, row).is_ok());
+    source.records[0]["contentType"] = json!("文章");
+    assert!(ready_record(&source, row).is_err());
 }

@@ -235,14 +235,34 @@ pub(in crate::backend::publishing) fn upload_yixiaoer_asset(
     bytes: &[u8],
     mime: &str,
 ) -> Result<(), String> {
-    if !valid_yixiaoer_upload(url)
-        || bytes.is_empty()
-        || !matches!(mime, "image/png" | "image/jpeg" | "image/webp")
-    {
-        return Err("蚁小二图片上传地址或格式无效".into());
+    let mut cursor = std::io::Cursor::new(bytes);
+    upload_yixiaoer_reader(app_data, url, &mut cursor, bytes.len() as u64, mime)
+}
+
+pub(in crate::backend::publishing) fn upload_yixiaoer_file(
+    app_data: &Path,
+    url: &Url,
+    file: &mut std::fs::File,
+    size: u64,
+    mime: &str,
+) -> Result<(), String> {
+    let mut reader = std::io::Read::take(file, size);
+    upload_yixiaoer_reader(app_data, url, &mut reader, size, mime)
+}
+
+fn upload_yixiaoer_reader(
+    app_data: &Path,
+    url: &Url,
+    reader: &mut impl std::io::Read,
+    size: u64,
+    mime: &str,
+) -> Result<(), String> {
+    let is_video = matches!(mime, "video/mp4" | "video/quicktime");
+    let is_image = matches!(mime, "image/png" | "image/jpeg" | "image/webp");
+    if !valid_yixiaoer_upload(url) || size == 0 || (!is_image && !is_video) {
+        return Err("蚁小二素材上传地址或格式无效".into());
     }
-    let address = serde_json::to_string(url.as_str()).map_err(|_| "无法准备图片上传")?;
-    let size = bytes.len();
+    let address = serde_json::to_string(url.as_str()).map_err(|_| "无法准备素材上传")?;
     let config = format!(
         "url = {address}\nheader = \"Content-Type: {mime}\"\nheader = \"Content-Length: {size}\"\n"
     );
@@ -255,7 +275,8 @@ pub(in crate::backend::publishing) fn upload_yixiaoer_asset(
         .and_then(|_| temporary.flush())
         .map_err(|_| "无法保存私有签名上传配置")?;
     let config = temporary.into_temp_path();
-    let mut command = system_command_with_config("PUT", "120", config.as_ref())?;
+    let timeout = if is_video { "600" } else { "120" };
+    let mut command = system_command_with_config("PUT", timeout, config.as_ref())?;
     let sink = if cfg!(windows) { "NUL" } else { "/dev/null" };
     command.args([
         "--fail",
@@ -272,16 +293,22 @@ pub(in crate::backend::publishing) fn upload_yixiaoer_asset(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| "图片上传客户端无法启动")?;
+        .map_err(|_| "素材上传客户端无法启动")?;
     let wrote = child
         .stdin
         .take()
-        .ok_or("图片上传请求无法准备")
-        .and_then(|mut stdin| stdin.write_all(bytes).map_err(|_| "图片上传未完成"));
+        .ok_or("素材上传请求无法准备")
+        .and_then(|mut stdin| {
+            let copied = std::io::copy(reader, &mut stdin).map_err(|_| "素材上传未完成")?;
+            if copied != size {
+                return Err("素材上传长度与预期不符");
+            }
+            Ok(())
+        });
     if wrote.is_err() {
         let _ = child.kill();
     }
-    let returned = child.wait_with_output().map_err(|_| "图片上传未取得结果")?;
+    let returned = child.wait_with_output().map_err(|_| "素材上传未取得结果")?;
     wrote?;
     let status = std::str::from_utf8(&returned.stdout)
             .ok()

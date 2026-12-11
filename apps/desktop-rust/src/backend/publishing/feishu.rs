@@ -31,7 +31,10 @@ pub(in crate::backend) use connection::{apply_settings, ConnectionState};
 pub(super) use connection::integration_state;
 pub(in crate::backend) use connection::{persist_account_slot, private_new_file, read_settings_root};
 pub(super) use media::MediaBatch;
-pub(super) use transport::{get_yixiaoer, submit_yixiaoer, upload_yixiaoer_asset, valid_yixiaoer_upload};
+pub(super) use transport::{
+    get_yixiaoer, submit_yixiaoer, upload_yixiaoer_asset, upload_yixiaoer_file,
+    valid_yixiaoer_upload,
+};
 
 const FEISHU: &str = "https://open.feishu.cn";
 const ACCOUNT_RECORD_LIMIT: u64 = 65_536;
