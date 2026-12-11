@@ -22,6 +22,8 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
+import wave
 import sys
 from pathlib import Path
 from urllib.parse import unquote
@@ -136,6 +138,7 @@ def check_avatar_ready() -> tuple[bool, list[str]]:
 
 def run_doctor(
     *,
+    require_render_deps: bool = True,
     require_avatar: bool = False,
     require_whisper: bool = False,
     require_motion_lib: bool = False,
@@ -145,6 +148,30 @@ def run_doctor(
     core_errors: list[str] = []
     opt_errors: list[str] = []
     notes: list[str] = []
+
+    if require_render_deps:
+        import importlib
+
+        for module in ("PIL.Image", "numpy", "playwright.sync_api"):
+            try:
+                importlib.import_module(module)
+            except (ImportError, OSError) as exc:
+                core_errors.append(f"无法导入渲染依赖 {module}：{exc}")
+        if not core_errors:
+            from playwright.sync_api import Error, sync_playwright
+
+            try:
+                with sync_playwright() as pw:
+                    try:
+                        browser = pw.chromium.launch()
+                        channel = "Chromium"
+                    except Error:
+                        browser = pw.chromium.launch(channel="chrome")
+                        channel = "Chrome"
+                    browser.close()
+                    notes.append(f"[核心就绪] {channel} 实际启动并关闭")
+            except (Error, OSError) as exc:
+                core_errors.append(f"渲染浏览器启动失败：{exc}")
 
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
@@ -219,9 +246,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 def parse_brief_meta(brief_path: Path) -> dict[str, str]:
     meta: dict[str, str] = {}
-    lines = brief_path.read_text(encoding="utf-8").splitlines()[:40]
-    for line in lines:
-        m = re.match(r"^\s*(content_line|account|slug)\s*:\s*(.+?)\s*$", line)
+    lines = brief_path.read_text(encoding="utf-8-sig").splitlines()
+    if not lines or lines[0].rstrip() != "---":
+        return meta
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
+    if end is None:
+        return meta
+    for line in lines[1:end]:
+        m = re.match(r"^(content_line|account|slug)\s*:\s*([^#]+?)\s*(?:#.*)?$", line)
         if m:
             meta[m.group(1)] = m.group(2).strip().strip("\"'")
     return meta
@@ -229,6 +261,9 @@ def parse_brief_meta(brief_path: Path) -> dict[str, str]:
 
 def resolve_avatar_enabled(mode: str, brief_arg: str | None, plan: dict) -> tuple[bool, str]:
     """显式排他判定小人开关（不凭路径盲猜，按规则清晰汇报）。"""
+    av = plan.get("avatar")
+    if isinstance(av, dict) and "enabled" in av and not isinstance(av["enabled"], bool):
+        raise ValueError("avatar.enabled 必须是 JSON 布尔值 true 或 false")
     if mode == "on":
         return True, "由 --avatar on 显式开启"
     if mode == "off":
@@ -239,16 +274,23 @@ def resolve_avatar_enabled(mode: str, brief_arg: str | None, plan: dict) -> tupl
         if not bp.exists():
             raise FileNotFoundError(f"指定的 --brief 文件不存在：{bp}")
         meta = parse_brief_meta(bp)
-        line_val = f"{meta.get('content_line', '')} {meta.get('account', '')}"
-        if any(tok in line_val for tok in ("个人 IP", "个人IP", "西里Talk")):
+        roles = set()
+        for field in ("content_line", "account"):
+            value = meta.get(field, "").replace(" ", "")
+            if any(tok in value for tok in ("个人IP", "西里Talk")):
+                roles.add("personal")
+            if any(tok in value for tok in ("商业变现", "豆包工作", "小西AI", "西里同学")):
+                roles.add("biz")
+        if len(roles) > 1:
+            raise ValueError(f"{bp.name} 的账号归属冲突，请修正或显式传 --avatar on 或 --avatar off")
+        if "personal" in roles:
             return True, f"从 {bp.name} 识别为个人 IP 线（西里Talk），自动开启小人"
-        if any(tok in line_val for tok in ("商业变现", "豆包工作", "小西AI", "西里同学")):
+        if "biz" in roles:
             return False, f"从 {bp.name} 识别为商业变现线，按账号隔离关闭小人"
         raise ValueError(f"无法从 {bp.name} 判定账号线（content_line='{meta.get('content_line', '')}'），请显式传 --avatar on 或 --avatar off")
 
-    av = plan.get("avatar")
     if isinstance(av, dict) and "enabled" in av:
-        en = bool(av["enabled"])
+        en = av["enabled"]
         return en, f"沿用 plan.json 显式声明 avatar.enabled={en}"
 
     return False, "--avatar auto 未传 --brief 且 plan.json 未声明 avatar.enabled，默认关闭（如需自动识别请传 --brief）"
@@ -325,7 +367,7 @@ def normalize_plan_media_uris(plan: dict, plan_dir: Path) -> dict:
 
 
 def cmd_prep(args: argparse.Namespace) -> int:
-    if not run_doctor(require_avatar=False, require_whisper=False):
+    if not run_doctor(require_render_deps=False):
         return 1
     audio_in = Path(args.audio).expanduser().resolve()
     out_dir = Path(args.out_dir).expanduser().resolve()
@@ -417,6 +459,10 @@ def cmd_render(args: argparse.Namespace) -> int:
     out_dir = Path(args.out_dir).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     stage_html = Path(args.stage).expanduser().resolve() if args.stage else DEFAULT_STAGE_HTML
+    voice_path = Path(args.audio).expanduser().resolve() if args.audio else None
+    if voice_path is not None and not voice_path.is_file():
+        print(f"未找到音频文件：{voice_path}", file=sys.stderr)
+        return 1
 
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     full_dur = float(plan.get("duration") or ((plan.get("beats") or [{}])[-1].get("end") or 15.0))
@@ -447,10 +493,20 @@ def cmd_render(args: argparse.Namespace) -> int:
         av_cfg.setdefault("fps", 30)
         if not av_cfg.get("segments"):
             av_cfg["segments"] = build_default_avatar_segments(runtime_plan.get("beats") or [], full_dur)
-        if args.audio:
-            voice_p = Path(args.audio).expanduser().resolve()
-            if voice_p.exists() and voice_p.suffix.lower() == ".wav":
-                av_cfg["env"] = extract_voice_envelope(voice_p, fps=float(av_cfg["fps"]), max_dur=full_dur)
+        av_cfg["env"] = []
+        if voice_path is not None:
+            with tempfile.TemporaryDirectory() as tmp:
+                source = voice_path
+                try:
+                    with wave.open(str(source), "rb") as wf:
+                        pcm16 = wf.getsampwidth() == 2 and wf.getcomptype() == "NONE"
+                except (wave.Error, EOFError):
+                    pcm16 = False
+                if not pcm16:
+                    source = Path(tmp) / "voice.wav"
+                    subprocess.run([find_ffmpeg(), "-y", "-loglevel", "error", "-i", str(voice_path),
+                                    "-t", str(full_dur), "-ac", "1", "-c:a", "pcm_s16le", str(source)], check=True)
+                av_cfg["env"] = extract_voice_envelope(source, fps=float(av_cfg["fps"]), max_dur=full_dur)
         runtime_plan["avatar"] = av_cfg
     else:
         runtime_plan["avatar"] = {"enabled": False}
@@ -482,24 +538,30 @@ def cmd_render(args: argparse.Namespace) -> int:
         sheet_cmd.extend(["--max-dur", str(target_dur)])
     if args.include_transitions:
         sheet_cmd.append("--include-transitions")
+    def sheet_files():
+        return {p: p.stat().st_mtime_ns for p in [sheet_out, *out_dir.glob(f"sheet-{tag}-p*.png")] if p.is_file()}
+
+    before = sheet_files()
     sheet_res = subprocess.run(sheet_cmd)
+    written = [p for p, stamp in sheet_files().items() if before.get(p) != stamp]
+    written.sort(key=lambda p: int(p.stem.rsplit("-p", 1)[1]) if p != sheet_out else 0)
+    sheet_paths = " / ".join(map(str, written)) or "未生成"
     if sheet_res.returncode != 0 and not args.allow_inspect_warn:
         print(
-            f"❌ 运行态联系表自检存在告警（详见上方输出），已中止渲染；请先查看 {sheet_out} 修正后再渲，或加 --allow-inspect-warn 强制继续",
+            f"❌ 运行态联系表自检存在告警，已中止渲染。联系表：{sheet_paths}。详见上方输出",
             file=sys.stderr,
         )
         return sheet_res.returncode
 
     if args.sheet_only:
-        print(f"✅ 仅预检模式完成，联系表：{sheet_out}")
+        print(f"✅ 仅预检模式完成，联系表：{sheet_paths}")
         return 0
 
     # 3. 音频混音
     mix_audio: Path | None = None
     ffmpeg = find_ffmpeg()
     assert ffmpeg is not None
-    if args.audio:
-        voice_path = Path(args.audio).expanduser().resolve()
+    if voice_path is not None:
         events_data = derive_sfx_events(plan, target_dur)
         events_json = out_dir / f"sfx-events-{tag}.json"
         atomic_write_text(events_json, json.dumps(events_data, ensure_ascii=False, indent=2))
@@ -561,12 +623,12 @@ def cmd_render(args: argparse.Namespace) -> int:
         cnt = write_srt(subs, srt_out, max_dur=target_dur)
         print(f"✅ 字幕已导出：{srt_out}（{cnt} 条）")
 
-    print(f"🎬 本轮构建完成：{mp4_out}\n   联系表：{sheet_out}")
+    print(f"🎬 本轮构建完成：{mp4_out}\n   联系表：{sheet_paths}")
     return 0
 
 
 def cmd_remux_audio(args: argparse.Namespace) -> int:
-    if not run_doctor(require_avatar=False, require_whisper=False):
+    if not run_doctor(require_render_deps=False):
         return 1
     video_in = Path(args.video).expanduser().resolve()
     out_mp4 = Path(args.out).expanduser().resolve()

@@ -18,13 +18,23 @@
       "kind": "inline-switch",
       "theme": "light",
       "start": 0.0,
-      "end": 5.0,
+      "end": 3.0,
       "transition": "none",
       "prefix": "写材料别再直接问 AI",
       "beforeWord": "套话空洞",
       "afterWord": "真像人话",
       "subline": "差在开局前这一步，免费工具就能用",
       "flipAt": 1.2
+    },
+    {
+      "id": "draft-example",
+      "kind": "media-hero",
+      "theme": "dark",
+      "start": 3.0,
+      "end": 5.0,
+      "transition": "morph-carry",
+      "image": "<替换为初稿截图>",
+      "title": "这段总结能看出今年做了什么吗？"
     },
     {
       "id": "b02-pain",
@@ -73,10 +83,21 @@
       ]
     },
     {
+      "id": "revised-example",
+      "kind": "crop-callout",
+      "theme": "light",
+      "start": 25.0,
+      "end": 28.0,
+      "transition": "ribbon-slide",
+      "image": "<替换为改写后段落截图>",
+      "focusRect": { "x": 0.12, "y": 0.2, "w": 0.76, "h": 0.35 },
+      "title": "对照原始记录，核对改写后的数字"
+    },
+    {
       "id": "b05-close",
       "kind": "left-anchor",
       "theme": "light",
-      "start": 25.0,
+      "start": 28.0,
       "end": 32.0,
       "transition": "camera-pan",
       "anchor": "¥0",

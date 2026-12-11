@@ -34,7 +34,7 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
 
 3. **按三级视觉素材落位 ＋ 12 种无框拍型与 144 动效轮换**
    - **① 真实一手素材（首选）**：官网图/录屏、产品页、脱敏真机界面；横图走 `crop-callout`（支持 `focusRect` 局部聚焦＋高亮框），竖图/方图走 `media-zoom` 或 `multi-media`；需划蓝选字或圈注时用 macOS 原生 Vision OCR 提取坐标。
-   - **② 高定动态 UI 与信息结构（次选）**：在 `keynote_stage.js` 12 种无框拍型（`inline-switch` / `media-zoom` / `multi-media` / `split-compare` / `metric-tick` / `ui-press` / `flow-relay` / `media-hero` / `crop-callout` / `left-anchor` / `spotlight-list` / `before-after`）间轮换；复杂交互用 `node <本Skill>/../../vendor/animation-effects/scripts/motion-prompt.mjs search / get / kit` 抽用 144 动效库源码挂入 `kind: "custom"`。
+   - **② 高定动态 UI 与信息结构（次选）**：在 `keynote_stage.js` 12 种无框拍型（`inline-switch` / `media-zoom` / `multi-media` / `split-compare` / `metric-tick` / `ui-press` / `flow-relay` / `media-hero` / `crop-callout` / `left-anchor` / `spotlight-list` / `before-after`）间轮换；复杂交互用 `node "$(realpath .agents/skills/ip-material-video)/../../vendor/animation-effects/scripts/motion-prompt.mjs" search / get / kit` 抽用 144 动效库源码挂入 `kind: "custom"`。
    - **③ 6 种双层自然切页 ＋ 防抢跑**：`ribbon-slide`、`iris-open`、`mask-wipe`、`morph-carry`、`camera-pan`、`zoom-through`（限 1 次）相邻禁重；镜内微动效基于切页完成 65% 后的 `stageT` 阶梯展开。
 
 4. **两步总控出样 ＋ 双闸门校验 ＋ 独立盲审（先 1 后 N）**

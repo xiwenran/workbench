@@ -1,5 +1,7 @@
 # 风格包：苹果发布会风（apple · 唯一默认主力）
 
+本地 GIF 先抽取指定帧为 PNG 再放入舞台。需要保留动画的段落用 FFmpeg 按视频时间轴拼装。
+
 本风格包是 IP 视频的**默认主力风格**，**有旁白/原声讲解与无旁白纯配乐视觉片双模式通用**。底层由自有舞台引擎 `scripts/keynote_stage.js`（12 种无框拍型 ＋ 6 种双层自然切页 ＋ 镜内逐层递进）、同舞台小人模块 `scripts/avatar_rig.js`（按账号线自动开关）与 `144 动效库` 按需零件箱协同驱动；全部底层代码 100% 独立原创商用安全，音频、词级对齐与 10 类三级轻柔 SFX 沿用 [production.md](../production.md) 。
 
 ---
@@ -78,7 +80,7 @@
      - `media-hero`（满幅电影级实景大图 ＋ 无框大字收官）
 2. **`custom` 自由扩展槽位 ＋ 144 动画图库按需抽用**：
    - 涉及特殊交互（如 `#087 前后对比滑块`、`#143 爆炸图`、`#144 多屏分屏`、`#006 打字机+#069 骨架屏`、`#080 荧光笔高亮`）时，运行：
-     `node <本Skill>/../../vendor/animation-effects/scripts/motion-prompt.mjs search / get / kit`
+     `node "$(realpath .agents/skills/ip-material-video)/../../vendor/animation-effects/scripts/motion-prompt.mjs" search / get / kit`
      按编号抽用源码，在剧本中写 `kind: "custom"`（连续 `custom` 须填不同 `layoutTag`）挂入定制 HTML 并通过 `window.__CUSTOM_BEATS__[id]` 驱动，100% 共享外层 6 种丝滑切页、同舞台小人与极速渲染。
 
 ---

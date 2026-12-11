@@ -1,5 +1,7 @@
 # 底层共用制作方法（风格无关 · 单一事实源）
 
+本地 GIF 先抽取指定帧为 PNG 再放入舞台。需要保留动画的段落用 FFmpeg 按视频时间轴拼装。
+
 本文件规定所有风格共用的底层生产规范（音画同步、OCR 聚焦、同舞台小人、混音与交付归档）。视觉皮肤与拍型选型只读本次选定的 `references/styles/<风格>.md`。
 
 ## 1. 原声、时间轴与项目目录
@@ -15,7 +17,7 @@
 | 模式 | 适用场景 | 节奏与画面标准 |
 | --- | --- | --- |
 | **`screenshot_ocr`（首选真实素材）** | 官网产品页、GitHub Demo、清晰软件界面与产出证据 | 16:9 横图在 3:4 竖屏下优先走 `crop-callout`（`focusRect` 聚焦撑满＋高亮框），禁止缩成居中邮票；需划蓝选字或圈注时用 macOS 原生 Vision OCR 提取真实坐标 |
-| **`ui_rebuild`（高保真动态 UI / 144 动效）** | 界面过杂/偏糊，或需拆解交互因果的关键镜 | 复用 `keynote_stage.js` 12 种无框拍型，或用 `node <本Skill>/../../vendor/animation-effects/scripts/motion-prompt.mjs` 抽用 144 动效组件挂入 `custom` 槽位 |
+| **`ui_rebuild`（高保真动态 UI / 144 动效）** | 界面过杂/偏糊，或需拆解交互因果的关键镜 | 复用 `keynote_stage.js` 12 种无框拍型，或用 `node "$(realpath .agents/skills/ip-material-video)/../../vendor/animation-effects/scripts/motion-prompt.mjs"` 抽用 144 动效组件挂入 `custom` 槽位 |
 | **`ai_fullbleed`（概念视觉点缀）** | 无实物可展示的开场/转折/收官观点镜 | 生成与当前皮肤一致的满幅图（`media-hero`），同片底图零复用 |
 
 ### Vision OCR 自动坐标提取规范（macOS 原生）

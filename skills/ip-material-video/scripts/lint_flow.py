@@ -25,6 +25,7 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -103,6 +104,18 @@ def collect_beat_texts(beat: dict) -> list[str]:
     return out
 
 
+class ImageRefs(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.sources = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "img":
+            src = dict(attrs).get("src")
+            if src and src.strip():
+                self.sources.append(src.strip())
+
+
 def collect_media_refs(beat: dict) -> list[str]:
     refs: list[str] = []
     for k in ("media", "src", "image", "images", "img", "poster"):
@@ -125,8 +138,10 @@ def collect_media_refs(beat: dict) -> list[str]:
                     refs.append(sv.strip())
     html = beat.get("html")
     if isinstance(html, str) and html:
-        for m in re.finditer(r'<img[^>]+src=["\']([^"\']+)["\']', html, flags=re.IGNORECASE):
-            refs.append(m.group(1).strip())
+        parser = ImageRefs()
+        parser.feed(html)
+        parser.close()
+        refs.extend(parser.sources)
     return refs
 
 
@@ -147,34 +162,37 @@ def _parse_svg_len(val: str | None) -> float | None:
     return float(m.group(1)) if m else None
 
 
-def probe_media_dimensions(path: Path) -> tuple[float, float, str] | None:
-    """分流读取本地素材真实宽高：SVG 读 viewBox/width/height，位图走 Pillow。"""
-    suf = path.suffix.lower()
-    if suf == ".svg":
+def probe_media_dimensions(path: Path) -> tuple[str, float, float]:
+    """返回解码状态与尺寸；仅无固有尺寸的合法 SVG 留给浏览器核验。"""
+    if path.suffix.lower() == ".svg":
         try:
             root = ET.parse(path).getroot()
+            if root.tag not in ("svg", "{http://www.w3.org/2000/svg}svg"):
+                return "corrupt", 0, 0
+            sizes = [root.get(key) for key in ("width", "height")]
+            if any(v and re.fullmatch(r"[+-]?(?:0+(?:\.0*)?|\.0+)(?:%|[a-z]+)?", v.strip(), re.I) for v in sizes):
+                return "zero_size", 0, 0
             vb = root.attrib.get("viewBox") or root.attrib.get("viewbox")
-            if vb:
-                parts = re.split(r"[\s,]+", vb.strip())
-                if len(parts) == 4:
-                    w, h = float(parts[2]), float(parts[3])
-                    if w > 0 and h > 0:
-                        return (w, h, "svg")
-            w = _parse_svg_len(root.attrib.get("width"))
-            h = _parse_svg_len(root.attrib.get("height"))
-            if w and h and w > 0 and h > 0:
-                return (w, h, "svg")
-        except Exception:
-            return None
-        return None
+            if vb is not None:
+                x, y, w, h = map(float, re.split(r"[\s,]+", vb.strip()))
+                if not all(map(math.isfinite, (x, y, w, h))) or min(w, h) < 0:
+                    return "corrupt", 0, 0
+                return ("ok" if min(w, h) > 0 else "zero_size"), w, h
+            if sizes == [None, None]:
+                return "no_size", 0, 0
+            w, h = map(_parse_svg_len, sizes)
+            if w and h and all(map(math.isfinite, (w, h))):
+                return "ok", w, h
+        except (ET.ParseError, ValueError, OSError):
+            pass
+        return "corrupt", 0, 0
     try:
         with Image.open(path) as im:
+            im.load()
             w, h = im.size
-            if w > 0 and h > 0:
-                return (float(w), float(h), "bitmap")
-    except Exception:
-        return None
-    return None
+            return ("ok" if min(w, h) > 0 else "zero_size"), w, h
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return "corrupt", 0, 0
 
 
 def main() -> int:
@@ -321,22 +339,23 @@ def main() -> int:
                 p = resolve_local_ref(raw_ref, plan_path.parent)
                 if p is None:
                     continue
+                if p.suffix.lower() == ".gif":
+                    errors.append(f"[{bid}] 本地 GIF 请抽取确定静帧 PNG，或用 FFmpeg 原生拼装动图段：{p.name}")
+                    continue
                 if not p.exists():
                     errors.append(f"[{bid}] 引用的本地素材不存在：{p}")
                     continue
-                dims = probe_media_dimensions(p)
-                if dims is None:
-                    warnings.append(f"[{bid}] 无法解析素材尺寸（跳过横图比例校验）：{p.name}")
-                    if p.suffix.lower() == ".svg":
-                        unique_svg_media.add(str(p))
-                    else:
-                        unique_bitmap_media.add(str(p))
+                status, w, h = probe_media_dimensions(p)
+                if status in ("zero_size", "corrupt"):
+                    errors.append(f"[{bid}] 素材损坏或零尺寸（{status}）：{p.name}")
                     continue
-                w, h, mtype = dims
-                if mtype == "svg":
+                if p.suffix.lower() == ".svg":
                     unique_svg_media.add(str(p))
                 else:
                     unique_bitmap_media.add(str(p))
+                if status == "no_size":
+                    warnings.append(f"[{bid}] SVG 未声明尺寸，须在舞台核验解码：{p.name}")
+                    continue
 
                 if aspect == "3:4" and kind == "media-zoom" and b.get("imageFit") == "contain":
                     ar = w / max(1.0, h)
@@ -381,7 +400,7 @@ def main() -> int:
         print(f"⚠ {w}")
 
     if errors:
-        print(f"❌ 静态质检未通过（{len(errors)} 项问题）：", file=sys.stderr)
+        print(f"❌ 静态质检未通过（{len(errors)} 项问题，有效素材：位图 {len(unique_bitmap_media)} / SVG {len(unique_svg_media)}）：", file=sys.stderr)
         for err in errors:
             print(f"  - {err}", file=sys.stderr)
         return 1

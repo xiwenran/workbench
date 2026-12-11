@@ -230,7 +230,7 @@
     const mouthStroke = dock.querySelector('[data-role="mouth-stroke"]');
 
     function getRawEnv(t) {
-      if (!env.length) return 0.32 + 0.18 * Math.sin(t * 7.5);
+      if (!env.length) return 0.0;
       const baseIdx = Math.floor((t + 0.07) * envFps);
       const i0 = clamp(baseIdx, 0, env.length - 1);
       const i1 = clamp(baseIdx + 1, 0, env.length - 1);

@@ -346,7 +346,8 @@
         /* 新拍型 1：crop-callout（横图聚焦裁剪撑满 + 局部高光框，根治 3:4 邮票病） */
         .ks-crop-stage { width: ${isPortrait ? 944 : 1380}px; display: flex; flex-direction: column; align-items: stretch; gap: ${isPortrait ? 30 : 26}px; }
         .ks-crop-frame { width: 100%; height: ${isPortrait ? 740 : 540}px; border-radius: 32px; overflow: hidden; position: relative; }
-        .ks-crop-img { width: 100%; height: 100%; object-fit: cover; display: block; will-change: transform; }
+        .ks-crop-canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+        .ks-crop-img { width: 100%; height: 100%; display: block; }
         .ks-crop-focus { position: absolute; border-radius: 18px; pointer-events: none; box-shadow: 0 0 0 9999px rgba(7, 8, 11, 0.42); opacity: 0; }
         .ks-crop-badge { position: absolute; top: 12px; left: 12px; padding: 7px 16px; border-radius: 999px; font-size: 21px; font-weight: 700; color: #FFFFFF; white-space: nowrap; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22); }
         .ks-crop-caption { text-align: left; padding: 0 8px; }
@@ -543,16 +544,16 @@
         `;
       } else if (beat.kind === 'crop-callout') {
         const fr = beat.focusRect || null;
-        const focusX = fr ? clamp((fr.x + fr.w / 2) * 100, 0, 100) : Number(beat.focusX != null ? beat.focusX : 50);
-        const focusY = fr ? clamp((fr.y + fr.h / 2) * 100, 0, 100) : Number(beat.focusY != null ? beat.focusY : 45);
         const boxHtml = fr
           ? `<div class="ks-crop-focus" data-role="crop-focus" style="left:${(fr.x * 100).toFixed(2)}%; top:${(fr.y * 100).toFixed(2)}%; width:${(fr.w * 100).toFixed(2)}%; height:${(fr.h * 100).toFixed(2)}%; border:4px solid ${ac.hex};">${beat.calloutLabel ? `<div class="ks-crop-badge" style="background:${ac.hex};">${escapeHtml(beat.calloutLabel)}</div>` : ''}</div>`
           : '';
         inner.innerHTML = `
           <div class="ks-crop-stage">
             <div class="ks-crop-frame" style="background:${beat.imageBg || th.surface}; box-shadow:${th.shadow};">
-              <img class="ks-crop-img" data-role="crop-img" src="${escapeHtml(beat.image || '')}" style="object-position:${focusX.toFixed(1)}% ${focusY.toFixed(1)}%; transform-origin:${focusX.toFixed(1)}% ${focusY.toFixed(1)}%;" alt="" />
-              ${boxHtml}
+              <div class="ks-crop-canvas">
+                <img class="ks-crop-img" data-role="crop-img" src="${escapeHtml(beat.image || '')}" alt="" />
+                ${boxHtml}
+              </div>
             </div>
             <div class="ks-crop-caption" data-role="lag">
               <div class="ks-crop-title" style="color:${th.ink};">${escapeHtml(beat.title || '')}</div>
@@ -919,13 +920,31 @@
         const zoomFrom = Number(beat.zoomFrom != null ? beat.zoomFrom : 1.0);
         const zoomTo = Number(beat.zoomTo != null ? beat.zoomTo : (beat.focusRect ? 1.24 : 1.32));
         const pushE = EASE.expoInOut(invLerp(0.28, 1.15, stageT));
-        if (img) {
-          img.style.transform = `scale(${lerp(zoomFrom, zoomTo, pushE).toFixed(4)})`;
-        }
+        const canvas = img.parentElement;
+        const frame = canvas.parentElement;
+        const fw = frame.clientWidth, fh = frame.clientHeight;
+        const nw = img.naturalWidth || fw, nh = img.naturalHeight || fh;
+        const cover = Math.max(fw / nw, fh / nh);
+        const rw = nw * cover, rh = nh * cover;
+        const fr = beat.focusRect;
+        const maxZoom = fr ? Math.min(fw * 0.9 / Math.max(1, fr.w * rw), fh * 0.9 / Math.max(1, fr.h * rh)) : Infinity;
+        const zoom = Math.min(lerp(zoomFrom, zoomTo, pushE), maxZoom);
+        const cx = fr ? fr.x + fr.w / 2 : (beat.focusX ?? 50) / 100;
+        const cy = fr ? fr.y + fr.h / 2 : (beat.focusY ?? 45) / 100;
+        const offset = (size, scaled, center) => scaled < size
+          ? (size - scaled) / 2 : clamp(size / 2 - center * scaled, size - scaled, 0);
+        canvas.style.width = `${rw}px`;
+        canvas.style.height = `${rh}px`;
+        canvas.style.transform = `translate3d(${offset(fw, rw * zoom, cx)}px, ${offset(fh, rh * zoom, cy)}px, 0) scale(${zoom})`;
         if (box) {
           const pBox = clamp(spring(Math.max(0, stageT - 0.52), 'snappy'), 0, 1);
           box.style.opacity = String(pBox.toFixed(3));
-          box.style.transform = `scale(${lerp(1.08, 1.0, pBox).toFixed(4)})`;
+          box.style.borderWidth = `${4 / zoom}px`;
+          const badge = box.querySelector('.ks-crop-badge');
+          if (badge) {
+            badge.style.transformOrigin = '0 0';
+            badge.style.transform = `scale(${1 / zoom})`;
+          }
         }
       } else if (beat.kind === 'left-anchor') {
         const anc = el.querySelector('[data-role="la-anchor"]');
@@ -1077,6 +1096,43 @@
       return ox > p && oy > p ? { ox: Math.round(ox), oy: Math.round(oy) } : null;
     }
 
+    // 切页只有平移、等比缩放与三种凸遮罩。用同一块屏幕交区判断露出和完全遮挡。
+    function intersect(a, b) {
+      const left = Math.max(a.left, b.left), right = Math.min(a.right, b.right);
+      const top = Math.max(a.top, b.top), bottom = Math.min(a.bottom, b.bottom);
+      return right > left && bottom > top ? { left, right, top, bottom } : null;
+    }
+
+    function layerRegion(el) {
+      const rect = el.getBoundingClientRect();
+      const clip = el.style.clipPath;
+      if (clip.startsWith('circle(')) {
+        const [radius, x, y] = clip.match(/[+-]?[\d.]+/g).map(Number);
+        return {rect, circle: {x: rect.left + rect.width * x / 100, y: rect.top + rect.height * y / 100,
+          r: Math.hypot(rect.width, rect.height) / Math.SQRT2 * radius / 100}};
+      }
+      if (clip.startsWith('inset(')) {
+        const [top, right = top, bottom = top, left = right] = clip.match(/[+-]?[\d.]+/g).map(Number);
+        return {rect: {left: rect.left + rect.width * left / 100, top: rect.top + rect.height * top / 100,
+          right: rect.right - rect.width * right / 100, bottom: rect.bottom - rect.height * bottom / 100}};
+      }
+      return {rect};
+    }
+
+    function visiblePart(rect, region, cover) {
+      const area = intersect(rect, region.rect);
+      if (!area) return null;
+      const c = region.circle;
+      if (c && Math.hypot(clamp(c.x, area.left, area.right) - c.x, clamp(c.y, area.top, area.bottom) - c.y) >= c.r) return null;
+      if (cover) {
+        const r = cover.rect, k = cover.circle;
+        const within = area.left >= r.left && area.right <= r.right && area.top >= r.top && area.bottom <= r.bottom;
+        if (within && (!k || Math.hypot(Math.max(k.x - area.left, area.right - k.x),
+          Math.max(k.y - area.top, area.bottom - k.y)) <= k.r)) return null;
+      }
+      return area;
+    }
+
     function inspect(seconds) {
       seek(seconds);
       const warnings = [];
@@ -1092,8 +1148,25 @@
       const avRect = avatarVisible ? avatarRig.getDockRect() : null;
       let checkedNodes = 0;
 
-      // 过渡中间帧允许越界飞入，只对落稳后的稳态帧检查安全区、字号与小人碰撞
-      if (currIdx === 0 || local >= transDur) {
+      const transition = currIdx > 0 && local < transDur;
+      const screen = {left: 0, top: 0, right: spec.width, bottom: spec.height};
+      const front = layerRegion(activeNode.el);
+      const bg = getComputedStyle(activeNode.el).backgroundColor;
+      const opaque = Number(activeNode.el.style.opacity) === 1 && bg.startsWith('rgb(');
+      for (const layer of transition ? [beatNodes[currIdx - 1], activeNode] : [activeNode]) {
+        if (Number(layer.el.style.opacity) < 0.15) continue;
+        const old = layer !== activeNode;
+        const region = old ? layerRegion(layer.el) : front;
+        const cover = old && opaque ? front : null;
+        if (!visiblePart(screen, region, cover)) continue;
+        for (const img of layer.el.querySelectorAll('img[src]')) {
+          if (!img.getAttribute('src') || !img.checkVisibility({opacityProperty: true, visibilityProperty: true})) continue;
+          if (!img.complete || img.naturalWidth === 0) {
+            const bounds = img.getBoundingClientRect();
+            const area = bounds.width && bounds.height ? intersect(bounds, screen) : screen;
+            if (area && visiblePart(area, region, cover)) warnings.push(`素材解码失败或空白：${img.getAttribute('src')}`);
+          }
+        }
         const beatPadBottom = activeNode.el.classList.contains('has-avatar-portrait')
           ? Math.max(padBottom, 344)
           : padBottom;
@@ -1101,39 +1174,32 @@
         const usableH = safeBottomY - spec.safeTop;
         let minTop = Infinity;
         let maxBottom = -Infinity;
-        let targets = Array.from(activeNode.el.querySelectorAll(
+        const targets = layer.beat.kind === 'custom' ? Array.from(layer.inner.children) : Array.from(layer.el.querySelectorAll(
           '.ks-hero-line, .ks-panel, .ks-metrics, .ks-steps, .ks-media-stage, .ks-compare, .ks-fan-wrap, .ks-media-caption, .ks-fullbleed-content, .ks-crop-stage, .ks-left-stage, .ks-spot-stage, .ks-ba-stage'
         ));
-        if (activeNode.beat.kind === 'custom' && targets.length === 0) {
-          targets = Array.from(activeNode.inner.children);
-        }
         targets.forEach(node => {
           const rect = node.getBoundingClientRect();
           if (rect.width < 1 || rect.height < 1) return;
+          if (!node.checkVisibility({opacityProperty: true, visibilityProperty: true})) return;
+          const onscreen = intersect(rect, screen);
+          if (transition && !(onscreen && visiblePart(onscreen, region, cover))) return;
           checkedNodes += 1;
+          const overlap = avRect && onscreen && intersect(onscreen, avRect);
+          if (overlap && visiblePart(overlap, region, cover)) {
+            const ov = rectsOverlap(overlap, avRect, 8);
+            if (ov) warnings.push(`小人挂件压住主内容(重叠 ${ov.ox}x${ov.oy}px)`);
+          }
+          if (transition) return;
           minTop = Math.min(minTop, rect.top);
           maxBottom = Math.max(maxBottom, rect.bottom);
           if (rect.left < spec.safeX - 8) warnings.push(`左越安全区(${Math.round(rect.left)}px < ${spec.safeX}px)`);
           if (rect.right > spec.width - spec.safeX + 8) warnings.push(`右越安全区(${Math.round(rect.right)}px > ${spec.width - spec.safeX}px)`);
           if (rect.top < spec.safeTop - 22) warnings.push(`上越安全区(${Math.round(rect.top)}px < ${spec.safeTop}px)`);
           if (rect.bottom > spec.height - padBottom + 10) warnings.push(`下探安全底线(${Math.round(rect.bottom)}px > ${spec.height - padBottom}px)`);
-          if (avRect) {
-            const ov = rectsOverlap(rect, avRect, 8);
-            if (ov) {
-              warnings.push(`小人挂件压住主内容(重叠 ${ov.ox}x${ov.oy}px)`);
-            }
-          }
         });
-        if (avRect && subWrap.style.display !== 'none') {
-          const subRect = subPill.getBoundingClientRect();
-          const ovSub = rectsOverlap(subRect, avRect, 6);
-          if (ovSub) {
-            warnings.push(`小人挂件压住底部字幕(重叠 ${ovSub.ox}x${ovSub.oy}px)`);
-          }
-        }
         // 3:4 竖屏上下空洞检测（排除纯大字呼吸镜与满幅大图）
         const exemptKinds = new Set(['inline-switch', 'media-hero', 'seal', 'custom']);
-        if (isPortrait && !exemptKinds.has(activeNode.beat.kind) && minTop < maxBottom && usableH > 0) {
+        if (!transition && isPortrait && !exemptKinds.has(activeNode.beat.kind) && minTop < maxBottom && usableH > 0) {
           const fillRatio = (maxBottom - minTop) / usableH;
           const topGap = Math.round(minTop - spec.safeTop);
           const bottomGap = Math.round(safeBottomY - maxBottom);
@@ -1143,6 +1209,10 @@
         }
       }
 
+      if (avRect && subWrap.style.display !== 'none') {
+        const ov = rectsOverlap(subPill.getBoundingClientRect(), avRect, 6);
+        if (ov) warnings.push(`小人挂件压住底部字幕(重叠 ${ov.ox}x${ov.oy}px)`);
+      }
       const texts = activeNode.el.querySelectorAll('.ks-hero-line, .ks-ui-title, .ks-ui-desc, .ks-step-title, .ks-step-desc, .ks-metric-k, .ks-media-headline, .ks-compare-head, .ks-crop-title, .ks-left-title, .ks-spot-title, .ks-ba-quote');
       texts.forEach(node => {
         const fs = parseFloat(getComputedStyle(node).fontSize || '0');

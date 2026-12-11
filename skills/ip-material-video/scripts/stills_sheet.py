@@ -96,6 +96,7 @@ async def capture_sheet(
     out_path: Path,
     cols: int,
     per_page: int = 9,
+    max_dur: float | None = None,
 ) -> dict:
     aspect = plan.get("aspect", "3:4")
     w, h = ASPECT_DIMENSIONS.get(aspect, (1080, 1440))
@@ -106,6 +107,25 @@ async def capture_sheet(
     all_warnings: list[str] = []
     total_checked_nodes = 0
     avatar_visible_frames = 0
+    avatar = plan.get("avatar") or {}
+    visible_segments = [s for s in avatar.get("segments", []) if avatar.get("enabled") and s.get("visible")]
+
+    def expects_avatar(t):
+        return any(s["start"] <= t < s["end"] for s in visible_segments)
+
+    probes = set()
+    for beat in (plan.get("beats") or [])[1:]:
+        start, end = beat["start"], beat["end"]
+        t = round(start + min(0.18, (end - start) * 0.12), 2)
+        transition_end = min(end, start + float(beat.get("transitionDur") or 0.50))
+        if max_dur is not None:
+            transition_end = min(transition_end, max_dur)
+        for segment in visible_segments:
+            lo, hi = max(start, segment["start"]), min(transition_end, segment["end"])
+            if lo < hi:
+                probes.add(t if lo <= t < hi else (lo + hi) / 2)
+    tile_times = set(times)
+    sampled = sorted(tile_times | probes)
 
     async with async_playwright() as pw:
         try:
@@ -120,7 +140,8 @@ async def capture_sheet(
         await page.goto(html_uri, wait_until="load")
         await page.wait_for_function("() => window.__ready === true", timeout=10000)
 
-        for sec in times:
+        has_inspect = await page.evaluate("() => typeof window.__inspect === 'function'")
+        for sec in sampled:
             info = await page.evaluate(
                 """async (t) => {
                     if (typeof window.__inspect === 'function') return window.__inspect(t);
@@ -129,18 +150,26 @@ async def capture_sheet(
                 }""",
                 float(sec),
             )
-            await page.evaluate("() => { void document.body.offsetHeight; return Promise.race([new Promise(r => requestAnimationFrame(r)), new Promise(r => setTimeout(r, 16))]); }")
-            raw = await page.screenshot(type="jpeg", quality=88)
-            img = Image.open(io.BytesIO(raw)).convert("RGB")
             warns = info.get("warnings") or []
+            if not has_inspect:
+                warns.append("舞台未提供 window.__inspect（未核验）")
             total_checked_nodes += int(info.get("checkedNodes") or 0)
             if info.get("avatarVisible"):
                 avatar_visible_frames += 1
             for item in warns:
                 all_warnings.append(f"t={sec:.2f}s [{info.get('beatId')}] {item}")
-            tiles.append((sec, img, warns))
+            if sec in tile_times:
+                await page.evaluate("() => { void document.body.offsetHeight; return Promise.race([new Promise(r => requestAnimationFrame(r)), new Promise(r => setTimeout(r, 16))]); }")
+                raw = await page.screenshot(type="jpeg", quality=88)
+                img = Image.open(io.BytesIO(raw)).convert("RGB")
+                tiles.append((sec, img, warns))
 
         await browser.close()
+
+    if total_checked_nodes == 0:
+        all_warnings.append("未检测到任何有效主内容块（未核验）")
+    if any(expects_avatar(t) for t in sampled) and avatar_visible_frames == 0:
+        all_warnings.append("小人已启用且命中可见段，但运行态现身 0 帧（未核验）")
 
     # 按每页最多 per_page 帧分页拼装，确保每张联系表字迹清晰可读
     saved_pages: list[str] = []
@@ -159,6 +188,7 @@ async def capture_sheet(
         "out": saved_pages[0],
         "pages": saved_pages,
         "frames": len(tiles),
+        "sampled": len(sampled),
         "checked_nodes": total_checked_nodes,
         "avatar_frames": avatar_visible_frames,
         "elapsed_sec": round(time.time() - t0, 2),
@@ -185,7 +215,7 @@ def main() -> int:
     else:
         times = pick_default_times(plan, count=args.count, include_transitions=args.include_transitions, max_dur=args.max_dur)
 
-    res = asyncio.run(capture_sheet(Path(args.html), plan, times, Path(args.out), args.cols, per_page=args.per_page))
+    res = asyncio.run(capture_sheet(Path(args.html), plan, times, Path(args.out), args.cols, per_page=args.per_page, max_dur=args.max_dur))
     pages_str = " / ".join(res["pages"])
     print(f"联系表已生成：{pages_str}（共 {res['frames']} 帧 / {len(res['pages'])} 页，耗时 {res['elapsed_sec']}s）")
     if res["warnings"]:
@@ -194,7 +224,7 @@ def main() -> int:
             print(f"  - {w}", file=sys.stderr)
         return 2
     print(
-        f"✅ 运行态预检通过｜采样 {res['frames']} 帧｜核验内容块 {res['checked_nodes']} 处｜"
+        f"✅ 运行态预检通过｜采样 {res['sampled']} 帧｜核验内容块 {res['checked_nodes']} 处｜"
         f"小人现身 {res['avatar_frames']} 帧｜0 越界 / 0 压字幕 / 0 压小人"
     )
     return 0

@@ -1,24 +1,26 @@
 # 动作与转场速查表（144 动效库 `animation-effects`）
 
-本 Skill 共享仓库级 **144 动效库（`<本Skill>/../../vendor/animation-effects/`，6 大包：`motion` / `camera` / `ui` / `lp` / `photo` / `motion2`）**。写分镜与渲染代码时，通过 CLI 按语义检索并移植真实源码或精确曲线；所有 SFX 响度统一交由 [production.md](production.md) 中的 `sfx_mixer.py`（10 类三级轻柔响度）控制，不在分镜中手写分贝值。
+本 Skill 共享仓库级 **144 动效库（6 大包：`motion` / `camera` / `ui` / `lp` / `photo` / `motion2`）**。写分镜与渲染代码时，通过 CLI 按语义检索并移植真实源码或精确曲线；所有 SFX 响度统一交由 [production.md](production.md) 中的 `sfx_mixer.py`（10 类三级轻柔响度）控制，不在分镜中手写分贝值。
 
 ## 0. 标准调用流程
 
+从 IP 内容项目根目录执行。
+
 ```bash
 # 按语义检索候选动效（支持中英文关键词）
-node <本Skill>/../../vendor/animation-effects/scripts/motion-prompt.mjs search "<场景词，如：对比 / 筛选 / 打字 / 拆解 / 切换>"
+node "$(realpath .agents/skills/ip-material-video)/../../vendor/animation-effects/scripts/motion-prompt.mjs" search "<场景词，如：对比 / 筛选 / 打字 / 拆解 / 切换>"
 
 # 按包浏览全部编号（motion / ui / lp / motion2 / camera / photo）
-node <本Skill>/../../vendor/animation-effects/scripts/motion-prompt.mjs list --pack ui
+node "$(realpath .agents/skills/ip-material-video)/../../vendor/animation-effects/scripts/motion-prompt.mjs" list --pack ui
 
 # 获取指定编号的完整规格、时序参数与 Canvas 2D 源码
-node <本Skill>/../../vendor/animation-effects/scripts/motion-prompt.mjs get 087
+node "$(realpath .agents/skills/ip-material-video)/../../vendor/animation-effects/scripts/motion-prompt.mjs" get 087
 
 # 获取对应包的共享 helper 与调色盘（多包共存时各自独立作用域）
-node <本Skill>/../../vendor/animation-effects/scripts/motion-prompt.mjs kit lp
+node "$(realpath .agents/skills/ip-material-video)/../../vendor/animation-effects/scripts/motion-prompt.mjs" kit lp
 ```
 
-> 移植原则（详见 `<本Skill>/../../vendor/animation-effects/references/porting.md`）：
+> 移植说明位于工作台仓库的 `vendor/animation-effects/references/porting.md`。
 > - Canvas 场景直接复用 `kit + get` 源码并保留 `// Motion Prompt #ID · MIT License` 注释；
 > - HTML/CSS/SVG 场景照搬 `get <id>` 的起止时间、缓动曲线与位移比例；
 > - **模块级挂载**：列表行、KPI 数字、标签、进度条、弹窗各自挂载微动效并写入 `events.json`，由 `sfx_mixer.py` 同步触发对应档位 SFX；
