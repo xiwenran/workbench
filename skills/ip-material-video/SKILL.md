@@ -21,7 +21,7 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
 
 1. **前置体检 ＋ 策略卡与真实素材搜集**
    - **分级体检（缺件即停）**：开工前可先跑 `python3 <本Skill>/scripts/build_video.py doctor` 核对核心必选与按需可选模块状态（`render` 入口也会自动按本次启用项体检，绝不误卡无旁白/无小人出片）。
-   - **读取策略卡（防切口与风控跑偏）**：先用 `capture.py read-current` 读取全局通用包装与风控底线（`~/Obsidian/PersonalWiki/认知/哲科性/商业认知演进与个人业务分析框架.md` 的 `common-strategy` 区）以及对应项目现行策略交接卡（如 `~/Obsidian/PersonalWiki/方案/内容产品/AI内容IP定位-确定版.md` 的 `strategy-card` 区）。
+   - **读取策略卡与语感样本库（防切口、风控与 AI 腔跑偏）**：先用 `capture.py read-current` 读取全局通用包装与风控底线（`~/Obsidian/PersonalWiki/认知/哲科性/商业认知演进与个人业务分析框架.md` 的 `common-strategy` 区）以及对应项目现行策略交接卡（如 `~/Obsidian/PersonalWiki/方案/内容产品/AI内容IP定位-确定版.md` 的 `strategy-card` 区）；起草口播与画面文案前，同步读取 `~/Obsidian/PersonalWiki/规范/写作方法论.md`（真人语感样本库与语感指纹），并锁定**目标用户具体处境卡**（具体给谁看、此刻正卡在什么动作、最怕踩什么坑）。
    - **真实素材优先搜集**：按选题大纲先去官网、GitHub、文档页及本机已有成片搜集高清界面图、演示视频/GIF 与实测画面。
    - **双画幅与双声画模式**：默认 **`1080×1440`（3:4 竖屏）**，横屏教程切 **`1920×1080`（16:9 横屏）**；有旁白优先本人连贯原声（AI 配音须整篇连贯且付费前先报价获批），无旁白纯配乐片不强塞字幕。
 
@@ -33,8 +33,8 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
      4. **本片绝对禁区**：3:4 竖屏严禁把 16:9 横图缩成 `media-zoom + contain` 居中邮票，必须改用 `crop-callout` 局部聚焦裁切或 `cover` 满宽展示。
 
 3. **按三级视觉素材落位 ＋ 12 种无框拍型与 144 动效轮换**
-   - **① 真实一手素材（首选）**：官网图/录屏、产品页、脱敏真机界面；横图走 `crop-callout`（支持 `focusRect` 局部聚焦＋高亮框），竖图/方图走 `media-zoom` 或 `multi-media`；需划蓝选字或圈注时用 macOS 原生 Vision OCR 提取坐标。
-   - **② 高定动态 UI 与信息结构（次选）**：在 `keynote_stage.js` 12 种无框拍型（`inline-switch` / `media-zoom` / `multi-media` / `split-compare` / `metric-tick` / `ui-press` / `flow-relay` / `media-hero` / `crop-callout` / `left-anchor` / `spotlight-list` / `before-after`）间轮换；复杂交互用 `node "$(realpath .agents/skills/ip-material-video)/../../vendor/animation-effects/scripts/motion-prompt.mjs" search / get / kit` 抽用 144 动效库源码挂入 `kind: "custom"`。
+   - **① 真实一手素材（首选）**：官网图/录屏、产品页、脱敏真机界面；横图走 `crop-callout`（支持 `focusRect` 单焦区或 `focusSteps: [{at, focusRect, calloutLabel}]` 多焦区平滑接力），竖图/方图走 `media-zoom`（单拍 `> 4.5s` 自动持续微推）或 `multi-media`；需划蓝选字或圈注时用 macOS 原生 Vision OCR 提取坐标。
+   - **② 高定动态 UI 与信息结构（次选）**：在 `keynote_stage.js` 12 种无框拍型（`inline-switch` / `media-zoom` / `multi-media` / `split-compare` / `metric-tick` / `ui-press` / `flow-relay` / `media-hero` / `crop-callout` / `left-anchor` / `spotlight-list` / `before-after`）间轮换；其中 `left-anchor` / `flow-relay` / `spotlight-list` 支持为每条填镜内秒数 `at` 精准卡口播推进，单拍 `> 6.5s` 必须配多段推进；复杂交互用 `node "$(realpath .agents/skills/ip-material-video)/../../vendor/animation-effects/scripts/motion-prompt.mjs" search / get / kit` 抽用 144 动效库源码挂入 `kind: "custom"`。
    - **③ 6 种双层自然切页 ＋ 防抢跑**：`ribbon-slide`、`iris-open`、`mask-wipe`、`morph-carry`、`camera-pan`、`zoom-through`（限 1 次）相邻禁重；镜内微动效基于切页完成 65% 后的 `stageT` 阶梯展开。
 
 4. **两步总控出样 ＋ 双闸门校验 ＋ 独立盲审（先 1 后 N）**
@@ -42,7 +42,7 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
      `python3 <本Skill>/scripts/build_video.py prep --audio narration.mp3 --out-dir ./video`
    - **Step B · 全片联系表预检 ＋ 短样真机验货（同一份 `plan.json`）**：
      - 联系表先过双闸门：`python3 <本Skill>/scripts/build_video.py render --plan plan.json --out-dir ./video --audio narration.wav --brief ../brief.md --avatar auto --sheet-only`
-     - `lint_flow.py`（静态闸门）自动拦住：相邻撞切页、相邻撞拍型、单拍型超上限、3:4 横图邮票（位图 Pillow ＋ SVG `viewBox` 分流解析）、单屏超 3 组、字幕重合 ≥60%；
+     - `lint_flow.py`（静态闸门）自动拦住：相邻撞切页、相邻撞拍型、单拍型超上限、`> 6.5s` 且无多段推进的纯静态拍、3:4 横图邮票（位图 Pillow ＋ SVG `viewBox` 分流解析）、单屏超 3 组、字幕重合 ≥60%；
      - `stills_sheet.py`（运行态闸门）基于 `window.__inspect(t)` 自动验真并签发：采样帧数、核验内容块数、小人现身帧数、0 越界 / 0 压字幕 / 0 压小人；
      - **打破「自己查自己」独立盲审**：联系表生成后，交付前可调起干净只读 `research` 子代理（或独立审查会话），**仅喂「选题目标 ＋ 联系表 `sheet-*.png` ＋ 6 项硬伤清单」**（不传创作辩护理由），专挑撞型、蚂蚁字、压小人、字幕重复。
      - **先 1 后 N 短样与精渲**：同日多选题生产先磨透第 1 条（出覆盖开头小人与关键连续镜段的 15–28s `--draft` 短样，确认后再扩全片去掉 `--draft` 跑最后 1 次 1080p30 精渲）；换配乐走 `build_video.py remux-audio` 1 秒无损换轨。
@@ -56,4 +56,5 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
 - **纯净无框 ＋ 3 原则防失控**：零顶部细条、零 `01 / xxx` 眉标角标、零实线外框、全片圆角胶囊最多 1 镜；单屏核心重点 ≤ 3 组、相邻两拍禁同内置拍型、3:4 竖屏禁横图居中缩邮票。
 - **双闸门职责清晰**：`lint_flow.py` 只签发静态结构与素材比例回执；越界、压字幕、压小人零碰撞只认 `stills_sheet.py` 运行态实测回执。
 - **防字糊与禁 Base64**：可读细节 DOM 严禁 3D 倾斜与底叠 `<canvas>`，非激活拍严格 `display: none`；图片一律用本地路径，严禁 Base64 内联。
+- **结尾干脆收束（去 AI 互动套路）**：讲完核心落点直接收束，口播、尾镜画面与发布文案**默认禁止硬塞「评论区说说 XXX / 评论区告诉我」类互动尾句**（仅用户明确要求时写）。
 - **声音与来源诚实**：有旁白优先本人连贯原声并走 `sfx_mixer.py` 混音；密钥与私人音色编号不入工程；真实截图、录屏与 AI 图分别标注，如实汇报已验与未验范围。

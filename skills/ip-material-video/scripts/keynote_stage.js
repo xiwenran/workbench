@@ -349,7 +349,7 @@
         .ks-crop-canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
         .ks-crop-img { width: 100%; height: 100%; display: block; }
         .ks-crop-focus { position: absolute; border-radius: 18px; pointer-events: none; box-shadow: 0 0 0 9999px rgba(7, 8, 11, 0.42); opacity: 0; }
-        .ks-crop-badge { position: absolute; top: 12px; left: 12px; padding: 7px 16px; border-radius: 999px; font-size: 21px; font-weight: 700; color: #FFFFFF; white-space: nowrap; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22); }
+        .ks-crop-badge { position: absolute; bottom: 100%; left: 0; padding: 7px 16px; border-radius: 999px; font-size: 21px; font-weight: 700; color: #FFFFFF; white-space: nowrap; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22); }
         .ks-crop-caption { text-align: left; padding: 0 8px; }
         .ks-crop-title { font-size: ${isPortrait ? 52 : 54}px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
         .ks-crop-sub { font-size: ${isPortrait ? 27 : 25}px; font-weight: 500; margin-top: 12px; line-height: 1.46; }
@@ -543,9 +543,12 @@
           </div>
         `;
       } else if (beat.kind === 'crop-callout') {
-        const fr = beat.focusRect || null;
-        const boxHtml = fr
-          ? `<div class="ks-crop-focus" data-role="crop-focus" style="left:${(fr.x * 100).toFixed(2)}%; top:${(fr.y * 100).toFixed(2)}%; width:${(fr.w * 100).toFixed(2)}%; height:${(fr.h * 100).toFixed(2)}%; border:4px solid ${ac.hex};">${beat.calloutLabel ? `<div class="ks-crop-badge" style="background:${ac.hex};">${escapeHtml(beat.calloutLabel)}</div>` : ''}</div>`
+        const initStep = Array.isArray(beat.focusSteps) && beat.focusSteps.length ? beat.focusSteps[0] : null;
+        const fr = (initStep && initStep.focusRect) || beat.focusRect || null;
+        const hasAnyBox = Boolean(fr || (Array.isArray(beat.focusSteps) && beat.focusSteps.some(s => s && s.focusRect)));
+        const initLabel = (initStep && initStep.calloutLabel != null ? initStep.calloutLabel : beat.calloutLabel) || '';
+        const boxHtml = hasAnyBox
+          ? `<div class="ks-crop-focus" data-role="crop-focus" style="left:${((fr ? fr.x : 0.1) * 100).toFixed(2)}%; top:${((fr ? fr.y : 0.1) * 100).toFixed(2)}%; width:${((fr ? fr.w : 0.8) * 100).toFixed(2)}%; height:${((fr ? fr.h : 0.8) * 100).toFixed(2)}%; border:4px solid ${ac.hex};"><div class="ks-crop-badge" data-role="crop-badge" style="background:${ac.hex};${initLabel ? '' : ' display:none;'}">${escapeHtml(initLabel)}</div></div>`
           : '';
         inner.innerHTML = `
           <div class="ks-crop-stage">
@@ -573,7 +576,7 @@
             ${beat.lead ? `<div class="ks-left-lead" data-role="lag" style="color:${th.inkSub};">${escapeHtml(beat.lead)}</div>` : ''}
             ${pts.length ? `<div class="ks-left-points">${pts.map((pt, pi) => `
               <div class="ks-left-point" data-role="la-pt-${pi}" style="background:${th.surface}; box-shadow:${th.shadow};">
-                <div class="ks-left-bar" style="background:${pi === 0 ? ac.hex : th.inkMute};"></div>
+                <div class="ks-left-bar" data-role="la-bar-${pi}" style="background:${pi === 0 ? ac.hex : th.inkMute};"></div>
                 <div>
                   <div class="ks-left-pt-label" style="color:${th.ink};">${escapeHtml(pt.label || pt.title || '')}</div>
                   ${pt.text || pt.desc ? `<div class="ks-left-pt-text" style="color:${th.inkSub};">${escapeHtml(pt.text || pt.desc || '')}</div>` : ''}
@@ -686,7 +689,8 @@
       const beatDur = Math.max(0.2, beat.end - beat.start);
       const transDur = Number(beat.transitionDur || 0.50);
       // 根治抢跑：镜内逐渐特效一律从切页基本完成（65% 处）才正式起演，确保观众完整看到每一步递进
-      const stageT = Math.max(0, local - (isFirstBeat ? 0.08 : transDur * 0.65));
+      const stageDelay = isFirstBeat ? 0.08 : transDur * 0.65;
+      const stageT = Math.max(0, local - stageDelay);
 
       const lagEl = el.querySelector('[data-role="lag"]');
       if (lagEl) {
@@ -721,12 +725,27 @@
       } else if (beat.kind === 'media-zoom') {
         const img = el.querySelector('[data-role="media-img"]');
         if (img) {
-          const pushStart = Number(beat.pushStart != null ? beat.pushStart : 0.45);
-          const pushDur = Number(beat.pushDur != null ? beat.pushDur : 0.85);
-          const pushE = EASE.expoInOut(invLerp(pushStart, pushStart + pushDur, stageT));
-          const imgScale = lerp(beat.imgZoomFrom || 1.0, beat.imgZoomTo || 1.56, pushE);
-          const imgX = lerp(0, beat.imgPanX || 0, pushE);
-          const imgY = lerp(0, beat.imgPanY || -32, pushE);
+          const isLongZoom = beatDur > 4.5 && beat.pushDur == null;
+          let pushE;
+          let zFrom = Number(beat.imgZoomFrom != null ? beat.imgZoomFrom : 1.0);
+          let zTo = Number(beat.imgZoomTo != null ? beat.imgZoomTo : (isLongZoom ? 1.12 : 1.56));
+          let panX = Number(beat.imgPanX || 0);
+          let panY = beat.imgPanY != null ? Number(beat.imgPanY) : (isLongZoom ? -16 : -32);
+          if (isLongZoom) {
+            const pushStart = Number(beat.pushStart != null ? beat.pushStart : 0.0);
+            const pushDur = Math.max(1.2, beatDur - stageDelay - pushStart);
+            const u = invLerp(pushStart, pushStart + pushDur, stageT);
+            pushE = 0.35 * EASE.cubicOut(u) + 0.65 * u;
+            if (Math.abs(zTo - zFrom) < 0.06) zTo = zFrom + 0.08;
+            if (panX === 0 && panY === 0) panY = -16;
+          } else {
+            const pushStart = Number(beat.pushStart != null ? beat.pushStart : 0.45);
+            const pushDur = Number(beat.pushDur != null ? beat.pushDur : 0.85);
+            pushE = EASE.expoInOut(invLerp(pushStart, pushStart + pushDur, stageT));
+          }
+          const imgScale = lerp(zFrom, zTo, pushE);
+          const imgX = lerp(0, panX, pushE);
+          const imgY = lerp(0, panY, pushE);
           img.style.transform = `translate3d(${imgX.toFixed(1)}px, ${imgY.toFixed(1)}px, 0) scale(${imgScale.toFixed(4)})`;
         }
       } else if (beat.kind === 'multi-media') {
@@ -901,49 +920,225 @@
         });
       } else if (beat.kind === 'flow-relay') {
         const steps = Array.isArray(beat.steps) ? beat.steps.slice(0, 3) : [];
+        const hasExplicitAt = steps.some(st => st && st.at != null);
         const stepGap = Math.min(0.45, ((beatDur - transDur * 0.65) * 0.55) / Math.max(1, steps.length));
+        const triggers = steps.map((st, si) =>
+          hasExplicitAt && st && st.at != null
+            ? Math.max(stageDelay, Number(st.at))
+            : stageDelay + 0.06 + si * stepGap
+        );
+        let activeIdx = -1;
+        if (hasExplicitAt) {
+          triggers.forEach((trAt, si) => {
+            if (local >= trAt) activeIdx = si;
+          });
+        }
         steps.forEach((_, si) => {
-          const activeAt = 0.06 + si * stepGap;
-          const on = clamp(spring(Math.max(0, stageT - activeAt), 'snappy'), 0, 1);
+          const on = hasExplicitAt
+            ? clamp(spring(Math.max(0, local - triggers[si]), 'snappy'), 0, 1)
+            : clamp(spring(Math.max(0, stageT - (0.06 + si * stepGap)), 'snappy'), 0, 1);
           const row = el.querySelector(`[data-role="step-${si}"]`);
           const num = el.querySelector(`[data-role="step-num-${si}"]`);
           if (row && num) {
-            row.style.opacity = String(lerp(0.20, 1.0, on).toFixed(3));
-            row.style.transform = `translateX(${lerp(44, 0, on).toFixed(1)}px)`;
-            num.style.background = on > 0.5 ? accent.hex : theme.surfaceSoft;
-            num.style.color = on > 0.5 ? '#FFFFFF' : theme.inkSub;
+            if (hasExplicitAt) {
+              const isActive = si === activeIdx;
+              const isPast = activeIdx > si;
+              const targetOp = isActive ? 1.0 : (isPast ? 0.78 : 0.20);
+              row.style.opacity = String(lerp(0.20, targetOp, on).toFixed(3));
+              row.style.transform = `translateX(${lerp(44, isActive ? 8 : 0, on).toFixed(1)}px) scale(${isActive ? 1.015 : 1.0})`;
+              num.style.background = isActive ? accent.hex : (isPast ? accent.soft : theme.surfaceSoft);
+              num.style.color = isActive ? '#FFFFFF' : (isPast ? accent.hex : theme.inkSub);
+            } else {
+              row.style.opacity = String(lerp(0.20, 1.0, on).toFixed(3));
+              row.style.transform = `translateX(${lerp(44, 0, on).toFixed(1)}px)`;
+              num.style.background = on > 0.5 ? accent.hex : theme.surfaceSoft;
+              num.style.color = on > 0.5 ? '#FFFFFF' : theme.inkSub;
+            }
           }
         });
       } else if (beat.kind === 'crop-callout') {
         const img = el.querySelector('[data-role="crop-img"]');
         const box = el.querySelector('[data-role="crop-focus"]');
+        const badge = box ? (box.querySelector('[data-role="crop-badge"]') || box.querySelector('.ks-crop-badge')) : null;
         const zoomFrom = Number(beat.zoomFrom != null ? beat.zoomFrom : 1.0);
-        const zoomTo = Number(beat.zoomTo != null ? beat.zoomTo : (beat.focusRect ? 1.24 : 1.32));
-        const pushE = EASE.expoInOut(invLerp(0.28, 1.15, stageT));
         const canvas = img.parentElement;
         const frame = canvas.parentElement;
         const fw = frame.clientWidth, fh = frame.clientHeight;
         const nw = img.naturalWidth || fw, nh = img.naturalHeight || fh;
         const cover = Math.max(fw / nw, fh / nh);
         const rw = nw * cover, rh = nh * cover;
-        const fr = beat.focusRect;
-        const maxZoom = fr ? Math.min(fw * 0.9 / Math.max(1, fr.w * rw), fh * 0.9 / Math.max(1, fr.h * rh)) : Infinity;
-        const zoom = Math.min(lerp(zoomFrom, zoomTo, pushE), maxZoom);
-        const cx = fr ? fr.x + fr.w / 2 : (beat.focusX ?? 50) / 100;
-        const cy = fr ? fr.y + fr.h / 2 : (beat.focusY ?? 45) / 100;
         const offset = (size, scaled, center) => scaled < size
           ? (size - scaled) / 2 : clamp(size / 2 - center * scaled, size - scaled, 0);
-        canvas.style.width = `${rw}px`;
-        canvas.style.height = `${rh}px`;
-        canvas.style.transform = `translate3d(${offset(fw, rw * zoom, cx)}px, ${offset(fh, rh * zoom, cy)}px, 0) scale(${zoom})`;
-        if (box) {
-          const pBox = clamp(spring(Math.max(0, stageT - 0.52), 'snappy'), 0, 1);
-          box.style.opacity = String(pBox.toFixed(3));
-          box.style.borderWidth = `${4 / zoom}px`;
-          const badge = box.querySelector('.ks-crop-badge');
-          if (badge) {
-            badge.style.transformOrigin = '0 0';
-            badge.style.transform = `scale(${1 / zoom})`;
+        const rawSteps = Array.isArray(beat.focusSteps) ? beat.focusSteps.filter(Boolean) : [];
+        if (rawSteps.length > 0) {
+          const stepStates = rawSteps
+            .map((st, idx) => {
+              const fr = st.focusRect || beat.focusRect || null;
+              const maxZoom = fr ? Math.min(fw * 0.9 / Math.max(1, fr.w * rw), fh * 0.9 / Math.max(1, fr.h * rh)) : Infinity;
+              const autoZoom = fr ? Math.min(fw * 0.78 / Math.max(1, fr.w * rw), fh * 0.78 / Math.max(1, fr.h * rh)) : 1.24;
+              const wantedZoom = st.zoomTo != null
+                ? Number(st.zoomTo)
+                : (st.zoom != null ? Number(st.zoom) : Math.max(Number(beat.zoomTo != null ? beat.zoomTo : 1.24), Math.min(autoZoom, 2.0)));
+              const zoom = Math.min(wantedZoom, maxZoom);
+              return {
+                at: Math.max(stageDelay, Number(st.at != null ? st.at : idx * 2.5)),
+                origAt: Number(st.at != null ? st.at : idx * 2.5),
+                fr,
+                maxZoom,
+                zoom,
+                cx: fr ? fr.x + fr.w / 2 : (st.focusX ?? beat.focusX ?? 50) / 100,
+                cy: fr ? fr.y + fr.h / 2 : (st.focusY ?? beat.focusY ?? 45) / 100,
+                label: st.calloutLabel != null ? String(st.calloutLabel) : '',
+                order: idx,
+              };
+            })
+            .sort((a, b) => (a.origAt - b.origAt) || (a.order - b.order));
+
+          let currIdx = 0;
+          for (let i = 1; i < stepStates.length; i++) {
+            if (local >= stepStates[i].at) currIdx = i;
+          }
+          const curr = stepStates[currIdx];
+          const segEnd = currIdx + 1 < stepStates.length ? stepStates[currIdx + 1].at : beatDur;
+          const moveDur = Number(beat.stepMoveDur != null ? beat.stepMoveDur : 0.68);
+          let curZoom;
+          let curCx;
+          let curCy;
+          let curFr;
+          let curLabel = curr.label;
+          let labelOp = 1;
+
+          if (currIdx === 0) {
+            const e0 = EASE.expoInOut(invLerp(curr.at, curr.at + 0.72, local));
+            const holdU = invLerp(curr.at + 0.72, segEnd, local);
+            curZoom = Math.min(lerp(zoomFrom, curr.zoom, e0) + 0.035 * holdU, curr.maxZoom);
+            curCx = curr.cx;
+            curCy = curr.cy;
+            curFr = curr.fr;
+            labelOp = clamp(spring(Math.max(0, local - (curr.at + 0.24)), 'snappy'), 0, 1);
+          } else {
+            const prev = stepStates[currIdx - 1];
+            const u = EASE.expoInOut(invLerp(curr.at, curr.at + moveDur, local));
+            const holdU = invLerp(curr.at + moveDur, segEnd, local);
+            const prevEndZoom = Math.min(prev.zoom + 0.035, prev.maxZoom);
+            const limitZoom = u >= 0.99 ? curr.maxZoom : Math.max(prev.maxZoom, curr.maxZoom);
+            curZoom = Math.min(lerp(prevEndZoom, curr.zoom, u) + 0.035 * holdU, limitZoom);
+            curCx = lerp(prev.cx, curr.cx, u);
+            curCy = lerp(prev.cy, curr.cy, u);
+            if (prev.fr && curr.fr) {
+              curFr = {
+                x: lerp(prev.fr.x, curr.fr.x, u),
+                y: lerp(prev.fr.y, curr.fr.y, u),
+                w: lerp(prev.fr.w, curr.fr.w, u),
+                h: lerp(prev.fr.h, curr.fr.h, u),
+              };
+            } else {
+              curFr = curr.fr || prev.fr;
+            }
+            if (u < 0.35) {
+              curLabel = prev.label;
+              labelOp = clamp(1 - u / 0.35, 0, 1);
+            } else {
+              curLabel = curr.label;
+              labelOp = clamp((u - 0.35) / 0.45, 0, 1);
+            }
+          }
+
+          const tx = offset(fw, rw * curZoom, curCx);
+          const ty = offset(fh, rh * curZoom, curCy);
+          canvas.style.width = `${rw}px`;
+          canvas.style.height = `${rh}px`;
+          canvas.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${curZoom})`;
+          if (box) {
+            if (curFr) {
+              box.style.left = `${(curFr.x * 100).toFixed(2)}%`;
+              box.style.top = `${(curFr.y * 100).toFixed(2)}%`;
+              box.style.width = `${(curFr.w * 100).toFixed(2)}%`;
+              box.style.height = `${(curFr.h * 100).toFixed(2)}%`;
+              const pBox = clamp(spring(Math.max(0, local - (stepStates[0].at + 0.20)), 'snappy'), 0, 1);
+              box.style.opacity = String(pBox.toFixed(3));
+              box.style.borderWidth = `${4 / curZoom}px`;
+              if (badge) {
+                if (curLabel) {
+                  badge.style.display = '';
+                  badge.textContent = curLabel;
+                  badge.style.opacity = String(labelOp.toFixed(3));
+                  const boxTopInFrame = ty + curFr.y * rh * curZoom;
+                  const boxBottomInFrame = ty + (curFr.y + curFr.h) * rh * curZoom;
+                  if (boxTopInFrame >= 52) {
+                    badge.style.top = 'auto';
+                    badge.style.bottom = '100%';
+                    badge.style.left = '0';
+                    badge.style.right = 'auto';
+                    badge.style.transformOrigin = '0 100%';
+                    badge.style.transform = `translateY(${(-10 / curZoom).toFixed(2)}px) scale(${1 / curZoom})`;
+                  } else if (fh - boxBottomInFrame >= 52) {
+                    badge.style.top = '100%';
+                    badge.style.bottom = 'auto';
+                    badge.style.left = '0';
+                    badge.style.right = 'auto';
+                    badge.style.transformOrigin = '0 0';
+                    badge.style.transform = `translateY(${(10 / curZoom).toFixed(2)}px) scale(${1 / curZoom})`;
+                  } else {
+                    badge.style.top = `${(10 / curZoom).toFixed(2)}px`;
+                    badge.style.bottom = 'auto';
+                    badge.style.left = 'auto';
+                    badge.style.right = `${(10 / curZoom).toFixed(2)}px`;
+                    badge.style.transformOrigin = '100% 0';
+                    badge.style.transform = `scale(${1 / curZoom})`;
+                  }
+                } else {
+                  badge.style.display = 'none';
+                }
+              }
+            } else {
+              box.style.opacity = '0';
+            }
+          }
+        } else {
+          const zoomTo = Number(beat.zoomTo != null ? beat.zoomTo : (beat.focusRect ? 1.24 : 1.32));
+          const pushE = EASE.expoInOut(invLerp(0.28, 1.15, stageT));
+          const fr = beat.focusRect;
+          const maxZoom = fr ? Math.min(fw * 0.9 / Math.max(1, fr.w * rw), fh * 0.9 / Math.max(1, fr.h * rh)) : Infinity;
+          const drift = beatDur > 4.5 ? 0.035 * invLerp(1.15, Math.max(1.5, beatDur - stageDelay), stageT) : 0;
+          const zoom = Math.min(lerp(zoomFrom, zoomTo, pushE) + drift, maxZoom);
+          const cx = fr ? fr.x + fr.w / 2 : (beat.focusX ?? 50) / 100;
+          const cy = fr ? fr.y + fr.h / 2 : (beat.focusY ?? 45) / 100;
+          const tx = offset(fw, rw * zoom, cx);
+          const ty = offset(fh, rh * zoom, cy);
+          canvas.style.width = `${rw}px`;
+          canvas.style.height = `${rh}px`;
+          canvas.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${zoom})`;
+          if (box) {
+            const pBox = clamp(spring(Math.max(0, stageT - 0.52), 'snappy'), 0, 1);
+            box.style.opacity = String(pBox.toFixed(3));
+            box.style.borderWidth = `${4 / zoom}px`;
+            if (badge && fr) {
+              const boxTopInFrame = ty + fr.y * rh * zoom;
+              const boxBottomInFrame = ty + (fr.y + fr.h) * rh * zoom;
+              if (boxTopInFrame >= 52) {
+                badge.style.top = 'auto';
+                badge.style.bottom = '100%';
+                badge.style.left = '0';
+                badge.style.right = 'auto';
+                badge.style.transformOrigin = '0 100%';
+                badge.style.transform = `translateY(${(-10 / zoom).toFixed(2)}px) scale(${1 / zoom})`;
+              } else if (fh - boxBottomInFrame >= 52) {
+                badge.style.top = '100%';
+                badge.style.bottom = 'auto';
+                badge.style.left = '0';
+                badge.style.right = 'auto';
+                badge.style.transformOrigin = '0 0';
+                badge.style.transform = `translateY(${(10 / zoom).toFixed(2)}px) scale(${1 / zoom})`;
+              } else {
+                badge.style.top = `${(10 / zoom).toFixed(2)}px`;
+                badge.style.bottom = 'auto';
+                badge.style.left = 'auto';
+                badge.style.right = `${(10 / zoom).toFixed(2)}px`;
+                badge.style.transformOrigin = '100% 0';
+                badge.style.transform = `scale(${1 / zoom})`;
+              }
+            }
           }
         }
       } else if (beat.kind === 'left-anchor') {
@@ -960,17 +1155,48 @@
           ttl.style.transform = `translate3d(0, ${lerp(22, 0, pT).toFixed(1)}px, 0)`;
         }
         const pts = Array.isArray(beat.points) ? beat.points.slice(0, 3) : [];
+        const hasExplicitAt = pts.some(pt => pt && pt.at != null);
+        const triggers = pts.map((pt, pi) =>
+          hasExplicitAt && pt && pt.at != null
+            ? Math.max(stageDelay, Number(pt.at))
+            : stageDelay + 0.30 + pi * 0.24
+        );
+        let activeIdx = -1;
+        if (hasExplicitAt) {
+          triggers.forEach((trAt, pi) => {
+            if (local >= trAt) activeIdx = pi;
+          });
+        }
         pts.forEach((_, pi) => {
           const row = el.querySelector(`[data-role="la-pt-${pi}"]`);
+          const bar = el.querySelector(`[data-role="la-bar-${pi}"]`);
           if (!row) return;
-          const p = clamp(spring(Math.max(0, stageT - (0.30 + pi * 0.24)), 'snappy'), 0, 1);
-          row.style.opacity = String(p.toFixed(3));
-          row.style.transform = `translate3d(${lerp(42, 0, p).toFixed(1)}px, 0, 0)`;
+          if (hasExplicitAt) {
+            const p = clamp(spring(Math.max(0, local - triggers[pi]), 'snappy'), 0, 1);
+            const isActive = pi === activeIdx;
+            const op = p * (isActive || activeIdx < 0 ? 1.0 : 0.76);
+            row.style.opacity = String(op.toFixed(3));
+            row.style.transform = `translate3d(${lerp(42, isActive ? 8 : 0, p).toFixed(1)}px, 0, 0) scale(${isActive ? 1.015 : 1.0})`;
+            if (bar) bar.style.background = isActive ? accent.hex : theme.inkMute;
+          } else {
+            const p = clamp(spring(Math.max(0, stageT - (0.30 + pi * 0.24)), 'snappy'), 0, 1);
+            row.style.opacity = String(p.toFixed(3));
+            row.style.transform = `translate3d(${lerp(42, 0, p).toFixed(1)}px, 0, 0)`;
+          }
         });
       } else if (beat.kind === 'spotlight-list') {
         const items = Array.isArray(beat.items) ? beat.items.slice(0, 5) : [];
-        const usable = Math.max(0.6, beatDur - transDur * 0.65 - 0.35);
-        const activeSlot = items.length ? Math.min(items.length - 1, Math.floor((stageT / usable) * items.length)) : 0;
+        const hasExplicitAt = items.some(it => it && it.at != null);
+        let activeSlot = 0;
+        if (hasExplicitAt) {
+          items.forEach((it, ii) => {
+            const trAt = it && it.at != null ? Number(it.at) : 0;
+            if (local >= trAt) activeSlot = ii;
+          });
+        } else {
+          const usable = Math.max(0.6, beatDur - transDur * 0.65 - 0.35);
+          activeSlot = items.length ? Math.min(items.length - 1, Math.floor((stageT / usable) * items.length)) : 0;
+        }
         items.forEach((_, ii) => {
           const row = el.querySelector(`[data-role="spot-${ii}"]`);
           const idxEl = el.querySelector(`[data-role="spot-idx-${ii}"]`);
@@ -1238,6 +1464,16 @@
         }
         if (b.kind === 'media-zoom' || b.kind === 'multi-media' || b.kind === 'crop-callout') {
           if (t0 <= b.start + 1.4 && t1 >= b.start + 0.1) maxPx = Math.max(maxPx, 28);
+          if (b.kind === 'media-zoom' && (b.end - b.start) > 4.5 && t0 <= b.end && t1 >= b.start) {
+            maxPx = Math.max(maxPx, 8);
+          }
+          if (b.kind === 'crop-callout' && Array.isArray(b.focusSteps)) {
+            b.focusSteps.forEach((st, idx) => {
+              if (!st || idx === 0) return;
+              const stAt = b.start + Number(st.at || 0);
+              if (t0 <= stAt + 0.72 && t1 >= stAt) maxPx = Math.max(maxPx, 24);
+            });
+          }
         }
       }
       return Number(maxPx.toFixed(2));

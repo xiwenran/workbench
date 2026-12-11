@@ -8,7 +8,7 @@
   "aspect": "3:4",
   "skin": "apple-dark",
   "accent": "appleBlue",
-  "duration": 30.0,
+  "duration": 29.2,
   "avatar": {
     "enabled": false
   },
@@ -30,7 +30,7 @@
       "kind": "split-compare",
       "theme": "light",
       "start": 3.8,
-      "end": 10.6,
+      "end": 10.0,
       "transition": "iris-open",
       "title": "同样让 AI 做 PPT，差在入口",
       "left": {
@@ -46,12 +46,22 @@
       "id": "b03-focus",
       "kind": "crop-callout",
       "theme": "light",
-      "start": 10.6,
-      "end": 17.0,
+      "start": 10.0,
+      "end": 16.8,
       "transition": "ribbon-slide",
       "image": "<替换为官方工作台界面横图>",
-      "focusRect": { "x": 0.10, "y": 0.16, "w": 0.78, "h": 0.56 },
-      "calloutLabel": "内置 21 个工作台",
+      "focusSteps": [
+        {
+          "at": 0.0,
+          "focusRect": { "x": 0.08, "y": 0.14, "w": 0.48, "h": 0.56 },
+          "calloutLabel": "内置 21 个工作台"
+        },
+        {
+          "at": 3.2,
+          "focusRect": { "x": 0.44, "y": 0.22, "w": 0.48, "h": 0.52 },
+          "calloutLabel": "技能与格式提前挂好"
+        }
+      ],
       "title": "直接选现成汇报工作台，不用从零配置",
       "subline": "技能与格式规则提前挂好，把资料一起 @ 进来"
     },
@@ -59,8 +69,8 @@
       "id": "b04-action",
       "kind": "ui-press",
       "theme": "dark",
-      "start": 17.0,
-      "end": 23.2,
+      "start": 16.8,
+      "end": 23.0,
       "transition": "morph-carry",
       "title": "锁死目标模式，一次交齐 5 条边界",
       "desc": "定页数骨架、硬结论标题、对比出图表、每页配讲稿、交付前自检溢出",
@@ -74,8 +84,8 @@
       "id": "b05-gallery",
       "kind": "multi-media",
       "theme": "light",
-      "start": 23.2,
-      "end": 30.0,
+      "start": 23.0,
+      "end": 29.2,
       "transition": "mask-wipe",
       "images": [
         "<替换为成品截图1>",
@@ -83,7 +93,7 @@
         "<替换为成品截图3>"
       ],
       "title": "做完直接存成专属模板，周报月报一键复用",
-      "subline": "你年底要交哪种汇报？评论区告诉我优先出模板"
+      "subline": "调顺的版式和口径留在账号里，下次打开直接套用"
     }
   ],
   "subtitles": []

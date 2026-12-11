@@ -3,17 +3,18 @@
 高定动效剧本 0 Token 静态自动质检脚本（lint_flow.py）
 职责边界：负责纯静态 JSON 规则与本地素材尺寸检查；运行态越界与小人碰撞由 stills_sheet.py（window.__inspect）签发。
 
-强制拦截以下 10 类常见视觉与节奏毛病：
+强制拦截以下 11 类常见视觉与节奏毛病：
   1. 相邻两拍重复使用同一种切页转场（消灭雷同糊脸切页）
   2. zoom-through 高潮穿镜超过 1 次，或其余切页超过防套路红线
   3. 相邻两拍重复使用同一内置拍型 kind（防模板连撞），或单一内置拍型超过全片防套娃上限
   4. 3:4 竖屏下 16:9 类横图使用 media-zoom + contain 缩成小邮票（支持位图 Pillow ＋ SVG viewBox 分流解析）
   5. 单屏结构重心超上限（left-anchor<=3 / flow-relay<=3 / metric-tick<=2 / spotlight-list<=5）
   6. 镜头时长机械均分（缺少快慢反差）或单镜超过 10 秒死镜
-  7. 皮肤未锁在 apple-light / apple-dark（防误跑出纸张感）
-  8. 有字幕模式下，底部字幕与画面文案重合度 >= 60% 却未设 hide_sub: true（支持 --fix）
-  9. 圆角小胶囊跨镜重复泛滥（全片最多允许 1 镜带胶囊标签）
- 10. 正式全片去重后的独立本地图片数不足（默认 >= 3，纯观点片可显式加 --allow-text-heavy）
+  7. 单拍 > 6.5 秒却缺少多段推进的纯静态拍（crop-callout 须配 >=2 段 focusSteps；left-anchor/flow-relay/spotlight-list 须配 >=2 条口播 at 卡点；其余静态拍须拆镜至 <= 6.5 秒）
+  8. 皮肤未锁在 apple-light / apple-dark（防误跑出纸张感）
+  9. 有字幕模式下，底部字幕与画面文案重合度 >= 60% 却未设 hide_sub: true（支持 --fix）
+ 10. 圆角小胶囊跨镜重复泛滥（全片最多允许 1 镜带胶囊标签）
+ 11. 正式全片去重后的独立本地图片数不足（默认 >= 3，纯观点片可显式加 --allow-text-heavy）
 
 用法：
   python3 lint_flow.py --plan plan.json [--fix]
@@ -101,6 +102,9 @@ def collect_beat_texts(beat: dict) -> list[str]:
     for m in beat.get("metrics") or []:
         if isinstance(m, dict) and m.get("label"):
             out.append(str(m["label"]))
+    for fs in beat.get("focusSteps") or []:
+        if isinstance(fs, dict) and fs.get("calloutLabel"):
+            out.append(str(fs["calloutLabel"]))
     return out
 
 
@@ -200,6 +204,7 @@ def main() -> int:
     ap.add_argument("--plan", required=True, help="剧本 JSON 路径")
     ap.add_argument("--fix", action="store_true", help="自动为高重合度字幕补上 hide_sub: true")
     ap.add_argument("--max-shot-sec", type=float, default=10.0, help="单拍最大允许时长（秒）")
+    ap.add_argument("--max-static-sec", type=float, default=6.5, help="无多段推进的纯静态拍最大允许时长（秒，默认 6.5）")
     ap.add_argument("--min-media", type=int, default=3, help="正式全片去重后的最少独立本地图片素材数（默认 3）")
     ap.add_argument("--is-sample", action="store_true", help="短样模式（豁免全片独立素材数下限检查）")
     ap.add_argument("--allow-text-heavy", action="store_true", help="纯观点/数据片显式放行，豁免独立本地图片数下限")
@@ -253,6 +258,77 @@ def main() -> int:
             durations.append(dur)
             if dur > args.max_shot_sec:
                 errors.append(f"[{bid}] 单拍时长 {dur:.2f}s 超过上限 {args.max_shot_sec}s")
+
+            # 长静态拍多段推进校验（> max_static_sec 且无多段推进直接拦截）
+            def _valid_rect(rect: object) -> bool:
+                if not isinstance(rect, dict):
+                    return False
+                try:
+                    w_v, h_v = float(rect.get("w", 0)), float(rect.get("h", 0))
+                    return math.isfinite(w_v) and math.isfinite(h_v) and w_v > 0 and h_v > 0
+                except (TypeError, ValueError):
+                    return False
+
+            if kind == "crop-callout" and b.get("focusSteps") is not None:
+                fsteps = b.get("focusSteps")
+                if not isinstance(fsteps, list) or not fsteps:
+                    errors.append(f"[{bid}] focusSteps 必须为非空数组")
+                else:
+                    prev_at = -1.0
+                    for fsi, fs in enumerate(fsteps):
+                        if not isinstance(fs, dict) or "at" not in fs:
+                            errors.append(f"[{bid}] focusSteps[{fsi}] 缺少数值字段 at")
+                            continue
+                        try:
+                            fs_at = float(fs["at"])
+                        except (TypeError, ValueError):
+                            errors.append(f"[{bid}] focusSteps[{fsi}].at 非法：{fs['at']}")
+                            continue
+                        if fs_at < 0 or fs_at >= dur:
+                            errors.append(f"[{bid}] focusSteps[{fsi}].at={fs_at:.2f}s 超出镜内时长 [0, {dur:.2f}s)")
+                        if fs_at < prev_at:
+                            errors.append(f"[{bid}] focusSteps[{fsi}].at={fs_at:.2f}s 未按升序排列")
+                        prev_at = fs_at
+                        if not _valid_rect(fs.get("focusRect") or b.get("focusRect")):
+                            errors.append(f"[{bid}] focusSteps[{fsi}] 缺少有效 focusRect（须含正数 w/h）")
+
+            at_field_by_kind = {"left-anchor": "points", "flow-relay": "steps", "spotlight-list": "items"}
+            if kind in at_field_by_kind:
+                entries = b.get(at_field_by_kind[kind]) or []
+                explicit_ats: list[float] = []
+                for ei, entry in enumerate(entries):
+                    if isinstance(entry, dict) and entry.get("at") is not None:
+                        try:
+                            ev_at = float(entry["at"])
+                        except (TypeError, ValueError):
+                            errors.append(f"[{bid}] {at_field_by_kind[kind]}[{ei}].at 非法：{entry['at']}")
+                            continue
+                        if ev_at < 0 or ev_at >= dur:
+                            errors.append(f"[{bid}] {at_field_by_kind[kind]}[{ei}].at={ev_at:.2f}s 超出镜内时长 [0, {dur:.2f}s)")
+                        explicit_ats.append(ev_at)
+                if dur > args.max_static_sec:
+                    if len(explicit_ats) < 2 or (max(explicit_ats) - min(explicit_ats)) < 1.5:
+                        errors.append(
+                            f"[{bid}] {kind} 时长 {dur:.2f}s > {args.max_static_sec}s 且缺少口播逐条卡点（须为至少 2 条 {at_field_by_kind[kind]} 填 at 秒数且跨度 >= 1.5s）"
+                        )
+            elif kind == "crop-callout":
+                if dur > args.max_static_sec:
+                    fsteps = b.get("focusSteps") or []
+                    valid_ats = []
+                    for fs in fsteps if isinstance(fsteps, list) else []:
+                        if isinstance(fs, dict) and fs.get("at") is not None:
+                            try:
+                                valid_ats.append(float(fs["at"]))
+                            except (TypeError, ValueError):
+                                pass
+                    if len(valid_ats) < 2 or (max(valid_ats) - min(valid_ats)) < 1.5:
+                        errors.append(
+                            f"[{bid}] crop-callout 时长 {dur:.2f}s > {args.max_static_sec}s 且无多焦区接力（须配 >= 2 段 focusSteps 且跨度 >= 1.5s，避免久停死镜）"
+                        )
+            elif kind != "custom" and dur > args.max_static_sec:
+                errors.append(
+                    f"[{bid}] 静态/单阶段拍型 '{kind}' 时长 {dur:.2f}s > {args.max_static_sec}s 无多段推进，请拆镜至 <= {args.max_static_sec}s 或改用 crop-callout(focusSteps)/列表拍(at)"
+                )
 
             # 相邻切页与相邻拍型防重
             if idx > 0:

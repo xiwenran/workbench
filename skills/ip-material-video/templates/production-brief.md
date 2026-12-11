@@ -1,10 +1,10 @@
 # 视频制作卡（视觉母题 ＋ 四锚点开工卡）
 
 ## 0. 四锚点开工卡（写 plan.json 前必锁，≤12 行）
-- **① 对象与目标动作**：给谁看（例：西里Talk · 赶年终总结怕 AI 味的职场人），看完要收藏/照着做哪一步？
+- **① 目标用户具体处境卡 ＋ 语感样本库**：具体给谁看、此刻正卡在什么动作、最怕踩什么坑（例：在职教师 · 期末赶课件不想到处充 AI 会员，怕领错账号作废）；口播与画面字起草前已核对 `~/Obsidian/PersonalWiki/规范/写作方法论.md` 真人语感样本库；**结尾干脆收束，默认禁塞「评论区说说 XXX」互动尾句**（仅用户明确要求时写）。
 - **② 本片唯一视觉母题（3 选 1）**：`句内活组件贯穿` / `真图大比例聚焦推拉` / `单组件因果连跳`
 - **③ 账号线与同舞台小人**：`个人 IP（西里Talk · --avatar auto 开启 55%–65%）` / `商业变现（--avatar auto 关闭隔离）`
-- **④ 基准样板锚点与禁区**：从 `templates/presets/` 克隆 `preset-pitfall-compare` / `preset-tool-demo` / `preset-opinion-ip`；**禁区**：3:4 竖屏严禁横图 `media-zoom + contain` 缩成邮票，相邻两拍禁同切页与同内置拍型。
+- **④ 基准样板锚点与禁区**：从 `templates/presets/` 克隆 `preset-pitfall-compare` / `preset-tool-demo` / `preset-opinion-ip`；**禁区**：3:4 竖屏严禁横图 `media-zoom + contain` 缩成邮票，相邻两拍禁同切页与同内置拍型，单拍 `> 6.5s` 禁无多段推进（须配 `focusSteps` 或 `at` 卡口播）。
 
 ## 1. 锁定输入与风格
 - **所选风格包**：默认 `apple`（或 `handdraw-note`）
