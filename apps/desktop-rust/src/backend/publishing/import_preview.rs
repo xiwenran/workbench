@@ -544,13 +544,11 @@ fn prepare(
         &input.note_key,
         input.image_indexes.as_deref(),
     )?;
+    let has_media = !material.images.is_empty() || !material.videos.is_empty();
     if input.product_card.is_some()
-        && (platform != Platform::Xiaohongshu
-            || input.bitbrowser.is_some()
-            || material.images.is_empty()
-            || !material.videos.is_empty())
+        && (platform != Platform::Xiaohongshu || input.bitbrowser.is_some() || !has_media)
     {
-        return Err("商品卡仅支持蚁小二渠道的小红书图文笔记".into());
+        return Err("商品卡仅支持蚁小二渠道的小红书图文或视频笔记".into());
     }
     let original_topic = input
         .topic

@@ -132,7 +132,7 @@ impl Sender {
         guard: &impl Fn() -> Result<(), String>,
     ) -> Result<Value, String> {
         if self.platform != Platform::Xiaohongshu {
-            return Err("商品卡仅适用于小红书图文".into());
+            return Err("商品卡仅适用于小红书".into());
         }
         let get = |url: &Url, key: &str| {
             guard()?;
@@ -739,7 +739,7 @@ fn picture_submission_keeps_account_cover_topics_and_exact_provider_receipt() {
         duration: 21_500,
         format: "mp4",
     };
-    let video_with_cover = build_video_payload(
+    let mut video_with_cover = build_video_payload(
         Platform::Xiaohongshu,
         "exact-account",
         Some("local-machine"),
@@ -751,6 +751,13 @@ fn picture_submission_keeps_account_cover_topics_and_exact_provider_receipt() {
         None,
     )
     .unwrap();
+    sender
+        .attach_product_card(&mut video_with_cover, item.clone())
+        .unwrap();
+    assert_eq!(
+        video_with_cover["publishArgs"]["accountForms"][0]["contentPublishForm"]["shopping_cart"],
+        json!([item])
+    );
     assert_eq!(video_with_cover["publishType"], "video");
     assert_eq!(video_with_cover["publishChannel"], "local");
     assert_eq!(video_with_cover["coverKey"], "cover");

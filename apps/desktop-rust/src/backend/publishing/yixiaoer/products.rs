@@ -184,6 +184,8 @@ struct ProductQuery {
     #[serde(default)]
     cursor: String,
     product_id: Option<String>,
+    #[serde(default)]
+    publish_type: Option<String>,
 }
 
 impl ProductQuery {
@@ -218,6 +220,10 @@ impl ProductQuery {
                 .product_id
                 .as_deref()
                 .is_some_and(|value| !card_id(value))
+            || input
+                .publish_type
+                .as_deref()
+                .is_some_and(|value| !matches!(value, "imageText" | "video"))
         {
             return Err("商品查询账号或搜索参数无效".into());
         }
@@ -393,8 +399,9 @@ fn lookup(
             Some(false) => return Err("该小红书账号未开通商品挂载权限".into()),
             None => return Err("未能核实该账号的商品挂载权限".into()),
         }
+        let preview_type = input.publish_type.as_deref().unwrap_or("imageText");
         return Ok(
-            json!({"account":target,"canAttach":true,"preview":{"platform":"小红书","publishType":"imageText", "accountForms":[{"platformAccountId":account_id,"contentPublishForm":{"shopping_cart":[item]}}]}}),
+            json!({"account":target,"canAttach":true,"preview":{"platform":"小红书","publishType":preview_type, "accountForms":[{"platformAccountId":account_id,"contentPublishForm":{"shopping_cart":[item]}}]}}),
         );
     }
     let next = page
@@ -784,8 +791,17 @@ fn yixiaoer_product_cards_preview_only_the_current_accounts_goods() {
     input.product_id = Some("product-a".into());
     let preview = lookup(&profile, &input, get).unwrap();
     let form = &preview["preview"]["accountForms"][0];
+    assert_eq!(preview["preview"]["publishType"], "imageText");
     assert_eq!(form["platformAccountId"], "author-a");
     assert_eq!(form["contentPublishForm"]["shopping_cart"], json!([card]));
+    input.publish_type = Some("video".into());
+    let video_preview = lookup(&profile, &input, get).unwrap();
+    assert_eq!(video_preview["preview"]["publishType"], "video");
+    assert_eq!(
+        video_preview["preview"]["accountForms"][0]["contentPublishForm"]["shopping_cart"],
+        json!([card])
+    );
+    input.publish_type = None;
     input.product_id = Some("other".into());
     assert!(lookup(&profile, &input, get).is_err());
     input.product_id = Some("product-a".into());

@@ -24,8 +24,17 @@ mod recycle;
 pub(in crate::backend::publishing) use recycle::recover_copy_locations;
 
 pub(in crate::backend) const MAX_FILE_BYTES: usize = 20 * 1024 * 1024;
+pub(in crate::backend) const MAX_VIDEO_BYTES: usize = 512 * 1024 * 1024;
 pub(super) const IMPORTS: &str = "zhifa-imports";
 const MAX_FILES: usize = 10_000;
+
+pub(in crate::backend) fn max_file_bytes(path: &str) -> usize {
+    if super::tree::media_type(path).is_some_and(|mime| mime.starts_with("video/")) {
+        MAX_VIDEO_BYTES
+    } else {
+        MAX_FILE_BYTES
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -200,7 +209,7 @@ impl OpenUpload {
             || state.files.iter().any(|file| {
                 !valid_path(&file.path)
                     || !names.insert(path_key(&file.path))
-                    || !(1..=MAX_FILE_BYTES).contains(&file.bytes)
+                    || !(1..=max_file_bytes(&file.path)).contains(&file.bytes)
                     || file.sha256.len() != 64
                     || !file.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
             })
@@ -505,8 +514,13 @@ fn upload_file(
     bytes: &[u8],
     guard: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
-    if !valid_path(relative) || !(1..=MAX_FILE_BYTES).contains(&bytes.len()) {
-        return Err("素材路径无效，单文件须为 1 字节至 20 MiB 的图片或视频".into());
+    let limit = max_file_bytes(relative);
+    if !valid_path(relative) || !(1..=limit).contains(&bytes.len()) {
+        return Err(if limit > MAX_FILE_BYTES {
+            "素材路径无效，单视频须为 1 字节至 512 MiB".into()
+        } else {
+            "素材路径无效，单图片须为 1 字节至 20 MiB".into()
+        });
     }
     let mut upload = OpenUpload::load(owner, project, id)?;
     if upload.sealed {
@@ -978,13 +992,18 @@ pub(in crate::backend) async fn handle_file(
     let Ok(_slot) = backend.source_uploads.try_acquire() else {
         return super::error(StatusCode::CONFLICT, "已有素材正在上传，请稍后重试");
     };
-    let Ok(body) = Limited::new(request.into_body(), MAX_FILE_BYTES)
+    let limit = max_file_bytes(&relative);
+    let Ok(body) = Limited::new(request.into_body(), limit)
         .collect()
         .await
     else {
         return super::error(
             StatusCode::PAYLOAD_TOO_LARGE,
-            "素材超过 20 MiB 或未完整收到",
+            if limit > MAX_FILE_BYTES {
+                "视频超过 512 MiB 或未完整收到"
+            } else {
+                "图片超过 20 MiB 或未完整收到"
+            },
         );
     };
     let state = Arc::clone(&backend);
@@ -1162,4 +1181,13 @@ fn publishing_source_upload_reuses_scope_for_nested_file_commit() {
     assert!(result.is_err());
     assert!(relocated.is_dir());
     assert!(fs::read_dir(relocated).unwrap().next().is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn publishing_source_upload_allows_512mib_for_video_and_keeps_20mib_for_images() {
+    assert_eq!(max_file_bytes("主题/0.png"), MAX_FILE_BYTES);
+    assert_eq!(max_file_bytes("主题/0.jpg"), MAX_FILE_BYTES);
+    assert_eq!(max_file_bytes("主题/0.mp4"), MAX_VIDEO_BYTES);
+    assert_eq!(max_file_bytes("主题/0.MOV"), MAX_VIDEO_BYTES);
 }

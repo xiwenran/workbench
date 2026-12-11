@@ -544,8 +544,12 @@ fn run_entry(
             Some(_) => return Err("原记录已有其他商品卡确认，已保留".into()),
             None => (),
         }
-        let hashes = material
-            .images
+        let primary = if material.videos.is_empty() {
+            &material.images
+        } else {
+            &material.videos
+        };
+        let hashes = primary
             .iter()
             .map(|file| file.sha256())
             .collect::<Vec<_>>();
@@ -647,9 +651,22 @@ fn run_entry(
             fields["视频封面"] = json!(images);
         }
     }
+    let primary_hashes = if material.videos.is_empty() {
+        material
+            .images
+            .iter()
+            .map(|file| file.sha256())
+            .collect::<Vec<_>>()
+    } else {
+        material
+            .videos
+            .iter()
+            .map(|file| file.sha256())
+            .collect::<Vec<_>>()
+    };
     let mut intent = json!({"state":"creating","jobId":proof["previewId"],"projectId":project,
         "fingerprint":fingerprint,"noteKey":note,"topic":entry["topic"],"platform":platform.key(),
-        "fields":fields,"imageHashes":material.images.iter().map(|file|file.sha256()).collect::<Vec<_>>()});
+        "fields":fields,"imageHashes":primary_hashes});
     if let Some(card) = &card {
         intent["productCard"] = json!(card);
         intent["cardTarget"] = json!(writer.card_target(fingerprint));
@@ -729,7 +746,12 @@ fn verify_card_intent(
     let mut base = saved.clone();
     let tokens = base
         .as_object_mut()
-        .and_then(|fields| fields.remove("素材"))
+        .and_then(|fields| {
+            if saved["内容类型"] == "视频" {
+                fields.remove("视频封面");
+            }
+            fields.remove("素材")
+        })
         .and_then(|files| {
             files.as_array().map(|files| {
                 json!(files
@@ -761,7 +783,8 @@ fn verify_card_intent(
         || record["xiaohongshuPublishChannel"] != "蚁小二"
         || record["xiaohongshuStatus"] != "待处理"
         || record["published"] != false
-        || record["contentType"] != "图文"
+        || !matches!(record["contentType"].as_str(), Some("图文" | "视频"))
+        || record["contentType"] != saved["内容类型"]
         || record["xiaohongshuCartSkuId"] != card.sku_id
         || time.is_none()
         || time != saved["发布时间"].as_i64().map(i128::from)
@@ -1185,6 +1208,43 @@ fn import_confirm_card_recovery_requires_the_original_approved_spec_and_readback
     }
     intent["cardTarget"] = json!("other-target");
     assert!(verify(&intent, &record).is_err());
+
+    let mut video_expected = expected.clone();
+    video_expected["内容类型"] = json!("视频");
+    let mut video_stored = video_expected.clone();
+    video_stored["素材"] = json!([{"file_token":"video-1"}]);
+    video_stored["视频封面"] = json!([{"file_token":"cover-1"}]);
+    let video_hashes = ["original-video".to_owned()];
+    let video_intent = json!({"state":"created","recordId":"rec-video","jobId":uuid::Uuid::new_v4(),
+        "projectId":project,"platform":"xiaohongshu","fingerprint":fingerprint,"cardTarget":target,
+        "productCard":card_value,"fields":video_stored,"imageHashes":video_hashes});
+    let mut video_record = record.clone();
+    video_record["recordId"] = json!("rec-video");
+    video_record["contentType"] = json!("视频");
+    video_record["attachmentTokens"] = json!(["video-1"]);
+    verify_card_intent(
+        &video_intent,
+        project,
+        &fingerprint,
+        &target,
+        &card,
+        &video_expected,
+        &video_hashes,
+        &video_record,
+    )
+    .unwrap();
+    video_record["contentType"] = json!("图文");
+    assert!(verify_card_intent(
+        &video_intent,
+        project,
+        &fingerprint,
+        &target,
+        &card,
+        &video_expected,
+        &video_hashes,
+        &video_record,
+    )
+    .is_err());
 }
 
 #[cfg(test)]
