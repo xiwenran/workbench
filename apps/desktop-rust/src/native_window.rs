@@ -139,7 +139,7 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
             app.add_capability(capability)?;
             let builder = WebviewWindowBuilder::new(app, "workbench", WebviewUrl::External(launch))
                 .disable_drag_drop_handler()
-                .title("工作台")
+                .title("业务工作台")
                 .inner_size(1360.0, 900.0)
                 .min_inner_size(1000.0, 680.0)
                 .visible(!share_background)

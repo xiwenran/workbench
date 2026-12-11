@@ -81,10 +81,16 @@ pub(super) fn read(backend: &Backend, app: &Path, project_id: &str) -> Result<Va
     let (project_path, _) = project_directory(backend, project_id)?;
     let default_dir = project_path.join("店铺数据");
     let configured = read_configured_dir(app);
-    let env_override = std::env::var("XHSBJ_SHOP_OPS_DATA_DIR")
+    let env_override = std::env::var("WORKBENCH_SHOP_OPS_DATA_DIR")
         .ok()
         .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            std::env::var("XHSBJ_SHOP_OPS_DATA_DIR")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        });
     let active_dir = env_override
         .as_deref()
         .or(configured.as_deref())

@@ -1,12 +1,12 @@
-# 工作台 — Codex 项目说明
+# 业务工作台 — Codex 项目说明
 
-本文件提供工作台项目的现行协作入口；通用规则以全局 AGENTS.md 为准。
+本文件提供业务工作台（`workbench`）项目的现行协作入口；通用规则以全局 AGENTS.md 为准。
 
-Updated: 2026-12-04
+Updated: 2026-12-11
 
 ## 项目方向
 
-内容工作台以可见项目目录和持久化产物组织内容制作、素材合成、发布排期、创作会话与知识管理。本地源码根目录为 `~/xhsbj/`。正式桌面版由 Tauri 2／Rust 宿主加载 React 界面。
+业务工作台以可见项目目录和持久化产物组织内容制作、素材合成、发布排期、创作会话与知识管理。本地源码根目录为 `~/workbench/`。正式桌面版由 Tauri 2／Rust 宿主加载 React 界面。
 
 ## 产品边界
 
@@ -31,14 +31,14 @@ Updated: 2026-12-04
 
 ## 项目坐标（AI 找本项目信息的固定入口）
 
-Obsidian 里本项目名为 **xhsbj**（与本地路径名一致）。找本项目的方案/进度/风险 → 直接读这几个路径，不用扫全库：
+Obsidian 里本项目名为 **workbench**（与本地路径名一致，中文显示名「业务工作台」）。找本项目的方案/进度/风险 → 直接读这几个路径，不用扫全库：
 
 | 类别 | 路径 |
 |---|---|
-| 项目主线 roadmap（本地） | `~/xhsbj/docs/roadmap.md` |
-| Obsidian 项目主页 | `~/Obsidian/PersonalWiki/项目/xhsbj/README.md` |
-| Obsidian changelog / 进度 | `~/Obsidian/PersonalWiki/项目/xhsbj/changelog/`（按日期命名，取目录列表最新一个） |
-| Obsidian 踩坑记录 | `~/Obsidian/PersonalWiki/项目/xhsbj/踩坑记录.md` |
+| 项目主线 roadmap（本地） | `~/workbench/docs/roadmap.md` |
+| Obsidian 项目主页 | `~/Obsidian/PersonalWiki/项目/workbench/README.md` |
+| Obsidian changelog / 进度 | `~/Obsidian/PersonalWiki/项目/workbench/changelog/`（按日期命名，取目录列表最新一个） |
+| Obsidian 踩坑记录 | `~/Obsidian/PersonalWiki/项目/workbench/踩坑记录.md` |
 
 > 坐标卡只存**常青入口的固定路径**；具体内容会变，查最新进度需要实际读文件。具体历史记录按任务需要定点查阅。
 

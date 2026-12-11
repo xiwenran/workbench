@@ -133,7 +133,7 @@ def resolve_bgm(explicit: str | None) -> Path:
     default_bgm = Path(__file__).resolve().parent.parent / "assets/narrative-reference/audio/music.wav"
     if default_bgm.exists():
         return default_bgm
-    fallback = Path.home() / "xhsbj/skills/ip-material-video/assets/narrative-reference/audio/music.wav"
+    fallback = Path.home() / "workbench/skills/ip-material-video/assets/narrative-reference/audio/music.wav"
     if fallback.exists():
         return fallback
     raise FileNotFoundError("未找到可用 BGM，请通过 --bgm 指定或在 融景/music 放入配乐。")

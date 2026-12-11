@@ -50,7 +50,7 @@ node "$(realpath .agents/skills/ip-material-video)/../../vendor/animation-effect
 ```bash
 video_bin="/Applications/工作台.app/Contents/Resources/bin"
 "$video_bin/ffmpeg" -hide_banner -filters | grep -E "[[:space:]]ass[[:space:]]+V->V" &&
-  PATH="$video_bin:$PATH" python3 ~/xhsbj/skills/ip-material-video/scripts/render_motion_blur.py \
+  PATH="$video_bin:$PATH" python3 ~/workbench/skills/ip-material-video/scripts/render_motion_blur.py \
     "舞台.html" --out "舞台.mp4" --dur 15 --aspect 16:9 --workers 1
 ```
 
