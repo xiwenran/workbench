@@ -11,7 +11,7 @@ description: "百度网盘文件上传、批次续传、到账核对、目录搜
 
 - 账号、目录、文件和搜索使用 `operation="mcp_call"`，参数为 `{tool:"user_info"或其他已登记工具名, arguments:{具体工具参数}}`。先读取实际账号与文件信息，再按用户授权范围操作。
 - 用户明确源文件或目录、网盘账号和目标目录后，使用 `operation="netdisk_upload"`。单文件用 `mode="chat"`；完整目录用 `mode="chatDirectory"`。传入授权文本对应的 `sourcePath`、`remoteDirectory` 和 `expectedAccountId`，目标使用用户指定的完整网盘路径。参数与授权匹配以当前工具的约定为准。
-- 创建分享使用 `operation="mcp_call"`，参数为 `{tool:"file_sharelink_set",arguments:{官方分享参数},confirmed:true}`。完整URL与提取码分开保存；得到 `status="unknown"` 时先回查，不重复创建。
+- 创建分享使用 `operation="mcp_call"`，参数为 `{tool:"file_sharelink_set",arguments:{官方分享参数},confirmed:true}`。分享链接统一规范化为带自动填充提取码的标准短链 `https://pan.baidu.com/s/1<surl>?pwd=<提取码>`，同时提取码独立保存；得到 `status="unknown"` 时先回查，不重复创建。
 - 查询连接可用 `operation="check_connection", arguments={target:"mcp"}`。上传授权与账号查询分别核对。连接或响应核验失败时，报告工具实际返回和仍待确认的事项。
 - **本机终端 Agent／批处理脚本受控命令行入口（无需工作台对话上下文）**：在 Antigravity CLI、Codex 终端或固定批处理脚本中，可直接调用已安装的正式版工作台命令行接口，复用工作台全盘网盘授权槽且不暴露明文凭据：
   - 分片上传单文件（自动逐级建目录）：`/Applications/工作台.app/Contents/MacOS/workbench-desktop --netdisk-upload ~/.config/content-workbench <本地文件> <网盘目标目录> [预期账号ID]`
@@ -48,7 +48,7 @@ description: "百度网盘文件上传、批次续传、到账核对、目录搜
 
 - **触发**：分享已创建、参数核实并登记。
 - **硬底线**：用账号 ID、网盘对象 ID、商品记录 ID、规格记录 ID 对应；同名不代表同一份资料。只有用户授权修改发货信息时才替换商品发货链接。
-- **细则**：见 [references/connection.md](references/connection.md)「交给商品流程」节。完整 URL 与实际提取码分开保存；关联规格时包含冻结的 `expected_sku_name`。发货说明模板到实际上传时确认。
+- **细则**：见 [references/connection.md](references/connection.md)「交给商品流程」节。标准自动填充短链（`https://pan.baidu.com/s/1<surl>?pwd=<提取码>`）与实际提取码独立字段同时保存；关联规格时包含冻结的 `expected_sku_name`。发货说明模板到实际上传时确认。
 
 ## 已知边界
 

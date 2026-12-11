@@ -242,7 +242,7 @@ class DeliveryReuseTests(unittest.TestCase):
             result = delivery_shares.prepare_deliveries(config, rows, read_set)
         self.assertEqual(calls, [('table-fixture', ['share-one'])])
         self.assertEqual(operations[0][:2], ('read', 'share_registry_read'))
-        self.assertEqual(result['sku-one']['link'], shares['share-one']['分享链接'])
+        self.assertEqual(result['sku-one']['link'], 'https://pan.baidu.com/s/fixture-only?pwd=aB12')
         reused = next(event for event in events if event['event'] == 'delivery_share_reused')
         self.assertEqual(len(reused['link_sha256']), 64)
         text = json.dumps(events, ensure_ascii=False)
@@ -258,6 +258,17 @@ class DeliveryReuseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '规格归属冲突'):
             delivery_shares.resolve_deliveries(config, rows, fetch)
         self.assertEqual(calls, ['share-one'])
+
+    def test_legacy_mcp_url_normalizes_and_deduplicates_against_short_url(self):
+        config, rows, shares = self.fixture()
+        shares['share-one']['分享链接'] = 'https://pan.baidu.com/netdisk/share?surl=ExampleABC'
+        result = delivery_shares.resolve_deliveries(config, rows, lambda cfg, table, rid: shares[rid])
+        self.assertEqual(result['sku-one']['link'], 'https://pan.baidu.com/s/1ExampleABC?pwd=aB12')
+        rows['sku-two'] = {**rows['sku-one'], '发货分享记录': ['share-two']}
+        shares['share-two'] = {**shares['share-one'], '关联规格': ['sku-two'],
+                               '分享链接': 'https://pan.baidu.com/s/1ExampleABC?pwd=aB12'}
+        with self.assertRaisesRegex(ValueError, '重复使用同一发货链接'):
+            delivery_shares.resolve_deliveries(config, rows, lambda cfg, table, rid: shares[rid])
 
     def test_expiry_identity_and_private_code_still_rejected(self):
         for changes, message in (({'到期时间': 1}, '过期'), ({'网盘对象ID': 'other-object'}, '冲突'),

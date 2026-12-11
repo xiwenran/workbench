@@ -74,7 +74,7 @@ impl Record {
         let result = self
             .result
             .as_ref()
-            .and_then(|value| clean_link(value, &plan.pwd));
+            .and_then(|value| clean_link(value, &plan.pwd, Some(plan.period)));
         let status = if self.status == Status::Submitting
             || (self.status == Status::Responded && result.is_none())
         {
@@ -498,45 +498,113 @@ fn valid_code(code: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || byte.is_ascii_lowercase())
 }
 
-fn clean_link(value: &Value, pwd: &str) -> Option<Value> {
-    let response_code = value["extractCode"]
-        .as_str()
-        .or_else(|| value["pwd"].as_str())?;
-    if response_code != pwd || !valid_code(response_code) {
+pub(super) fn normalize_baidu_share_url(address: &str, pwd: &str) -> Option<String> {
+    if pwd.len() != 4
+        || !pwd.bytes().all(|b| b.is_ascii_alphanumeric())
+        || address.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
         return None;
     }
-    for candidate in ["url", "short_url", "link"] {
-        let Some(address) = value[candidate].as_str() else {
+    let authority = address
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split(['/', '?', '#']).next());
+    if authority != Some("pan.baidu.com") {
+        return None;
+    }
+    let url = Url::parse(address).ok()?;
+    if url.scheme() != "https"
+        || url.host_str() != Some("pan.baidu.com")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let valid_id = |id: &str, max_len: usize| {
+        !id.is_empty()
+            && id.len() <= max_len
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    };
+    if let Some(id) = url
+        .path()
+        .strip_prefix("/s/")
+        .filter(|id| valid_id(id, 256))
+    {
+        let query: Vec<_> = url.query_pairs().collect();
+        if query.len() > 1
+            || query
+                .first()
+                .is_some_and(|(key, value)| key != "pwd" || value != pwd)
+        {
+            return None;
+        }
+        return Some(format!("https://pan.baidu.com/s/{id}?pwd={pwd}"));
+    }
+    if url.path() == "/netdisk/share" {
+        let mut surl: Option<String> = None;
+        let mut seen_pwd = false;
+        for (key, value) in url.query_pairs() {
+            match key.as_ref() {
+                "surl" if surl.is_none() && valid_id(&value, 255) => surl = Some(value.into_owned()),
+                "pwd" if !seen_pwd && value == pwd => seen_pwd = true,
+                _ => return None,
+            }
+        }
+        let surl = surl?;
+        return Some(format!("https://pan.baidu.com/s/1{surl}?pwd={pwd}"));
+    }
+    None
+}
+
+fn period_matches(value: &Value, expected: u32) -> bool {
+    value.as_u64() == Some(u64::from(expected))
+        || value
+            .as_str()
+            .is_some_and(|text| text.parse::<u32>().ok() == Some(expected))
+}
+
+fn clean_link(value: &Value, pwd: &str, expected_period: Option<u32>) -> Option<Value> {
+    if value.get("success") == Some(&Value::Bool(false))
+        || ["errno", "error_code"]
+            .iter()
+            .any(|key| value.get(*key).is_some_and(|v| v.as_i64() != Some(0)))
+    {
+        return None;
+    }
+    let source = if value.get("data").is_some_and(Value::is_object) {
+        &value["data"]
+    } else {
+        value
+    };
+    if let Some(expected) = expected_period {
+        for holder in [value, source] {
+            if let Some(period_value) = holder.get("period") {
+                if !period_matches(period_value, expected) {
+                    return None;
+                }
+            }
+        }
+    }
+    let response_code = source
+        .get("extractCode")
+        .or_else(|| source.get("pwd"))
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .or_else(|| v.as_u64().map(|n| n.to_string()))
+        })?;
+    if response_code != pwd || !valid_code(&response_code) {
+        return None;
+    }
+    for candidate in ["url", "link", "short_url"] {
+        let Some(address) = source[candidate].as_str() else {
             continue;
         };
-        if let Ok(mut url) = Url::parse(address) {
-            let id = url.path().strip_prefix("/s/");
-            if url.scheme() != "https"
-                || url.host_str() != Some("pan.baidu.com")
-                || url.username() != ""
-                || url.password().is_some()
-                || url.port().is_some()
-                || url.fragment().is_some()
-                || id.is_none_or(|id| {
-                    id.is_empty()
-                        || id.len() > 256
-                        || !id
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-                })
-            {
-                continue;
-            }
-            let query: Vec<_> = url.query_pairs().collect();
-            if query.len() > 1
-                || query
-                    .first()
-                    .is_some_and(|(key, value)| key != "pwd" || value != pwd)
-            {
-                continue;
-            }
-            url.set_query(None);
-            return Some(json!({"url":url.to_string(),"extractCode":pwd}));
+        if let Some(normalized) = normalize_baidu_share_url(address, pwd) {
+            return Some(json!({"url": normalized, "extractCode": pwd}));
         }
     }
     None
@@ -694,15 +762,7 @@ pub(super) fn handle(backend: &Backend, input: Action) -> Result<Value, String> 
 fn apply_result(record: &mut Record, issued: Result<Value, String>, pwd: &str, period: u32) {
     let visible = issued
         .ok()
-        .filter(|value| {
-            value.get("period").is_none_or(|period_value| {
-                period_value.as_u64() == Some(u64::from(period))
-                    || period_value
-                        .as_str()
-                        .is_some_and(|value| value.parse::<u32>().ok() == Some(period))
-            })
-        })
-        .and_then(|value| clean_link(&value, pwd));
+        .and_then(|value| clean_link(&value, pwd, Some(period)));
     record.status = if visible.is_some() {
         Status::Responded
     } else {
@@ -724,7 +784,7 @@ fn reconcile(
             && record
                 .result
                 .as_ref()
-                .and_then(|value| clean_link(value, &plan.pwd))
+                .and_then(|value| clean_link(value, &plan.pwd, Some(plan.period)))
                 .is_none())
     {
         return Err("本分享没有需回查的未知提交".into());
@@ -735,7 +795,7 @@ fn reconcile(
     }
     match outcome {
         "exists" => {
-            let result = clean_link(&json!({"url":url,"extractCode":extract_code}), &plan.pwd)
+            let result = clean_link(&json!({"url":url,"extractCode":extract_code}), &plan.pwd, None)
                 .ok_or("请填写与原记录提取码一致的百度网盘短链接")?;
             record.result = Some(result);
             record.status = Status::Responded;
@@ -839,7 +899,73 @@ fn product_share_unknown_requires_matching_reconciliation_and_fresh_approval() {
     .unwrap();
     assert_eq!(
         record.result.unwrap()["url"],
-        "https://pan.baidu.com/s/fixture"
+        "https://pan.baidu.com/s/fixture?pwd=6666"
     );
     assert!(record.status == Status::Responded);
+}
+
+#[cfg(test)]
+#[test]
+fn product_share_clean_link_normalizes_mcp_and_short_urls_with_autofill_pwd() {
+    assert_eq!(
+        clean_link(
+            &json!({"link":"https://pan.baidu.com/netdisk/share?surl=AbC_123","short_url":"AbC_123","pwd":"6666"}),
+            "6666",
+            Some(0)
+        ),
+        Some(json!({"url":"https://pan.baidu.com/s/1AbC_123?pwd=6666","extractCode":"6666"}))
+    );
+    assert_eq!(
+        clean_link(
+            &json!({"link":"https://pan.baidu.com/s/1AbC_123","pwd":"6666"}),
+            "6666",
+            Some(0)
+        ),
+        Some(json!({"url":"https://pan.baidu.com/s/1AbC_123?pwd=6666","extractCode":"6666"}))
+    );
+    assert_eq!(
+        clean_link(
+            &json!({"errno":0,"data":{"link":"https://pan.baidu.com/netdisk/share?surl=AbC_123","pwd":6666,"period":0}}),
+            "6666",
+            Some(0)
+        ),
+        Some(json!({"url":"https://pan.baidu.com/s/1AbC_123?pwd=6666","extractCode":"6666"}))
+    );
+    assert!(clean_link(
+        &json!({"errno":0,"data":{"link":"https://pan.baidu.com/netdisk/share?surl=AbC_123","pwd":"6666","period":7}}),
+        "6666",
+        Some(0)
+    )
+    .is_none());
+    assert!(clean_link(
+        &json!({"errno":13998,"data":{"link":"https://pan.baidu.com/netdisk/share?surl=AbC_123","pwd":"6666"}}),
+        "6666",
+        Some(0)
+    )
+    .is_none());
+    assert!(clean_link(
+        &json!({"link":"https://pan.baidu.com:443/netdisk/share?surl=AbC_123","pwd":"6666"}),
+        "6666",
+        Some(0)
+    )
+    .is_none());
+    let long_surl = "a".repeat(256);
+    assert!(clean_link(
+        &json!({"link":format!("https://pan.baidu.com/netdisk/share?surl={long_surl}"),"pwd":"6666"}),
+        "6666",
+        Some(0)
+    )
+    .is_none());
+    assert!(clean_link(
+        &json!({"link":"https://pan.baidu.com/netdisk/share?surl=AbC_123&pwd=other","pwd":"6666"}),
+        "6666",
+        Some(0)
+    )
+    .is_none());
+    assert!(clean_link(
+        &json!({"link":"https://pan.baidu.com/netdisk/share?surl=AbC_123&from=extra","pwd":"6666"}),
+        "6666",
+        Some(0)
+    )
+    .is_none());
 }

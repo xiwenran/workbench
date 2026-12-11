@@ -241,17 +241,21 @@ export class XiaohongshuProductWorkspaceService {
       try { previous = JSON.parse(await fs.readFile(file, "utf8")); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
       if (reconcile) {
-        if (!previous || !["unknown", "submitting"].includes(previous.status)) throw new ProductWorkspaceError("此分享没有需要回查的未知提交。");
+        const previousInvalid = previous?.status === "responded" && !verifiedShareResult(previous.result, args, true).ok;
+        if (!previous || (!["unknown", "submitting"].includes(previous.status) && !previousInvalid)) throw new ProductWorkspaceError("此分享没有需要回查的未知提交。");
         if (Object.keys(reconcile).some(key => !["confirmed", "outcome", "note", "url", "extractCode"].includes(key)) || reconcile.confirmed !== true) throw new ProductWorkspaceError("请先由用户确认本次账号与资料的实际回查结果。");
         const note = requiredText(reconcile.note, "回查依据");
         if (note.length > 512) throw new ProductWorkspaceError("回查依据最多 512 字。");
         let result: unknown;
         let status: string;
         if (reconcile.outcome === "exists") {
-          const url = new URL(requiredText(reconcile.url, "已核对分享链接"));
-          if (url.origin !== "https://pan.baidu.com" || !/^\/s\/[A-Za-z0-9_-]+$/.test(url.pathname) || url.username || url.password || url.hash || [...url.searchParams.keys()].some(key => key !== "pwd")) throw new ProductWorkspaceError("请提供已核对的百度网盘分享链接。");
-          if (typeof reconcile.extractCode !== "string" || !/^[A-Za-z0-9]{4}$/.test(reconcile.extractCode) || url.searchParams.has("pwd") && url.searchParams.get("pwd") !== reconcile.extractCode) throw new ProductWorkspaceError("分享提取码与链接不一致。");
-          result = { status: "recovered", url: url.href, extractCode: reconcile.extractCode };
+          const extractCode = reconcile.extractCode;
+          const expectedPwd = expectedSharePwd(args);
+          if (!expectedPwd) throw new ProductWorkspaceError("原分享请求缺少可核对提取码，请先核对原记录。");
+          if (typeof extractCode !== "string" || !/^[A-Za-z0-9]{4}$/.test(extractCode) || extractCode !== expectedPwd) throw new ProductWorkspaceError("分享提取码与链接不一致。");
+          const normalized = normalizeBaiduShareUrl(requiredText(reconcile.url, "已核对分享链接"), extractCode);
+          if (!normalized) throw new ProductWorkspaceError("请提供已核对的百度网盘分享链接。");
+          result = { status: "recovered", url: normalized, extractCode };
           status = "responded";
         } else if (reconcile.outcome === "absent") {
           result = { status: "retry_allowed", message: "已登记用户确认未创建的回查结果；本次没有创建分享。再次创建前须取得用户明确授权。" };
@@ -260,17 +264,122 @@ export class XiaohongshuProductWorkspaceService {
         await fs.writeFile(file, JSON.stringify({ status, result, note, checkedAt: new Date().toISOString() }), { mode: 0o600 });
         return result;
       }
-      if (previous?.status === "responded") return previous.result;
+      if (previous?.status === "responded") {
+        const checked = verifiedShareResult(previous.result, args, true);
+        return checked.ok ? checked.value : { status: "unknown", message: checked.message };
+      }
       if (previous && previous.status !== "retry_allowed") return { status: "unknown", message: "此分享已有未确认的提交，请先回查，不重复创建。" };
       await fs.writeFile(file, JSON.stringify({ status: "submitting" }), { flag: previous ? "w" : "wx", mode: 0o600 });
       try {
-        const result = await call("file_sharelink_set", args);
-        await fs.writeFile(file, JSON.stringify({ status: "responded", result }), { mode: 0o600 });
-        return result;
+        const checked = verifiedShareResult(await call("file_sharelink_set", args), args, false);
+        if (!checked.ok) {
+          await fs.writeFile(file, JSON.stringify({ status: "unknown" }), { mode: 0o600 });
+          return { status: "unknown", message: checked.message };
+        }
+        await fs.writeFile(file, JSON.stringify({ status: "responded", result: checked.value }), { mode: 0o600 });
+        return checked.value;
       } catch {
         await fs.writeFile(file, JSON.stringify({ status: "unknown" }), { mode: 0o600 });
         return { status: "unknown", message: "分享提交结果未知，请回查网盘后再决定后续操作。" };
       }
     } finally { this.activeShares.delete(key); }
   }
+}
+
+function expectedSharePwd(args: Record<string, unknown>): string | null {
+  const raw = args.pwd;
+  const pwd = typeof raw === "string" ? raw : typeof raw === "number" && Number.isInteger(raw) ? String(raw) : null;
+  return pwd && /^[A-Za-z0-9]{4}$/.test(pwd) ? pwd : null;
+}
+
+function expectedSharePeriod(args: Record<string, unknown>): number | null {
+  const raw = args.period;
+  if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) return raw;
+  if (typeof raw === "string" && /^\d+$/.test(raw)) return Number(raw);
+  return null;
+}
+
+function normalizeBaiduShareUrl(raw: string, pwd: string, allowLegacyFrom = false): string | null {
+  if (!/^[A-Za-z0-9]{4}$/.test(pwd) || /[\s\x00-\x1f\x7f]/.test(raw) || !raw.startsWith("https://pan.baidu.com/")) return null;
+  let url: URL;
+  try { url = new URL(raw); } catch { return null; }
+  if (url.origin !== "https://pan.baidu.com" || url.username || url.password || url.hash) return null;
+  const shortMatch = /^\/s\/([A-Za-z0-9_-]{1,256})$/.exec(url.pathname);
+  if (shortMatch) {
+    let seenPwd = false;
+    for (const [key, value] of url.searchParams.entries()) {
+      if (key === "pwd" && !seenPwd && value === pwd) seenPwd = true;
+      else if (allowLegacyFrom && key === "from") continue;
+      else return null;
+    }
+    return `https://pan.baidu.com/s/${shortMatch[1]}?pwd=${pwd}`;
+  }
+  if (url.pathname === "/netdisk/share") {
+    let surl: string | null = null;
+    let seenPwd = false;
+    for (const [key, value] of url.searchParams.entries()) {
+      if (key === "surl" && surl === null && /^[A-Za-z0-9_-]{1,255}$/.test(value)) surl = value;
+      else if (key === "pwd" && !seenPwd && value === pwd) seenPwd = true;
+      else if (allowLegacyFrom && key === "from") continue;
+      else return null;
+    }
+    return surl ? `https://pan.baidu.com/s/1${surl}?pwd=${pwd}` : null;
+  }
+  return null;
+}
+
+function verifiedShareResult(
+  result: unknown,
+  args: Record<string, unknown>,
+  isHistoricalReread: boolean,
+): { ok: true; value: unknown } | { ok: false; message: string } {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return { ok: true, value: result };
+  const root = structuredClone(result) as Record<string, unknown>;
+  if (root.success === false || (root.errno !== undefined && root.errno !== 0) || (root.error_code !== undefined && root.error_code !== 0)) {
+    return { ok: true, value: result };
+  }
+  const target = root.data && typeof root.data === "object" && !Array.isArray(root.data)
+    ? root.data as Record<string, unknown>
+    : root;
+  const expectedPwd = expectedSharePwd(args);
+  const expectedPeriod = expectedSharePeriod(args);
+  const rawPwd = target.pwd ?? target.extractCode;
+  const observedPwd = typeof rawPwd === "string" ? rawPwd
+    : typeof rawPwd === "number" && Number.isInteger(rawPwd) ? String(rawPwd)
+    : null;
+  const rawPeriod = target.period ?? root.period;
+  const observedPeriod = typeof rawPeriod === "number" && Number.isInteger(rawPeriod) && rawPeriod >= 0 ? rawPeriod
+    : typeof rawPeriod === "string" && /^\d+$/.test(rawPeriod) ? Number(rawPeriod)
+    : null;
+  if (expectedPwd !== null && observedPwd !== null && observedPwd !== expectedPwd) {
+    return { ok: false, message: "分享回执提取码与原请求不一致，请先核对。" };
+  }
+  if (expectedPeriod !== null && observedPeriod !== null && observedPeriod !== expectedPeriod) {
+    return { ok: false, message: "分享回执有效期与原请求不一致，请先核对。" };
+  }
+  const pwd = observedPwd ?? expectedPwd;
+  if (!pwd) return { ok: true, value: result };
+  const matches: Array<[string, string]> = [];
+  for (const field of ["link", "url", "short_url"] as const) {
+    const candidate = target[field];
+    if (typeof candidate !== "string") continue;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.origin === "https://pan.baidu.com" && parsed.searchParams.getAll("pwd").some(code => code !== pwd)) {
+        return { ok: false, message: "分享链接提取码与原请求不一致，请先核对。" };
+      }
+    } catch { /* ignore non-URL candidates */ }
+    const normalized = normalizeBaiduShareUrl(candidate, pwd, isHistoricalReread);
+    if (normalized) matches.push([candidate, normalized]);
+  }
+  if (matches.length === 0) return { ok: true, value: result };
+  if (new Set(matches.map(([, normalized]) => normalized)).size !== 1) {
+    return { ok: false, message: "分享回执包含冲突的分享链接，请先核对。" };
+  }
+  const [rawLink, normalized] = matches[0]!;
+  const targetField = typeof target.link === "string" || typeof target.url !== "string" ? "link" : "url";
+  if (target[targetField] === normalized) return { ok: true, value: result };
+  if (targetField === "link" && target.raw_link === undefined) target.raw_link = rawLink;
+  target[targetField] = normalized;
+  return { ok: true, value: root };
 }

@@ -109,6 +109,35 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         clean = bridge.redact(value, FAKE_TOKEN)
         self.assertNotIn(FAKE_TOKEN, str(clean))
 
+    async def test_share_result_normalizes_mcp_link_to_autofill_short_url(self):
+        import json
+        async def call_tool(name, arguments):
+            self.remote.calls.append((name, arguments))
+            body = {'errno': 0, 'data': {'link': 'https://pan.baidu.com/netdisk/share?surl=AbC_123', 'pwd': '6666', 'period': 0}}
+            return CallToolResult(content=[TextContent(type='text', text=json.dumps(body, ensure_ascii=False))], structuredContent=body)
+        self.remote.call_tool = call_tool
+        result = await bridge.call_official_tool('file_sharelink_set', {'fsid_list': '["123"]'}, self.remote.connect)
+        self.assertFalse(result.isError)
+        parsed = json.loads(result.content[0].text)
+        self.assertEqual(parsed['data']['link'], 'https://pan.baidu.com/s/1AbC_123?pwd=6666')
+        self.assertEqual(parsed['data']['raw_link'], 'https://pan.baidu.com/netdisk/share?surl=AbC_123')
+        self.assertEqual(result.structuredContent['data']['link'], 'https://pan.baidu.com/s/1AbC_123?pwd=6666')
+
+    async def test_share_result_does_not_override_conflicting_candidates_or_pwd(self):
+        import json
+        for body in [
+            {'errno': 0, 'data': {'link': 'https://pan.baidu.com/s/1First', 'short_url': 'https://pan.baidu.com/s/1Second', 'pwd': '6666'}},
+            {'errno': 0, 'data': {'link': 'https://pan.baidu.com/s/1First?pwd=other', 'short_url': 'https://pan.baidu.com/s/1First', 'pwd': '6666'}},
+        ]:
+            async def call_tool(name, arguments, payload=body):
+                self.remote.calls.append((name, arguments))
+                return CallToolResult(content=[TextContent(type='text', text=json.dumps(payload, ensure_ascii=False))], structuredContent=payload)
+            self.remote.call_tool = call_tool
+            result = await bridge.call_official_tool('file_sharelink_set', {'fsid_list': '["123"]'}, self.remote.connect)
+            parsed = json.loads(result.content[0].text)
+            self.assertEqual(parsed['data']['link'], body['data']['link'])
+            self.assertNotIn('raw_link', parsed['data'])
+
 
 if __name__ == '__main__':
     unittest.main()

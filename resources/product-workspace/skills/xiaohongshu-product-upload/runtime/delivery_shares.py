@@ -5,7 +5,7 @@ import math
 from copy import deepcopy
 from hashlib import sha256
 from datetime import datetime
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from audit_log import record
 from operation_control import operation
 
@@ -47,6 +47,37 @@ def linked_ids(value):
     if any(not isinstance(v, str) or not v for v in ids) or len(set(ids)) != len(ids):
         raise ValueError('关联记录ID缺失或重复')
     return ids
+
+
+def _delivery_identity_and_url(url, code):
+    parsed = urlsplit(url)
+    if (parsed.scheme not in ('https', 'http') or parsed.netloc != 'pan.baidu.com'
+            or parsed.username or parsed.password or parsed.fragment
+            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url)):
+        raise ValueError('分享登记必须提供百度网盘完整纯URL')
+    query = parse_qs(parsed.query, keep_blank_values=True)
+    if any(value != code for value in query.get('pwd', [])):
+        raise ValueError('链接内的提取码与登记提取码冲突')
+    if parsed.path.startswith('/s/'):
+        short_id = parsed.path[3:]
+        if not re.fullmatch(r'[A-Za-z0-9_-]{1,256}', short_id):
+            raise ValueError('分享链接缺少明确的百度分享编号')
+        canonical = short_id[1:] if short_id.startswith('1') and len(short_id) > 1 else short_id
+        return 'short:' + canonical, f'https://pan.baidu.com/s/{short_id}?pwd={code}'
+    if parsed.path in ('/netdisk/share', '/share/init'):
+        surls = query.get('surl', [])
+        if len(surls) != 1 or not re.fullmatch(r'[A-Za-z0-9_-]{1,255}', surls[0]):
+            raise ValueError('分享链接缺少明确的百度分享编号')
+        return 'short:' + surls[0], f'https://pan.baidu.com/s/1{surls[0]}?pwd={code}'
+    if parsed.path == '/share/link':
+        shareids = query.get('shareid', [])
+        uks = query.get('uk', [])
+        if (len(shareids) != 1 or len(uks) != 1
+                or not re.fullmatch(r'[A-Za-z0-9_-]{1,256}', shareids[0])
+                or not re.fullmatch(r'[A-Za-z0-9_-]{1,256}', uks[0])):
+            raise ValueError('分享链接缺少明确的百度分享编号')
+        return f'legacy:{uks[0]}:{shareids[0]}', url
+    raise ValueError('分享链接缺少明确的百度分享编号')
 
 
 def resolve_deliveries(config, rows, fetch):
@@ -117,9 +148,10 @@ def resolve_deliveries(config, rows, fetch):
             # 登记必须是纯完整 URL，防止剪贴板说明被塞进发货链接字段。
             if not url or url != parsed['delivery_url'] or urlsplit(url).hostname != 'pan.baidu.com':
                 raise ValueError('分享登记必须提供百度网盘完整纯URL')
+            share_identity, delivery_link = _delivery_identity_and_url(url, code)
             stage = 'unique_sku_link'
-            if url in urls:
-                raise ValueError('与规格 ' + urls[url] + ' 重复使用同一发货链接')
+            if share_identity in urls:
+                raise ValueError('与规格 ' + urls[share_identity] + ' 重复使用同一发货链接')
             stage = 'confirmed_note'
             if config.get('delivery_note_confirmed') is not True:
                 raise ValueError('发货说明尚未由用户确认')
@@ -138,9 +170,9 @@ def resolve_deliveries(config, rows, fetch):
             note_codes = re.findall(r'(?:提取码|提取密码)\s*[:：]?\s*([A-Za-z0-9]{4})(?![A-Za-z0-9])', note)
             if any(c != code for c in note_codes):
                 raise ValueError('发货说明提取码冲突')
-            result[rid] = {'link': url, 'note': note}
-            urls[url] = rid
-            _share_log('delivery_share_reused', rid, share_id, share, url,
+            result[rid] = {'link': delivery_link, 'note': note}
+            urls[share_identity] = rid
+            _share_log('delivery_share_reused', rid, share_id, share, delivery_link,
                        stage='verified', cache='same_run_record' if hit else 'registry_record',
                        reason='identity_expiry_and_private_access_verified')
         except (ValueError, KeyError, TypeError, IndexError, RuntimeError) as exc:

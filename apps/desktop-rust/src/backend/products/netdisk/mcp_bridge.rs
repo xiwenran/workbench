@@ -1,5 +1,8 @@
 use super::{initialize, wire, ACCOUNT, FILES, SHARE};
-use crate::backend::{products::settings, Engine};
+use crate::backend::{
+    products::{settings, share::normalize_baidu_share_url},
+    Engine,
+};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -24,6 +27,7 @@ const ALLOWED_TOOLS: &[&str] = &[
 const BRIDGE_TIMEOUT: Duration = Duration::from_secs(45);
 const INSTRUCTIONS: &str = "已接入工作台保存的百度网盘官方个人 MCP，无需重新授权，支持全盘目录查询与创建分享链接。\
 创建发货分享前先用 user_info / file_list / file_meta 核对账号与原文件夹，再调用 file_sharelink_set（默认 period=0 永久有效、pwd=6666）。\
+分享链接统一规范化为带自动填充提取码的标准短链 https://pan.baidu.com/s/1<surl>?pwd=<提取码>，同时提取码独立保存。\
 不要输出任何访问凭据；分享调用若遇网络超时等未知结果，先核对网盘后台或已有登记，不盲目重复创建。";
 
 pub(crate) fn sync_codex_config(codex_home: &Path, app_data: &Path) -> Result<bool, String> {
@@ -355,9 +359,12 @@ fn call_official_tool(app_data: &Path, name: &str, arguments: Value) -> Value {
         return tool_error(&redact_error(&err, &profile, name == SHARE));
     }
     match rpc("tools/call", json!({"name": name, "arguments": arguments})) {
-        Ok(result) => {
+        Ok(mut result) => {
             if profile.hide_private(&result).is_err() {
                 return tool_error("百度网盘返回包含敏感字段，已拦截输出");
+            }
+            if name == SHARE {
+                normalize_share_tool_result(&mut result);
             }
             if result.get("content").is_some_and(Value::is_array) {
                 result
@@ -372,6 +379,96 @@ fn call_official_tool(app_data: &Path, name: &str, arguments: Value) -> Value {
             }
         }
         Err(err) => tool_error(&redact_error(&err, &profile, name == SHARE)),
+    }
+}
+
+fn normalize_share_payload(payload: &mut Value) -> bool {
+    let Some(root) = payload.as_object() else {
+        return false;
+    };
+    if root.get("success") == Some(&Value::Bool(false))
+        || ["errno", "error_code"].iter().any(|key| {
+            root.get(*key)
+                .is_some_and(|value| value.as_i64() != Some(0))
+        })
+    {
+        return false;
+    }
+    let target = if payload.get("data").is_some_and(Value::is_object) {
+        payload.get_mut("data").and_then(Value::as_object_mut)
+    } else {
+        payload.as_object_mut()
+    };
+    let Some(target) = target else {
+        return false;
+    };
+    let Some(pwd) = target.get("pwd").and_then(|v| {
+        v.as_str()
+            .map(str::to_owned)
+            .or_else(|| v.as_u64().map(|n| n.to_string()))
+    }) else {
+        return false;
+    };
+    let mut matches: Vec<(String, String)> = Vec::new();
+    for field in ["link", "short_url"] {
+        let Some(raw) = target.get(field).and_then(Value::as_str) else {
+            continue;
+        };
+        if let Ok(parsed) = tauri::Url::parse(raw) {
+            if parsed.host_str() == Some("pan.baidu.com")
+                && parsed
+                    .query_pairs()
+                    .any(|(key, value)| key == "pwd" && value != pwd)
+            {
+                return false;
+            }
+        }
+        if let Some(normalized) = normalize_baidu_share_url(raw, &pwd) {
+            matches.push((raw.to_owned(), normalized));
+        }
+    }
+    let Some((raw_link, normalized)) = matches.first().cloned() else {
+        return false;
+    };
+    if matches.iter().any(|(_, item)| item != &normalized) {
+        return false;
+    }
+    if target.get("link").and_then(Value::as_str) == Some(normalized.as_str()) {
+        return false;
+    }
+    target
+        .entry("raw_link".to_owned())
+        .or_insert_with(|| Value::String(raw_link));
+    target.insert("link".to_owned(), Value::String(normalized));
+    true
+}
+
+fn normalize_share_tool_result(result: &mut Value) {
+    if result.get("isError") == Some(&Value::Bool(true)) {
+        return;
+    }
+    if let Some(structured) = result.get_mut("structuredContent") {
+        normalize_share_payload(structured);
+    }
+    if let Some(items) = result.get_mut("content").and_then(Value::as_array_mut) {
+        for item in items {
+            if item.get("type").and_then(Value::as_str) != Some("text") {
+                continue;
+            }
+            let Some(text) = item.get("text").and_then(Value::as_str) else {
+                continue;
+            };
+            let Ok(mut parsed) = serde_json::from_str::<Value>(text) else {
+                continue;
+            };
+            if normalize_share_payload(&mut parsed) {
+                if let Ok(serialized) = serde_json::to_string(&parsed) {
+                    item["text"] = Value::String(serialized);
+                }
+            }
+        }
+    } else {
+        normalize_share_payload(result);
     }
 }
 
@@ -466,6 +563,57 @@ mod tests {
         assert_eq!(
             saved["mcp_servers"][SERVER_NAME]["enabled"].as_bool(),
             Some(false)
+        );
+    }
+
+    #[test]
+    fn share_tool_result_normalizes_mcp_link_and_preserves_raw_link() {
+        let mut response = json!({
+            "isError": false,
+            "structuredContent": {
+                "errno": 0,
+                "data": {
+                    "link": "https://pan.baidu.com/netdisk/share?surl=AbC_123",
+                    "pwd": "6666",
+                    "period": 0
+                }
+            },
+            "content": [{
+                "type": "text",
+                "text": r#"{"errno":0,"data":{"link":"https://pan.baidu.com/netdisk/share?surl=AbC_123","pwd":"6666","period":0}}"#
+            }]
+        });
+        normalize_share_tool_result(&mut response);
+        assert_eq!(
+            response["structuredContent"]["data"]["link"],
+            "https://pan.baidu.com/s/1AbC_123?pwd=6666"
+        );
+        assert_eq!(
+            response["structuredContent"]["data"]["raw_link"],
+            "https://pan.baidu.com/netdisk/share?surl=AbC_123"
+        );
+        let parsed: Value =
+            serde_json::from_str(response["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            parsed["data"]["link"],
+            "https://pan.baidu.com/s/1AbC_123?pwd=6666"
+        );
+        assert_eq!(
+            parsed["data"]["raw_link"],
+            "https://pan.baidu.com/netdisk/share?surl=AbC_123"
+        );
+
+        let mut failed = json!({
+            "isError": false,
+            "structuredContent": {
+                "errno": 13998,
+                "data": {"link": "https://pan.baidu.com/netdisk/share?surl=AbC_123", "pwd": "6666"}
+            }
+        });
+        normalize_share_tool_result(&mut failed);
+        assert_eq!(
+            failed["structuredContent"]["data"]["link"],
+            "https://pan.baidu.com/netdisk/share?surl=AbC_123"
         );
     }
 }

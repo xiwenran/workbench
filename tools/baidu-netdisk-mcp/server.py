@@ -6,6 +6,7 @@ from datetime import timedelta
 import json
 import logging
 import os
+import re
 from urllib.parse import parse_qs, quote, quote_plus, urlencode, urlsplit
 
 from jsonschema.validators import validator_for
@@ -20,7 +21,8 @@ TOKEN_ENV = 'BAIDU_NETDISK_ACCESS_TOKEN'
 READ_TOOLS = {'user_info', 'file_list', 'file_meta', 'file_keyword_search', 'get_quota'}
 ALLOWED_TOOLS = READ_TOOLS | {'file_sharelink_set'}
 INSTRUCTIONS = ('连接百度官方 MCP。先只读核对账号与资料目录。创建分享前核对文件夹、商品规格和既有分享登记；'
-                '默认永久有效（period=0）、提取码6666。完整URL和实际提取码分开保存。'
+                '默认永久有效（period=0）、提取码6666。分享链接统一规范化为带自动填充提取码的标准短链 '
+                'https://pan.baidu.com/s/1<surl>?pwd=<提取码>，同时提取码独立保存。'
                 '分享提交结果未知时先核对，不重复创建；凭据只在本机配置，不输出到聊天或文件。')
 
 
@@ -42,6 +44,93 @@ def access_token(value=None):
     if len(value) < 16 or any(c.isspace() for c in value):
         raise ConfigurationError('未配置有效访问凭据。请在Codex的MCP环境变量中填写 ' + TOKEN_ENV + '，不要发到聊天。')
     return value
+
+
+def normalize_share_url(link, password):
+    if (not isinstance(link, str) or not isinstance(password, str)
+            or not re.fullmatch(r'[A-Za-z0-9]{4}', password)
+            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in link)):
+        return None
+    try:
+        parsed = urlsplit(link)
+    except ValueError:
+        return None
+    if (parsed.scheme != 'https' or parsed.netloc != 'pan.baidu.com'
+            or parsed.username or parsed.password or parsed.fragment):
+        return None
+    query = parse_qs(parsed.query, keep_blank_values=True)
+    if parsed.path.startswith('/s/'):
+        short_id = parsed.path[3:]
+        if (not re.fullmatch(r'[A-Za-z0-9_-]{1,256}', short_id)
+                or not set(query) <= {'pwd'}
+                or ('pwd' in query and query['pwd'] != [password])):
+            return None
+        return f'https://pan.baidu.com/s/{short_id}?pwd={password}'
+    if parsed.path == '/netdisk/share':
+        surls = query.get('surl', [])
+        if (not set(query) <= {'surl', 'pwd'} or len(surls) != 1
+                or not re.fullmatch(r'[A-Za-z0-9_-]{1,255}', surls[0])
+                or ('pwd' in query and query['pwd'] != [password])):
+            return None
+        return f'https://pan.baidu.com/s/1{surls[0]}?pwd={password}'
+    return None
+
+
+def _normalize_share_dict(payload):
+    if not isinstance(payload, dict):
+        return False
+    if payload.get('success') is False or any(
+        k in payload and (type(payload[k]) is not int or payload[k] != 0)
+        for k in ('errno', 'error_code')
+    ):
+        return False
+    target = payload.get('data') if isinstance(payload.get('data'), dict) else payload
+    raw_pwd = target.get('pwd')
+    if isinstance(raw_pwd, bool) or not isinstance(raw_pwd, (str, int)):
+        return False
+    pwd = str(raw_pwd)
+    matches = []
+    for field in ('link', 'short_url'):
+        candidate = target.get(field)
+        if not isinstance(candidate, str):
+            continue
+        try:
+            parsed = urlsplit(candidate)
+        except ValueError:
+            continue
+        if parsed.netloc == 'pan.baidu.com':
+            query_pwds = parse_qs(parsed.query, keep_blank_values=True).get('pwd', [])
+            if any(code != pwd for code in query_pwds):
+                return False
+        normalized = normalize_share_url(candidate, pwd)
+        if normalized:
+            matches.append((candidate, normalized))
+    if not matches or len({normalized for _, normalized in matches}) != 1:
+        return False
+    raw_link, normalized = matches[0]
+    if target.get('link') == normalized:
+        return False
+    target.setdefault('raw_link', raw_link)
+    target['link'] = normalized
+    return True
+
+
+def normalize_share_result(raw):
+    if not isinstance(raw, dict) or raw.get('isError'):
+        return raw
+    if isinstance(raw.get('structuredContent'), dict):
+        _normalize_share_dict(raw['structuredContent'])
+    content = raw.get('content')
+    if isinstance(content, list):
+        for item in content:
+            if isinstance(item, dict) and item.get('type') == 'text' and isinstance(item.get('text'), str):
+                try:
+                    parsed = json.loads(item['text'])
+                except (ValueError, TypeError):
+                    continue
+                if _normalize_share_dict(parsed):
+                    item['text'] = json.dumps(parsed, ensure_ascii=False)
+    return raw
 
 
 def redact(value, token):
@@ -141,7 +230,10 @@ async def call_official_tool(name, arguments, remote_factory=remote):
                 raise ValueError('参数与百度实时工具结构不符；请核对字段类型，不自动改动有效期或提取码。') from error
             write_attempted = name == 'file_sharelink_set'
             result = await session.call_tool(name, arguments=arguments)
-            return CallToolResult.model_validate(redact(result.model_dump(exclude_none=True), token))
+            dumped = redact(result.model_dump(exclude_none=True), token)
+            if name == 'file_sharelink_set':
+                dumped = normalize_share_result(dumped)
+            return CallToolResult.model_validate(dumped)
     except Exception as error:
         result = failure(error, write_attempted=write_attempted)
         return CallToolResult.model_validate(redact(result.model_dump(exclude_none=True), token)) if token else result

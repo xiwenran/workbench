@@ -114,10 +114,59 @@ test("分享回查按同一账号与参数登记，存在时恢复链接，不�
   await service.execute("project", "mcp_call", input); assert.equal(writes, 2);
   const other = { ...input, arguments: { ...input.arguments, fsid_list: "[456]" } };
   fail = true; await service.execute("project", "mcp_call", other); assert.equal(writes, 3);
-  const existing = { confirmed: true, outcome: "exists", note: "用户已核对资料和分享链接", url: "https://pan.baidu.com/s/existing?pwd=6666", extractCode: "6666" };
+  const existing = { confirmed: true, outcome: "exists", note: "用户已核对资料和分享链接", url: "https://pan.baidu.com/netdisk/share?surl=existing", extractCode: "6666" };
   await assert.rejects(service.execute("project", "mcp_call", { ...other, reconcile: { ...existing, url: "https://evil.test/s/existing" } }));
-  const recovered = await service.execute("project", "mcp_call", { ...other, reconcile: existing });
+  await assert.rejects(service.execute("project", "mcp_call", { ...other, reconcile: { ...existing, url: "https://pan.baidu.com:443/netdisk/share?surl=existing" } }));
+  await assert.rejects(service.execute("project", "mcp_call", { ...other, reconcile: { ...existing, extractCode: "aB12" } }));
+  const recovered = await service.execute("project", "mcp_call", { ...other, reconcile: existing }) as { url: string; extractCode: string };
+  assert.equal(recovered.url, "https://pan.baidu.com/s/1existing?pwd=6666");
   assert.deepEqual(await service.execute("project", "mcp_call", other), recovered); assert.equal(writes, 3);
+  const legacyDir = path.join(f.root, "app/product-workspace/share-requests");
+  for (const name of await fs.readdir(legacyDir)) {
+    const file = path.join(legacyDir, name);
+    const saved = JSON.parse(await fs.readFile(file, "utf8")) as { status: string; result?: { link?: string } };
+    if (saved.status === "responded" && saved.result?.link === "https://pan.baidu.com/s/new?pwd=6666") {
+      await fs.writeFile(file, JSON.stringify({ status: "responded", result: { errno: 0, data: { link: "https://pan.baidu.com/netdisk/share?surl=legacyOld", pwd: 6666, period: 0 } } }));
+    }
+  }
+  const reread = await service.execute("project", "mcp_call", input) as { data: { link: string; raw_link: string } };
+  assert.equal(reread.data.link, "https://pan.baidu.com/s/1legacyOld?pwd=6666");
+  assert.equal(reread.data.raw_link, "https://pan.baidu.com/netdisk/share?surl=legacyOld");
+  for (const name of await fs.readdir(legacyDir)) {
+    const file = path.join(legacyDir, name);
+    const saved = JSON.parse(await fs.readFile(file, "utf8")) as { status: string; result?: { data?: { link?: string } } };
+    if (saved.status === "responded" && saved.result?.data?.link === "https://pan.baidu.com/netdisk/share?surl=legacyOld") {
+      await fs.writeFile(file, JSON.stringify({ status: "responded", result: { errno: 0, data: { link: "https://pan.baidu.com/netdisk/share?surl=legacyOld", pwd: "6666", period: 7 } } }));
+    }
+  }
+  const mismatch = await service.execute("project", "mcp_call", input) as { status: string };
+  assert.equal(mismatch.status, "unknown");
+  const reconciledFromInvalid = await service.execute("project", "mcp_call", { ...input, reconcile: existing }) as { status: string; url: string };
+  assert.equal(reconciledFromInvalid.status, "recovered");
+  assert.equal(reconciledFromInvalid.url, "https://pan.baidu.com/s/1existing?pwd=6666");
+  const missingPwd = { tool: "file_sharelink_set", arguments: { fsid_list: "[789]", period: 0 }, confirmed: true };
+  fail = true; await service.execute("project", "mcp_call", missingPwd);
+  await assert.rejects(service.execute("project", "mcp_call", { ...missingPwd, reconcile: existing }));
+  assert.equal(writes, 4);
+});
+
+test("新回执提取码或有效期与原请求失配时落盘 unknown 且允许人工回查恢复", async () => {
+  const f = await fixture(); let writes = 0;
+  const service = new XiaohongshuProductWorkspaceService({ appDataDir: path.join(f.root, "app"), managedCodexHome: path.join(f.root, "codex"), resourcesDir: path.join(f.root, "resources"), getProjectRoot: async () => f.project,
+    settings: { read: () => f.service.settings(), update: input => f.service.updateSettings(input), setSecret: input => f.service.setSecret(input), check: target => f.service.check({ target }), mcpCall: async tool => {
+      if (tool === "user_info") return { uk: 42 };
+      writes++; return { errno: 0, data: { link: "https://pan.baidu.com/s/1wrong?pwd=1234", pwd: "1234", period: 7 } };
+    } } });
+  const input = { tool: "file_sharelink_set", arguments: { fsid_list: "[999]", pwd: "6666", period: 0 }, confirmed: true };
+  const first = await service.execute("project", "mcp_call", input) as { status: string };
+  assert.equal(first.status, "unknown");
+  const recovered = await service.execute("project", "mcp_call", {
+    ...input,
+    reconcile: { confirmed: true, outcome: "exists", note: "人工核实实际有效链接", url: "https://pan.baidu.com/netdisk/share?surl=real999", extractCode: "6666" },
+  }) as { status: string; url: string };
+  assert.equal(recovered.status, "recovered");
+  assert.equal(recovered.url, "https://pan.baidu.com/s/1real999?pwd=6666");
+  assert.equal(writes, 1);
 });
 
 test("正在提交的分享不能被回查登记解锁", async () => {

@@ -25,20 +25,75 @@ def key_for(account, object_id, password, days):
     return hashlib.sha256(json.dumps([account, object_id, password, days], separators=(',', ':')).encode()).hexdigest()
 
 
-def share_result(value, password, days):
+def normalize_share_url(link, password, *, allow_legacy_params=False, allow_from_param=False):
+    if (not isinstance(link, str) or not isinstance(password, str)
+            or not re.fullmatch(r'[A-Za-z0-9]{4}', password)
+            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in link)):
+        raise ValueError('分享链接、有效期或提取码尚未核实，不交付')
+    try:
+        parsed = urlsplit(link)
+    except ValueError as error:
+        raise ValueError('分享链接、有效期或提取码尚未核实，不交付') from error
+    if (parsed.scheme != 'https' or parsed.netloc != 'pan.baidu.com'
+            or parsed.username or parsed.password or parsed.fragment):
+        raise ValueError('分享链接、有效期或提取码尚未核实，不交付')
+    query = parse_qs(parsed.query, keep_blank_values=True)
+    if parsed.path.startswith('/s/'):
+        short_id = parsed.path[3:]
+        allowed = {'pwd', 'from'} if allow_from_param else {'pwd'}
+        if (not re.fullmatch(r'[A-Za-z0-9_-]{1,256}', short_id)
+                or (not allow_legacy_params and not set(query) <= allowed)
+                or ('pwd' in query and query['pwd'] != [password])):
+            raise ValueError('分享链接、有效期或提取码尚未核实，不交付')
+        return f'https://pan.baidu.com/s/{short_id}?pwd={password}'
+    if parsed.path == '/netdisk/share':
+        surls = query.get('surl', [])
+        allowed = {'surl', 'pwd', 'from'} if allow_from_param else {'surl', 'pwd'}
+        if ((not allow_legacy_params and not set(query) <= allowed)
+                or len(surls) != 1
+                or not re.fullmatch(r'[A-Za-z0-9_-]{1,255}', surls[0])
+                or ('pwd' in query and query['pwd'] != [password])):
+            raise ValueError('分享链接、有效期或提取码尚未核实，不交付')
+        return f'https://pan.baidu.com/s/1{surls[0]}?pwd={password}'
+    raise ValueError('分享链接、有效期或提取码尚未核实，不交付')
+
+
+def same_share_link(existing, canonical, password):
+    if existing in (None, '', canonical):
+        return True
+    try:
+        return normalize_share_url(existing, password, allow_legacy_params=True) == canonical
+    except ValueError:
+        return False
+
+
+def share_result(value, password, days, *, allow_from_param=False):
     if value.get('errno', 0) != 0 or value.get('error_code', 0) != 0 or value.get('success') is False:
         raise ValueError('分享响应未确认成功')
     data = value.get('data', value)
-    link = data.get('link')
-    parsed = urlsplit(link or '')
-    valid_path = (parsed.path.startswith('/s/') and bool(parsed.path[3:])) or (
-        parsed.path == '/netdisk/share' and len(parse_qs(parsed.query).get('surl', [])) == 1
-        and bool(parse_qs(parsed.query)['surl'][0]))
-    if (parsed.scheme != 'https' or parsed.hostname != 'pan.baidu.com' or parsed.username or parsed.password
-            or not valid_path or any(c.isspace() for c in (link or ''))
-            or str(data.get('pwd')) != password or str(data.get('period')) != str(days)):
+    raw_pwd = data.get('pwd')
+    if isinstance(raw_pwd, bool) or raw_pwd is None or str(raw_pwd) != password or str(data.get('period')) != str(days):
         raise ValueError('分享链接、有效期或提取码尚未核实，不交付')
-    return link
+    normalized_candidates = []
+    for candidate in ('link', 'short_url'):
+        raw_link = data.get(candidate)
+        if not isinstance(raw_link, str) or not raw_link.startswith('https://'):
+            continue
+        try:
+            parsed = urlsplit(raw_link)
+        except ValueError:
+            continue
+        if parsed.netloc == 'pan.baidu.com':
+            query_pwds = parse_qs(parsed.query, keep_blank_values=True).get('pwd', [])
+            if any(code != password for code in query_pwds):
+                raise ValueError('分享链接、有效期或提取码尚未核实，不交付')
+        try:
+            normalized_candidates.append(normalize_share_url(raw_link, password, allow_from_param=allow_from_param))
+        except ValueError:
+            continue
+    if not normalized_candidates or len(set(normalized_candidates)) != 1:
+        raise ValueError('分享链接、有效期或提取码尚未核实，不交付')
+    return normalized_candidates[0]
 
 
 def data_object(value):
@@ -148,7 +203,7 @@ def register_response(store, request, envelope, apply=False):
     response = envelope.get('response')
     if not isinstance(response, dict) or response.get('errno') != 0:
         raise ValueError('导入需要明确 errno=0 的官方成功响应')
-    link = share_result(response, password, days)
+    link = share_result(response, password, days, allow_from_param=True)
     product, sku = request.get('product_record'), request.get('sku_record')
     if sku and not product:
         raise ValueError('关联规格需要商品记录')
@@ -169,7 +224,7 @@ def register_response(store, request, envelope, apply=False):
             raise ValueError('分享登记重复，先核对')
         if matches:
             current = matches[0]['fields']
-            if (current.get('分享链接') not in (None, '', link) or current.get('分享唯一键') != key
+            if (not same_share_link(current.get('分享链接'), link, password) or current.get('分享唯一键') != key
                 or (current.get('关联商品') or []) != ([{'id': product}] if product else [])
                 or (current.get('关联规格') or []) != ([{'id': sku}] if sku else [])):
                 raise ValueError('已有分享或商品规格关联冲突，停止覆盖')
@@ -185,23 +240,39 @@ def register_response(store, request, envelope, apply=False):
         if not matches and journal and journal.get('status') == 'registration-create-attempted':
             raise ValueError('飞书创建结果未知，先回读，不重复登记')
         store.save_journal(key, {'status': 'response-received', 'envelope': envelope})
-        fields = {'分享名称': request.get('expected_sku_name') or path.rstrip('/').split('/')[-1],
-                  '分享唯一键': key, '网盘账号标识': account, '网盘对象ID': object_id, '网盘完整路径': path,
-                  '对象类型': envelope['object_type'], '分享链接': link, '提取码': password,
-                  '有效天数': days, '分享状态': '有效', '最近核验时间': datetime.now(timezone.utc).isoformat(),
-                  '备注': json.dumps(response, ensure_ascii=False), '到期时间': None}
-        if days:
-            fields['到期时间'] = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
-        if response.get('request_id') is not None: fields['请求ID'] = str(response['request_id'])
-        if data_object(response).get('share_id') is not None: fields['分享ID'] = str(data_object(response)['share_id'])
-        if product: fields['关联商品'] = [{'id': product}]
-        if sku: fields['关联规格'] = [{'id': sku}]
+        existing = matches[0]['fields'] if matches else None
+        existing_status = existing.get('分享状态') if existing else None
+        if isinstance(existing_status, list):
+            existing_status = existing_status[0] if len(existing_status) == 1 else None
+        already_registered = existing is not None and bool(existing.get('分享链接')) and existing_status != '创建中'
         rid = matches[0]['record_id'] if matches else None
-        if rid is None:
-            store.save_journal(key, {'status': 'registration-create-attempted', 'envelope': envelope})
-            rid = store.create(fields)
-        store.save_journal(key, {'status': 'registration-update', 'record_id': rid, 'envelope': envelope})
-        store.update(rid, fields)
+        if already_registered:
+            # 已有已登记记录仅做同源链接升级与空分享ID补齐，绝不改写原分享状态、到期时间或核验时间。
+            patch = {}
+            if existing.get('分享链接') != link:
+                patch['分享链接'] = link
+            if existing.get('分享ID') in (None, '') and data_object(response).get('share_id') is not None:
+                patch['分享ID'] = str(data_object(response)['share_id'])
+            if patch:
+                store.save_journal(key, {'status': 'registration-update', 'record_id': rid, 'envelope': envelope})
+                store.update(rid, patch)
+        else:
+            fields = {'分享名称': request.get('expected_sku_name') or path.rstrip('/').split('/')[-1],
+                      '分享唯一键': key, '网盘账号标识': account, '网盘对象ID': object_id, '网盘完整路径': path,
+                      '对象类型': envelope['object_type'], '分享链接': link, '提取码': password,
+                      '有效天数': days, '分享状态': '有效', '最近核验时间': datetime.now(timezone.utc).isoformat(),
+                      '备注': json.dumps(response, ensure_ascii=False), '到期时间': None}
+            if days:
+                fields['到期时间'] = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+            if response.get('request_id') is not None: fields['请求ID'] = str(response['request_id'])
+            if data_object(response).get('share_id') is not None: fields['分享ID'] = str(data_object(response)['share_id'])
+            if product: fields['关联商品'] = [{'id': product}]
+            if sku: fields['关联规格'] = [{'id': sku}]
+            if rid is None:
+                store.save_journal(key, {'status': 'registration-create-attempted', 'envelope': envelope})
+                rid = store.create(fields)
+            store.save_journal(key, {'status': 'registration-update', 'record_id': rid, 'envelope': envelope})
+            store.update(rid, fields)
         if sku:
             store.update_sku(sku, {'网盘账号标识': account, '网盘对象ID': object_id, '网盘完整路径': path,
                                    '发货分享记录': [{'id': rid}]})

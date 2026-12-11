@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 
-from share_flow import key_for, share_result, data_object
+from share_flow import key_for, share_result, same_share_link, data_object
 
 
 def equal(actual, expected, key):
@@ -49,7 +49,7 @@ def register_many(store, entries, apply=False):
                     or not isinstance(response, dict) or type(response.get('errno')) is not int or response['errno'] != 0):
                 raise ValueError('批登记账号、对象、路径或成功响应不匹配：' + entry['task_id'])
             key = key_for(account, oid, pwd, days)
-            link = share_result(response, pwd, days)
+            link = share_result(response, pwd, days, allow_from_param=True)
             product, sku = request.get('product_record'), request.get('sku_record')
             if sku and not product: raise ValueError('规格缺少商品归属')
             if product and (not store.config.get('product_table') or product not in products):
@@ -79,12 +79,33 @@ def register_many(store, entries, apply=False):
                      (fields.get('分享ID') is not None and str(row['fields'].get('分享ID')) == fields['分享ID'])]
             if len(found) > 1: raise ValueError('分享登记重复：' + key)
             current = found[0] if found else None
+            write_fields = fields
+            verify_fields = fields
             if current:
-                identity = {k: v for k, v in fields.items() if k not in ('最近核验时间', '备注', '分享名称', '到期时间', '请求ID')}
-                # 空的分享ID可由明确成功响应补齐，其余身份/参数和关联不能覆盖。
+                current_status = current['fields'].get('分享状态')
+                if isinstance(current_status, list):
+                    current_status = current_status[0] if len(current_status) == 1 else None
+                already_registered = bool(current['fields'].get('分享链接')) and current_status != '创建中'
+                skip_keys = {'最近核验时间', '备注', '分享名称', '到期时间', '请求ID', '分享链接'}
+                if already_registered:
+                    skip_keys.add('分享状态')
+                identity = {k: v for k, v in fields.items() if k not in skip_keys}
+                # 空的分享ID可由明确成功响应补齐；同源旧格式链接可平滑升级为带 ?pwd= 的标准短链，其余身份/参数和关联不能覆盖。
                 if current['fields'].get('分享ID') in (None, ''): identity.pop('分享ID', None)
-                if not matches_fields(current['fields'], identity): raise ValueError('已有分享归属、参数或URL冲突')
-                if current['fields'].get('最近核验时间'): fields['最近核验时间'] = current['fields']['最近核验时间']
+                if not matches_fields(current['fields'], identity) or not same_share_link(current['fields'].get('分享链接'), link, pwd):
+                    raise ValueError('已有分享归属、参数或URL冲突')
+                if already_registered:
+                    # 已有已登记记录只补齐同源链接与空分享ID，保留原分享状态、到期时间与核验时间。
+                    write_fields = {}
+                    if current['fields'].get('分享链接') != link:
+                        write_fields['分享链接'] = link
+                    if current['fields'].get('分享ID') in (None, '') and fields.get('分享ID') is not None:
+                        write_fields['分享ID'] = fields['分享ID']
+                    verify_fields = {**identity, '分享链接': link}
+                    if '分享ID' in fields:
+                        verify_fields['分享ID'] = fields['分享ID']
+                elif current['fields'].get('最近核验时间'):
+                    fields['最近核验时间'] = current['fields']['最近核验时间']
             if sku and skus[sku].get('发货分享记录') not in (None, [], [{'id': current['record_id']}] if current else []):
                 raise ValueError('规格关联其他分享记录')
             prior = store.journal(key)
@@ -94,9 +115,11 @@ def register_many(store, entries, apply=False):
             if key in by_key:
                 if by_key[key]['signature'] != signature: raise ValueError('重复对象关联不同商品或规格')
                 by_key[key]['tasks'].append(entry['task_id']); continue
-            item = {'key': key, 'fields': fields, 'rid': current['record_id'] if current else None,
+            needs_write = current is None or (bool(write_fields) and not matches_fields(current['fields'], write_fields))
+            item = {'key': key, 'fields': fields, 'write_fields': write_fields, 'verify_fields': verify_fields,
+                    'rid': current['record_id'] if current else None,
                     'sku': sku, 'tasks': [entry['task_id']], 'signature': signature, 'envelope': envelope,
-                    'needs_write': current is None or not matches_fields(current['fields'], fields)}
+                    'needs_write': needs_write}
             by_key[key] = item; prepared.append(item)
         if not apply:
             return {task: {'status': 'registration-plan', 'created': False} for e in prepared for task in e['tasks']}
@@ -105,7 +128,7 @@ def register_many(store, entries, apply=False):
             if not item['needs_write']: return
             status = 'registry-update-attempted' if item['rid'] else 'registry-create-attempted'
             store.save_journal(item['key'], {'status': status, 'record_id': item['rid'], 'envelope': item['envelope']})
-            args = ['--json', json.dumps(item['fields'], ensure_ascii=False)]
+            args = ['--json', json.dumps(item['write_fields'], ensure_ascii=False)]
             if item['rid']: args += ['--record-id', item['rid']]
             try:
                 store.cli('+record-upsert', store.config['share_table'], *args)
@@ -120,7 +143,7 @@ def register_many(store, entries, apply=False):
         for item in prepared:
             found = [row for row in after if row['fields'].get('分享唯一键') == item['key']]
             if len(found) > 1: raise ValueError('分享登记重复，停止绑定')
-            if len(found) != 1 or not matches_fields(found[0]['fields'], item['fields']):
+            if len(found) != 1 or not matches_fields(found[0]['fields'], item['verify_fields']):
                 for task in item['tasks']: result[task] = {'status': 'registration-pending', 'created': False}
                 continue
             item['rid'] = found[0]['record_id']
@@ -143,7 +166,7 @@ def register_many(store, entries, apply=False):
         final_skus = ({row['record_id']: row['fields'] for row in store.table_records(store.config['sku_table'])}
                       if skus else {})
         for item in ready:
-            ok = matches_fields(final.get(item['rid'], {}), item['fields']) and (
+            ok = matches_fields(final.get(item['rid'], {}), item['verify_fields']) and (
                 not item['sku'] or matches_fields(final_skus.get(item['sku'], {}), item['patch']))
             if ok:
                 store.save_journal(item['key'], {'status': 'registered', 'record_id': item['rid'], 'envelope': item['envelope']})

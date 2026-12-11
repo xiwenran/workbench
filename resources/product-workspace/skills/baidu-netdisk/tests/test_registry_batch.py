@@ -121,7 +121,27 @@ class RegistryBatchTests(unittest.TestCase):
         store = BatchStore(1); store.config.pop('product_table'); store.config.pop('sku_table')
         result = register_many(store, entries(1, False), True)
         self.assertEqual(result['task-0']['status'], 'registered')
+        self.assertEqual(store.tables['shares']['share-1']['分享链接'], 'https://pan.baidu.com/s/10?pwd=6666')
         self.assertEqual(store.calls['list-products'], 0); self.assertEqual(store.calls['list-skus'], 0)
+
+    def test_batch_registration_upgrades_legacy_same_surl_link_and_rejects_mismatch(self):
+        store = BatchStore(1)
+        limited = entries(1)
+        limited[0]['request']['period_days'] = 7
+        limited[0]['envelope']['response']['data']['period'] = 7
+        register_many(store, limited, True)
+        past_expiry = '2025-01-01T00:00:00.000+00:00'
+        store.tables['shares']['share-1']['分享链接'] = 'https://pan.baidu.com/netdisk/share?surl=0'
+        store.tables['shares']['share-1']['分享状态'] = '失效'
+        store.tables['shares']['share-1']['到期时间'] = past_expiry
+        result = register_many(store, limited, True)
+        self.assertEqual(result['task-0']['status'], 'registered')
+        self.assertEqual(store.tables['shares']['share-1']['分享链接'], 'https://pan.baidu.com/s/10?pwd=6666')
+        self.assertEqual(store.tables['shares']['share-1']['分享状态'], '失效')
+        self.assertEqual(store.tables['shares']['share-1']['到期时间'], past_expiry)
+        store.tables['shares']['share-1']['分享链接'] = 'https://pan.baidu.com/netdisk/share?surl=999'
+        with self.assertRaises(ValueError):
+            register_many(store, limited, True)
 
     def test_windows_cli_keeps_path_and_decodes_utf8(self):
         with tempfile.TemporaryDirectory() as directory:

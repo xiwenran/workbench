@@ -143,13 +143,28 @@ class ShareFlowTests(unittest.IsolatedAsyncioTestCase):
         return {'account_id': 'account', 'object_id': self.request['object_id'], 'path': self.request['path'],
                 'object_type': '文件夹', 'response': copy.deepcopy(self.client.reply)}
 
-    def test_import_response_needs_no_baidu_client_and_preserves_url(self):
+    def test_import_response_needs_no_baidu_client_and_normalizes_autofill_url(self):
         result = register_response(self.store, self.request, self.envelope(), True)
         self.assertFalse(result['created'])
-        self.assertEqual(result['link'], self.client.reply['data']['link'])
+        self.assertEqual(result['link'], 'https://pan.baidu.com/s/1example?pwd=6666')
+        self.assertEqual(self.store.rows[0]['fields']['分享链接'], 'https://pan.baidu.com/s/1example?pwd=6666')
         self.assertEqual(self.client.calls, [])
         register_response(self.store, self.request, self.envelope(), True)
         self.assertEqual(self.store.writes.count('create'), 1)
+
+    def test_register_upgrades_legacy_same_surl_link_to_autofill_short_url(self):
+        register_response(self.store, self.request, self.envelope(), True)
+        self.store.rows[0]['fields']['分享链接'] = 'https://pan.baidu.com/netdisk/share?surl=example&from=legacy'
+        self.store.rows[0]['fields']['分享状态'] = '失效'
+        self.store.rows[0]['fields']['到期时间'] = '2025-01-01T00:00:00+00:00'
+        result = register_response(self.store, self.request, self.envelope(), True)
+        self.assertEqual(result['link'], 'https://pan.baidu.com/s/1example?pwd=6666')
+        self.assertEqual(self.store.rows[0]['fields']['分享链接'], 'https://pan.baidu.com/s/1example?pwd=6666')
+        self.assertEqual(self.store.rows[0]['fields']['分享状态'], '失效')
+        self.assertEqual(self.store.rows[0]['fields']['到期时间'], '2025-01-01T00:00:00+00:00')
+        self.store.rows[0]['fields']['分享链接'] = 'https://pan.baidu.com/netdisk/share?surl=other'
+        with self.assertRaises(ValueError):
+            register_response(self.store, self.request, self.envelope(), True)
 
     def test_register_failure_recovers_without_create_share(self):
         update = self.store.update
@@ -209,9 +224,26 @@ class ShareFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.writes, [])
 
     def test_short_link_bare_id_and_malformed_url_not_accepted(self):
-        for link in ['example', 'https://pan.baidu.com/netdisk/share', 'https://evil.test/s/a', 'https://pan.baidu.com/s/a\n提取码6666']:
+        for link in [
+            'example',
+            'https://pan.baidu.com/netdisk/share',
+            'https://pan.baidu.com:443/netdisk/share?surl=abc',
+            'https://pan.baidu.com/netdisk/share?surl=' + 'a' * 256,
+            'https://pan.baidu.com/netdisk/share?surl=abc&pwd=other',
+            'https://pan.baidu.com/netdisk/share?surl=abc&from=extra',
+            'https://pan.baidu.com/s/1abc?pwd=other',
+            'https://pan.baidu.com/s/1abc?from=extra',
+            'https://evil.test/s/a',
+            'https://pan.baidu.com/s/a\n提取码6666',
+        ]:
             with self.assertRaises(ValueError): share_result({'errno': 0, 'data': {'link': link, 'pwd': '6666', 'period': 0}}, '6666', 0)
         self.assertEqual(share_result({'errno': 0, 'data': {'link': 'https://pan.baidu.com/s/a?pwd=6666', 'pwd': '6666', 'period': 0}}, '6666', 0), 'https://pan.baidu.com/s/a?pwd=6666')
+        self.assertEqual(share_result({'errno': 0, 'data': {'link': 'https://pan.baidu.com/s/1a', 'pwd': 6666, 'period': 0}}, '6666', 0), 'https://pan.baidu.com/s/1a?pwd=6666')
+        self.assertEqual(share_result({'errno': 0, 'data': {'link': 'https://pan.baidu.com/netdisk/share?surl=AbC_123', 'pwd': '6666', 'period': 0}}, '6666', 0), 'https://pan.baidu.com/s/1AbC_123?pwd=6666')
+        self.assertEqual(share_result({'errno': 0, 'data': {'link': 'https://pan.baidu.com/unsupported/path', 'short_url': 'https://pan.baidu.com/s/1AbC_123', 'pwd': '6666', 'period': 0}}, '6666', 0), 'https://pan.baidu.com/s/1AbC_123?pwd=6666')
+        self.assertEqual(share_result({'errno': 0, 'data': {'link': 'https://pan.baidu.com/netdisk/share?surl=AbC_123&from=legacy', 'pwd': '6666', 'period': 0}}, '6666', 0, allow_from_param=True), 'https://pan.baidu.com/s/1AbC_123?pwd=6666')
+        with self.assertRaises(ValueError):
+            share_result({'errno': 0, 'data': {'link': 'https://pan.baidu.com/s/1First', 'short_url': 'https://pan.baidu.com/s/1Second', 'pwd': '6666', 'period': 0}}, '6666', 0)
 
 
 if __name__ == '__main__': unittest.main()

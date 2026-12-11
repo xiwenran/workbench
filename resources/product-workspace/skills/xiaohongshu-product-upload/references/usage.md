@@ -98,11 +98,11 @@ python scripts/upload.py doctor
 
 ## 百度结果交接
 
-「百度网盘 Skill」的 `results.json` 使用 `version=1`，根含 `account_id` 与 `results`。单项有 `task_id`、`account_id`、`object_id`、`path`、`object_type`、`password`、`period_days`、商品／规格关联及完整官方 `response`。
+「百度网盘 Skill」的 `results.json` 使用 `version=1`，根含 `account_id` 与 `results`。单项有 `task_id`、`account_id`、`object_id`、`path`、`object_type`、`password`、`period_days`、规范化后的顶层交付短链 `link`、商品／规格关联及完整官方原始回执 `response`（`link` 用于交付与登记，`response` 用于回查溯源）。
 
 `status=success` 仅表示分享成功，尚未登记飞书。由百度网盘 Skill 的 `register` 或整批 `--register-only` 入口消费该结果，登记后 `status=registered` 并带 `registration.record_id`。登记失败只恢复登记，不能再次创建分享。商品流程随后通过规格关联批量读取飞书已登记结果，再核对归属。
 
-有效的完整 `/s/...` 或 `/netdisk/share?surl=...` URL 保留路径、所有查询参数及百分号编码。URL 中已有 `pwd` 时须与独立码一致。提取码进入默认已确认说明，商品流程不猜码、不拼接剪贴板话术。
+新登记与商品交付的百度网盘分享链接统一规范化为带自动填充提取码的标准短链 `https://pan.baidu.com/s/1<surl>?pwd=<提取码>`（已登记的旧 `/netdisk/share?surl=...` 或裸 `/s/...` 在核对归属、有效期与独立提取码一致后自动规范化交付，并按分享编号跨规格去重）；URL 中已有 `pwd` 时须与独立码一致。提取码同步进入默认已确认说明兜底，商品流程不猜码、不拼接剪贴板话术。
 
 ## 主图操作与批准
 

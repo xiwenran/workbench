@@ -101,7 +101,7 @@ python scripts/netdisk.py share --config config.json --request request.json --ap
 
 ## 交给商品流程
 
-完整 `/s/...` 或 `/netdisk/share?surl=...` URL 原样保存，保留查询参数，提取码独立保存。小红书发货链接只填完整纯 URL，不拼文件名、Markdown 或提取码话术；码放发货说明，说明模板到实际上传前与用户确认。
+百度官方 MCP 返回的 `/netdisk/share?surl=<surl>` 在电脑端和手机端跳转时不会携带提取码，登记与交付时统一规范化为带自动填充参数的标准短链 `https://pan.baidu.com/s/1<surl>?pwd=<提取码>`（已有 `/s/<id>` 链接同步补齐 `?pwd=<提取码>`），并同时独立保存提取码字段。小红书发货链接只填该纯 URL，不拼文件名、Markdown 或提取码话术；提取码同时放入发货说明兜底，说明模板到实际上传前与用户确认。
 
 登记可关联商品和规格并填网盘身份及「发货分享记录」，不改商品发货链接、说明、售价、活动或上下架状态。只改价格、图片或规格名时复用原分享，交给千帆 Skill。
 
@@ -153,12 +153,13 @@ MCP创建结果与工作目录 `runs/<run_id>/results.json` 使用相同合同�
     "password": "6666",
     "period_days": 0,
     "status": "success",
+    "link": "https://pan.baidu.com/s/1示例?pwd=6666",
     "response": {"errno": 0, "data": {"link": "https://pan.baidu.com/netdisk/share?surl=示例", "pwd": "6666", "period": 0}}
   }]
 }
 ```
 
-`success` 仅表示有官方成功响应，不表示飞书已登记；`created=true` 表示本次确实新建分享，历史账复用与仅登记恢复为 `false`。`registered` 表示登记回读成功，并含 `registration.record_id`；`registration-pending` 保留成功响应等待恢复登记。`unknown`、`blocked`、`conflict`、`rate-limited`、`failed`、`not-shared` 都不能作为商品可交付链接。`existing-requires-verification` 表示已有登记，需核验而非重建。没有明确非零业务错误码的失败响应按结果未知处理，不据此自动重发。
+顶层 `link` 为规范化后的自动填充标准短链（用于交付与登记），`response` 保留百度官方原始回执用于回查溯源。`success` 仅表示有官方成功响应，不表示飞书已登记；`created=true` 表示本次确实新建分享，历史账复用与仅登记恢复为 `false`。`registered` 表示登记回读成功，并含 `registration.record_id`；`registration-pending` 保留成功响应等待恢复登记。`unknown`、`blocked`、`conflict`、`rate-limited`、`failed`、`not-shared` 都不能作为商品可交付链接。`existing-requires-verification` 表示已有登记，需核验而非重建。没有明确非零业务错误码的失败响应按结果未知处理，不据此自动重发。
 
 本地MCP批工具只产出交接，不写飞书。登记端只需自己的飞书表访问权限，不需要百度Token；按账号、对象、商品和规格归属核对，然后用本包一次导入整批：
 

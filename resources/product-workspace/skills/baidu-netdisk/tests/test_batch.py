@@ -78,9 +78,17 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(self.factory.client.peak, 1)
         self.assertEqual(len(self.factory.client.shares), 12)
         self.assertTrue(all(r['status'] == 'success' for r in rows))
+        self.assertTrue(all(r['link'] == f"https://pan.baidu.com/s/1{r['object_id']}?pwd=6666" for r in rows))
         self.assertTrue(all(r['created'] for r in rows))
         resumed = await self.execute(manifest(12))
         self.assertTrue(all(r['created'] is False for r in resumed))
+        # 验证普通批次恢复历史已落盘的带 from 参数回执也能平滑转为自动填充短链
+        legacy_file = next(self.directory.glob('share-*.json'))
+        saved = json.loads(legacy_file.read_text(encoding='utf-8'))
+        saved['response']['data']['link'] += '&from=legacy'
+        legacy_file.write_text(json.dumps(saved, ensure_ascii=False), encoding='utf-8')
+        resumed_legacy = await self.execute(manifest(12))
+        self.assertTrue(all(r['link'] == f"https://pan.baidu.com/s/1{r['object_id']}?pwd=6666" for r in resumed_legacy))
 
     async def test_duplicate_object_is_shared_once(self):
         value = manifest(1); duplicate = copy.deepcopy(value['items'][0]); duplicate['task_id'] = 'alias'
@@ -143,6 +151,7 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
         for path in self.directory.glob('share-*.json'): path.rename(path.with_suffix('.backup'))
         rows = await self.execute(value, store=BatchStore(), register_only=True)
         self.assertEqual(rows[0]['status'], 'registered')
+        self.assertEqual(rows[0]['link'], 'https://pan.baidu.com/s/11?pwd=6666')
         self.assertEqual(self.factory.connections, 1)
 
     async def test_register_only_never_creates_missing_share(self):

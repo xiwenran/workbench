@@ -144,16 +144,16 @@ async def _run(manifest, directory, account, items, pool, apply, client_factory,
 
     async def register(item, envelope, created=False):
         pwd, days = parameters(item)
-        share_result(envelope['response'], pwd, days)
+        link = share_result(envelope['response'], pwd, days, allow_from_param=not created)
         if not store or not apply:
-            return receipt(item, 'success', response=envelope['response'], created=created)
+            return receipt(item, 'success', link=link, response=envelope['response'], created=created)
         request = {**item, 'password': pwd, 'period_days': days}
         try:
             async with registration_lock:
                 registered = await asyncio.to_thread(register_response, store, request, envelope, True)
-            return receipt(item, 'registered', response=envelope['response'], registration=registered, created=created)
+            return receipt(item, 'registered', link=link, response=envelope['response'], registration=registered, created=created)
         except Exception:
-            return receipt(item, 'registration-pending', response=envelope['response'], created=created)
+            return receipt(item, 'registration-pending', link=link, response=envelope['response'], created=created)
 
     if register_only:
         from registry_batch import register_many
@@ -174,7 +174,9 @@ async def _run(manifest, directory, account, items, pool, apply, client_factory,
         for entry in entries:
             item = next(i for i in items if i['task_id'] == entry['task_id'])
             value = registered[entry['task_id']]
-            receipt(item, value['status'], response=entry['envelope']['response'],
+            pwd, days = parameters(item)
+            link = share_result(entry['envelope']['response'], pwd, days, allow_from_param=True)
+            receipt(item, value['status'], link=link, response=entry['envelope']['response'],
                     **{k: v for k, v in value.items() if k != 'status'})
         return list(results.values())
 

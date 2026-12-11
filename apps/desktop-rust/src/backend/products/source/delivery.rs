@@ -136,14 +136,14 @@ fn verify_at(
                 .as_str()
                 .or_else(|| link["link"].as_str())
                 .ok_or("分享登记缺少完整链接")?;
-            let url_key = link_key(raw, &code)?;
+            let (url_key, delivery_link) = link_identity_and_delivery_url(raw, &code)?;
             if !urls.insert(url_key) {
                 return Err("多个规格使用了同一份网盘分享".into());
             }
             Ok((
                 expiry,
-                json!([id, share_record_id, identity, valid_days, expiry, raw, code]),
-                note.map(|note| json!({"recordId":id,"link":raw,"note":note})),
+                json!([id, share_record_id, identity, valid_days, expiry, delivery_link, code]),
+                note.map(|note| json!({"recordId":id,"link":delivery_link,"note":note})),
             ))
         };
         let (expiry, evidence, delivery) =
@@ -232,6 +232,42 @@ fn product_delivery_validates_reciprocal_links_expiry_and_private_access() {
     let verify = |rows: &[Value]| verify_at(&source, &skus, rows, "tblShares", now, None);
     let verified = verify(&shares).unwrap();
     assert!(verified.fields.is_empty());
+    let with_note = verify_at(
+        &source,
+        &skus,
+        &shares,
+        "tblShares",
+        now,
+        Some("提取码：{extraction_code}。打开链接即可。"),
+    )
+    .unwrap();
+    assert_eq!(
+        with_note.fields[0]["link"],
+        "https://pan.baidu.com/s/1ExampleABC?pwd=a1b2"
+    );
+    assert_eq!(
+        with_note.fields[1]["link"],
+        "https://pan.baidu.com/s/1ExampleDEF?pwd=a1b2"
+    );
+    let mut legacy_mcp = shares.clone();
+    legacy_mcp[1]["fields"]["分享链接"] = json!("https://pan.baidu.com/netdisk/share?surl=ExampleDEF");
+    let verified_legacy = verify_at(
+        &source,
+        &skus,
+        &legacy_mcp,
+        "tblShares",
+        now,
+        Some("提取码：{extraction_code}"),
+    )
+    .unwrap();
+    assert_eq!(
+        verified_legacy.fields[1]["link"],
+        "https://pan.baidu.com/s/1ExampleDEF?pwd=a1b2"
+    );
+    let mut duplicate_same_surl = shares.clone();
+    duplicate_same_surl[1]["fields"]["分享链接"] =
+        json!("https://pan.baidu.com/netdisk/share?surl=ExampleABC");
+    assert!(verify(&duplicate_same_surl).is_err());
     let receipt = verified.receipt;
     assert_eq!(receipt["skus"][0]["recordId"], "recFirst");
     assert!(receipt["skus"][0]["expiresAtMs"].is_null());
@@ -304,7 +340,7 @@ fn expires_at(value: &Value, days: f64, now: OffsetDateTime) -> Result<Option<i6
     Ok(Some(ms))
 }
 
-fn link_key(raw: &str, code: &str) -> Result<String, String> {
+fn link_identity_and_delivery_url(raw: &str, code: &str) -> Result<(String, String), String> {
     let url = Url::parse(raw)
         .ok()
         .filter(|url| {
@@ -318,6 +354,10 @@ fn link_key(raw: &str, code: &str) -> Result<String, String> {
                 && url.password().is_none()
                 && url.port().is_none()
                 && url.fragment().is_none()
+                && raw
+                    .strip_prefix(&format!("{}://", url.scheme()))
+                    .and_then(|rest| rest.split(['/', '?', '#']).next())
+                    == Some("pan.baidu.com")
         })
         .ok_or("分享链接不是可核对的百度网盘链接")?;
     if url
@@ -326,34 +366,52 @@ fn link_key(raw: &str, code: &str) -> Result<String, String> {
     {
         return Err("链接内的提取码与登记提取码冲突".into());
     }
-    let identifier = |value: &str| {
+    let identifier = |value: &str, max_len: usize| {
         !value.is_empty()
-            && value.len() <= 256
+            && value.len() <= max_len
             && value
                 .bytes()
                 .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
     };
-    if let Some(short) = url.path().strip_prefix("/s/").filter(|id| identifier(id)) {
+    if let Some(short) = url
+        .path()
+        .strip_prefix("/s/")
+        .filter(|id| identifier(id, 256))
+    {
         let canonical = short
             .strip_prefix('1')
             .filter(|id| !id.is_empty())
             .unwrap_or(short);
-        return Ok(format!("short:{canonical}"));
+        return Ok((
+            format!("short:{canonical}"),
+            format!("https://pan.baidu.com/s/{short}?pwd={code}"),
+        ));
     }
-    let unique = |field| {
+    let unique = |field, max_len| {
         let mut values = url
             .query_pairs()
             .filter(|(key, _)| key == field)
             .map(|(_, value)| value);
         values
             .next()
-            .filter(|value| identifier(value) && values.next().is_none())
+            .filter(|value| identifier(value, max_len) && values.next().is_none())
     };
     match url.path() {
-        "/share/init" => unique("surl").map(|id| format!("short:{id}")),
-        "/share/link" => unique("shareid")
-            .zip(unique("uk"))
-            .map(|(id, owner)| format!("legacy:{owner}:{id}")),
+        "/netdisk/share" => unique("surl", 255).map(|id| {
+            (
+                format!("short:{id}"),
+                format!("https://pan.baidu.com/s/1{id}?pwd={code}"),
+            )
+        }),
+        "/share/init" => unique("surl", 255).map(|id| {
+            (
+                format!("short:{id}"),
+                format!("https://pan.baidu.com/s/1{id}?pwd={code}"),
+            )
+        }),
+        "/share/link" => unique("shareid", 256)
+            .zip(unique("uk", 256))
+            .map(|(id, owner)| (format!("legacy:{owner}:{id}"), raw.to_owned())),
         _ => None,
     }
     .ok_or("分享链接缺少明确的百度分享编号".into())
