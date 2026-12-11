@@ -42,3 +42,17 @@ test('音频落盘但字幕拉取失败时自动降级本地词级对齐且不�
  assert.equal(r.words.source,'local-mlx-whisper');
  assert.equal((await s.status()).ready,true);
 });
+
+test('音频已落盘但双字幕均失败时记为 subtitle_failed，不落 unknown 且不锁死后续任务',async()=>{
+ const state=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'narration-subfail-')));
+ const s=new Narration({stateRoot:state,voiceId:'test-voice',readKey:async()=>'test',request:async()=>({audio:Buffer.from('audio-saved-ok'),subtitleUrl:'https://bad.example/sub.json',traceId:'tr-sf'}),downloadSubtitle:async()=>{throw Error('remote sub failed');},fallbackSubtitle:async()=>{throw Error('local whisper failed');},mediaTools:async()=>({duration:async()=>1,convert:async(a,b)=>fs.copyFile(a,b)})});
+ const q=await s.quote('你好',1.25);
+ await assert.rejects(s.generate({text:'你好',tempo:1.25,output:path.join(state,'out'),quoteHash:q.quoteHash,approvedMaxRmb:q.maxRmb}),/音频已成功保存.*未锁死后续任务/);
+ const st=await s.status();
+ assert.equal(st.ready,true);
+ assert.equal(st.pending.length,0);
+ const runs=await fs.readdir(path.join(state,'runs'));
+ const rec=JSON.parse(await fs.readFile(path.join(state,'runs',runs[0],'receipt.json'),'utf8'));
+ assert.equal(rec.status,'subtitle_failed');
+ assert.ok(rec.audioSha256);
+});

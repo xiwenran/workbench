@@ -54,18 +54,34 @@ export function normalizeWords(subtitle, text, duration, tempo = 1) {
   return words;
 }
 
-async function fallbackSubtitleLocal(audioPath) {
+async function fallbackSubtitleLocal(audioPath, maxDuration) {
   const py = [
-    'import json, sys, mlx_whisper',
-    'res = mlx_whisper.transcribe(sys.argv[1], path_or_hf_repo="mlx-community/whisper-large-v3-turbo", word_timestamps=True, language="zh")',
-    'words = []',
+    'import glob, json, os, sys, mlx_whisper',
+    'os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")',
+    'repo = "mlx-community/whisper-large-v3-turbo"',
+    'snaps = sorted(glob.glob(os.path.expanduser("~/.cache/huggingface/hub/models--mlx-community--whisper-large-v3-turbo/snapshots/*")))',
+    'model_path = next((p for p in reversed(snaps) if os.path.isdir(p) and os.path.exists(os.path.join(p, "config.json"))), repo)',
+    'res = mlx_whisper.transcribe(sys.argv[1], path_or_hf_repo=model_path, word_timestamps=True, language="zh")',
+    'max_ms = int(round(float(sys.argv[2]) * 1000)) if len(sys.argv) > 2 and sys.argv[2] else None',
+    'words, last = [], 0',
     'for seg in res.get("segments", []):',
     '  for w in seg.get("words", []):',
     '    t = (w.get("word") or "").strip()',
-    '    if t: words.append({"word": t, "time_begin": int(round(float(w["start"]) * 1000)), "time_end": int(round(float(w["end"]) * 1000))})',
+    '    if not t: continue',
+    '    s = int(round(float(w["start"]) * 1000))',
+    '    e = int(round(float(w["end"]) * 1000))',
+    '    if max_ms is not None:',
+    '      if s >= max_ms: continue',
+    '      e = min(e, max_ms)',
+    '    if s < last: s = last',
+    '    if e <= s: continue',
+    '    last = e',
+    '    words.append({"word": t, "time_begin": s, "time_end": e})',
     'print(json.dumps({"source": "local-mlx-whisper", "subtitles": [{"timestamped_words": words}]}, ensure_ascii=False))',
   ].join('\n');
-  const { stdout } = await execute('python3', ['-c', py, audioPath], { timeout: 300000, maxBuffer: 16 * 1024 * 1024 });
+  const args = ['-c', py, audioPath, Number.isFinite(maxDuration) ? String(maxDuration) : ''];
+  const env = { ...process.env, HF_ENDPOINT: process.env.HF_ENDPOINT || 'https://hf-mirror.com' };
+  const { stdout } = await execute('python3', args, { timeout: 300000, maxBuffer: 16 * 1024 * 1024, env });
   return JSON.parse(stdout.trim());
 }
 
@@ -194,6 +210,7 @@ export class Narration {
         // Persist received audio before any subtitle or local processing that can fail.
         await fs.writeFile(path.join(root, 'source.mp3'), result.audio, { flag: 'wx', mode: 0o600 });
         await writeJson(path.join(this.state, hash(this.voice) + '.json'), { voiceId: this.voice, activated: true, confirmedAt: new Date().toISOString() });
+        active.value.status = 'audio_saved';
         active.value.audioSha256 = hash(result.audio);
         active.value.traceId = result.traceId;
         await writeJson(active.file, active.value);
@@ -204,7 +221,7 @@ export class Narration {
           subtitle = await this.subtitle(result.subtitleUrl);
           normalizeWords(subtitle, text, duration);
         } catch {
-          subtitle = await this.fallbackSubtitle(mp3Path);
+          subtitle = await this.fallbackSubtitle(mp3Path, duration);
           if (subtitle && !Array.isArray(subtitle) && !subtitle.source) subtitle.source = 'local-mlx-whisper';
           normalizeWords(subtitle, text, duration);
         }
@@ -234,7 +251,17 @@ export class Narration {
       await writeJson(path.join(out, 'receipt.json'), receipt);
       return receipt;
     } catch (e) {
-      if (active) { active.value.status = 'unknown'; await writeJson(active.file, active.value); throw Error('本笔音频或计时结果待核对，已保留受控记录；没有自动重发或再次扣费。'); }
+      if (active) {
+        if (active.value.status === 'audio_saved') {
+          active.value.status = 'subtitle_failed';
+          active.value.error = e instanceof Error ? e.message : String(e);
+          await writeJson(active.file, active.value);
+          throw Error(`音频已成功保存（${path.dirname(active.file)}/source.mp3），但字幕对齐失败（未锁死后续任务，请直接复用已保存音频勿重复扣费）。`);
+        }
+        active.value.status = 'unknown';
+        await writeJson(active.file, active.value);
+        throw Error('本笔音频或计时结果待核对，已保留受控记录；没有自动重发或再次扣费。');
+      }
       throw Error(e instanceof Error && /[\u3400-\u9fff]/u.test(e.message) ? e.message : '配音未完成，请核对本地文件与受控记录。');
     } finally { await lock.close(); await fs.unlink(lockPath); }
   }
