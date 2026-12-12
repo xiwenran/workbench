@@ -10,35 +10,35 @@
   --t-workbench-middle-width: 240px;
   --t-workbench-middle-divider: color-mix(in srgb, var(--t-gray-4) 45%, transparent);
 
-  /* 微信绿统一强调色、三级文字与清晰卡片层次 */
+  /* 极简墨黑统一强调色、三级文字与清晰纸面层次；绿/橙/红仅作语义状态 */
   --l1: rgba(28,28,30,0.92);
-  --l2: rgba(28,28,30,0.66);
+  --l2: rgba(28,28,30,0.64);
   --l3: rgba(28,28,30,0.42);
-  --f1: rgba(255,255,255,.82);
-  --f2: rgba(255,255,255,.58);
-  --f3: rgba(28,28,30,0.14);
-  --ac: #07C160;
-  --ac-t: rgba(7, 193, 96, 0.10);
-  --ac-tx: #05964A;
-  --grad: linear-gradient(135deg, #07C160, #06AD56);
-  --sh1: 0 1px 2px rgba(0,0,0,0.04), 0 2px 8px rgba(0,0,0,0.05);
-  --sh2: 0 2px 4px rgba(0,0,0,0.06), 0 6px 16px rgba(0,0,0,0.07);
-  --sh3: 0 2px 5px rgba(0,0,0,0.09), 0 10px 24px rgba(0,0,0,0.12);
-  --shc: 0 1px 2px rgba(0,0,0,0.04), 0 4px 14px rgba(0,0,0,0.05);
-  --shch: 0 2px 6px rgba(0,0,0,0.07), 0 8px 20px rgba(0,0,0,0.08);
-  --t-shadow-popup: 0 16px 44px rgba(0,0,0,0.16), 0 2px 8px rgba(0,0,0,0.06);
-  --t-shadow-composer: 0 1px 2px rgba(0,0,0,0.04), 0 8px 20px rgba(0,0,0,0.05), 0 20px 40px rgba(0,0,0,0.05);
-  --t-shadow-primary: 0 4px 12px rgba(7, 193, 96, 0.24);
+  --f1: rgba(255,255,255,.86);
+  --f2: rgba(255,255,255,.62);
+  --f3: rgba(28,28,30,0.12);
+  --ac: #1C1C1E;
+  --ac-t: rgba(28, 28, 30, 0.08);
+  --ac-tx: #1C1C1E;
+  --grad: #1C1C1E;
+  --sh1: 0 1px 2px rgba(0,0,0,0.035);
+  --sh2: 0 2px 6px rgba(0,0,0,0.05);
+  --sh3: 0 4px 14px rgba(0,0,0,0.08);
+  --shc: 0 1px 2px rgba(0,0,0,0.035);
+  --shch: 0 2px 6px rgba(0,0,0,0.06);
+  --t-shadow-popup: 0 10px 28px rgba(0,0,0,0.12), 0 1px 3px rgba(0,0,0,0.05);
+  --t-shadow-composer: 0 1px 2px rgba(0,0,0,0.04), 0 4px 12px rgba(0,0,0,0.04);
+  --t-shadow-primary: 0 1px 2px rgba(0,0,0,0.14);
   --t-accent: var(--ac);
   --t-accent-solid: var(--ac);
-  --t-accent-hover: #06AD56;
-  --t-accent-active: #05964A;
+  --t-accent-hover: #000000;
+  --t-accent-active: #3A3A3C;
   --t-accent-on: #ffffff;
   --t-accent-tint: var(--ac-t);
-  --t-accent-tint-strong: rgba(7, 193, 96, 0.16);
-  --t-accent-line: rgba(7, 193, 96, 0.28);
+  --t-accent-tint-strong: rgba(28, 28, 30, 0.14);
+  --t-accent-line: rgba(28, 28, 30, 0.24);
   --t-accent-text: var(--ac-tx);
-  --t-accent-ring: rgba(7, 193, 96, 0.24);
+  --t-accent-ring: rgba(28, 28, 30, 0.16);
   --t-accent-gradient: var(--grad);
   --t-accent-gradient-soft: var(--ac-t);
 
@@ -79,15 +79,15 @@
   --t-line-subtle: rgba(15, 23, 42, 0.11);
   --t-line-strong: rgba(15, 23, 42, 0.18);
 
-  /* ── 语义色 ─────────────────────────────────────── */
-  --t-success: #34C759;
-  --t-success-tint: #eaf8f0;
-  --t-warning: #ff9500;
-  --t-warning-tint: #fff4e5;
-  --t-danger: #ff3b30;
-  --t-danger-tint: #ffeceb;
-  --t-info: #30b0a0;
-  --t-info-tint: #e8f7f5;
+  /* ── 语义色（仅用于真实运行状态：成功 / 警告 / 失败）── */
+  --t-success: #16A34A;
+  --t-success-tint: #ECFDF3;
+  --t-warning: #D97706;
+  --t-warning-tint: #FFFBEB;
+  --t-danger: #DC2626;
+  --t-danger-tint: #FEF2F2;
+  --t-info: #4B5563;
+  --t-info-tint: #F3F4F6;
 
   /* ── 字阶（对齐 SF 文本样式）───────────────────── */
   --t-font-11: 11px;  /* caption2：角标、页数 */
@@ -129,12 +129,12 @@
   --t-shadow-ring: var(--sh2);
   --t-shadow-selected: var(--sh3);
 
-  /* ── 动效 ───────────────────────────────────────── */
-  --t-dur-1: 120ms;  /* 悬停、按压 */
-  --t-dur-2: 220ms;  /* 选中、展开 */
-  --t-dur-3: 320ms;  /* 面板、模块切换 */
-  --t-ease: cubic-bezier(0.32, 0.72, 0, 1);      /* 苹果面板曲线 */
-  --t-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* ── 动效（克制跟手，完整覆盖在 motion.css 收口）── */
+  --t-dur-1: 110ms;  /* 悬停、按压 */
+  --t-dur-2: 160ms;  /* 弹层、菜单 */
+  --t-dur-3: 180ms;  /* 滑块、状态切换 */
+  --t-ease: cubic-bezier(0.2, 0, 0, 1);
+  --t-ease-out: cubic-bezier(0.2, 0, 0, 1);
   --t-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
 
   /* ── 字体 ───────────────────────────────────────── */
@@ -330,19 +330,8 @@ body {
 }
 
 /* =========================================================
-   统一动效
+   统一动效（基础微交互，其余收敛在 motion.css）
    ========================================================= */
-@keyframes t-fade-rise {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 @keyframes t-fade-in {
   from {
     opacity: 0;
@@ -355,7 +344,7 @@ body {
 @keyframes t-scale-in {
   from {
     opacity: 0;
-    transform: scale(0.97);
+    transform: scale(0.98);
   }
   to {
     opacity: 1;
@@ -363,40 +352,17 @@ body {
   }
 }
 
-@keyframes t-slide-in-right {
-  from {
-    opacity: 0;
-    transform: translateX(16px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* 模块切换：主区整体淡入上移 */
-.main-stage > *,
-.studio-settings-main__body {
-  animation: t-fade-rise var(--t-dur-3) var(--t-ease) both;
-}
-
-/* 弹层与菜单：缩放淡入 */
+/* 弹层与菜单：轻缩放淡入 */
 .workbench-context-menu,
 .workbench-choice,
 .conversation__cwd-menu,
 .conversation__skill-menu {
-  animation: t-scale-in var(--t-dur-2) var(--t-ease) both;
+  animation: t-scale-in var(--t-dur-2) var(--t-ease-out) both;
   transform-origin: top center;
 }
 
 .workbench-modal-backdrop {
   animation: t-fade-in var(--t-dur-2) var(--t-ease-out) both;
-}
-
-/* 右侧详情面板：侧滑入场 */
-.module-right-panel,
-.conversation__preview {
-  animation: t-slide-in-right var(--t-dur-3) var(--t-ease) both;
 }
 
 /* 可点击元素统一按压反馈 */
@@ -412,28 +378,7 @@ button:not(:disabled),
 
 button:not(:disabled):active,
 [role="button"]:not([aria-disabled="true"]):active {
-  transform: scale(0.97);
-}
-
-/* 模块切换与卡片入场微动效 */
-@keyframes workbenchStageIn {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.main-stage__content:not([hidden]) {
-  animation: workbenchStageIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.research-page > *,
-.conversation__approval {
-  animation: workbenchStageIn 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform: scale(0.98);
 }
 
 /* 全站隐藏默认粗灰滚动条（保持滚轮与触控板流畅滚动，仅代码块保留极细柔和滚条） */

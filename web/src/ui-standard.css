@@ -33,7 +33,7 @@
 .module-icon { display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 7px; color: var(--t-text-secondary, #5C616B); background: transparent; box-shadow: none; transition: background-color 140ms ease, color 140ms ease; }
 .module-icon svg { display: block; width: 18px; height: 18px; fill: none; }
 .nav-rail__group-btn:hover .module-icon, .nav-rail__settings-btn:hover .module-icon { color: var(--t-text-primary, #1C1C1E); }
-.nav-rail__group-btn.active .module-icon, .nav-rail__group-btn[aria-current="page"] .module-icon, .nav-rail__settings-btn.active .module-icon, .nav-rail__settings-btn[aria-current="page"] .module-icon { background: var(--ac-t, rgba(7, 193, 96, 0.12)); color: var(--ac, #07C160); }
+.nav-rail__group-btn.active .module-icon, .nav-rail__group-btn[aria-current="page"] .module-icon, .nav-rail__settings-btn.active .module-icon, .nav-rail__settings-btn[aria-current="page"] .module-icon { background: var(--t-accent-tint); color: var(--t-accent-solid); }
 .cc-tool-card { border: 0; box-shadow: none; border-radius: 8px; }
 .cc-tool-card__name { font-size: 14px; }
 .cc-tool-card__desc { font-size: 13px; }
@@ -492,7 +492,7 @@ button:hover:not(:disabled) { background-color: var(--ui-hover); }
 .workspace-env__apps { flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 .workspace-env button, .workspace-env select, .workspace-env input { border: 1px solid rgba(15, 23, 42, 0.10); border-radius: 8px; background: #FFFFFF; color: var(--t-text-primary, #1C1C1E); font: inherit; font-size: 12px; }
 .workspace-env button, .workspace-env select { min-height: 30px; padding: 0 10px; cursor: pointer; }
-.workspace-env button:hover:not(:disabled) { border-color: rgba(7, 193, 96, 0.35); color: var(--ac-tx, #05964A); }
+.workspace-env button:hover:not(:disabled) { border-color: var(--t-accent-line); color: var(--t-accent-text); }
 .workspace-env input { width: 100%; min-height: 32px; padding: 0 10px; }
 .workspace-env label { display: grid; gap: 4px; margin-top: 8px; }
 .workspace-env__note, .workspace-env p { color: #6E6E73; font-size: 12px; line-height: 1.55; margin: 6px 0; }

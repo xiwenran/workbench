@@ -637,7 +637,7 @@
 }
 :root .native-workflow__ratios button:hover:not(:disabled) { background: #FFFFFF; border-color: rgba(15, 23, 42, 0.14); color: var(--l1); box-shadow: none; transform: none; }
 :root .native-workflow__ratios button[aria-pressed="true"],
-:root .native-workflow__ratios button[aria-pressed="true"]:hover { background: var(--t-bg-raised); border-color: rgba(7, 193, 96, 0.35); color: var(--ac-tx, #05964A); font-weight: 500; box-shadow: var(--sh1); }
+:root .native-workflow__ratios button[aria-pressed="true"]:hover { background: var(--t-bg-raised); border-color: var(--t-accent-line); color: var(--t-accent-text); font-weight: 500; box-shadow: var(--sh1); }
 
 /* 隐藏侧栏与配置栏常驻丑滚动条（仍可正常滚轮滚动，符合桌面工作台 UI 视觉规范） */
 :root .conversation__nav,
@@ -769,7 +769,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .rj-workspace > .rj-nav > button:not(.rj-settings-link) {
   height: 28px; min-width: 84px; padding: 0 12px; margin: 3px 0; border-radius: 8px; font-size: 12px; text-align: center; color: var(--l2); background: transparent; box-shadow: none; flex-shrink: 0;
 }
-:root .rj-workspace > .rj-nav > button[aria-current="page"] { background: var(--t-bg-raised); color: var(--ac-tx, #05964A); font-weight: 600; box-shadow: 0 2px 8px rgba(7, 193, 96, 0.16); }
+:root .rj-workspace > .rj-nav > button[aria-current="page"] { background: var(--t-bg-raised); color: var(--t-accent-text); font-weight: 600; box-shadow: var(--sh1); }
 :root .rj-workspace > .rj-nav > .rj-settings-link { margin: 0 0 0 auto; }
 :root .rj-workspace .rj-parameters--editor, :root .rj-workspace .rj-parameters--batch,
 :root .rj-workspace .rj-parameters--collage, :root .rj-workspace .rj-parameters--watermark, :root .rj-workspace .rj-parameters--office, :root .rj-workspace .rj-parameters--ai { width: 300px; padding: 18px 18px 12px; border: 0; background: transparent; display: flex; flex-direction: column; align-self: stretch; height: 100%; max-height: 100%; min-height: 0; overflow: hidden; box-sizing: border-box; }
@@ -1418,8 +1418,8 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 /* 格式两段切换：内部按钮不继承底栏按钮的最小宽度，选中 PNG 时不再压到右侧按钮 */
 :root .rj-workspace .rj-export-bar .rj-seg--format { width: auto; min-width: 196px; flex: none; overflow: visible; }
 :root .rj-workspace .rj-export-bar .rj-seg--format button { min-width: 0 !important; width: auto; padding: 0 10px !important; white-space: nowrap; }
-:root .rj-workspace .rj-export-bar .rj-primary:not(:disabled) { background: var(--ac, #07C160) !important; color: #FFFFFF !important; font-weight: 500; box-shadow: 0 2px 8px rgba(7, 193, 96, 0.22); }
-:root .rj-workspace .rj-export-bar .rj-primary:disabled { background: rgba(7, 193, 96, 0.14) !important; color: #05964A !important; opacity: 0.75; }
+:root .rj-workspace .rj-export-bar .rj-primary:not(:disabled) { background: var(--t-accent-solid) !important; color: var(--t-text-on-accent) !important; font-weight: 500; box-shadow: var(--t-shadow-primary); }
+:root .rj-workspace .rj-export-bar .rj-primary:disabled { background: var(--t-accent-tint) !important; color: var(--t-text-secondary) !important; opacity: 0.75; }
 /* 导出位置：下拉显示当前项目或文件夹名，旁边一行导出结果 */
 :root .rj-workspace .rj-output-folder { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 :root .rj-workspace .rj-output-folder .workbench-select { width: 160px; height: 32px; min-height: 32px; }
@@ -1536,26 +1536,26 @@ html.reduce-motion .conversation__nav .conversation__chevron::before { transitio
   --l2: rgba(0,0,0,.55);
   --l3: rgba(0,0,0,.35);
   --f3: rgba(0,0,0,.06);
-  --ac: #07C160;
-  --ac-t: rgba(7, 193, 96, 0.10);
-  --ac-tx: #05964A;
-  --grad: linear-gradient(135deg, #07C160, #06AD56);
-  --sh1: 0 1px 2px rgba(0,0,0,.05), 0 2px 8px rgba(0,0,0,.05);
-  --sh2: 0 2px 4px rgba(0,0,0,.06), 0 6px 16px rgba(0,0,0,.07);
+  --ac: #1C1C1E;
+  --ac-t: rgba(28, 28, 30, 0.08);
+  --ac-tx: #1C1C1E;
+  --grad: #1C1C1E;
+  --sh1: 0 1px 2px rgba(0,0,0,.04);
+  --sh2: 0 2px 6px rgba(0,0,0,.06);
   --sh3: 0 2px 8px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.04);
   --shc: 0 1px 2px rgba(0,0,0,.04);
   --shch: 0 1px 3px rgba(0,0,0,.06);
-  --t-shadow-popup: 0 16px 44px rgba(0,0,0,.16), 0 2px 8px rgba(0,0,0,.06);
-  --t-shadow-composer: 0 1px 2px rgba(0,0,0,.04), 0 8px 20px rgba(0,0,0,.04), 0 24px 48px rgba(0,0,0,.05);
-  --t-shadow-primary: 0 4px 12px rgba(7, 193, 96, 0.24);
+  --t-shadow-popup: 0 10px 28px rgba(0,0,0,.12), 0 2px 6px rgba(0,0,0,.05);
+  --t-shadow-composer: 0 1px 2px rgba(0,0,0,.04), 0 4px 12px rgba(0,0,0,.04);
+  --t-shadow-primary: 0 1px 2px rgba(0,0,0,.14);
   --t-bg-app: #F5F6F7;
   --t-bg-scrim: rgba(0,0,0,.28);
 }
 /* 空状态标题不再用渐变字，改为近黑正文色 */
 :root .conversation__empty-title--gradient, :root .conversation__empty h2.conversation__empty-title--gradient { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: var(--t-text-primary, #1C1C1E); opacity: 1; }
-/* 设置页中栏图标与主导航一致：默认浅灰线性，选中态微信绿 */
+/* 设置页中栏图标与主导航一致：默认浅灰线性，选中态墨黑 */
 :root .settings-nav-icon { background: transparent !important; color: #5C616B !important; box-shadow: none !important; }
-:root .studio-settings-nav__item.is-active .settings-nav-icon { background: rgba(7, 193, 96, 0.12) !important; color: #07C160 !important; }
+:root .studio-settings-nav__item.is-active .settings-nav-icon { background: var(--t-accent-tint) !important; color: var(--t-accent-solid) !important; }
 :root .studio-settings-nav__item.is-active { color: #1C1C1E; font-weight: 600; }
 
 /* ===== 2026-11-05 全局黑白审查：窗口底、左导航、图标、主按钮阴影（接近 Grok 的平面黑白；中栏白卡片与选中柔光环按此前决定保留，只是已去色） ===== */
@@ -1581,7 +1581,7 @@ html.reduce-motion .conversation__nav .conversation__chevron::before { transitio
 /* 侧栏图标：无底色块，只留线条 */
 :root .nav-rail .module-icon, :root .nav-rail .is-active .module-icon,
 :root .nav-rail__group-btn.is-active .module-icon { background: transparent !important; color: currentColor !important; box-shadow: none !important; }
-:root .nav-rail__dot.is-on { background: #07C160; box-shadow: 0 0 0 3px rgba(7, 193, 96, 0.18); }
+:root .nav-rail__dot.is-on { background: var(--t-success); box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.18); }
 
 
 /* 中栏与主区之间一条细线 */
@@ -1817,7 +1817,7 @@ html body .app-shell-v2 {
 :root .nav-rail__group-btn.is-active .module-icon,
 :root .nav-rail__settings-btn.is-active .module-icon {
   background: transparent !important;
-  color: #07C160 !important;
+  color: var(--t-accent-solid) !important;
   box-shadow: none !important;
 }
 :root .nav-rail .module-icon svg {
@@ -1908,7 +1908,7 @@ html body .app-shell-v2 {
 :root .rj-workspace > .rj-nav > button[aria-current="page"],
 :root .research-nav__items button.is-active {
   background: transparent !important;
-  color: #07C160 !important;
+  color: var(--t-accent-solid) !important;
   font-weight: 600 !important;
   box-shadow: none !important;
 }
@@ -1921,9 +1921,9 @@ html body .app-shell-v2 {
   right: 0 !important;
   bottom: -1px !important;
   top: auto !important;
-  height: 2.5px !important;
+  height: 2px !important;
   border-radius: 999px !important;
-  background: #07C160 !important;
+  background: var(--t-accent-solid) !important;
   animation: none !important;
   -webkit-mask: none !important;
   mask: none !important;
@@ -1999,7 +1999,7 @@ html body .app-shell-v2 {
 :root .knowledge-settings__tabs button.is-active,
 :root .zf-topic-tabs button.active,
 :root .zhifa-settings .zf-settings-tabs button.active {
-  color: #07C160 !important;
+  color: var(--t-accent-solid) !important;
   font-weight: 600 !important;
   background: transparent !important;
   box-shadow: none !important;
@@ -2017,9 +2017,9 @@ html body .app-shell-v2 {
   right: 0 !important;
   bottom: -1px !important;
   top: auto !important;
-  height: 2.5px !important;
+  height: 2px !important;
   border-radius: 999px !important;
-  background: #07C160 !important;
+  background: var(--t-accent-solid) !important;
   transform: none !important;
   animation: none !important;
   -webkit-mask: none !important;
@@ -2058,12 +2058,12 @@ html body .app-shell-v2 {
 :root .zf-seg button[aria-pressed="true"],
 :root .segmented button.active {
   background: #FFFFFF !important;
-  color: #05964A !important;
+  color: var(--t-accent-text) !important;
   font-weight: 500 !important;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08) !important;
 }
 
-/* 3. 筛选胶囊（创作记录筛选、动效库分组）：选中浅微信绿底 + 深绿字 */
+/* 3. 筛选胶囊（创作记录筛选、动效库分组）：选中浅中性底 + 墨黑字 */
 :root .history-workspace__filters button,
 :root .animation-gallery__packs button {
   border-radius: 8px !important;
@@ -2079,8 +2079,8 @@ html body .app-shell-v2 {
 }
 :root .history-workspace__filters button.is-active,
 :root .animation-gallery__packs button.is-active {
-  background: rgba(7, 193, 96, 0.12) !important;
-  color: #05964A !important;
+  background: var(--t-accent-tint) !important;
+  color: var(--t-accent-text) !important;
   font-weight: 500 !important;
   box-shadow: none !important;
 }
@@ -2090,25 +2090,25 @@ html body .app-shell-v2 {
   display: none !important;
 }
 
-/* 4. 全站主/次按钮与开关统一微信绿体系 */
+/* 4. 全站主/次按钮与开关统一走墨黑强调色令牌 */
 :root .primary-button:not(:disabled),
 :root .rj-primary:not(:disabled),
 :root .zf-primary:not(:disabled) {
-  background: #07C160 !important;
-  color: #FFFFFF !important;
-  border-color: #07C160 !important;
-  box-shadow: 0 2px 6px rgba(7, 193, 96, 0.22) !important;
+  background: var(--t-accent-solid) !important;
+  color: var(--t-text-on-accent) !important;
+  border-color: var(--t-accent-solid) !important;
+  box-shadow: var(--t-shadow-primary) !important;
   font-weight: 500 !important;
 }
 :root .primary-button:not(:disabled):hover,
 :root .rj-primary:not(:disabled):hover,
 :root .zf-primary:not(:disabled):hover {
-  background: #06AD56 !important;
-  border-color: #06AD56 !important;
+  background: var(--t-accent-hover) !important;
+  border-color: var(--t-accent-hover) !important;
 }
 :root .sc-switch input:checked + .sc-switch__track,
 :root .zhifa-settings .zf-check input[type="checkbox"]:checked {
-  background: #07C160 !important;
+  background: var(--t-accent-solid) !important;
 }
 
 /* 5. 全站视觉收口（2026-12-03）：中性灰气泡、去发虚浅绿、中栏去药片框、高对比正文与细腻微动效 */

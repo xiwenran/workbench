@@ -1,86 +1,59 @@
-/* 工作台统一动效（对照原型 app.css）。最后加载，统一覆盖各处旧时长。
-   时长：按压 120 · 页内切换 240 · 标签滑块 250 · 模块入 260／出 170 · 侧面板 260 · 弹窗 190 · 下拉 180 · 列表进场 420（错开 45）· 涟漪 600 · 扫光 700 */
+/* 工作台统一动效（极简克制版）。最后加载，统一收口全站动效时长与曲线。
+   保留：按压微缩 110ms · 模块轻淡入 140ms · 弹窗与菜单 160ms · 分段滑块 180ms。
+   已移除：按钮扫光、点击涟漪、长列表错峰入场与整块筛选重绘动画。 */
 :root {
-  --m-ease: cubic-bezier(0.645, 0.045, 0.355, 1);   /* easeInOutCubic */
-  --m-out: cubic-bezier(0.215, 0.61, 0.355, 1);     /* easeOutCubic */
-  --t-dur-1: 120ms; --t-dur-2: 240ms; --t-dur-3: 260ms;
-  --t-ease: var(--m-out); --t-ease-out: var(--m-out); --t-ease-in-out: var(--m-ease);
-  --dur-fast: 120ms; --dur-normal: 240ms; --dur-slow: 260ms; --ease-out: var(--m-out);
-  --c-ease-out: var(--m-out); --c-ease-in-out: var(--m-ease);
-  --c-dur-popup: 180ms;
+  --m-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --m-out: cubic-bezier(0.2, 0, 0, 1);
+  --t-dur-1: 110ms;
+  --t-dur-2: 160ms;
+  --t-dur-3: 180ms;
+  --t-ease: var(--m-out);
+  --t-ease-out: var(--m-out);
+  --t-ease-in-out: var(--m-ease);
+  --dur-fast: 110ms;
+  --dur-normal: 160ms;
+  --dur-slow: 180ms;
+  --ease-out: var(--m-out);
+  --c-ease-out: var(--m-out);
+  --c-ease-in-out: var(--m-ease);
+  --c-dur-popup: 160ms;
 }
 
-/* 模块切换：取消整窗口 ViewTransition 位图截屏，改用纯 GPU 内容轻量淡入以贴合 120Hz 高刷。
-   保留 .main-stage > * 的 transform 参照，避免内部固定定位顶栏错位。 */
-.main-stage > * { animation: none; transform: translateZ(0); }
-.main-stage__content { animation: wb-stage-in 160ms var(--m-out) both; }
-@keyframes wb-stage-in { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: translateZ(0); } }
+/* 模块切换：纯透明度轻淡入，无位移动画避免页面跳动 */
+.main-stage > * { animation: none; }
+.main-stage__content { animation: wb-stage-in 140ms var(--m-out) both; }
+@keyframes wb-stage-in { from { opacity: 0; } to { opacity: 1; } }
 
-/* 弹窗 190ms 缩放淡入 */
-.workbench-modal { animation: wb-zoom-in 190ms var(--m-out) both; }
-@keyframes wb-zoom-in { from { opacity: 0; transform: scale(.95); } to { opacity: 1; transform: none; } }
+/* 弹窗：160ms 极轻缩放淡入 */
+.workbench-modal { animation: wb-zoom-in 160ms var(--m-out) both; }
+@keyframes wb-zoom-in { from { opacity: 0; transform: scale(.98); } to { opacity: 1; transform: none; } }
 
-/* 按钮：按下回弹 0.97、120ms；点击涟漪 600ms；主按钮悬停扫光 700ms */
+/* 按钮：只保留 110ms 色阶过渡与轻微按压缩放 */
 :root :is(.primary-button, .ghost-button, .rj-primary, .zf-primary, .skills-page__plugins) {
-  position: relative; overflow: hidden;
-  transition: transform 120ms var(--m-out), filter 120ms, background-color 120ms, box-shadow 120ms, color 120ms;
+  transition: transform 110ms var(--m-out), background-color 110ms var(--m-out), border-color 110ms var(--m-out), color 110ms var(--m-out), box-shadow 110ms var(--m-out);
 }
-:root :is(.primary-button, .ghost-button, .rj-primary, .zf-primary, .skills-page__plugins, [role="tab"], .studio-settings-tabs button):active:not(:disabled) { transform: scale(.97); filter: none; }
-.wb-ripple { position: absolute; border-radius: 50%; background: rgba(255,255,255,.5); transform: scale(0); pointer-events: none; animation: wb-ripple 600ms var(--m-out) forwards; }
-:root :is(.ghost-button, .skills-page__plugins) .wb-ripple { background: rgba(28,28,30,0.22); }
-@keyframes wb-ripple { to { transform: scale(1); opacity: 0; } }
-:root :is(.primary-button, .rj-primary, .zf-primary)::before {
-  content: ""; position: absolute; top: 0; bottom: 0; left: -60%; width: 40%; pointer-events: none;
-  background: linear-gradient(100deg, transparent, rgba(255,255,255,.38), transparent); transform: skewX(-18deg);
+:root :is(.primary-button, .ghost-button, .rj-primary, .zf-primary, .skills-page__plugins, [role="tab"], .studio-settings-tabs button):active:not(:disabled) {
+  transform: scale(.98);
 }
-:root :is(.primary-button, .rj-primary, .zf-primary):hover:not(:disabled)::before { animation: wb-sweep 700ms var(--m-ease) 1; }
-@keyframes wb-sweep { to { left: 130%; } }
 
-/* 标签条与分段控件：白色滑块跟随选中项，250ms；有滑块时选中项自身不再铺底 */
+/* 分段控件滑块：180ms 平滑跟随，有滑块时选中项自身不再铺底 */
 .has-wb-slider { position: relative; isolation: isolate; }
 .wb-slider {
-  position: absolute; top: 0; left: 0; z-index: -1; border-radius: 8px; pointer-events: none;
-  background: var(--t-bg-raised, #fff); box-shadow: 0 1px 3px rgba(0,0,0,.14);
-  transition: transform 250ms var(--m-ease), width 250ms var(--m-ease), height 250ms var(--m-ease);
+  position: absolute; top: 0; left: 0; z-index: -1; border-radius: 7px; pointer-events: none;
+  background: var(--t-bg-raised, #fff); box-shadow: 0 1px 2px rgba(0,0,0,.10);
+  transition: transform 180ms var(--m-ease), width 180ms var(--m-ease), height 180ms var(--m-ease);
 }
-:root .has-wb-slider.has-wb-slider > :is(.is-active, .active, .selected, [aria-selected="true"], [aria-pressed="true"], [aria-current="page"]):is(*, :hover) { background: transparent; box-shadow: none; }
-:root .has-wb-slider > :is(button, a, [role="tab"]) { transition: color 150ms; }
+:root .has-wb-slider.has-wb-slider > :is(.is-active, .active, .selected, [aria-selected="true"], [aria-pressed="true"], [aria-current="page"]):is(*, :hover) {
+  background: transparent;
+  box-shadow: none;
+}
+:root .has-wb-slider > :is(button, a, [role="tab"]) { transition: color 120ms var(--m-out); }
 
-/* 列表进场：逐项淡入上浮 420ms，每项错开 45ms（前 12 项） */
-:root :is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button) {
-  animation: wb-rise 420ms var(--m-out) both;
-}
-@keyframes wb-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(2) { animation-delay: 45ms; }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(3) { animation-delay: 90ms; }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(4) { animation-delay: 135ms; }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(5) { animation-delay: 180ms; }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(6) { animation-delay: 225ms; }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(7) { animation-delay: 270ms; }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(8) { animation-delay: 315ms; }
-:is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button):nth-child(n+9) { animation-delay: 360ms; }
-
-/* 文字链接：下划线从左展开 260ms */
-:root :is(.xhs-product__link, .skill-row__link, .third-party-skills__link, .settings-link) {
-  background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat; transition: background-size 260ms var(--m-out);
-}
-:root :is(.xhs-product__link, .skill-row__link, .third-party-skills__link, .settings-link):hover:not(:disabled) { background-size: 100% 1px; }
-
-/* 内容显示进场：对话消息与右侧卡片切换轻淡入（180–200ms，不打断滚动阅读） */
-@keyframes wb-content-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-:root .conversation__message-column > :is(article, section) {
-  animation: wb-content-in 180ms var(--m-out) both;
-}
-:root :is(.settings-page-stack > .sc, .research-monitor, .research-result, .knowledge-reader__article) {
-  animation: wb-content-in 200ms var(--m-out) both;
-}
-
-/* 减少动态效果：关闭全部新增动效 */
+/* 减少动态效果：关闭全部过渡与动画 */
 @media (prefers-reduced-motion: reduce) {
-  .wb-ripple, .workbench-modal, .main-stage__content,
-  :root .conversation__message-column > :is(article, section),
-  :root :is(.settings-page-stack > .sc, .research-monitor, .research-result, .knowledge-reader__article),
-  :root :is(.skills-page__item, .plugin-list > .skill-row, .xhs-product__template-item, .rj-template-list > button, .history-row, .conversation__nav-thread, .zf-nav-list > button) { animation: none; }
+  .workbench-modal, .main-stage__content { animation: none; }
   .wb-slider { transition: none; }
 }
+:root.reduce-motion .workbench-modal,
+:root.reduce-motion .main-stage__content { animation: none; }
 :root.reduce-motion .wb-slider { transition: none; }

@@ -6,12 +6,18 @@ const BJ_OFFSET_MS = 8 * 3_600_000;
 
 type RawLog = ZhifaSchedulerStatus["recentLogs"][number];
 type BadgeTone = "ok" | "error" | "info" | "muted";
+type LogDetailItem = {
+  time?: string;
+  message: string;
+  badge: { label: string; tone: BadgeTone };
+};
 type LogRowItem = {
   key: string;
   time?: string;
   message: string;
   badge: { label: string; tone: BadgeTone };
   mergedCount: number;
+  details?: LogDetailItem[];
 };
 
 function beijingDayKey(ms: number): string {
@@ -62,7 +68,7 @@ function soonBadge(remainingMs: number): string | null {
 }
 
 function isHeartbeatLog(message: string): boolean {
-  return /定时检查完成|尚未到点|暂无到期|无待发任务|心跳|轮询完成/.test(message);
+  return /定时检查完成|飞书排期扫描完成|排期扫描完成|尚未到点|暂无到期|无待发任务|心跳|轮询完成/.test(message);
 }
 
 function isClosedLog(message: string): boolean {
@@ -107,8 +113,17 @@ function isTerminalBadge(badge: { label: string; tone: BadgeTone }, message: str
   return badge.tone === "ok" || badge.tone === "error" || isClosedLog(message);
 }
 
-function buildSummaryLogs(logs: RawLog[], activeTitleSet: Set<string>): LogRowItem[] {
-  const nonHeartbeat = logs.filter(log => !isHeartbeatLog(log.message));
+function buildDisplayLogs(logs: RawLog[], activeTitleSet: Set<string>, includeSystemScan: boolean): { items: LogRowItem[]; hiddenScanCount: number } {
+  let hiddenScanCount = 0;
+  const visibleLogs: RawLog[] = [];
+  for (const log of logs) {
+    if (isHeartbeatLog(log.message)) {
+      hiddenScanCount += 1;
+      if (!includeSystemScan) continue;
+    }
+    visibleLogs.push(log);
+  }
+
   type Group = {
     key: string;
     noteKey: string | null;
@@ -117,7 +132,7 @@ function buildSummaryLogs(logs: RawLog[], activeTitleSet: Set<string>): LogRowIt
   const groups: Group[] = [];
   const noteGroupMap = new Map<string, Group>();
 
-  nonHeartbeat.forEach((log, idx) => {
+  visibleLogs.forEach((log, idx) => {
     const badge = logBadge(log.level, log.message);
     const noteKey = extractLogNoteKey(log.message);
     if (!noteKey) {
@@ -134,7 +149,7 @@ function buildSummaryLogs(logs: RawLog[], activeTitleSet: Set<string>): LogRowIt
     }
   });
 
-  return groups.map(group => {
+  const items = groups.map(group => {
     // 日志默认倒序（最新在前），优先取最新一条终态；无终态时取最新一条过程日志
     const terminal = group.entries.find(item => isTerminalBadge(item.badge, item.log.message));
     const latest = group.entries[0]!;
@@ -149,8 +164,17 @@ function buildSummaryLogs(logs: RawLog[], activeTitleSet: Set<string>): LogRowIt
       message: chosen.log.message,
       badge,
       mergedCount: group.entries.length,
+      details: group.entries.length > 1
+        ? group.entries.map(entry => ({
+            time: entry.log.time || entry.log.timestamp,
+            message: entry.log.message,
+            badge: entry.badge,
+          }))
+        : undefined,
     };
   });
+
+  return { items, hiddenScanCount };
 }
 
 function logTime(raw?: string): string {
@@ -172,7 +196,8 @@ export function ZhifaScheduleDashboard({
   const [selectedAccount, setSelectedAccount] = useState("all");
   const [dayBucket, setDayBucket] = useState<"all" | "today" | "tomorrow" | "later">("all");
   const [logGroup, setLogGroup] = useState<"all" | "ok" | "info" | "error">("all");
-  const [logViewMode, setLogViewMode] = useState<"summary" | "raw">("summary");
+  const [showSystemScan, setShowSystemScan] = useState(false);
+  const [expandedLogKeys, setExpandedLogKeys] = useState<Record<string, boolean>>({});
   const [dismissingKey, setDismissingKey] = useState<string | null>(null);
 
   const now = Date.now();
@@ -289,18 +314,10 @@ export function ZhifaScheduleDashboard({
   }, [visibleTasks]);
 
   const allLogs = scheduler?.recentLogs ?? [];
-  const displayLogs: LogRowItem[] = useMemo(() => {
-    if (logViewMode === "summary") {
-      return buildSummaryLogs(allLogs, activeTitleSet);
-    }
-    return allLogs.map((log, idx) => ({
-      key: `raw:${idx}`,
-      time: log.time || log.timestamp,
-      message: log.message,
-      badge: logBadge(log.level, log.message),
-      mergedCount: 1,
-    }));
-  }, [allLogs, activeTitleSet, logViewMode]);
+  const { items: displayLogs, hiddenScanCount } = useMemo(
+    () => buildDisplayLogs(allLogs, activeTitleSet, showSystemScan),
+    [allLogs, activeTitleSet, showSystemScan],
+  );
 
   const logCounts = useMemo(() => {
     let ok = 0;
@@ -467,7 +484,7 @@ export function ZhifaScheduleDashboard({
             </div>
           </div>
           {tasks.length ? (
-            <div key={`${effectiveAccount}:${dayBucket}`} className="zf-panel__body zf-timeline-pane">
+            <div className="zf-panel__body zf-timeline-pane">
               {dayGroups.length ? (
                 dayGroups.map(([dayKey, items]) => (
                   <div key={dayKey} className="zf-day-group">
@@ -587,14 +604,16 @@ export function ZhifaScheduleDashboard({
           <div className="feedback-dashboard__heading zf-panel__head">
             <div className="zf-panel__title-group">
               <h4>最近发布记录</h4>
-              <button
-                type="button"
-                className="zf-inline-reset"
-                aria-pressed={logViewMode === "raw"}
-                onClick={() => setLogViewMode(mode => (mode === "summary" ? "raw" : "summary"))}
-              >
-                {logViewMode === "summary" ? "完整流水" : "返回结果视图"}
-              </button>
+              {hiddenScanCount > 0 && (
+                <button
+                  type="button"
+                  className={`zf-inline-toggle${showSystemScan ? " is-active" : ""}`}
+                  aria-pressed={showSystemScan}
+                  onClick={() => setShowSystemScan(prev => !prev)}
+                >
+                  {showSystemScan ? "隐藏系统扫描" : `含系统扫描 (${hiddenScanCount})`}
+                </button>
+              )}
             </div>
             <div className="zf-filter-pills" role="group" aria-label="按状态分组筛选日志">
               <button
@@ -628,23 +647,54 @@ export function ZhifaScheduleDashboard({
             </div>
           </div>
           {filteredLogs.length ? (
-            <ul key={`${logGroup}:${logViewMode}`} className="zf-panel__body zf-log-list">
-              {filteredLogs.map(log => (
-                <li key={log.key} className="zf-log-row">
-                  <span className="zf-activity-time">{logTime(log.time)}</span>
-                  <span className={`zf-badge zf-badge--${log.badge.tone}`}>{log.badge.label}</span>
-                  <span className="zf-log-msg">{log.message}</span>
-                  {logViewMode === "summary" && log.mergedCount > 1 && (
-                    <span className="zf-log-merged" title={`已合并该任务 ${log.mergedCount} 条过程日志`}>
-                      {log.mergedCount} 条
-                    </span>
-                  )}
-                </li>
-              ))}
+            <ul className="zf-panel__body zf-log-list">
+              {filteredLogs.map(log => {
+                const expanded = Boolean(expandedLogKeys[log.key]);
+                return (
+                  <li key={log.key} className={`zf-log-row${expanded ? " is-expanded" : ""}`}>
+                    <div className="zf-log-row__main">
+                      <span className="zf-activity-time">{logTime(log.time)}</span>
+                      <span className={`zf-badge zf-badge--${log.badge.tone}`}>{log.badge.label}</span>
+                      <span className="zf-log-msg">{log.message}</span>
+                      {log.details && log.mergedCount > 1 && (
+                        <button
+                          type="button"
+                          className="zf-log-merged"
+                          aria-expanded={expanded}
+                          title={`点击${expanded ? "收起" : "展开"}该任务 ${log.mergedCount} 条过程日志`}
+                          onClick={() =>
+                            setExpandedLogKeys(prev => ({ ...prev, [log.key]: !prev[log.key] }))
+                          }
+                        >
+                          {log.mergedCount} 条{expanded ? " ▴" : " ▾"}
+                        </button>
+                      )}
+                    </div>
+                    {expanded && log.details && (
+                      <ol className="zf-log-details" aria-label="任务过程明细">
+                        {log.details.map((entry, idx) => (
+                          <li key={`${log.key}:d:${idx}`} className="zf-log-detail-item">
+                            <span className="zf-activity-time">{logTime(entry.time)}</span>
+                            <span className={`zf-badge zf-badge--${entry.badge.tone}`}>{entry.badge.label}</span>
+                            <span className="zf-log-msg">{entry.message}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           ) : (
             <div className="zf-panel__body zf-empty-placeholder">
-              <p className="zf-empty-placeholder__title">当前分组下暂无发布记录</p>
+              <p className="zf-empty-placeholder__title">
+                {hiddenScanCount > 0 && !showSystemScan ? "暂无笔记发布动态" : "当前分组下暂无发布记录"}
+              </p>
+              {hiddenScanCount > 0 && !showSystemScan && (
+                <span className="zf-empty-placeholder__hint">
+                  已折叠 {hiddenScanCount} 条系统定时扫描记录，需要排障时可点击上方展开
+                </span>
+              )}
             </div>
           )}
         </section>

@@ -96,7 +96,7 @@
 .conversation__approval { border: 1px solid var(--t-line-hairline, rgba(15, 23, 42, 0.10)); background: #ffffff; border-radius: 12px; padding: 14px 16px; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04); margin: 8px 0; }
 .conversation__approval-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .conversation__approval-head strong { font-size: 13px; font-weight: 600; color: var(--t-text-primary, #1C1C1E); }
-.conversation__approval-badge { font-size: 11px; font-weight: 500; padding: 2px 9px; border-radius: 999px; background: var(--ac-t, rgba(7, 193, 96, 0.10)); color: var(--ac-tx, #05964A); }
+.conversation__approval-badge { font-size: 11px; font-weight: 500; padding: 2px 9px; border-radius: 999px; background: var(--t-accent-tint); color: var(--t-accent-text); }
 .conversation__approval-badge.is-running { animation: workbenchPulse 1.6s ease-in-out infinite; }
 .conversation__approval-badge.is-stalled { background: rgba(217, 119, 6, 0.12); color: #b45309; }
 @keyframes workbenchPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
@@ -108,7 +108,7 @@
 .conversation__approval-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--t-text-secondary, #4b5563); font-variant-numeric: tabular-nums; }
 .conversation__approval-bar { display: flex; height: 4px; border-radius: 999px; background: rgba(15, 23, 42, 0.07); overflow: hidden; }
 .conversation__approval-bar.is-thin { height: 3px; }
-.conversation__approval-bar-fill { height: 100%; background: var(--ac, #07C160); transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1); }
+.conversation__approval-bar-fill { height: 100%; background: var(--t-accent-solid); transition: width 180ms var(--t-ease-out); }
 .conversation__approval-bar-pending { height: 100%; background: rgba(217, 119, 6, 0.42); transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1); }
 .conversation__approval-files { font-size: 12px; color: var(--t-text-secondary, #4b5563); }
 .conversation__approval-files summary { cursor: pointer; padding: 2px 0; user-select: none; }
@@ -116,7 +116,7 @@
 .conversation__approval-files li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .conversation__approval-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t-text-primary, #1C1C1E); }
 .conversation__approval-file-state { flex: none; font-size: 11px; color: var(--t-text-secondary, #6b7280); }
-.conversation__approval-file-state.is-verified, .conversation__approval-file-state.is-uploaded { color: var(--ac-tx, #05964A); }
+.conversation__approval-file-state.is-verified, .conversation__approval-file-state.is-uploaded { color: var(--t-success); }
 .conversation__approval-file-state.is-attempted, .conversation__approval-file-state.is-unknown, .conversation__approval-file-state.is-needs_reconcile { color: #b45309; }
 .conversation__approval-file-state.is-failed { color: #c63636; }
 .conversation__approval-note { margin: 0 0 10px; font-size: 12px; color: var(--conv-meta-color, #6b7280); }
@@ -131,7 +131,7 @@
 .conversation__approval fieldset > input, .conversation__approval-field > input, .conversation__approval-field > select { display: block; width: min(100%, 340px); margin-top: 4px; border: 1px solid var(--studio-border-subtle); border-radius: 6px; padding: 6px; font: inherit; }
 .conversation__approval-field > input[type="checkbox"] { width: auto; }
 .conversation__approval button, .conversation__running button { margin-right: 8px; border: 1px solid rgba(15, 23, 42, 0.12); border-radius: 8px; padding: 6px 12px; font-size: 12px; background: #ffffff; color: var(--t-text-primary, #1C1C1E); cursor: pointer; }
-.conversation__approval button.primary-button { border-color: var(--ac, #07C160); background: var(--ac, #07C160); color: #ffffff; font-weight: 500; }
+.conversation__approval button.primary-button { border-color: var(--t-accent-solid); background: var(--t-accent-solid); color: var(--t-text-on-accent); font-weight: 500; }
 .conversation__approval button:disabled { opacity: 0.55; cursor: not-allowed; }
 .conversation-question { display: grid; gap: 16px; color: var(--t-text-primary); font-size: var(--t-font-13); }
 .conversation-question fieldset { min-width: 0; display: grid; gap: 6px; margin: 0; padding: 0; border: 0; }

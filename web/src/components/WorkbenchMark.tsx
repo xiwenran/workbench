@@ -46,9 +46,9 @@ export function WorkbenchMascot({ className = "", size = MASCOT_SIZE, follow = t
           <stop offset="100%" stopColor="#121214" />
         </radialGradient>
         <linearGradient id="wbMascotSparkle" x1="25%" y1="15%" x2="78%" y2="88%">
-          <stop offset="0%" stopColor="#2BE382" />
-          <stop offset="55%" stopColor="#07C160" />
-          <stop offset="100%" stopColor="#049B4B" />
+          <stop offset="0%" stopColor="#5A5A62" />
+          <stop offset="55%" stopColor="#1C1C1E" />
+          <stop offset="100%" stopColor="#000000" />
         </linearGradient>
       </defs>
       <circle className="workbench-mascot__body" cx="50" cy="52" r="46" />

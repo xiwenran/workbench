@@ -35,7 +35,7 @@
 button.conversation__process-head { cursor: pointer; }
 button.conversation__process-head:hover { background: transparent; color: var(--t-text-primary, #1C1C1E); }
 button.conversation__process-head:hover .conversation__process-meta { color: var(--t-text-secondary, #4b5563); }
-.conversation__process-check { flex: none; color: #07C160; font-size: var(--conv-meta-size); font-weight: 600; }
+.conversation__process-check { flex: none; color: var(--t-success); font-size: var(--conv-meta-size); font-weight: 600; }
 .conversation__process-title { flex: none; font-size: var(--conv-meta-size); font-weight: 500; color: var(--conv-step-color); }
 .conversation__process-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--conv-meta-size); color: var(--conv-meta-color); font-variant-numeric: tabular-nums; }
 .conversation__process-flag { flex: none; font-size: var(--conv-meta-size); color: var(--conv-danger); }
@@ -60,7 +60,7 @@ button.conversation__process-head:hover .conversation__process-meta { color: var
 .conversation__thinking { margin: 2px 0 6px; min-width: 0; }
 .conversation__thinking-head { display: flex; align-items: center; gap: 6px; min-height: 22px; }
 .conversation__thinking-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--conv-meta-color, #9ca3af); }
-.conversation__thinking-dot.is-live { background: #07C160; animation: workbenchPulse 1.6s ease-in-out infinite; }
+.conversation__thinking-dot.is-live { background: var(--t-success); animation: workbenchPulse 1.6s ease-in-out infinite; }
 .conversation__thinking-label { flex: none; font-size: 12px; font-weight: 500; color: var(--conv-meta-color, #8E8E93); }
 .conversation__thinking-body { max-height: 260px; overflow-y: auto; margin: 2px 0 4px 12px; color: var(--conv-meta-color, #6E6E73); }
 .conversation__thinking-body .conversation__prose { font-size: 12.5px; line-height: 1.65; color: var(--conv-meta-color, #6E6E73); }
@@ -95,7 +95,7 @@ button.conversation__process-head:hover .conversation__process-meta { color: var
 .workbench-mark__gaze { display: inline-flex; align-items: center; justify-content: center; will-change: transform; }
 .workbench-mark__eyes { display: flex; align-items: center; gap: calc(var(--mark-size) * 0.14); transform: translateY(calc(var(--mark-size) * -0.02)); }
 .workbench-mark__eye { display: block; width: max(1.5px, calc(var(--mark-size) * 0.1)); height: max(3px, calc(var(--mark-size) * 0.3)); border-radius: 999px; background: var(--conv-mark-eye); transform-origin: 50% 50%; }
-.workbench-mark__sparkle { position: absolute; top: calc(var(--mark-size) * -0.14); right: calc(var(--mark-size) * -0.16); width: max(6px, calc(var(--mark-size) * 0.36)); height: max(6px, calc(var(--mark-size) * 0.36)); background: linear-gradient(135deg, #2BE382 0%, #07C160 65%, #05964A 100%); clip-path: polygon(50% 0%, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0% 50%, 38% 38%); filter: drop-shadow(0 0 2px rgba(7, 193, 96, 0.5)); pointer-events: none; }
+.workbench-mark__sparkle { position: absolute; top: calc(var(--mark-size) * -0.14); right: calc(var(--mark-size) * -0.16); width: max(6px, calc(var(--mark-size) * 0.36)); height: max(6px, calc(var(--mark-size) * 0.36)); background: linear-gradient(135deg, #4B4B50 0%, #1C1C1E 65%, #000000 100%); clip-path: polygon(50% 0%, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0% 50%, 38% 38%); pointer-events: none; }
 .workbench-mark--idle .workbench-mark__eye { animation: workbenchMarkBlink 4.8s ease-in-out infinite; }
 .workbench-mark--busy { animation: workbenchMarkHop 1.6s ease-in-out infinite; }
 .workbench-mark--busy .workbench-mark__eyes { animation: workbenchMarkLook 2.4s ease-in-out infinite; }
@@ -115,7 +115,7 @@ button.conversation__process-head:hover .conversation__process-meta { color: var
 .workbench-mascot__body { fill: url(#wbMascotGraphite) var(--wb-mascot-body); }
 .workbench-mascot__shine { fill: var(--wb-mascot-eye); fill-opacity: .18; }
 .workbench-mascot__eye { fill: var(--wb-mascot-eye); transform-box: fill-box; transform-origin: 50% 50%; animation: workbenchMarkBlink 5.6s ease-in-out infinite; }
-.workbench-mascot__sparkle { fill: url(#wbMascotSparkle) #07C160; filter: drop-shadow(0 1px 4px rgba(7, 193, 96, 0.42)); transform-box: fill-box; transform-origin: 50% 50%; animation: workbenchSparklePulse 3.6s ease-in-out infinite; }
+.workbench-mascot__sparkle { fill: url(#wbMascotSparkle) #1C1C1E; transform-box: fill-box; transform-origin: 50% 50%; animation: workbenchSparklePulse 3.6s ease-in-out infinite; }
 @keyframes workbenchMascotFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
 .reduce-motion .workbench-mascot, .reduce-motion .workbench-mascot * { animation: none !important; }
 @media (prefers-reduced-motion: reduce) { .workbench-mascot, .workbench-mascot * { animation: none !important; } }

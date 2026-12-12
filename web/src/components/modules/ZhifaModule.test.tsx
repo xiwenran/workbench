@@ -12,7 +12,7 @@ test("时间窗口跨日分配按北京时间，拒绝无效窗口", () => {
   assert.throws(() => zhifaTimeSlots(1, [{ start: "10:00", end: "11:00" }], 30, "2026-02-30"), /日期无效/);
 });
 
-test("发布排期以 2x2 四宫格展示：账号分布联动排期明细、左下实时进度与异常单条收口、右下日志结果折叠与完整流水切换", async () => {
+test("发布排期以 2x2 四宫格展示：账号分布联动排期明细、左下实时进度与异常单条收口、右下日志单视图折叠与按需展开", async () => {
   const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, HTMLButtonElement: window.HTMLButtonElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
   const methods = ["getZhifaStatus", "getZhifaWorkspaceState", "saveZhifaWorkspaceState", "cancelZhifaScheduledJob"] as const;
@@ -43,6 +43,7 @@ test("发布排期以 2x2 四宫格展示：账号分布联动排期明细、左
       ],
       reviewCount: reviewDismissed ? 0 : 1,
       recentLogs: [
+        { level: "info", time: new Date(now - 20_000).toISOString(), message: "飞书排期扫描完成" },
         { level: "info", time: new Date(now - 30_000).toISOString(), message: "定时检查完成：2 条待发布" },
         { level: "info", time: new Date(now - 60_000).toISOString(), message: "《登泰山记》发布成功，飞书已同步" },
         { level: "info", time: new Date(now - 90_000).toISOString(), message: "《登泰山记》已受理，飞书已同步发布中，等待原任务结果" },
@@ -82,19 +83,29 @@ test("发布排期以 2x2 四宫格展示：账号分布联动排期明细、左
     assert.ok(document.querySelector('[aria-label="按状态分组筛选日志"]'));
     assert.match(document.body.textContent!, /15 分钟后/);
 
-    // 默认结果视图：心跳隐藏；《登泰山记》折叠为 1 条成功；《孤立历史笔记》不误标进行中；仅《赤壁赋课件》标进行中
+    // 单视图默认隐藏心跳和飞书排期扫描；《登泰山记》折叠为 1 条成功；《孤立历史笔记》不误标进行中；仅《赤壁赋课件》标进行中
+    assert.equal(button("完整流水"), undefined, "不再有双视图切换按钮");
     const logListText = document.querySelector(".zf-log-list")?.textContent ?? "";
-    assert.doesNotMatch(logListText, /定时检查完成/, "结果视图不显示心跳日志");
+    assert.doesNotMatch(logListText, /定时检查完成/, "默认隐藏定时检查心跳日志");
+    assert.doesNotMatch(logListText, /飞书排期扫描完成/, "默认隐藏飞书排期扫描日志");
     assert.match(logListText, /登泰山记/);
     assert.equal(document.querySelectorAll(".zf-log-row").length, 3, "《登泰山记》2条应折叠为1条，共3条任务摘要");
     const infoFilterBtn = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="按状态分组筛选日志"] button')].find(b => (b.textContent ?? "").startsWith("进行中"))!;
     assert.equal(infoFilterBtn.textContent?.trim(), "进行中 (1)", "只有当前活跃的《赤壁赋课件》计入进行中");
 
-    // 切换到「完整流水」后能看到所有 5 条原始日志
-    await act(async () => button("完整流水").click());
+    // 点击合并条数可原地展开过程明细
+    const expandBtn = document.querySelector<HTMLButtonElement>(".zf-log-merged")!;
+    assert.ok(expandBtn, "合并日志应提供可点击展开按钮");
+    await act(async () => expandBtn.click());
+    assert.equal(document.querySelectorAll(".zf-log-detail-item").length, 2, "展开后应看到该任务 2 条完整过程");
+    await act(async () => expandBtn.click());
+    assert.equal(document.querySelectorAll(".zf-log-detail-item").length, 0, "再次点击应收起过程明细");
+
+    // 按需开启「含系统扫描」开关后可查看系统扫描日志
+    await act(async () => button("含系统扫描 (2)").click());
     assert.equal(document.querySelectorAll(".zf-log-row").length, 5);
-    assert.match(document.querySelector(".zf-log-list")?.textContent ?? "", /定时检查完成/);
-    await act(async () => button("返回结果视图").click());
+    assert.match(document.querySelector(".zf-log-list")?.textContent ?? "", /飞书排期扫描完成/);
+    await act(async () => button("隐藏系统扫描").click());
     assert.equal(document.querySelectorAll(".zf-log-row").length, 3);
 
     // 点击「已核对」按钮单条关闭待核对异常

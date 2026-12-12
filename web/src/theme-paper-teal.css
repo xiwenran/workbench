@@ -5,7 +5,7 @@
    - 纸张叠层阴影：纯中性细腻落影，零蓝灰底色、零硬框感
    - 标题纯黑 #000000（粗体） / 正文纯中性炭黑 #292929（舒展 1.8 行高） / 辅助灰 #666666
    - 行内代码：#F0F0F0 无边框纯中性灰底 + #111111 等宽字
-   - 唯一强调色：#07C160 统一绿色（仅作克制点睛，绝不大面积铺底）
+   - 唯一强调色：#1C1C1E 沉稳墨黑（绿/橙/红仅作运行中、警告、失败等语义状态）
    约束：仅调整色值、字色、字号、边框与纸张阴影质感，不改动任何布局、尺寸与元素位置。
    ========================================================= */
 
@@ -16,14 +16,14 @@ html[data-ui-theme="paper-teal"] {
   --pt-ink-muted: #666666;
   --pt-ink-subtle: #909090;
 
-  --pt-accent: #07C160;
-  --pt-accent-hover: #06AD56;
-  --pt-accent-active: #05964A;
-  --pt-accent-text: #05964A;
-  --pt-accent-tint: rgba(7, 193, 96, 0.08);
-  --pt-accent-tint-strong: rgba(7, 193, 96, 0.14);
-  --pt-accent-line: rgba(7, 193, 96, 0.28);
-  --pt-accent-ring: rgba(7, 193, 96, 0.20);
+  --pt-accent: #1C1C1E;
+  --pt-accent-hover: #000000;
+  --pt-accent-active: #3A3A3C;
+  --pt-accent-text: #1C1C1E;
+  --pt-accent-tint: rgba(28, 28, 30, 0.07);
+  --pt-accent-tint-strong: rgba(28, 28, 30, 0.13);
+  --pt-accent-line: rgba(28, 28, 30, 0.24);
+  --pt-accent-ring: rgba(28, 28, 30, 0.16);
 
   --pt-canvas: #F5F5F5;
   --pt-sidebar: #FAFAFA;
@@ -49,7 +49,7 @@ html[data-ui-theme="paper-teal"] {
   --ac: var(--pt-accent);
   --ac-t: var(--pt-accent-tint);
   --ac-tx: var(--pt-accent-text);
-  --grad: linear-gradient(135deg, #07C160, #06AD56);
+  --grad: var(--pt-accent);
 
   --t-accent: var(--pt-accent);
   --t-accent-solid: var(--pt-accent);
@@ -96,7 +96,7 @@ html[data-ui-theme="paper-teal"] {
   --shch: 0 1px 3px rgba(0, 0, 0, 0.05);
   --t-shadow-popup: var(--pt-popup-shadow);
   --t-shadow-composer: 0 1px 2px rgba(0, 0, 0, 0.04), 0 3px 10px rgba(0, 0, 0, 0.035);
-  --t-shadow-primary: 0 2px 6px rgba(7, 193, 96, 0.22);
+  --t-shadow-primary: 0 1px 2px rgba(0, 0, 0, 0.14);
 
   --studio-bg-app: var(--pt-canvas);
   --studio-bg-panel: var(--pt-paper);
@@ -221,7 +221,7 @@ html[data-ui-theme="paper-teal"] .conversation__prose a,
 html[data-ui-theme="paper-teal"] .studio-settings-main__body a,
 html[data-ui-theme="paper-teal"] .sc__fold-body a {
   color: var(--pt-accent) !important;
-  text-decoration-color: rgba(7, 193, 96, 0.35);
+  text-decoration-color: rgba(28, 28, 30, 0.30);
   text-underline-offset: 3px;
 }
 
@@ -307,8 +307,8 @@ html[data-ui-theme="paper-teal"] .conversation__composer {
 }
 
 html[data-ui-theme="paper-teal"] .conversation__composer:focus-within {
-  border-color: rgba(7, 193, 96, 0.45) !important;
-  box-shadow: 0 0 0 3px rgba(7, 193, 96, 0.09), var(--t-shadow-composer) !important;
+  border-color: rgba(28, 28, 30, 0.32) !important;
+  box-shadow: 0 0 0 3px rgba(28, 28, 30, 0.06), var(--t-shadow-composer) !important;
 }
 
 html[data-ui-theme="paper-teal"] .conversation__composer textarea {
@@ -337,7 +337,7 @@ html[data-ui-theme="paper-teal"] :is(
   box-shadow: var(--pt-paper-shadow) !important;
 }
 
-/* ── 左侧导航栏（纯中性浅灰底 + 纯白纸片选中 + #07C160 统一绿点睛） ── */
+/* ── 左侧导航栏（纯中性浅灰底 + 纯白纸片选中 + 墨黑图标） ── */
 html[data-ui-theme="paper-teal"] .nav-rail :is(.nav-rail__group-btn, .nav-rail__settings-btn) {
   color: var(--pt-ink-body) !important;
 }
@@ -369,10 +369,10 @@ html[data-ui-theme="paper-teal"] .nav-rail__settings-btn.is-active .module-icon 
   color: var(--pt-accent) !important;
 }
 
-/* 在线状态灯：与全站绿色完全统一 */
+/* 在线状态灯：真实语义绿（仅用于在线/运行状态） */
 html[data-ui-theme="paper-teal"] .nav-rail__dot.is-on {
-  background: #07C160 !important;
-  box-shadow: 0 0 0 3px rgba(7, 193, 96, 0.18) !important;
+  background: var(--t-success) !important;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.18) !important;
 }
 
 /* ── 中栏会话列表与设置页中栏（纯白浮纸选中，不染蓝底） ── */
@@ -410,7 +410,7 @@ html[data-ui-theme="paper-teal"] .studio-settings-nav__item.is-active .settings-
   color: var(--pt-accent) !important;
 }
 
-/* ── 全站顶部标签栏：纯文字 + 统一绿 #07C160 底线 ── */
+/* ── 全站顶部标签栏：纯文字 + 墨黑底线 ── */
 html[data-ui-theme="paper-teal"] :is(
   .rj-workspace > .rj-nav > button[aria-current="page"],
   .research-nav__items button.is-active,
@@ -470,7 +470,7 @@ html[data-ui-theme="paper-teal"] :is(
   background: var(--pt-accent) !important;
   color: #FFFFFF !important;
   border-color: var(--pt-accent) !important;
-  box-shadow: 0 1px 3px rgba(7, 193, 96, 0.22) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14) !important;
 }
 
 html[data-ui-theme="paper-teal"] :is(
