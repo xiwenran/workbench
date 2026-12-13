@@ -5,7 +5,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr, TcpStream},
     time::{Duration, Instant},
 };
-use tauri::Url;
+use url::Url;
 use tungstenite::{client::client_with_config, protocol::WebSocketConfig, Message, WebSocket};
 
 mod creator;

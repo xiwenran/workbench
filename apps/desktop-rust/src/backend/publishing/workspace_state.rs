@@ -1,3 +1,4 @@
+use crate::file_identity::export_directory_is_current;
 use super::{
     child,
     feishu::ProjectAnchor,
@@ -6,7 +7,7 @@ use super::{
     sources::{move_checked, registered_source_ids},
 };
 use crate::{
-    backend::{error, json_response, rongjing::export_directory_is_current, Backend, Body},
+    backend::{error, json_response, Backend, Body},
     conversations::is_thread_id,
     file_identity::{identify, Identity},
     workspace::write_record_checked,
@@ -459,7 +460,7 @@ fn query_project(uri: &Uri) -> Result<Option<String>, String> {
     let Some(query) = uri.query() else {
         return Ok(None);
     };
-    let url = tauri::Url::parse(&format!("http://127.0.0.1/?{query}"))
+    let url = url::Url::parse(&format!("http://127.0.0.1/?{query}"))
         .map_err(|_| "发布工作区查询参数无效")?;
     let params: Vec<_> = url.query_pairs().collect();
     match params.as_slice() {

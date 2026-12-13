@@ -269,8 +269,7 @@ fn validate(mut raw: Value, selected: Option<&str>) -> Result<(Value, Option<Val
 }
 
 fn register_feedback_inode(path: &Path, root: &Value) -> Result<Option<u64>, Box<dyn Error>> {
-    use crate::file_identity::identify;
-    use super::history::trash::current_directory;
+    use crate::file_identity::{export_directory_is_current as current_directory, identify};
 
     let real = dunce::canonicalize(path)?;
     let path = real.as_path();

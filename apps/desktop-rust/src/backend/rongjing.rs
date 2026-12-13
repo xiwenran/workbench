@@ -3226,12 +3226,7 @@ fn export_file_stamp(file: &fs::File) -> Result<ExportFileStamp, String> {
     Ok((identity, details.len(), details.modified().map_err(|_| "导出文件版本不可读取")?))
 }
 
-pub(super) fn export_directory_is_current(path: &Path, expected: &crate::file_identity::Identity) -> bool {
-    dunce::canonicalize(path).ok().as_deref() == Some(path)
-        && open_read_only(path)
-            .and_then(|file| identify(&file))
-            .is_ok_and(|actual| actual.device == expected.device && actual.inode == expected.inode)
-}
+pub(super) use crate::file_identity::export_directory_is_current;
 
 fn open_export_source(root: &Dir, input: &Path) -> io::Result<fs::File> {
     let mut options = OpenOptions::new();

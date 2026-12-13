@@ -1,3 +1,4 @@
+use crate::file_identity::export_directory_is_current;
 use super::{
     cli_workspace,
     feishu::{self, ImportWriter, ProjectAnchor},
@@ -9,7 +10,7 @@ use super::{
     Backend, Body,
 };
 use crate::{
-    backend::{error, json_response, rongjing::export_directory_is_current},
+    backend::{error, json_response},
     conversations::{is_thread_id, public_value},
     file_identity::Identity,
     workspace::{read_scoped_bytes, write_record_checked},
@@ -1100,7 +1101,7 @@ pub(in crate::backend) async fn handle_job(
 ) -> Response<Body> {
     let project = uri
         .query()
-        .and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
+        .and_then(|query| url::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
         .and_then(|url| {
             let pairs: Vec<_> = url.query_pairs().collect();
             match pairs.as_slice() {

@@ -40,7 +40,7 @@ pub(super) fn read(
     }))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "desktop", target_os = "macos"))]
 pub(in crate::backend) fn status(backend: &super::Backend, project: &str) -> Result<Value, String> {
     use super::{account_safety, bitbrowser, child, feishu::ProjectAnchor};
     use serde_json::json;

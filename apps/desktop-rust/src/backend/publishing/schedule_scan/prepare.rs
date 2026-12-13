@@ -25,6 +25,7 @@ use uuid::Uuid;
 const COLLECTION: &str = "preparations";
 
 mod materials;
+#[cfg(feature = "desktop")]
 mod bitbrowser_preview;
 mod receipts;
 mod scheduler;
@@ -37,6 +38,7 @@ pub(in crate::backend::publishing) use scheduler::{state as scheduler_state, zhi
 pub(in crate::backend::publishing) use scheduler::conversation_enqueue;
 pub(in crate::backend::publishing) use submission::{conversation_preview, Submit as ChatSchedule};
 pub(in crate::backend::publishing) use materials::conversation_download;
+#[cfg(feature = "desktop")]
 pub(in crate::backend::publishing) use bitbrowser_preview::{
     browser_preview_confirmed, browser_preview_offer, browser_submit_confirmed, browser_submit_offer,
     BrowserApproval, PublicationReview,

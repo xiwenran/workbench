@@ -1,3 +1,4 @@
+use crate::file_identity::export_directory_is_current;
 use super::{child, optional_json, Facts, ScanSource};
 use crate::{
     backend::{
@@ -5,7 +6,6 @@ use crate::{
             feishu::PublicationScope, read_anchored_json, read_json,
             yixiaoer::submission::AccountPreflightFailure,
         },
-        rongjing::export_directory_is_current,
     },
     file_identity::identify,
 };

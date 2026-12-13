@@ -4,7 +4,7 @@ use super::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
-use tauri::Url;
+use url::Url;
 
 const CREATE_NOTE: &str = "https://edith.xiaohongshu.com/web_api/sns/v2/note";
 const OLD_BUTTON: &str = r#"(() => {

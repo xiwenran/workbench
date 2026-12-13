@@ -1,0 +1,1138 @@
+pub(crate) mod publishing;
+
+use crate::workspace::{PublishingSchedule, Workspace};
+use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, Limited};
+use hyper::body::{Bytes, Incoming};
+use hyper::header::{self, HeaderMap};
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
+use serde_json::{json, Value};
+use std::convert::Infallible;
+use std::error::Error;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use subtle::ConstantTimeEq;
+
+const LAUNCH_TTL: Duration = Duration::from_secs(300);
+const LAUNCH_SOCKET: &str = "launch.sock";
+const POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+pub(crate) type Body = UnsyncBoxBody<Bytes, std::io::Error>;
+
+pub(crate) struct ServeConfig {
+    pub data_dir: PathBuf,
+    pub web_dist: PathBuf,
+    pub host: String,
+    pub port: u16,
+    pub host_label: String,
+}
+
+pub(crate) struct MinimalRuntime {
+    resources: PathBuf,
+}
+
+impl MinimalRuntime {
+    pub(crate) fn resources(&self) -> &Path {
+        &self.resources
+    }
+}
+
+pub(crate) struct Engine {
+    pub app_data: PathBuf,
+    pub home: PathBuf,
+    pub runtime: MinimalRuntime,
+}
+
+pub(crate) struct Backend {
+    credentials: Credentials,
+    renderer: PathBuf,
+    host_label: String,
+    engine: Engine,
+    workspace: Workspace,
+    yixiaoer_connection_gate: Mutex<()>,
+    publishing_feishu: Mutex<publishing::FeishuConnection>,
+    publishing_scan: publishing::ScheduleScanState,
+    publishing_scheduler: OnceLock<JoinHandle<()>>,
+    closing: Arc<AtomicBool>,
+}
+
+struct Credentials {
+    port: u16,
+    launch: Mutex<Option<(String, Instant)>>,
+    session: String,
+}
+
+impl Credentials {
+    fn new(port: u16) -> Result<Self, String> {
+        Ok(Self {
+            port,
+            launch: Mutex::new(None),
+            session: random_hex_32()?,
+        })
+    }
+
+    fn issue_launch_code(&self) -> Result<String, String> {
+        let code = random_hex_32()?;
+        let mut guard = self.launch.lock().map_err(|_| "登录凭证签发锁不可用")?;
+        *guard = Some((code.clone(), Instant::now()));
+        Ok(code)
+    }
+
+    fn verify_origin(&self, headers: &HeaderMap) -> bool {
+        let host = read_header(headers, "host");
+        let port = self.port;
+        (host == Some(format!("127.0.0.1:{port}").as_str())
+            || host == Some(format!("localhost:{port}").as_str())
+            || host == Some(format!("[::1]:{port}").as_str()))
+            && read_header(headers, "sec-fetch-site") != Some("cross-site")
+            && match headers.get(header::ORIGIN) {
+                None => true,
+                Some(value) => host.is_some_and(|host| {
+                    value.to_str().ok() == Some(format!("http://{host}").as_str())
+                }),
+            }
+    }
+
+    fn exchange(&self, code: Option<&str>) -> Option<String> {
+        let mut launch = self.launch.lock().ok()?;
+        let (expected, time) = launch.as_ref()?;
+        if time.elapsed() > LAUNCH_TTL || !matches_token(code, expected) {
+            return None;
+        }
+        *launch = None;
+        Some(self.session.clone())
+    }
+
+    fn verify_session(&self, headers: &HeaderMap) -> bool {
+        let name = format!("tuyan_session_{}=", self.port);
+        let cookie = read_header(headers, "cookie").and_then(|value| {
+            value
+                .split(';')
+                .find_map(|part| part.trim().strip_prefix(&name))
+        });
+        matches_token(
+            read_header(headers, "x-tuyan-session").or(cookie),
+            &self.session,
+        )
+    }
+}
+
+fn random_hex_32() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| "系统随机数生成器不可用")?;
+    let mut hex = String::with_capacity(64);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    Ok(hex)
+}
+
+fn matches_token(actual: Option<&str>, expected: &str) -> bool {
+    actual.is_some_and(|value| bool::from(value.as_bytes().ct_eq(expected.as_bytes())))
+}
+
+fn read_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name)?.to_str().ok()
+}
+
+pub(crate) fn validate_loopback_host(host: &str) -> Result<IpAddr, String> {
+    let ip: IpAddr = host
+        .parse()
+        .map_err(|_| format!("--host 必须是回环 IP（127.0.0.1 或 ::1），收到：{host}"))?;
+    if !ip.is_loopback() {
+        return Err(format!(
+            "安全限制：无头发布服务禁止绑定非回环地址（收到 {host}），请仅使用 127.0.0.1 或 ::1 并通过 SSH 隧道访问"
+        ));
+    }
+    Ok(ip)
+}
+
+pub(crate) fn run_doctor(
+    data_dir: &Path,
+    web_dist: Option<&Path>,
+    host: &str,
+    port: u16,
+    host_label: &str,
+) -> Result<Value, Box<dyn Error>> {
+    let ip = validate_loopback_host(host)?;
+    let curl = publishing::verify_system_curl()?;
+    ensure_private_dir(data_dir)?;
+    let app_data = ensure_private_dir(&data_dir.join("app-data"))?;
+    let projects_root = ensure_private_dir(&data_dir.join("publishing-workspace"))?;
+    let workspace = Workspace::new(app_data.clone(), projects_root.clone());
+    let boot = workspace.bootstrap()?;
+    let publishing_id = workspace
+        .registered_business_id("publishing")?
+        .ok_or("最小发布工作区登记失败")?;
+
+    let mut web_dist_ok = None;
+    if let Some(dist) = web_dist {
+        let index = dist.join("index.html");
+        let worker = dist.join("browser-session-worker.js");
+        if !index.is_file() {
+            return Err(format!("前端目录缺少 index.html：{}", index.display()).into());
+        }
+        if !worker.is_file() {
+            return Err(format!(
+                "前端目录缺少 browser-session-worker.js：{}",
+                worker.display()
+            )
+            .into());
+        }
+        web_dist_ok = Some(dist.canonicalize()?.display().to_string());
+    }
+
+    let tz = std::env::var("TZ").unwrap_or_else(|_| "<system-default>".into());
+    Ok(json!({
+        "ok": true,
+        "hostLabel": host_label,
+        "bind": format!("{ip}:{port}"),
+        "curl": curl.display().to_string(),
+        "tzEnv": tz,
+        "dataDir": data_dir.canonicalize()?.display().to_string(),
+        "publishingWorkspaceId": publishing_id,
+        "publishingWorkspacePresent": boot["businessWorkspaces"]["publishing"].is_object(),
+        "webDist": web_dist_ok,
+    }))
+}
+
+fn ensure_private_dir(path: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    fs::create_dir_all(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(dunce::canonicalize(path)?)
+}
+
+fn init_backend(config: &ServeConfig) -> Result<(Arc<Backend>, String), Box<dyn Error>> {
+    let _ = validate_loopback_host(&config.host)?;
+    let _ = publishing::verify_system_curl()?;
+    let data_dir = ensure_private_dir(&config.data_dir)?;
+    let app_data = ensure_private_dir(&data_dir.join("app-data"))?;
+    let projects_root = ensure_private_dir(&data_dir.join("publishing-workspace"))?;
+    let renderer = dunce::canonicalize(&config.web_dist)?;
+    if !renderer.join("index.html").is_file()
+        || !renderer.join("browser-session-worker.js").is_file()
+    {
+        return Err("前端静态目录缺少 index.html 或 browser-session-worker.js".into());
+    }
+    let workspace = Workspace::new(app_data.clone(), projects_root);
+    let _ = workspace.bootstrap()?;
+    let publishing_id = workspace
+        .registered_business_id("publishing")?
+        .ok_or("最小发布工作区未能完成登记")?;
+    let resources = ensure_private_dir(&data_dir.join("resources"))?;
+    let home = crate::profile::system_home().unwrap_or_else(|_| data_dir.clone());
+    let backend = Arc::new(Backend {
+        credentials: Credentials::new(config.port)?,
+        renderer,
+        host_label: config.host_label.clone(),
+        engine: Engine {
+            app_data,
+            home,
+            runtime: MinimalRuntime { resources },
+        },
+        workspace,
+        yixiaoer_connection_gate: Mutex::new(()),
+        publishing_feishu: Mutex::new(Default::default()),
+        publishing_scan: Default::default(),
+        publishing_scheduler: OnceLock::new(),
+        closing: Arc::new(AtomicBool::new(false)),
+    });
+    Ok((backend, publishing_id))
+}
+
+#[cfg(unix)]
+fn spawn_launch_socket(
+    data_dir: &Path,
+    host: String,
+    port: u16,
+    backend: Arc<Backend>,
+) -> Result<(), Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+
+    let socket_path = data_dir.join(LAUNCH_SOCKET);
+    if socket_path.exists() {
+        let _ = fs::remove_file(&socket_path);
+    }
+    let listener = UnixListener::bind(&socket_path)?;
+    fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))?;
+    std::thread::Builder::new()
+        .name("publish-launch-issuer".into())
+        .spawn(move || {
+            for stream in listener.incoming() {
+                if backend.closing.load(Ordering::Acquire) {
+                    break;
+                }
+                let Ok(mut stream) = stream else {
+                    continue;
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                let mut cmd = [0u8; 16];
+                let Ok(read) = stream.read(&mut cmd) else {
+                    continue;
+                };
+                let req = String::from_utf8_lossy(&cmd[..read]);
+                if req.trim() != "ISSUE" {
+                    let _ = stream.write_all(b"ERR invalid command\n");
+                    continue;
+                }
+                match backend.credentials.issue_launch_code() {
+                    Ok(code) => {
+                        let url_host = if host.contains(':') {
+                            format!("[{host}]")
+                        } else {
+                            host.clone()
+                        };
+                        let line =
+                            format!("OK http://{url_host}:{port}/#workbench-launch={code}\n");
+                        let _ = stream.write_all(line.as_bytes());
+                    }
+                    Err(err) => {
+                        let _ = stream.write_all(format!("ERR {err}\n").as_bytes());
+                    }
+                }
+            }
+        })?;
+    Ok(())
+}
+
+#[cfg(unix)]
+pub(crate) fn request_launch_url(data_dir: &Path) -> Result<String, Box<dyn Error>> {
+    use std::os::unix::net::UnixStream;
+
+    let socket_path = dunce::canonicalize(data_dir)?.join(LAUNCH_SOCKET);
+    let mut stream = UnixStream::connect(&socket_path).map_err(|_| {
+        format!(
+            "无法连接运行中的发布服务签发通道（{}），请确认服务已启动且当前用户有权限访问",
+            socket_path.display()
+        )
+    })?;
+    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+    stream.write_all(b"ISSUE\n")?;
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply)?;
+    let trimmed = reply.trim();
+    if let Some(url) = trimmed.strip_prefix("OK ") {
+        Ok(url.to_owned())
+    } else {
+        Err(format!("签发登录链接失败：{trimmed}").into())
+    }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn request_launch_url(_data_dir: &Path) -> Result<String, Box<dyn Error>> {
+    Err("仅 Unix/Linux 环境支持本机套接字签发通道".into())
+}
+
+pub(crate) fn serve(config: ServeConfig) -> Result<(), Box<dyn Error>> {
+    let ip = validate_loopback_host(&config.host)?;
+    let (backend, publishing_id) = init_backend(&config)?;
+    let scheduler = publishing::start_schedule(&backend)?;
+    backend
+        .publishing_scheduler
+        .set(scheduler)
+        .map_err(|_| "发布调度线程重复启动")?;
+
+    let canonical_data = dunce::canonicalize(&config.data_dir)?;
+    #[cfg(unix)]
+    spawn_launch_socket(&canonical_data, config.host.clone(), config.port, backend.clone())?;
+
+    let addr = SocketAddr::new(ip, config.port);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let tz = std::env::var("TZ").unwrap_or_else(|_| "<system-default>".into());
+    eprintln!(
+        "[workbench-publish-server] ready host_label={} bind=http://{} tz={} workspace_id={}",
+        config.host_label, addr, tz, publishing_id
+    );
+
+    runtime.block_on(async move {
+        let listener = tokio::net::TcpListener::bind(addr).await?;
+        loop {
+            let (stream, _) = listener.accept().await?;
+            let backend = Arc::clone(&backend);
+            tokio::spawn(async move {
+                let service = service_fn(move |req| {
+                    let backend = Arc::clone(&backend);
+                    async move { Ok::<_, Infallible>(route(backend, req).await) }
+                });
+                let _ = http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await;
+            });
+        }
+        #[allow(unreachable_code)]
+        Ok::<(), Box<dyn Error>>(())
+    })
+}
+
+async fn route(backend: Arc<Backend>, request: Request<Incoming>) -> Response<Body> {
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+
+    if method == Method::GET && path == "/health" {
+        return health_response(&backend);
+    }
+
+    if method == Method::POST && path == "/browser-session" {
+        if !backend.credentials.verify_origin(request.headers()) {
+            return error(StatusCode::FORBIDDEN, "禁止跨来源请求");
+        }
+        return exchange_browser_session(backend, request).await;
+    }
+
+    if !path.starts_with("/api/") {
+        if method != Method::GET && method != Method::HEAD {
+            return error(StatusCode::METHOD_NOT_ALLOWED, "静态资源仅支持 GET");
+        }
+        return serve_static(&backend.renderer, &path);
+    }
+
+    if !backend.credentials.verify_origin(request.headers()) {
+        return error(StatusCode::FORBIDDEN, "禁止跨来源访问发布接口");
+    }
+    if !backend.credentials.verify_session(request.headers()) {
+        return error(StatusCode::UNAUTHORIZED, "请通过一次性登录链接打开无头发布页");
+    }
+
+    route_api(backend, method, path, request).await
+}
+
+async fn route_api(
+    backend: Arc<Backend>,
+    method: Method,
+    path: String,
+    request: Request<Incoming>,
+) -> Response<Body> {
+    // 物理白名单：仅开放无头发布运行与设置所需接口，绝不注册知识库、对话、融景、商品、GitHub 或比特浏览器路由。
+    if method == Method::GET && path == "/api/bootstrap" {
+        return bootstrap_response(backend).await;
+    }
+    if method == Method::GET && path == "/api/settings/integrations/zhifa" {
+        return get_zhifa_settings(backend).await;
+    }
+    if method == Method::PATCH && path == "/api/settings/integrations/zhifa" {
+        return patch_zhifa_settings(backend, request.into_body()).await;
+    }
+    if method == Method::POST && path == "/api/settings/integrations/zhifa/secret" {
+        return set_zhifa_secret(backend, request.into_body()).await;
+    }
+    if let Some(project) = publishing::route(&method, &path) {
+        return publishing::handle(backend, project).await;
+    }
+    if method == Method::GET && path == "/api/zhifa/status" {
+        return publishing::zhifa_status(backend, request.uri()).await;
+    }
+    if method == Method::POST && path == "/api/zhifa/publish" {
+        return publishing::manage_schedule(
+            backend,
+            request.into_body(),
+            publishing::ScheduleAction::ZhifaPublish,
+        )
+        .await;
+    }
+    if method == Method::POST
+        && matches!(
+            path.as_str(),
+            "/api/zhifa/scheduler/start" | "/api/zhifa/scheduler/stop"
+        )
+    {
+        let action = if path == "/api/zhifa/scheduler/start" {
+            publishing::ScheduleAction::ZhifaStart
+        } else {
+            publishing::ScheduleAction::ZhifaStop
+        };
+        return publishing::manage_schedule(backend, request.into_body(), action).await;
+    }
+    if method == Method::GET && path == "/api/zhifa/records" {
+        return publishing::feishu_records(backend, request.uri()).await;
+    }
+    if method == Method::GET && path == "/api/zhifa/accounts" {
+        return publishing::yixiaoer_accounts(backend, request.uri()).await;
+    }
+    if method == Method::POST && path == "/api/zhifa/accounts/authorize" {
+        return publishing::authorize_yixiaoer_accounts(backend, request.into_body()).await;
+    }
+    if method == Method::GET && path == "/api/zhifa/yixiaoer/product-cards" {
+        return publishing::yixiaoer_product_cards(backend, request.uri()).await;
+    }
+    if let Some(action) = publishing::settings_routes::route(&method, &path) {
+        return publishing::settings_routes::handle(backend, action, request).await;
+    }
+    if method == Method::POST && path == "/api/publishing/schedule/scan" {
+        return publishing::scan_schedule(backend, request.into_body()).await;
+    }
+    if method == Method::POST
+        && matches!(
+            path.as_str(),
+            "/api/publishing/schedule/queue"
+                | "/api/publishing/schedule/jobs"
+                | "/api/publishing/schedule/cancel"
+                | "/api/publishing/schedule/start"
+                | "/api/publishing/schedule/stop"
+                | "/api/publishing/schedule/dispatch"
+        )
+    {
+        let action = match path.as_str() {
+            "/api/publishing/schedule/queue" => publishing::ScheduleAction::Queue,
+            "/api/publishing/schedule/cancel" => publishing::ScheduleAction::Cancel,
+            "/api/publishing/schedule/start" => publishing::ScheduleAction::Start,
+            "/api/publishing/schedule/stop" => publishing::ScheduleAction::Stop,
+            "/api/publishing/schedule/dispatch" => publishing::ScheduleAction::Dispatch,
+            _ => publishing::ScheduleAction::List,
+        };
+        return publishing::manage_schedule(backend, request.into_body(), action).await;
+    }
+    if method == Method::POST && path == "/api/publishing/preparations" {
+        return publishing::create_preparation(backend, request.into_body()).await;
+    }
+    if method == Method::POST && path == "/api/publishing/preparations/cancel" {
+        return publishing::cancel_preparation(backend, request.into_body()).await;
+    }
+    if method == Method::POST && path == "/api/publishing/preparations/materials" {
+        return publishing::download_materials(backend, request.into_body()).await;
+    }
+    if method == Method::POST
+        && matches!(
+            path.as_str(),
+            "/api/publishing/preparations/receipt"
+                | "/api/publishing/preparations/reconcile"
+                | "/api/publishing/preparations/sync"
+        )
+    {
+        let action = match path.as_str() {
+            "/api/publishing/preparations/sync" => publishing::ReceiptAction::SyncFeishu,
+            "/api/publishing/preparations/reconcile" => publishing::ReceiptAction::Reconcile,
+            _ => publishing::ReceiptAction::Lookup,
+        };
+        return publishing::check_receipt(backend, request.into_body(), action).await;
+    }
+    if method == Method::POST
+        && matches!(
+            path.as_str(),
+            "/api/publishing/preparations/submit"
+                | "/api/publishing/preparations/dispatch-preview"
+        )
+    {
+        let send = path == "/api/publishing/preparations/submit";
+        return publishing::submit_preparation(backend, request.into_body(), send).await;
+    }
+    if let Some(project) = (method == Method::GET)
+        .then(|| publishing::preparation_route(&path))
+        .flatten()
+    {
+        return publishing::list_preparations(backend, project).await;
+    }
+    if let Some(project) = (method == Method::GET)
+        .then(|| publishing::schedule_scan_route(&path))
+        .flatten()
+    {
+        return publishing::schedule_scan_latest(backend, project).await;
+    }
+
+    error(StatusCode::NOT_FOUND, "无头发布服务未开放该接口")
+}
+
+fn health_response(backend: &Backend) -> Response<Body> {
+    let tz = std::env::var("TZ").unwrap_or_else(|_| "<system-default>".into());
+    let master = backend
+        .workspace
+        .publishing_schedule()
+        .ok()
+        .and_then(|value| value["schedule"]["isMasterPublisher"].as_bool())
+        .unwrap_or(false);
+    json_response(
+        StatusCode::OK,
+        json!({
+            "ok": true,
+            "mode": "publish-server",
+            "version": env!("CARGO_PKG_VERSION"),
+            "hostLabel": backend.host_label,
+            "tzEnv": tz,
+            "isMasterPublisher": master,
+        }),
+    )
+}
+
+async fn exchange_browser_session(
+    backend: Arc<Backend>,
+    request: Request<Incoming>,
+) -> Response<Body> {
+    let Ok(body) = Limited::new(request.into_body(), 4 * 1024).collect().await else {
+        return error(StatusCode::BAD_REQUEST, "登录请求格式无效");
+    };
+    let Ok(payload) = serde_json::from_slice::<Value>(&body.to_bytes()) else {
+        return error(StatusCode::BAD_REQUEST, "登录请求 JSON 无效");
+    };
+    let code = payload["code"].as_str();
+    let Some(token) = backend.credentials.exchange(code) else {
+        return error(StatusCode::UNAUTHORIZED, "启动链接已过期或已使用，请重新签发");
+    };
+    json_response(StatusCode::OK, json!({ "sessionToken": token }))
+}
+
+async fn bootstrap_response(backend: Arc<Backend>) -> Response<Body> {
+    let result = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let mut boot = backend
+            .workspace
+            .bootstrap()
+            .map_err(|error| error.to_string())?;
+        boot["managedCodex"] = json!(false);
+        boot["publishServerMode"] = json!(true);
+        boot["hostLabel"] = json!(backend.host_label);
+        if let Some(settings) = boot["settings"].as_object_mut() {
+            settings.insert(
+                "workspaceName".into(),
+                json!(format!("发布主机 · {}", backend.host_label)),
+            );
+        }
+        Ok(boot)
+    })
+    .await;
+    match result {
+        Ok(Ok(value)) => json_response(StatusCode::OK, value),
+        Ok(Err(message)) => error(StatusCode::INTERNAL_SERVER_ERROR, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "发布工作区初始化失败"),
+    }
+}
+
+fn read_zhifa_settings_sync(backend: &Backend) -> Result<Value, String> {
+    let project = backend
+        .workspace
+        .registered_business_id("publishing")
+        .map_err(|error| error.to_string())?
+        .ok_or("最小发布工作区尚未登记")?;
+    let yixiaoer = publishing::update_yixiaoer_settings(
+        backend,
+        &project,
+        publishing::YixiaoerSettingsAction::Read,
+    )?;
+    let schedule_res = publishing::update_yixiaoer_settings(
+        backend,
+        &project,
+        publishing::YixiaoerSettingsAction::ReadSchedule,
+    )?;
+    let feishu = publishing::update_feishu_settings(
+        backend,
+        &project,
+        publishing::FeishuSettingsAction::Read,
+    )?;
+    let is_set = |value: &Value| matches!(value.as_str(), Some("saved" | "session"));
+    Ok(json!({
+        "yixiaoer": {
+            "teamId": yixiaoer["teamId"].as_str().unwrap_or(""),
+            "clientId": yixiaoer["clientId"].as_str().unwrap_or(""),
+            "apiKeyConfigured": is_set(&yixiaoer["entry"]),
+        },
+        "feishu": {
+            "appId": feishu["appId"].as_str().unwrap_or(""),
+            "tableId": feishu["tableId"].as_str().unwrap_or(""),
+            "wikiUrl": feishu["wikiUrl"].as_str().unwrap_or(""),
+            "appSecretConfigured": is_set(&feishu["entries"]["feishuAppSecret"]),
+            "appTokenConfigured": is_set(&feishu["entries"]["feishuAppToken"]),
+            "tables": {
+                "xiaohongshu": {
+                    "tableId": feishu["xiaohongshuTableId"].as_str().unwrap_or(""),
+                    "appTokenConfigured": is_set(&feishu["entries"]["xiaohongshuAppToken"]),
+                },
+                "douyin": {
+                    "tableId": feishu["douyinTableId"].as_str().unwrap_or(""),
+                    "appTokenConfigured": is_set(&feishu["entries"]["douyinAppToken"]),
+                }
+            }
+        },
+        "schedule": schedule_res["schedule"],
+        "scheduleRevision": schedule_res["revision"],
+        "defaultMusic": null,
+        "aiWriting": {
+            "enabled": false,
+            "provider": "openai",
+            "apiBaseUrl": "",
+            "model": "",
+            "apiKeyConfigured": false
+        },
+        "capabilities": {
+            "secretStorage": true,
+            "publisherControl": true,
+            "remoteAccounts": true,
+            "musicValidation": false,
+            "backup": false,
+            "agentInstall": false
+        }
+    }))
+}
+
+async fn get_zhifa_settings(backend: Arc<Backend>) -> Response<Body> {
+    let result = tokio::task::spawn_blocking(move || read_zhifa_settings_sync(&backend)).await;
+    match result {
+        Ok(Ok(value)) => json_response(StatusCode::OK, value),
+        Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "读取发布设置失败"),
+    }
+}
+
+async fn patch_zhifa_settings(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
+    let Ok(bytes) = Limited::new(body, 64 * 1024).collect().await else {
+        return error(StatusCode::BAD_REQUEST, "发布设置参数超出限制");
+    };
+    let Ok(patch) = serde_json::from_slice::<Value>(&bytes.to_bytes()) else {
+        return error(StatusCode::BAD_REQUEST, "发布设置参数格式无效");
+    };
+    if !patch.is_object() {
+        return error(StatusCode::BAD_REQUEST, "发布设置参数必须是对象");
+    }
+    let result = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let project = backend
+            .workspace
+            .registered_business_id("publishing")
+            .map_err(|error| error.to_string())?
+            .ok_or("最小发布工作区尚未登记")?;
+        let current = read_zhifa_settings_sync(&backend)?;
+
+        if let Some(yxe) = patch.get("yixiaoer").and_then(Value::as_object) {
+            let team_id = yxe
+                .get("teamId")
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| current["yixiaoer"]["teamId"].as_str().unwrap_or(""))
+                .to_owned();
+            let client_id = yxe
+                .get("clientId")
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| current["yixiaoer"]["clientId"].as_str().unwrap_or(""))
+                .to_owned();
+            publishing::update_yixiaoer_settings(
+                &backend,
+                &project,
+                publishing::YixiaoerSettingsAction::SaveFields { team_id, client_id },
+            )?;
+        }
+
+        if let Some(fs_patch) = patch.get("feishu").and_then(Value::as_object) {
+            let tables = fs_patch.get("tables").and_then(Value::as_object);
+            let fields = serde_json::from_value(json!({
+                "appId": fs_patch
+                    .get("appId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| current["feishu"]["appId"].as_str().unwrap_or("")),
+                "tableId": fs_patch
+                    .get("tableId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| current["feishu"]["tableId"].as_str().unwrap_or("")),
+                "wikiUrl": fs_patch
+                    .get("wikiUrl")
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| current["feishu"]["wikiUrl"].as_str().unwrap_or("")),
+                "xiaohongshuTableId": tables
+                    .and_then(|t| t.get("xiaohongshu"))
+                    .and_then(|x| x.get("tableId"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| current["feishu"]["tables"]["xiaohongshu"]["tableId"].as_str().unwrap_or("")),
+                "douyinTableId": tables
+                    .and_then(|t| t.get("douyin"))
+                    .and_then(|d| d.get("tableId"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| current["feishu"]["tables"]["douyin"]["tableId"].as_str().unwrap_or("")),
+            }))
+            .map_err(|_| "飞书字段格式无效")?;
+            publishing::update_feishu_settings(
+                &backend,
+                &project,
+                publishing::FeishuSettingsAction::SaveFields { fields },
+            )?;
+        }
+
+        if let Some(schedule_patch) = patch.get("schedule").and_then(Value::as_object) {
+            let revision = patch
+                .get("expectedRevision")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+                .or_else(|| current["scheduleRevision"].as_str().map(ToOwned::to_owned))
+                .ok_or("缺少排期版本校验号")?;
+            let merged_periods = schedule_patch
+                .get("periods")
+                .cloned()
+                .unwrap_or_else(|| current["schedule"]["periods"].clone());
+            let merged_master = schedule_patch
+                .get("isMasterPublisher")
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| {
+                    current["schedule"]["isMasterPublisher"]
+                        .as_bool()
+                        .unwrap_or(false)
+                });
+            let schedule: PublishingSchedule = serde_json::from_value(json!({
+                "periods": merged_periods,
+                "isMasterPublisher": merged_master,
+            }))
+            .map_err(|_| "排期时段参数无效")?;
+            publishing::update_yixiaoer_settings(
+                &backend,
+                &project,
+                publishing::YixiaoerSettingsAction::SaveSchedule {
+                    schedule,
+                    expected_revision: revision,
+                },
+            )?;
+        }
+
+        read_zhifa_settings_sync(&backend)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(value)) => json_response(StatusCode::OK, value),
+        Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "保存发布设置失败"),
+    }
+}
+
+async fn set_zhifa_secret(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
+    let Ok(bytes) = Limited::new(body, 32 * 1024).collect().await else {
+        return error(StatusCode::BAD_REQUEST, "密钥参数超出限制");
+    };
+    let Ok(payload) = serde_json::from_slice::<Value>(&bytes.to_bytes()) else {
+        return error(StatusCode::BAD_REQUEST, "密钥参数格式无效");
+    };
+    let Some(name) = payload["name"].as_str().map(ToOwned::to_owned) else {
+        return error(StatusCode::BAD_REQUEST, "缺少密钥字段名");
+    };
+    let value = payload["value"].as_str().map(ToOwned::to_owned);
+    let remember = payload["remember"].as_bool().unwrap_or(true);
+
+    let result = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let project = backend
+            .workspace
+            .registered_business_id("publishing")
+            .map_err(|error| error.to_string())?
+            .ok_or("最小发布工作区尚未登记")?;
+        let non_empty = value
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(ToOwned::to_owned);
+
+        match name.as_str() {
+            "yixiaoerApiKey" => {
+                let action = match non_empty {
+                    Some(input) => publishing::YixiaoerSettingsAction::SetKey { input, remember },
+                    None => publishing::YixiaoerSettingsAction::RestoreSaved,
+                };
+                publishing::update_yixiaoer_settings(&backend, &project, action)?;
+            }
+            "feishuAppSecret" | "feishuAppToken" | "xiaohongshuAppToken" | "douyinAppToken" => {
+                let action = match non_empty {
+                    Some(input) => publishing::FeishuSettingsAction::SetEntry {
+                        slot: name,
+                        input,
+                        remember,
+                    },
+                    None => publishing::FeishuSettingsAction::RestoreSaved { slot: name },
+                };
+                publishing::update_feishu_settings(&backend, &project, action)?;
+            }
+            _ => return Err("不支持修改该密钥字段".into()),
+        }
+        read_zhifa_settings_sync(&backend)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(value)) => json_response(StatusCode::OK, value),
+        Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "保存密钥失败"),
+    }
+}
+
+fn serve_static(root: &Path, raw_path: &str) -> Response<Body> {
+    let rel = raw_path.trim_start_matches('/');
+    let rel = if rel.is_empty() { "index.html" } else { rel };
+    let candidate = Path::new(rel);
+    if candidate.components().any(|component| {
+        matches!(
+            component,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    }) {
+        return error(StatusCode::BAD_REQUEST, "文件路径无效");
+    }
+    let mut target = root.join(candidate);
+    if !target.is_file() {
+        // SPA 前端路由回退 index.html（仅限无扩展名路径）
+        if candidate.extension().is_none() {
+            target = root.join("index.html");
+        } else {
+            return error(StatusCode::NOT_FOUND, "静态资源不存在");
+        }
+    }
+    let Ok(canonical) = dunce::canonicalize(&target) else {
+        return error(StatusCode::NOT_FOUND, "静态资源不存在");
+    };
+    if !canonical.starts_with(root) {
+        return error(StatusCode::FORBIDDEN, "禁止越界读取文件");
+    }
+    let Ok(bytes) = fs::read(&canonical) else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "静态资源读取失败");
+    };
+    let mime = match canonical.extension().and_then(|ext| ext.to_str()) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js" | "mjs") => "application/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("ico") => "image/x-icon",
+        Some("json") => "application/json; charset=utf-8",
+        Some("woff2") => "font/woff2",
+        _ => "application/octet-stream",
+    };
+    let mut response = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_SECURITY_POLICY, POLICY)
+        .header("x-content-type-options", "nosniff");
+    if rel == "browser-session-worker.js" {
+        response = response.header(header::CACHE_CONTROL, "no-store");
+    }
+    response
+        .body(full_body(bytes))
+        .unwrap_or_else(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "响应构建失败"))
+}
+
+pub(crate) fn json_response(status: StatusCode, value: Value) -> Response<Body> {
+    let payload = serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec());
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("x-content-type-options", "nosniff")
+        .body(full_body(payload))
+        .unwrap_or_else(|_| Response::new(full_body(Vec::new())))
+}
+
+pub(crate) fn error(status: StatusCode, message: &str) -> Response<Body> {
+    json_response(status, json!({ "error": message }))
+}
+
+fn full_body(bytes: Vec<u8>) -> Body {
+    Body::new(
+        Full::new(Bytes::from(bytes))
+            .map_err(|never: Infallible| match never {})
+            .boxed_unsync(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hyper::header::HeaderValue;
+    use tempfile::TempDir;
+
+    fn make_test_backend() -> (TempDir, Arc<Backend>) {
+        let dir = TempDir::new().unwrap();
+        let web = dir.path().join("web");
+        fs::create_dir_all(&web).unwrap();
+        fs::write(web.join("index.html"), "<!doctype html><html></html>").unwrap();
+        fs::write(web.join("browser-session-worker.js"), "// worker").unwrap();
+        let cfg = ServeConfig {
+            data_dir: dir.path().join("data"),
+            web_dist: web,
+            host: "127.0.0.1".into(),
+            port: 18769,
+            host_label: "test-oracle".into(),
+        };
+        let (backend, _) = init_backend(&cfg).unwrap();
+        (dir, backend)
+    }
+
+    #[test]
+    fn non_loopback_host_is_rejected() {
+        assert!(validate_loopback_host("127.0.0.1").is_ok());
+        assert!(validate_loopback_host("::1").is_ok());
+        assert!(validate_loopback_host("0.0.0.0").is_err());
+        assert!(validate_loopback_host("192.168.1.10").is_err());
+    }
+
+    #[test]
+    fn launch_code_is_single_use_and_grants_session() {
+        let (_dir, backend) = make_test_backend();
+        let code = backend.credentials.issue_launch_code().unwrap();
+        assert_eq!(code.len(), 64);
+        let token = backend.credentials.exchange(Some(&code));
+        assert!(token.is_some());
+        // 二次复用同一个 launch code 必须拒绝
+        assert!(backend.credentials.exchange(Some(&code)).is_none());
+
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("127.0.0.1:18769"));
+        headers.insert(
+            "x-tuyan-session",
+            HeaderValue::from_str(&token.unwrap()).unwrap(),
+        );
+        assert!(backend.credentials.verify_origin(&headers));
+        assert!(backend.credentials.verify_session(&headers));
+    }
+
+    #[test]
+    fn zhifa_settings_exposes_secret_storage_and_persists_fields() {
+        let (_dir, backend) = make_test_backend();
+        let initial = read_zhifa_settings_sync(&backend).unwrap();
+        assert_eq!(initial["capabilities"]["secretStorage"], true);
+        assert_eq!(initial["schedule"]["isMasterPublisher"], false);
+        assert_eq!(initial["yixiaoer"]["clientId"], "");
+    }
+
+    #[test]
+    fn http_whitelist_auth_and_isolation_work_end_to_end() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let dir = TempDir::new().unwrap();
+        let web = dir.path().join("web");
+        fs::create_dir_all(&web).unwrap();
+        fs::write(web.join("index.html"), "<!doctype html><html>ok</html>").unwrap();
+        fs::write(web.join("browser-session-worker.js"), "// sw").unwrap();
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let cfg = ServeConfig {
+                data_dir: dir.path().join("data"),
+                web_dist: web,
+                host: "127.0.0.1".into(),
+                port,
+                host_label: "e2e-oracle".into(),
+            };
+            let (backend, _) = init_backend(&cfg).unwrap();
+            let launch_code = backend.credentials.issue_launch_code().unwrap();
+
+            let srv_backend = Arc::clone(&backend);
+            let server_task = tokio::spawn(async move {
+                loop {
+                    let Ok((stream, _)) = listener.accept().await else {
+                        break;
+                    };
+                    let b = Arc::clone(&srv_backend);
+                    tokio::spawn(async move {
+                        let svc = service_fn(move |req| {
+                            let b = Arc::clone(&b);
+                            async move { Ok::<_, Infallible>(route(b, req).await) }
+                        });
+                        let _ = http1::Builder::new()
+                            .serve_connection(TokioIo::new(stream), svc)
+                            .await;
+                    });
+                }
+            });
+
+            async fn send_raw(port: u16, req: &str) -> (u16, String) {
+                let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                    .await
+                    .unwrap();
+                stream.write_all(req.as_bytes()).await.unwrap();
+                stream.flush().await.unwrap();
+                let mut resp = String::new();
+                stream.read_to_string(&mut resp).await.unwrap();
+                let status = resp
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap()
+                    .parse::<u16>()
+                    .unwrap();
+                let body = resp.split("\r\n\r\n").nth(1).unwrap_or("").to_owned();
+                (status, body)
+            }
+
+            // 1. /health 无需登录
+            let (st, body) = send_raw(
+                port,
+                &format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
+            )
+            .await;
+            assert_eq!(st, 200);
+            assert!(body.contains("e2e-oracle"));
+
+            // 2. 未登录访问 /api/bootstrap 必须 401
+            let (st, _) = send_raw(
+                port,
+                &format!("GET /api/bootstrap HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
+            )
+            .await;
+            assert_eq!(st, 401);
+
+            // 3. POST /browser-session 换 token，二次复用必须 401
+            let payload = format!("{{\"code\":\"{launch_code}\"}}");
+            let req = format!(
+                "POST /browser-session HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                payload.len()
+            );
+            let (st, body) = send_raw(port, &req).await;
+            assert_eq!(st, 200);
+            let parsed: Value = serde_json::from_str(&body).unwrap();
+            let token = parsed["sessionToken"].as_str().unwrap().to_owned();
+            let (st_replay, _) = send_raw(port, &req).await;
+            assert_eq!(st_replay, 401);
+
+            // 4. 跨站 Origin 必须 403
+            let (st_cross, _) = send_raw(
+                port,
+                &format!(
+                    "GET /api/bootstrap HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://evil.example\r\nX-Tuyan-Session: {token}\r\nConnection: close\r\n\r\n"
+                ),
+            )
+            .await;
+            assert_eq!(st_cross, 403);
+
+            // 5. 带有效 session 读取设置返回 secretStorage: true
+            let (st_cfg, cfg_body) = send_raw(
+                port,
+                &format!(
+                    "GET /api/settings/integrations/zhifa HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Tuyan-Session: {token}\r\nConnection: close\r\n\r\n"
+                ),
+            )
+            .await;
+            assert_eq!(st_cfg, 200);
+            let cfg_json: Value = serde_json::from_str(&cfg_body).unwrap();
+            assert_eq!(cfg_json["capabilities"]["secretStorage"], true);
+
+            // 6. 物理白名单隔离：非发布路由全返回 404
+            for forbidden in [
+                "GET /api/knowledge/libraries",
+                "PUT /api/settings",
+                "GET /api/conversations",
+                "GET /api/rongjing/templates",
+            ] {
+                let (st_404, _) = send_raw(
+                    port,
+                    &format!(
+                        "{forbidden} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Tuyan-Session: {token}\r\nConnection: close\r\n\r\n"
+                    ),
+                )
+                .await;
+                assert_eq!(st_404, 404, "route {forbidden} must not be exposed");
+            }
+
+            server_task.abort();
+        });
+    }
+}

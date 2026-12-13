@@ -1,3 +1,4 @@
+use crate::file_identity::export_directory_is_current;
 use super::{
     feishu::ProjectAnchor,
     local::{dir_identity, open_child},
@@ -5,7 +6,7 @@ use super::{
 };
 use crate::{
     backend::{
-        error, history::file_response, json_response, rongjing::export_directory_is_current,
+        error, history::file_response, json_response,
     },
     conversations::is_thread_id,
     file_identity::Identity,
@@ -654,7 +655,7 @@ fn open_source(owner: &ProjectAnchor, source: &Source) -> Result<SourceRoot, Str
 }
 
 pub(in crate::backend) async fn media(backend: Arc<Backend>, uri: &Uri) -> Response<Body> {
-    let Ok(query) = tauri::Url::parse(&format!(
+    let Ok(query) = url::Url::parse(&format!(
         "http://127.0.0.1/?{}",
         uri.query().unwrap_or_default()
     )) else {

@@ -6,7 +6,7 @@ use std::{
     process::Stdio,
     time::{Duration, Instant},
 };
-use tauri::Url;
+use url::Url;
 
 type Proof = Vec<Vec<String>>;
 const MAX_IMAGE: u64 = 50 * 1024 * 1024;

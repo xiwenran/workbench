@@ -5,7 +5,7 @@ use super::{
 use crate::backend::{compatible_sku_snapshot, SkuValue};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
-use tauri::Url;
+use url::Url;
 
 pub(in crate::backend::publishing::bitbrowser) fn apply_sku(
     endpoint: &Url,

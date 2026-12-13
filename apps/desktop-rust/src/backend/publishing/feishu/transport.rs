@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
-use tauri::Url;
+use url::Url;
 
 const MAX_RESPONSE: u64 = 16 * 1024 * 1024;
 
@@ -172,6 +172,9 @@ fn yixiaoer(method: &str, url: &Url, api_key: &str, body: Option<&Value>) -> Res
     }
     if product_read || matches!(url.path(),"/api/contents/overviews"|"/api/overview/incremental") {
         send_bounded(method, &config, 2_000_000)
+    } else if method == "POST" && url.path() == "/api/taskSets/v2" {
+        // 严禁对写提交接口自动重试，仅适度放宽海外提交超时窗口。
+        send_bounded_once(method, &config, MAX_RESPONSE, "60")
     } else {
         send(method, &config)
     }
@@ -390,15 +393,111 @@ pub(super) fn upload_form(
     parse_output(&output?)
 }
 
-fn send_bounded(method: &str, config: &str, limit: u64) -> Result<Reply,String> {
-    let mut command = system_command(method, "30")?;
+fn send_bounded(method: &str, config: &str, limit: u64) -> Result<Reply, String> {
+    if method != "GET" {
+        return send_bounded_once(method, config, limit, "30");
+    }
+    let delays = [1u64, 3u64];
+    for attempt in 0..=delays.len() {
+        match send_bounded_once_status(method, config, limit, "30") {
+            Ok(reply) => return Ok(reply),
+            Err((code, message)) => {
+                if attempt < delays.len() && is_retryable_curl_code(code) {
+                    std::thread::sleep(std::time::Duration::from_secs(delays[attempt]));
+                    continue;
+                }
+                return Err(message);
+            }
+        }
+    }
+    Err("无法建立 HTTPS 连接，请检查网络".into())
+}
+
+fn is_retryable_curl_code(code: Option<i32>) -> bool {
+    matches!(code, Some(6 | 7 | 28 | 35 | 52 | 56))
+}
+
+fn send_bounded_once(
+    method: &str,
+    config: &str,
+    limit: u64,
+    timeout: &str,
+) -> Result<Reply, String> {
+    send_bounded_once_status(method, config, limit, timeout).map_err(|(_, message)| message)
+}
+
+fn sanitize_curl_stderr(raw: &[u8]) -> String {
+    let text = String::from_utf8_lossy(raw);
+    let mut parts = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.contains("authorization")
+            || lower.contains("bearer ")
+            || lower.contains("token")
+            || lower.contains("secret")
+            || lower.contains("apikey")
+        {
+            continue;
+        }
+        // 剥离任何 URL 中的路径与 query 参数，仅保留主机与错误描述。
+        let scrubbed: String = trimmed
+            .split_whitespace()
+            .map(|word| {
+                if let Some(rest) = word
+                    .strip_prefix("https://")
+                    .or_else(|| word.strip_prefix("http://"))
+                {
+                    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+                    format!("https://{host}/<redacted>")
+                } else {
+                    word.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        parts.push(scrubbed);
+        if parts.len() >= 3 {
+            break;
+        }
+    }
+    let joined = parts.join(" | ");
+    if joined.len() > 240 {
+        let mut end = 240;
+        while !joined.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}...", &joined[..end])
+    } else {
+        joined
+    }
+}
+
+fn send_bounded_once_status(
+    method: &str,
+    config: &str,
+    limit: u64,
+    timeout: &str,
+) -> Result<Reply, (Option<i32>, String)> {
+    let mut command = system_command(method, timeout).map_err(|error| (None, error))?;
     command.args(["--write-out", "\n%{http_code}"]);
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
-        .map_err(|_| "系统 HTTPS 客户端无法启动")?;
+        .map_err(|_| (None, "系统 HTTPS 客户端无法启动".into()))?;
+    let mut stderr_handle = child.stderr.take();
+    let stderr_reader = std::thread::spawn(move || {
+        let mut err_bytes = Vec::new();
+        if let Some(stream) = stderr_handle.take() {
+            let _ = stream.take(1024).read_to_end(&mut err_bytes);
+        }
+        err_bytes
+    });
     let output = (|| -> Result<Vec<u8>, String> {
         child
             .stdin
@@ -422,12 +521,24 @@ fn send_bounded(method: &str, config: &str, limit: u64) -> Result<Reply,String> 
     if output.is_err() {
         let _ = child.kill();
     }
-    let status = child.wait().map_err(|_| "HTTPS 连接进程未完成")?;
-    let bytes = output?;
+    let status = child
+        .wait()
+        .map_err(|_| (None, "HTTPS 连接进程未完成".into()))?;
+    let err_bytes = stderr_reader.join().unwrap_or_default();
+    let bytes = output.map_err(|error| (status.code(), error))?;
     if !status.success() {
-        return Err(curl_error_message(status.code()).into());
+        let summary = sanitize_curl_stderr(&err_bytes);
+        if summary.is_empty() {
+            eprintln!("[publishing.transport] curl {method} failed (code={:?})", status.code());
+        } else {
+            eprintln!(
+                "[publishing.transport] curl {method} failed (code={:?}): {summary}",
+                status.code()
+            );
+        }
+        return Err((status.code(), curl_error_message(status.code()).into()));
     }
-    parse_output(&bytes)
+    parse_output(&bytes).map_err(|error| (None, error))
 }
 
 fn curl_error_message(code: Option<i32>) -> &'static str {
@@ -470,7 +581,7 @@ fn system_command_with_config(
         }
     }
     command
-        .args(["--disable", "--silent", "--config"])
+        .args(["--disable", "--silent", "--show-error", "--config"])
         .arg(config);
     command.args([
         "--proto",
@@ -478,7 +589,7 @@ fn system_command_with_config(
         "--request",
         method,
         "--connect-timeout",
-        "10",
+        "20",
         "--max-time",
         timeout,
     ]);
@@ -655,9 +766,26 @@ fn parse_output(bytes: &[u8]) -> Result<Reply, String> {
     Ok(Reply { status, data })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn system_curl() -> Result<PathBuf, String> {
     Ok(PathBuf::from("/usr/bin/curl"))
+}
+
+pub(in crate::backend) fn verify_system_curl() -> Result<PathBuf, String> {
+    let path = system_curl()?;
+    let meta = std::fs::metadata(&path)
+        .map_err(|_| format!("系统 HTTPS 客户端不存在：{}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("系统 HTTPS 客户端不是常规文件：{}", path.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return Err(format!("系统 HTTPS 客户端不可执行：{}", path.display()));
+        }
+    }
+    Ok(path)
 }
 
 #[cfg(windows)]

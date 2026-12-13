@@ -17,7 +17,7 @@ pub(in crate::backend) fn verify_local_product_browser(address: &str) -> Result<
 }
 
 fn product_browser(address:&str)->Result<client::Connection,String>{
-    let mut url = tauri::Url::parse(address).map_err(|_| "商品浏览器地址无效")?;
+    let mut url = url::Url::parse(address).map_err(|_| "商品浏览器地址无效")?;
     url.set_path("/");
     client::Connection::new(url.as_str(),None,0)
 }
@@ -98,7 +98,7 @@ pub(in crate::backend) fn verify_qianfan_promotion(
     cdp::promotion_verify_snapshot(plan,&data,activity)
 }
 
-fn bound_promotion_editor(endpoint:&tauri::Url,plan:&Value,record:&Value)->Result<cdp::PromotionEditor,String>{
+fn bound_promotion_editor(endpoint:&url::Url,plan:&Value,record:&Value)->Result<cdp::PromotionEditor,String>{
     use sha2::{Digest,Sha256};
     let hash=format!("{:x}",Sha256::digest(endpoint.as_str()));
     if record["endpointSha256"]!=hash||record["planRevision"]!=plan["planRevision"]{
@@ -248,7 +248,7 @@ pub(in crate::backend) fn upload_qianfan_draft_images(
 
 fn with_product_window<T>(
     backend:&Backend,address:&str,window:&str,guard:&impl Fn()->Result<(),String>,
-    operation:impl FnOnce(&tauri::Url)->Result<T,String>,
+    operation:impl FnOnce(&url::Url)->Result<T,String>,
 )->Result<T,String>{
     guard()?;
     let connection=product_browser(address)?;
@@ -277,7 +277,7 @@ pub(in crate::backend) struct Settings {
 }
 
 struct ProductEditor {
-    endpoint: tauri::Url,
+    endpoint: url::Url,
     page: cdp::QianfanEditorPage,
     picture_proof: Option<ProductPictureReceipt>,
     transfer: Option<tempfile::TempDir>,
@@ -295,7 +295,7 @@ struct PreviewReceipt {
 
 #[derive(Clone, serde::Serialize)]
 pub(in crate::backend::publishing) struct ReadyPreview {
-    endpoint: tauri::Url,
+    endpoint: url::Url,
     page: cdp::PreparedPage,
     binding: Value,
     revision: u64,

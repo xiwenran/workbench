@@ -32,6 +32,8 @@ fn system_legacy_paths() -> Result<LegacyPaths, Box<dyn Error>> {
         home.join("Library/Application Support"),
         home.join("Documents"),
     );
+    #[cfg(target_os = "linux")]
+    let (system_app_data, documents) = (home.join(".config"), home.join("Documents"));
     #[cfg(windows)]
     let (system_app_data, documents) = {
         use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_RoamingAppData};

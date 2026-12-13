@@ -1,3 +1,4 @@
+use crate::file_identity::export_directory_is_current;
 use super::{
     child,
     feishu::{self, integration_state, Platform, ProjectAnchor, ScanSource},
@@ -5,7 +6,7 @@ use super::{
     yixiaoer::saved_authorization,
 };
 use crate::{
-    backend::{error, json_response, rongjing::export_directory_is_current, Backend, Body},
+    backend::{error, json_response, Backend, Body},
     conversations::is_thread_id,
     file_identity::identify,
 };
@@ -27,10 +28,13 @@ pub(in crate::backend) use prepare::{
     cancel as cancel_preparation, check_receipt, create as create_preparation, download_materials,
     list as list_preparations, manage_schedule, recover_records, route as preparation_route, start_schedule, submit_preparation, ReceiptAction, ScheduleAction,
 };
+#[cfg(feature = "desktop")]
 pub(super) use prepare::{
-    browser_preview_confirmed, browser_submit_confirmed,
+    browser_preview_confirmed, browser_submit_confirmed, BrowserApproval, PublicationReview,
+};
+pub(super) use prepare::{
     conversation_download, conversation_enqueue, conversation_prepare, conversation_preview,
-    list_preparation_views, list_scheduled_jobs, scheduler_state, zhifa_scheduler_status, BrowserApproval, ChatSchedule, PublicationReview,
+    list_preparation_views, list_scheduled_jobs, scheduler_state, zhifa_scheduler_status, ChatSchedule,
 };
 
 pub(super) fn scan_project(backend: &Backend, project: &str, platforms: Vec<String>) -> Result<Value, String> {
