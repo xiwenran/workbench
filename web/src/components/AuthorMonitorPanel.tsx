@@ -80,7 +80,10 @@ export function AuthorMonitorPanel({ account, refreshToken = 0 }: { account: Res
     </div>
     {busy && !view && <p role="status" className="research-muted">正在读取本地记录…</p>}
     {error && <p role="alert" className="research-error">{error}</p>}
-    {!view && !busy && !error && <p className="research-muted">暂无本地记录。请在下方对话框让 AI 拉取该账号作品并自动聚合。</p>}
+    {!view && !busy && !error && <div className="research-monitor__empty">
+      <p className="research-monitor__empty-title">暂无本地记录</p>
+      <span>请在下方对话框让 AI 拉取该账号作品并自动聚合，或点击右上角「更新数据」</span>
+    </div>}
     {view?.monitorNote && <p className="research-muted">{view.monitorNote}</p>}
     {view && !view.items.length && <p className="research-muted">{sourceLabel}在 {dateTime.format(new Date(view.fetchedAt))} 的查询中未返回可核对的作品；可在下方对话框指定抓取或粘贴作品链接分析。</p>}
     {view && !!view.items.length && <>

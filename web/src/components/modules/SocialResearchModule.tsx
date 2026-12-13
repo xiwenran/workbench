@@ -12,9 +12,9 @@ import { AuthorMonitorPanel } from '../AuthorMonitorPanel.js';
 import { ShopOpsDashboardPanel } from '../ShopOpsDashboardPanel.js';
 
 const pages = [
-  { id: 'account', label: '动态监控' },
   { id: 'feedback', label: '账号数据' },
-  { id: 'shop', label: '店铺数据' }
+  { id: 'shop', label: '店铺数据' },
+  { id: 'account', label: '动态监控' }
 ] as const;
 
 export interface ShopOpsWorkspaceContext {
@@ -30,9 +30,10 @@ export function SocialResearchModule({ active, projects: _projects, projectId, f
   workspaceDirectories: WorkspaceDirectory[]; skillConfigurationRevision: number;
   onSelectProject: (id: string) => void; onAddWorkspaceDirectory?: () => Promise<string | null>;
 }) {
-  const [page, setPage] = useState<typeof pages[number]['id']>('account');
+  const [page, setPage] = useState<typeof pages[number]['id']>('feedback');
   const [accounts, setAccounts] = useState<ResearchAccount[]>([]);
   const [accountId, setAccountId] = useState('');
+  const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [accountName, setAccountName] = useState('');
   const [platform, setPlatform] = useState<NativePlatform>('xhs');
   const [accountDraft, setAccountDraft] = useState('');
@@ -81,7 +82,7 @@ export function SocialResearchModule({ active, projects: _projects, projectId, f
       const saved = await socialResearchApi.addAccount(projectId, { name: accountName, platform, url: accountDraft });
       if (!ownsRequest()) return;
       setAccounts(list => list.some(item => item.id === saved.id) ? list : [...list, saved]);
-      setAccountId(saved.id); setAccountName(''); setAccountDraft('');
+      setAccountId(saved.id); setAccountName(''); setAccountDraft(''); setAddAccountOpen(false);
     } catch (cause) {
       if (ownsRequest()) setError(cause instanceof Error ? cause.message : '账号添加未完成。');
     } finally { setPending(false); }
@@ -107,24 +108,42 @@ export function SocialResearchModule({ active, projects: _projects, projectId, f
         {page === 'feedback' && !feedbackProjectId && <p className="research-notice">资料空间正在准备，请稍后重试。</p>}
         {page === 'feedback' && feedbackProjectId && <OperationsFeedbackPanel key={feedbackProjectId} projectId={feedbackProjectId} refreshToken={revision} />}
         {page === 'account' && <div className="research-workspace">
-          <aside className="research-history" aria-label="关注账号">
-            <details className="research-monitor__add">
-              <summary>添加账号</summary>
-              <form className="research-form" onSubmit={event => { event.preventDefault(); void addAccount(); }}>
+          <aside className="research-history research-monitor__rail" aria-label="关注账号">
+            <div className="research-monitor__rail-head">
+              <div className="research-monitor__rail-title">
+                <span>关注账号</span>
+                <small>{accounts.length}</small>
+              </div>
+              <button
+                type="button"
+                className={`research-monitor__add-btn${addAccountOpen ? ' is-open' : ''}`}
+                aria-expanded={addAccountOpen}
+                onClick={() => setAddAccountOpen(open => !open)}
+              >
+                {addAccountOpen ? '收起' : '＋ 添加'}
+              </button>
+            </div>
+            {addAccountOpen && (
+              <form className="research-form research-monitor__add-form" onSubmit={event => { event.preventDefault(); void addAccount(); }}>
                 <label className="research-field">账号名称<input maxLength={80} value={accountName} onChange={event => setAccountName(event.target.value)} placeholder="填写平台显示的昵称" /></label>
                 <WorkbenchSelect label="账号平台" value={platform} options={[{ value: 'xhs', label: '小红书' }, { value: 'douyin', label: '抖音' }]} onChange={value => setPlatform(value as NativePlatform)} />
-                <label className="research-field">账号主页链接<textarea rows={2} value={accountDraft} onChange={event => setAccountDraft(event.target.value)} maxLength={8000} /></label>
+                <label className="research-field">账号主页链接<textarea rows={2} value={accountDraft} onChange={event => setAccountDraft(event.target.value)} maxLength={8000} placeholder="粘贴小红书或抖音主页链接" /></label>
                 <button type="submit" className="primary-button" disabled={!projectId || pending || !accountName.trim() || !accountDraft.trim()}>收集账号</button>
               </form>
-            </details>
-            {accounts.map(account => <button type="button" key={account.id} className={account.id === accountId ? 'is-active' : ''}
-              aria-pressed={account.id === accountId} onClick={() => setAccountId(account.id)}>
-              <strong>{account.name}</strong><span>{account.platform === 'xhs' ? '小红书' : '抖音'}</span>
-            </button>)}
+            )}
+            <div className="research-monitor__account-list">
+              {accounts.length ? accounts.map(account => <button type="button" key={account.id} className={`research-monitor__account-item${account.id === accountId ? ' is-active' : ''}`}
+                aria-pressed={account.id === accountId} onClick={() => setAccountId(account.id)}>
+                <strong>{account.name}</strong><span>{account.platform === 'xhs' ? '小红书' : '抖音'}</span>
+              </button>) : <p className="research-monitor__rail-empty">暂无关注账号</p>}
+            </div>
           </aside>
           <div className="research-result-pane research-monitor">
             {active && selectedAccount ? <AuthorMonitorPanel key={JSON.stringify([projectId, selectedAccount.id])} account={selectedAccount} refreshToken={revision} /> :
-              <p className="research-muted">{accounts.length ? '选择账号，查看近 7 天作品与趋势；更新数据或粘贴单篇链接请在下方对话框处理。' : '添加关注账号后可查看近期作品；也可以直接在下方对话框粘贴作品链接分析。'}</p>}
+              <div className="research-monitor__empty">
+                <p className="research-monitor__empty-title">{accounts.length ? '选择左侧账号查看动态' : '尚未添加关注账号'}</p>
+                <span>{accounts.length ? '可查看近 7 天作品与趋势；更新数据或分析单篇链接请在下方对话框处理' : '点击左上角「＋ 添加」登记关注账号，或直接在下方对话框粘贴作品链接分析'}</span>
+              </div>}
           </div>
         </div>}
         {page === 'shop' && <>

@@ -10,7 +10,7 @@ import { conversationApi } from "../../lib/conversation-api.js";
 import { codexAccountApi } from "../../lib/codex-account-api.js";
 import { SocialResearchModule } from "./SocialResearchModule.js";
 
-test("运营数据精简为动态监控、账号数据与店铺数据三页签，只读展示并由底部 AI 对话触发更新", async context => {
+test("运营数据按账号数据、店铺数据与动态监控三页签展示，只读看板并由底部 AI 对话触发更新", async context => {
   const project = { id: "p", path: "/project", name: "运营数据项目", status: "available" } as BootstrapState["projects"][number];
   const productProject = { id: "prod", path: "/product", name: "商品项目", status: "available" } as BootstrapState["projects"][number];
   context.mock.method(socialResearchApi, "accounts", async () => [
@@ -88,11 +88,24 @@ test("运营数据精简为动态监控、账号数据与店铺数据三页签�
       workspaceDirectories={[]} skillConfigurationRevision={0} onSelectProject={() => {}}
     />));
     const tabs = [...host.querySelectorAll<HTMLButtonElement>(".research-nav__items button")];
-    assert.deepEqual(tabs.map(b => b.textContent), ["动态监控", "账号数据", "店铺数据"]);
+    assert.deepEqual(tabs.map(b => b.textContent), ["账号数据", "店铺数据", "动态监控"]);
     assert.doesNotMatch(host.textContent ?? "", /热点与选题|作品采集/);
 
-    // 动态监控：展示缓存并支持右上角「更新数据」实时刷新，底部 AI 对话可用
-    await act(async () => host.querySelector<HTMLButtonElement>('.research-history > button')!.click());
+    // 默认进入账号数据：保留看板且同时开放底部 AI 对话框
+    assert.ok(host.querySelector(".ops-feedback"));
+    assert.equal(host.querySelectorAll(".research-conversation .conversation__composer").length, 1);
+
+    // 店铺数据：上方只读看板 + 底部悬浮 AI 对话挂载 xiaohongshu-shop-ops
+    await act(async () => tabs[1]!.click());
+    assert.ok(host.querySelector(".shop-ops-panel"));
+    assert.match(host.querySelector(".shop-ops-panel")?.textContent ?? "", /测试店铺A/);
+    assert.match(host.querySelector(".shop-ops-panel")?.textContent ?? "", /英语语法课件/);
+    assert.ok(host.querySelector(".research-conversation .conversation__composer"));
+    assert.match((host.querySelector(".research-conversation textarea") as HTMLTextAreaElement).placeholder, /千帆数据/);
+
+    // 动态监控（移至店铺数据之后）：紧凑单层账号列表，支持右上角「更新数据」实时刷新与底部 AI 对话
+    await act(async () => tabs[2]!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".research-monitor__account-item")!.click());
     assert.deepEqual(works.mock.calls[0]?.arguments.slice(0, 3), ["p", "a1", false]);
     assert.match(host.querySelector('[aria-label="近 7 天概况"]')?.textContent ?? "", /作品累计浏览量9851／2 篇可统计/);
     const updateBtn = [...host.querySelectorAll<HTMLButtonElement>(".research-monitor button")].find(b => b.textContent === "更新数据")!;
@@ -101,18 +114,5 @@ test("运营数据精简为动态监控、账号数据与店铺数据三页签�
     assert.deepEqual(works.mock.calls[1]?.arguments.slice(0, 3), ["p", "a1", true]);
     assert.doesNotMatch(host.textContent ?? "", /分析选题/);
     assert.equal(host.querySelectorAll(".research-conversation .conversation__composer").length, 1);
-
-    // 账号数据：保留看板且同时开放底部 AI 对话框
-    await act(async () => tabs[1]!.click());
-    assert.ok(host.querySelector(".ops-feedback"));
-    assert.equal(host.querySelectorAll(".research-conversation .conversation__composer").length, 1);
-
-    // 店铺数据：上方只读看板 + 底部悬浮 AI 对话挂载 xiaohongshu-shop-ops
-    await act(async () => tabs[2]!.click());
-    assert.ok(host.querySelector(".shop-ops-panel"));
-    assert.match(host.querySelector(".shop-ops-panel")?.textContent ?? "", /测试店铺A/);
-    assert.match(host.querySelector(".shop-ops-panel")?.textContent ?? "", /英语语法课件/);
-    assert.ok(host.querySelector(".research-conversation .conversation__composer"));
-    assert.match((host.querySelector(".research-conversation textarea") as HTMLTextAreaElement).placeholder, /千帆数据/);
   } finally { await act(async () => root.unmount()); }
 });
