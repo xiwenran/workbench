@@ -495,7 +495,7 @@ pub(super) fn cancel_automatic_revision(
     let Some(store) = Store::open(directory, false)? else {
         return Ok(false);
     };
-    let _lock = store.lock()?;
+    let _lock = store.lock_plan(&approval.id)?;
     let Some(mut plan) = plan_file(&store.dir, &approval.project_id, &approval.id)? else {
         return Ok(false);
     };

@@ -1,4 +1,4 @@
-/* 工作台极简动效辅助：仅保留减少动态判断、模块切换钩子与分段滑块位置同步。 */
+/* 工作台极简动效辅助：零全局 MutationObserver，仅在点击分段控件或窗口变化时按需同步滑块。 */
 
 export function motionReduced(): boolean {
   return document.documentElement.classList.contains("reduce-motion") || Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
@@ -9,7 +9,6 @@ export function switchWithTransition(update: () => void, _direction: 1 | -1): vo
   update();
 }
 
-// 仅对分段按钮组放一个跟随滑块；纯文字底部下划线标签栏由 CSS ::after 承担，不插额外 DOM。
 const SLIDER_GROUPS = ".rj-seg, .rj-modes, .zf-seg, .publishing-workspace__seg";
 const ACTIVE = ':scope > :is(.is-active, .active, .selected, [aria-selected="true"], [aria-pressed="true"], [aria-current="page"])';
 
@@ -34,33 +33,23 @@ function placeSlider(group: HTMLElement) {
 
 export function installMotion(): () => void {
   let frame = 0;
-  const refresh = () => {
+  const refreshAll = () => {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => document.querySelectorAll<HTMLElement>(SLIDER_GROUPS).forEach(placeSlider));
   };
-  const observer = new MutationObserver((records) => {
-    const relevant = records.some((record) => {
-      const target = record.target;
-      if (!(target instanceof HTMLElement)) return false;
-      if (target.classList.contains("wb-slider")) return false;
-      if (record.type === "attributes") {
-        return Boolean(target.closest(SLIDER_GROUPS));
-      }
-      return Boolean(target.closest(SLIDER_GROUPS) || target.querySelector?.(SLIDER_GROUPS));
-    });
-    if (relevant) refresh();
-  });
-  observer.observe(document.body, {
-    subtree: true,
-    childList: true,
-    attributes: true,
-    attributeFilter: ["class", "aria-selected", "aria-pressed", "aria-current"],
-  });
-  window.addEventListener("resize", refresh);
-  refresh();
+  const onClick = (event: MouseEvent) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (target.closest(SLIDER_GROUPS) || target.closest(".nav-rail")) {
+      refreshAll();
+    }
+  };
+  document.addEventListener("click", onClick, true);
+  window.addEventListener("resize", refreshAll);
+  refreshAll();
   return () => {
     cancelAnimationFrame(frame);
-    observer.disconnect();
-    window.removeEventListener("resize", refresh);
+    document.removeEventListener("click", onClick, true);
+    window.removeEventListener("resize", refreshAll);
   };
 }

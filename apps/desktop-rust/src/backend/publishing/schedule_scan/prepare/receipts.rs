@@ -181,7 +181,7 @@ fn check(
         if browser.is_some() && original.state != "published" {
             return Err("请先从创作者中心核对原作品的发布终态".into());
         }
-        let _prevent_cancel = store.lock()?;
+        let _prevent_cancel = store.lock_plan(&input.id)?;
         facts()?.sync_final_outcome(
             &backend.engine.app_data,
             &row.scope_hash,
@@ -200,7 +200,7 @@ fn check(
         if let Some(original) = receipt.as_ref().filter(|item| {
             item.state == "accepted" && item.sync["feishuWrite"]["target"] == "发布中"
         }) {
-            let _prevent_cancel = store.lock()?;
+            let _prevent_cancel = store.lock_plan(&input.id)?;
             facts()?.sync_final_outcome(
                 &backend.engine.app_data,
                 &row.scope_hash,
@@ -254,7 +254,7 @@ fn check(
         if let Some(original) = receipt.as_ref().filter(|item| {
             item.state == "accepted" && item.sync["expectedStatus"] != "发布中"
         }) {
-            let _prevent_cancel = store.lock()?;
+            let _prevent_cancel = store.lock_plan(&input.id)?;
             facts()?.sync_final_outcome(
                 &backend.engine.app_data, &row.scope_hash, original,
                 |basis, mark_write| sync::synchronize(backend, platform, row, basis, &current, mark_write),
@@ -270,7 +270,7 @@ fn check(
     if action == ReceiptAction::Reconcile && matches!(source, "yixiaoer" | "creator-published-list")
     {
         if let (Some(outcome), Some(original)) = (outcome, &receipt) {
-            let _prevent_cancel = store.lock()?;
+            let _prevent_cancel = store.lock_plan(&input.id)?;
             facts()?.record_final_outcome(
                 &backend.engine.app_data,
                 &row.scope_hash,

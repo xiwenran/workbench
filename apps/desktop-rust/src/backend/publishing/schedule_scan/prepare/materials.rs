@@ -362,7 +362,7 @@ pub(super) fn clean_published_materials(
         return Ok(());
     }
     let store = Store::open(project, false)?.ok_or("准备任务不存在")?;
-    let _lock = store.lock()?;
+    let _lock = store.lock_plan(&approval.id)?;
     let mut plan = plan_file(&store.dir, &approval.project_id, &approval.id)?
         .ok_or("准备任务不存在")?;
     let [row] = plan.rows.as_slice() else {
@@ -713,7 +713,7 @@ fn prepare(
         current()?;
         batch.refresh_records()?;
     }
-    let _lock = store.lock()?;
+    let _lock = store.lock_plan(&plan.id)?;
     current()?;
     validate(&batches)?;
     plan.phase = Phase::MaterialsReady;

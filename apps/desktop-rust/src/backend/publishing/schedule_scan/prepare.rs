@@ -211,7 +211,7 @@ pub(in crate::backend) async fn cancel(backend: Arc<Backend>, body: Incoming) ->
         let project = scope.open_directory()?;
         let current = || verify_scope(&backend, &scope, &request.project_id);
         let store = Store::open(&project, false)?.ok_or("准备任务不存在")?;
-        let _lock = store.lock()?;
+        let _lock = store.lock_plan(&request.id)?;
         current()?;
         let mut plan =
             plan_file(&store.dir, &request.project_id, &request.id)?.ok_or("准备任务不存在")?;
@@ -626,6 +626,13 @@ impl<'a> Store<'a> {
         self.lock_named(".write.lock")
     }
 
+    fn lock_plan(&self, id: &str) -> Result<File, String> {
+        if !is_thread_id(id) {
+            return Err("准备任务编号无效".into());
+        }
+        self.lock_named(&format!(".plan-{id}.lock"))
+    }
+
     fn lock_named(&self, name: &str) -> Result<File, String> {
         self.current()?;
         let mut options = OpenOptions::new();
@@ -839,4 +846,20 @@ fn freeze_accepts_workflow_field_changes_when_core_fingerprint_matches() {
     changed["coreFingerprint"] = json!("e".repeat(64));
     assert!(!row.matches_fingerprint(&changed));
     assert!(freeze(key, &expected, &changed, &projected, &mappings, hash).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn plan_locks_isolate_concurrent_submit_and_cancel_across_different_plans() {
+    let temp = tempfile::tempdir().unwrap();
+    let directory = Dir::open_ambient_dir(temp.path(), cap_std::ambient_authority()).unwrap();
+    let store = Store::open(&directory, true).unwrap().unwrap();
+    let plan_a = "11111111-1111-1111-1111-111111111111";
+    let plan_b = "22222222-2222-2222-2222-222222222222";
+    let _submitting_plan_a = store.lock_plan(plan_a).unwrap();
+    assert_eq!(
+        store.lock_plan(plan_a).unwrap_err(),
+        "另一项准备清单操作正在进行"
+    );
+    let _cancelling_plan_b = store.lock_plan(plan_b).unwrap();
 }

@@ -381,7 +381,7 @@ fn submit_inner(
                 {
                     let original = previous.as_ref().ok_or("原发布回执无法读取")?;
                     if original.state != "failed_confirmed" {
-                        let _prevent_cancel = store.lock()?;
+                        let _prevent_cancel = store.lock_plan(&plan.id)?;
                         facts()?.record_final_outcome(
                             &backend.engine.app_data,
                             &row.scope_hash,
@@ -407,7 +407,7 @@ fn submit_inner(
                                 "蚁小二已有同账号同标题任务 {task}，请核对原任务后再补发"
                             ));
                         }
-                        let _prevent_cancel = store.lock()?;
+                        let _prevent_cancel = store.lock_plan(&plan.id)?;
                         if previous.task_id.is_none()
                             || (state == State::Accepted
                                 && previous.task_id.as_deref() == Some(task.as_str())
@@ -454,7 +454,7 @@ fn submit_inner(
         verify_remote_snapshot(&latest.source, row, observed_version)
     };
     if let Some(found) = recovered_without_attempt {
-        let _prevent_cancel = store.lock()?;
+        let _prevent_cancel = store.lock_plan(&plan.id)?;
         let receipt = submit_receipted(
             &backend.engine.app_data,
             &project,
@@ -545,7 +545,7 @@ fn submit_inner(
     }
     ready_record(&batch.source, row)?;
     if account_failure.is_some() {
-        let _prevent_cancel = store.lock()?;
+        let _prevent_cancel = store.lock_plan(&plan.id)?;
         let checked = if new_round { submit_new_round } else { submit_checked };
         let receipt = checked(
             &backend.engine.app_data,
@@ -662,7 +662,7 @@ fn submit_inner(
         }
         sender.current(backend)
     };
-    let _prevent_cancel = store.lock()?;
+    let _prevent_cancel = store.lock_plan(&plan.id)?;
     let verify_before_claim = || {
         if let Some(failure) = sender.verify_account(backend, &row.account, &current)? {
             if record_account_failure {

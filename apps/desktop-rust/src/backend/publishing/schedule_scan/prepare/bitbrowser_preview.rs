@@ -319,7 +319,7 @@ fn prepare(
             account_current()?;
             let browser_origin = BrowserOrigin::for_binding(plan_id, &binding)?;
             let hash = remote.legacy_content_hash(record, title, description)?;
-            let _prevent_cancel = store.lock()?;
+            let _prevent_cancel = store.lock_plan(plan_id)?;
             let receipt = submit_observed(
                 &backend.engine.app_data,
                 &project,
