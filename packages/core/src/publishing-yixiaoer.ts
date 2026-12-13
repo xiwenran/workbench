@@ -251,7 +251,7 @@ export class YixiaoerPublishingAdapter {
     const cover = preview.media![0]!;
     const result = await this.call('/taskSets/v2', {
       platforms: ['小红书'], publishType: 'imageText', publishChannel: clientId ? 'local' : 'cloud', clientId: clientId || null, coverKey: cover.key,
-      publishArgs: { accountForms: [{ platformAccountId: task.profileId, coverKey: cover.key, cover, images: preview.media, mediaId: '', contentPublishForm: { formType: 'task', title: task.title, description, images: preview.media, visibleType: 0 } }], platformForms: { '小红书': { formType: 'task' } }, content: description }
+      publishArgs: { accountForms: [{ platformAccountId: task.profileId, coverKey: cover.key, cover, images: preview.media, mediaId: '', contentPublishForm: { formType: 'task', declaration: 2, title: task.title, description, images: preview.media, visibleType: 0 } }], platformForms: { '小红书': { formType: 'task' } }, content: description }
     });
     const taskId = typeof result === 'string' ? result : result?.taskSetId || result?.taskId || result?.id;
     if (!identifier(taskId)) throw new Error('蚁小二提交未取得任务编号，请核验，禁止重发');

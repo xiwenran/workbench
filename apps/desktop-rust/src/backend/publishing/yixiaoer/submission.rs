@@ -589,6 +589,13 @@ fn format_description(description: &str, tags: &[&str]) -> String {
     formatted
 }
 
+fn default_ai_declaration(platform: Platform) -> u8 {
+    match platform {
+        Platform::Xiaohongshu => 2,
+        Platform::Douyin => 3,
+    }
+}
+
 fn build_payload(
     platform: Platform,
     account_id: &str,
@@ -602,7 +609,7 @@ fn build_payload(
     let cover = media.first().ok_or("缺少已上传的发布图片")?;
     let description = format_description(description, tags);
     let name = platform.name();
-    let mut form = json!({"formType":"task","declaration":0,"title":title,"description":description,
+    let mut form = json!({"formType":"task","declaration":default_ai_declaration(platform),"title":title,"description":description,
         "images":media,"visibleType":0});
     if let Some(music) = music {
         form["music"] = serde_json::to_value(music).map_err(|_| "抖音配乐无法写入发布预览")?;
@@ -633,7 +640,7 @@ fn build_video_payload(
     let name = platform.name();
     let mut form = json!({
         "formType": "task",
-        "declaration": 0,
+        "declaration": default_ai_declaration(platform),
         "title": title,
         "description": description,
         "visibleType": 0
@@ -711,6 +718,7 @@ fn picture_submission_keeps_account_cover_topics_and_exact_provider_receipt() {
     assert_eq!(account["images"][1]["key"], "body-image");
     assert_eq!(account["contentPublishForm"]["description"],
         "<p>第一段&lt;&amp;</p><p>第二段</p><p><topic text=\"课件\">#课件</topic><topic text=\"课堂\">#课堂</topic><topic text=\"&quot;引号&quot;\">#\"引号\"</topic></p>");
+    assert_eq!(account["contentPublishForm"]["declaration"], 2);
     assert!(account["contentPublishForm"].get("shopping_cart").is_none());
     let sender = Sender {
         profile: Connection {
@@ -770,7 +778,38 @@ fn picture_submission_keeps_account_cover_topics_and_exact_provider_receipt() {
     assert!(v_account.get("images").is_none());
     assert!(v_account["contentPublishForm"].get("images").is_none());
     assert_eq!(v_account["contentPublishForm"]["visibleType"], 0);
-    assert_eq!(v_account["contentPublishForm"]["declaration"], 0);
+    assert_eq!(v_account["contentPublishForm"]["declaration"], 2);
+    let douyin_picture = build_payload(
+        Platform::Douyin,
+        "exact-account",
+        None,
+        "抖音图文",
+        "正文",
+        &[],
+        &media,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        douyin_picture["publishArgs"]["accountForms"][0]["contentPublishForm"]["declaration"],
+        3
+    );
+    let douyin_video = build_video_payload(
+        Platform::Douyin,
+        "exact-account",
+        None,
+        "抖音视频",
+        "正文",
+        &[],
+        &video,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        douyin_video["publishArgs"]["accountForms"][0]["contentPublishForm"]["declaration"],
+        3
+    );
     let video_no_cover = build_video_payload(
         Platform::Xiaohongshu,
         "exact-account",

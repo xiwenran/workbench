@@ -41,6 +41,7 @@ test('蚁小二受理不冒充发布成功，核验原任务可确认最终成�
   assert.equal(published.evidence?.status === 'published' && published.evidence.source, 'yixiaoer-task');
   const payload = JSON.parse(f.requests.find(item => item.method === 'POST')!.body!);
   assert.equal(payload.publishArgs.accountForms[0].platformAccountId, 'providerA');
+  assert.equal(payload.publishArgs.accountForms[0].contentPublishForm.declaration, 2);
   assert.equal(payload.publishArgs.accountForms[0].images[0].key, 'image-key');
   assert.equal(JSON.stringify(published).includes('private-upload-signature'), false);
 });
