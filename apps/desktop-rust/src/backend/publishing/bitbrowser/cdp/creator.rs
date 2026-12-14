@@ -8,7 +8,7 @@ use std::{
     collections::HashSet,
     time::{Duration, Instant},
 };
-use tauri::Url;
+use url::Url;
 use time::{
     macros::{format_description, offset},
     PrimitiveDateTime,

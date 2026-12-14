@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tauri::Url;
+use url::Url;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 const TASK_CACHE_TTL: Duration = Duration::from_secs(45);

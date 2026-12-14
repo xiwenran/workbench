@@ -21,7 +21,7 @@ pub(in crate::backend) fn route(method: &Method, path: &str) -> Option<Action> {
 pub(in crate::backend) async fn handle(backend: Arc<Backend>, action: Action, request: Request<Incoming>) -> Response<Body> {
     let data = if matches!(action, Action::Categories) {
         let src = format!("http://localhost/?{}", request.uri().query().unwrap_or_default());
-        let Ok(url) = tauri::Url::parse(&src) else {
+        let Ok(url) = url::Url::parse(&src) else {
             return error(StatusCode::BAD_REQUEST, "配乐查询参数无效");
         };
         let mut data = serde_json::Map::new();

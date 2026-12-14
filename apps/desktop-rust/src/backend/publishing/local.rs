@@ -1,9 +1,11 @@
+use crate::file_identity::export_directory_is_current;
 use super::{child, optional_json};
+#[cfg(feature = "desktop")]
+use crate::workspace::history;
 use crate::{
-    backend::{error, json_response, rongjing::export_directory_is_current, Backend, Body},
+    backend::{error, json_response, Backend, Body},
     conversations::is_thread_id,
     file_identity::{identify, Identity},
-    workspace::history,
 };
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{
@@ -54,7 +56,7 @@ pub(in crate::backend) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::GET, "local-drafts", []) => {
             let filter = uri
                 .query()
-                .and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
+                .and_then(|query| url::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
                 .and_then(|url| {
                     url.query_pairs()
                         .find(|(key, _)| key == "artifactId")
@@ -303,6 +305,17 @@ impl Store {
         Ok((StatusCode::CREATED, plan))
     }
 
+    #[cfg(not(feature = "desktop"))]
+    fn select_images(
+        &self,
+        _artifact: &str,
+        _selected: Option<&[usize]>,
+        _hash_contents: bool,
+    ) -> Result<Vec<DraftImage>, String> {
+        Err("无头发布服务不支持本地草稿图片选择".into())
+    }
+
+    #[cfg(feature = "desktop")]
     fn select_images(
         &self,
         artifact: &str,
@@ -610,7 +623,7 @@ pub(super) fn numeric_image_key(name: &str) -> Option<(u64, i64)> {
     Some((main, sub))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 #[test]
 fn local_drafts_and_plans_reopen_with_original_rules() {
     use std::fs;

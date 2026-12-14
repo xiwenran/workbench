@@ -1,6 +1,6 @@
 use super::super::{child, feishu::ProjectAnchor, local::{dir_identity, open_child}, workspace_state};
 use crate::{
-    backend::rongjing::export_directory_is_current,
+    file_identity::export_directory_is_current,
     conversations::is_thread_id,
     file_identity::{identify, Identity},
     workspace::{history::publishing_image_names, read_scoped_bytes, write_record_checked_with_limit},

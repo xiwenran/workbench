@@ -6,7 +6,7 @@ use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
-use tauri::Url;
+use url::Url;
 mod editor;
 mod price;
 mod promotion;

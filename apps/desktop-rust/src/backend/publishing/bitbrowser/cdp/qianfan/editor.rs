@@ -4,7 +4,7 @@ use super::{
 };
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
-use tauri::Url;
+use url::Url;
 
 const PATH: &str = "/app-item/good/create";
 const TITLE: &str = "系统已自动在商品标题前拼接品牌名称，请勿重复填写品牌名称。";

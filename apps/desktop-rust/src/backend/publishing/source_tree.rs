@@ -118,7 +118,7 @@ impl ScanMedia {
         note: &str,
         index: usize,
     ) -> Result<Value, String> {
-        let mut uri = tauri::Url::parse("http://127.0.0.1/api/zhifa/media")
+        let mut uri = url::Url::parse("http://127.0.0.1/api/zhifa/media")
             .map_err(|_| "素材预览地址无法生成")?;
         uri.query_pairs_mut()
             .append_pair("projectId", project)

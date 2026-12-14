@@ -1,3 +1,4 @@
+use crate::file_identity::export_directory_is_current;
 use super::{address, body, connection, get_yixiaoer, id, read_account_rows, Connection, Reply};
 use crate::{
     backend::{
@@ -7,7 +8,6 @@ use crate::{
             local::{dir_identity, open_child},
             read_json,
         },
-        rongjing::export_directory_is_current,
         Backend, Body,
     },
     conversations::is_thread_id,
@@ -23,7 +23,7 @@ use std::{
     path::Path,
     sync::{atomic::Ordering, Arc},
 };
-use tauri::Url;
+use url::Url;
 
 use super::ProjectAnchor;
 

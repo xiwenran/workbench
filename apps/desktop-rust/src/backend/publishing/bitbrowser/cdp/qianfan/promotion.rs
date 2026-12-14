@@ -7,7 +7,7 @@ use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
-use tauri::Url;
+use url::Url;
 
 const LIST: &str = "/app-promotion/single-item-special-price/list";
 const EDIT: &str = "/app-promotion/single-item-special-price/edit/";

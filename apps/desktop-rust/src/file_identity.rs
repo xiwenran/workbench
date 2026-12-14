@@ -9,6 +9,13 @@ pub struct Identity {
     pub links: u64,
 }
 
+pub(crate) fn export_directory_is_current(path: &Path, expected: &Identity) -> bool {
+    dunce::canonicalize(path).ok().as_deref() == Some(path)
+        && open_read_only(path)
+            .and_then(|file| identify(&file))
+            .is_ok_and(|actual| actual.device == expected.device && actual.inode == expected.inode)
+}
+
 pub(crate) fn matches_directory(path: &Path, expected: &Identity) -> bool {
     dunce::canonicalize(path).ok().as_deref() == Some(path)
         && open_read_only(path)
@@ -98,7 +105,7 @@ pub(crate) fn rename_open_noclobber(
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn rename_relative_noclobber(
     source: &cap_std::fs::Dir,
     target: &cap_std::fs::Dir,
@@ -127,6 +134,36 @@ pub(crate) fn rename_relative_noclobber_to(
             target.as_raw_fd(),
             destination.as_ptr(),
             libc::RENAME_EXCL,
+        )
+    };
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn rename_relative_noclobber_to(
+    source: &cap_std::fs::Dir,
+    target: &cap_std::fs::Dir,
+    leaf: &std::ffi::OsStr,
+    destination: &std::ffi::OsStr,
+) -> io::Result<()> {
+    use std::{
+        ffi::CString,
+        os::{fd::AsRawFd, unix::ffi::OsStrExt},
+    };
+    let name = CString::new(leaf.as_bytes())?;
+    let destination = CString::new(destination.as_bytes())?;
+    let code = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            source.as_raw_fd(),
+            name.as_ptr(),
+            target.as_raw_fd(),
+            destination.as_ptr(),
+            libc::RENAME_NOREPLACE,
         )
     };
     if code == 0 {

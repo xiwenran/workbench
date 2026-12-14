@@ -1559,7 +1559,7 @@ fn update_job(
 }
 
 fn read_queue(app_data: &Path) -> Result<(Dir, Queue), String> {
-    use crate::{backend::rongjing::export_directory_is_current, file_identity::identify};
+    use crate::file_identity::{export_directory_is_current, identify};
     let dir =
         Dir::open_ambient_dir(app_data, ambient_authority()).map_err(|_| "排期目录不可读取")?;
     let identity = identify(
@@ -1642,7 +1642,7 @@ fn save(app_data: &Path, dir: &Dir, name: &str, state: &impl Serialize) -> Resul
         .map_err(|_| "排期目录无法核对")?
         .into_std_file();
     let identity = crate::file_identity::identify(&opened).map_err(|_| "排期目录无法核对")?;
-    if !crate::backend::rongjing::export_directory_is_current(app_data, &identity) {
+    if !crate::file_identity::export_directory_is_current(app_data, &identity) {
         return Err("排期目录已变化".into());
     }
     let data = serde_json::to_value(state).map_err(|_| "发布排期记录无法保存")?;

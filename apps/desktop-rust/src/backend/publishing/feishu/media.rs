@@ -5,7 +5,7 @@ use super::{
 use crate::backend::publishing::local::attachment_order;
 use serde_json::Value;
 use std::{collections::HashMap, fs::File, io::Seek};
-use tauri::Url;
+use url::Url;
 
 const MAX_SIZE: u64 = 512 * 1024 * 1024;
 

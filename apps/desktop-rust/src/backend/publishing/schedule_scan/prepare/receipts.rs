@@ -2,9 +2,10 @@ use super::{
     body_json, feishu, plan_file, respond, saved_authorization, verify_scope, Facts, Phase,
     PlanRow, Platform, ProjectAnchor, Store,
 };
+#[cfg(feature = "desktop")]
+use crate::backend::publishing::bitbrowser;
 use crate::backend::{
     publishing::{
-        bitbrowser,
         schedule_scan::attempt::{BrowserOrigin, FinalOutcome, SyncBasis},
         yixiaoer::receipts::{lookup, Status},
     },
@@ -116,11 +117,18 @@ fn check(
     {
         return Err("原发布账号授权已变化，请核对当前绑定".into());
     }
+    #[cfg(feature = "desktop")]
     let browser = (row.channel == "比特浏览器")
         .then(|| {
             bitbrowser::bindings_for_preview(backend, &anchor, &input.project_id, &row.account)
         })
         .transpose()?;
+    #[cfg(not(feature = "desktop"))]
+    let browser: Option<(Value, u64)> = if row.channel == "比特浏览器" {
+        return Err("无头发布服务不支持比特浏览器渠道，请使用蚁小二云发布".into());
+    } else {
+        None
+    };
     let browser_origin = browser
         .as_ref()
         .map(|(binding, _)| BrowserOrigin::for_binding(&input.id, binding))
@@ -142,6 +150,7 @@ fn check(
         if saved_authorization(&dir)?.1 != revision {
             return Err("原发布账号授权已变化，请核对当前绑定".into());
         }
+        #[cfg(feature = "desktop")]
         if let Some(original) = &browser {
             if &bitbrowser::bindings_for_preview(backend, &anchor, &input.project_id, &row.account)?
                 != original
@@ -217,6 +226,7 @@ fn check(
             "published" => (Status::Published, "saved"),
             "failed_confirmed" => (Status::Failed, "saved"),
             _ => match &receipt.task_id {
+                #[cfg(feature = "desktop")]
                 Some(post_id) if browser.is_some() => {
                     let (binding, connection_revision) =
                         browser.as_ref().ok_or("原比特绑定已变化")?;

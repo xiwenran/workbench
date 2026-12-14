@@ -11,7 +11,7 @@ use std::{
     collections::HashMap,
     time::{Duration, Instant},
 };
-use tauri::Url;
+use url::Url;
 
 pub(in crate::backend::publishing::bitbrowser) fn click_save(
     endpoint: &Url,

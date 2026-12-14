@@ -8,11 +8,13 @@ use hyper::{Response, StatusCode, Uri};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::HashSet, sync::Arc};
-use tauri::Url;
+use url::Url;
 
 mod authorization;
+#[cfg(feature = "desktop")]
 #[path = "yixiaoer/feedback.rs"]
 mod feedback;
+#[cfg(feature = "desktop")]
 #[path = "yixiaoer/trend.rs"]
 mod trend;
 mod products;
@@ -22,8 +24,11 @@ pub(super) use products::scoped_products;
 pub(in crate::backend::publishing) use products::{
     preview_card, read_approved_card, save_approved_card, ApprovedCard, CardQuery, CardSelection,
 };
+#[cfg(feature = "desktop")]
 pub(in crate::backend) use trend::trend as feedback_trend;
+#[cfg(feature = "desktop")]
 pub(in crate::backend) use feedback::{contents as feedback_contents, current_binding as feedback_connection_binding, FeedbackBatch};
+#[cfg(feature = "desktop")]
 pub(in crate::backend) use feedback::contents_checked as feedback_contents_checked;
 pub(super) mod receipts;
 pub(super) mod submission;

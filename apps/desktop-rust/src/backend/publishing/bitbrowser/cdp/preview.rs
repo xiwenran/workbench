@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-use tauri::Url;
+use url::Url;
 
 mod fields;
 mod submission;

@@ -8,7 +8,7 @@ use crate::backend::publishing::feishu::{
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::Path;
-use tauri::Url;
+use url::Url;
 use uuid::Uuid;
 
 mod music;

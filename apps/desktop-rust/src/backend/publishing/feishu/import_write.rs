@@ -8,7 +8,7 @@ use std::{
     io::{Cursor, Read},
     path::PathBuf,
 };
-use tauri::Url;
+use url::Url;
 
 const SIMPLE_UPLOAD: u64 = 20 * 1024 * 1024;
 const MAX_ASSET: u64 = 512 * 1024 * 1024;

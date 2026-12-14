@@ -57,7 +57,7 @@ pub(crate) async fn handle(
 ) -> Response<Body> {
     let input = if method == Method::GET {
         let project = query
-            .and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
+            .and_then(|query| url::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
             .and_then(|url| url.query_pairs().find(|(key, _)| key == "projectId").map(|(_, value)| value.into_owned()));
         json!({"projectId": project})
     } else {

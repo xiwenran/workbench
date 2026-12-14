@@ -116,7 +116,7 @@ fn valid_path(path: &str) -> bool {
 }
 
 fn check_runtime(owner: &ProjectAnchor, identity: &Identity) -> Result<(), String> {
-    if crate::backend::rongjing::export_directory_is_current(
+    if crate::file_identity::export_directory_is_current(
         &owner.path().join(".zhifa/runtime"),
         identity,
     ) {
@@ -292,7 +292,7 @@ impl OpenUpload {
 }
 
 fn ensure_directory(path: &Path, identity: &Identity) -> Result<(), String> {
-    if crate::backend::rongjing::export_directory_is_current(path, identity) {
+    if crate::file_identity::export_directory_is_current(path, identity) {
         Ok(())
     } else {
         Err("素材目标子目录已移位，操作已停止".into())
@@ -379,7 +379,7 @@ pub(in crate::backend::publishing) fn move_checked(
     if crate::file_identity::identify(&open).ok().as_ref() != Some(expected) {
         return Err("素材文件已被替换，原路径已保留".into());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         use crate::file_identity::rename_relative_noclobber_to;
         rename_relative_noclobber_to(from, to, old.as_ref(), new.as_ref())
@@ -401,7 +401,7 @@ pub(in crate::backend::publishing) fn move_checked(
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn retire_file(dir: &Dir, staging: &Dir, name: &str, expected: &Identity) -> Result<(), String> {
     use cap_fs_ext::DirExt;
     use cap_std::fs::{DirBuilder, DirBuilderExt};
@@ -967,7 +967,7 @@ pub(in crate::backend) async fn handle_file(
     if raw.len() > 8192 {
         return super::error(StatusCode::BAD_REQUEST, "素材上传参数过大");
     }
-    let Ok(uri) = tauri::Url::parse(&format!("http://127.0.0.1/?{raw}")) else {
+    let Ok(uri) = url::Url::parse(&format!("http://127.0.0.1/?{raw}")) else {
         return super::error(StatusCode::BAD_REQUEST, "素材上传参数无效");
     };
     let mut query = HashMap::new();

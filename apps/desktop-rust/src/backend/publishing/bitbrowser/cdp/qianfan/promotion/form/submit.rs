@@ -5,7 +5,7 @@ use super::super::{
 use super::{prices, verify_marker, Editor, Form, Plan};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
-use tauri::Url;
+use url::Url;
 
 const SUBMIT: &str = "/long_task/task/submit";
 const DETAIL: &str = "/long_task/task/detail";

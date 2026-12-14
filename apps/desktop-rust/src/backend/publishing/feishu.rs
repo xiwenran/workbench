@@ -18,14 +18,14 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tauri::Url;
+use url::Url;
 
 mod connection;
 mod import_write;
 pub(super) use import_write::Writer as ImportWriter;
 mod media;
 mod transport;
-pub(in crate::backend) use transport::system_command;
+pub(in crate::backend) use transport::{system_command, verify_system_curl};
 pub(crate) use connection::SettingsAction;
 pub(in crate::backend) use connection::{apply_settings, ConnectionState};
 pub(super) use connection::integration_state;
@@ -109,7 +109,7 @@ impl ProjectAnchor {
     pub(super) fn current(&self, backend: &Backend, project: &str) -> bool {
         publishing_root(backend, project).is_ok_and(|path| path == self.path)
             && identify(&self.directory).is_ok_and(|identity| {
-                super::super::rongjing::export_directory_is_current(&self.path, &identity)
+                crate::file_identity::export_directory_is_current(&self.path, &identity)
             })
     }
 
@@ -575,7 +575,7 @@ fn read_profile(
         .map_err(|_| "工作台配置目录无法核对")?
         .into_std_file();
     let id = identify(&file).map_err(|_| "工作台配置目录无法核对")?;
-    if !super::super::rongjing::export_directory_is_current(app_data, &id) {
+    if !crate::file_identity::export_directory_is_current(app_data, &id) {
         return Err("工作台配置目录已变化".into());
     }
     let state = child(&root, "state")?;
@@ -602,7 +602,7 @@ fn read_profile(
     if !valid_id(&app_token) {
         return Err("飞书多维表连接格式无效".into());
     }
-    if !super::super::rongjing::export_directory_is_current(app_data, &id) {
+    if !crate::file_identity::export_directory_is_current(app_data, &id) {
         return Err("工作台配置目录已变化".into());
     }
     Ok(Profile {

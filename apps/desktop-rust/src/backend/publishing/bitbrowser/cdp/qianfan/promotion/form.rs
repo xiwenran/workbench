@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     time::{Duration, Instant},
 };
-use tauri::Url;
+use url::Url;
 use time::{format_description::well_known::Rfc3339, macros::format_description, OffsetDateTime};
 
 const CREATE: &str = "/app-promotion/single-item-special-price/create";

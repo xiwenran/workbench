@@ -2,7 +2,7 @@ use super::{
     account_slot, child, fetch_records, id_field, optional_json, private, read_profile, transport,
     valid_id, valid_text, Backend, Platform, Profile, ProjectAnchor, RecordQuery,
 };
-use crate::{backend::rongjing::export_directory_is_current, file_identity::identify};
+use crate::file_identity::{export_directory_is_current, identify};
 use cap_fs_ext::DirExt;
 use cap_std::{
     ambient_authority,
@@ -81,7 +81,7 @@ impl PublicFields {
         let wiki = self.wiki_url.trim();
         if !valid_text(wiki, 2048)
             || (!wiki.is_empty()
-                && !tauri::Url::parse(wiki).ok().is_some_and(|url| {
+                && !url::Url::parse(wiki).ok().is_some_and(|url| {
                     url.scheme() == "https"
                         && url.username().is_empty()
                         && url.password().is_none()

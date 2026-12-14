@@ -8,19 +8,117 @@ use std::sync::Mutex;
 
 mod business;
 mod directories;
+#[cfg(feature = "desktop")]
 mod drafts;
+#[cfg(feature = "desktop")]
 pub(crate) mod history;
+#[cfg(feature = "desktop")]
 pub(crate) use history::writes::{existing as read_scoped_bytes, write_record_checked, write_record_checked_with_limit};
+#[cfg(not(feature = "desktop"))]
+mod record_write {
+    use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+    use cap_std::fs::{Dir, OpenOptions};
+    use std::io::{self, Read, Write};
+    use std::path::Path;
+
+    const MAX_RECORD_BYTES: u64 = 16 * 1024 * 1024;
+
+    pub(crate) fn read_scoped_bytes(
+        dir: &Dir,
+        name: &str,
+        limit: u64,
+    ) -> io::Result<Option<Vec<u8>>> {
+        let mut options = OpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No);
+        let file = match dir.open_with(Path::new(name), &options) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let mut bytes = Vec::new();
+        file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > limit {
+            return Err(io::Error::other("记录文件超出大小限制"));
+        }
+        Ok(Some(bytes))
+    }
+
+    pub(crate) fn write_record_checked(
+        dir: &Dir,
+        name: &str,
+        bytes: &[u8],
+        previous: Option<&[u8]>,
+        current: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        write_record_checked_with_limit(dir, name, bytes, previous, MAX_RECORD_BYTES, current)
+    }
+
+    pub(crate) fn write_record_checked_with_limit(
+        dir: &Dir,
+        name: &str,
+        bytes: &[u8],
+        previous: Option<&[u8]>,
+        limit: u64,
+        current: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let temporary = format!(".record-{}.tmp", uuid::Uuid::new_v4());
+        let mut options = OpenOptions::new();
+        options
+            .write(true)
+            .create_new(true)
+            .follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let result = (|| {
+            let mut file = dir.open_with(&temporary, &options)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            drop(file);
+            if read_scoped_bytes(dir, name, limit)?.as_deref() != previous {
+                return Err(io::Error::other("记录已变化，请重新读取"));
+            }
+            current()?;
+            if previous.is_none() {
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                {
+                    return crate::file_identity::rename_relative_noclobber_to(
+                        dir,
+                        dir,
+                        temporary.as_ref(),
+                        name.as_ref(),
+                    );
+                }
+            }
+            dir.rename(&temporary, dir, name)
+        })();
+        if result.is_err() {
+            let _ = dir.remove_file(&temporary);
+        }
+        result
+    }
+}
+#[cfg(not(feature = "desktop"))]
+pub(crate) use record_write::{
+    read_scoped_bytes, write_record_checked, write_record_checked_with_limit,
+};
+#[cfg(feature = "desktop")]
 pub(crate) mod knowledge;
 mod preferences;
 mod projects;
 mod publishing_schedule;
+#[cfg(feature = "desktop")]
 pub(crate) mod research;
+#[cfg(feature = "desktop")]
 mod skill_registrations;
 pub(crate) use publishing_schedule::PublishingSchedule;
 pub(crate) use projects::now as timestamp;
+#[cfg(feature = "desktop")]
 pub(crate) use skill_registrations::{RegistrationChange, RegistrationError};
 pub use directories::{DirectoryInput, DirectoryUpdateError};
+#[cfg(feature = "desktop")]
 pub use drafts::draft_input;
 pub use preferences::{model_preference, normalize_preferences};
 pub(crate) use preferences::{model_preference_at, RongjingOutputSlot};

@@ -13,7 +13,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     time::Duration,
 };
-use tauri::Url;
+use url::Url;
 
 const DEFAULT: &str = "http://127.0.0.1:54345";
 const PAGE_SIZE: usize = 100;

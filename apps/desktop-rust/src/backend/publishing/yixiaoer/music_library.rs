@@ -1,7 +1,7 @@
 use super::{accounts, address, body, connection, get_yixiaoer, id, Backend, Reply};
 use crate::backend::publishing::settings_routes::Action;
 use serde_json::{json, Value};
-use tauri::Url;
+use url::Url;
 
 pub(in crate::backend::publishing) fn run(backend: &Backend, project: &str, action: Action, input: &Value) -> Result<Value, String> {
     let account = input["accountId"].as_str().filter(|value| id(value)).ok_or("抖音账号编号无效")?;
