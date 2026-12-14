@@ -400,7 +400,7 @@ fn read(dir: &Dir, name: &str) -> Result<Option<Value>, String> {
     Ok(Some(data))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn move_noclobber(root: &Dir, old: &str, new: &str, _expected: &Identity) -> io::Result<()> {
     crate::file_identity::rename_relative_noclobber_to(root, root, old.as_ref(), new.as_ref())
 }
