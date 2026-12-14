@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# 从本机 Mac 一键推送源码与前端构建产物至甲骨文服务器并完成编译安装
+# 用法：bash deploy/linux-publish-server/deploy-from-mac.sh <私钥路径> <用户@服务器IP>
+set -euo pipefail
+
+if [[ $# -ne 2 ]]; then
+  echo "用法：bash $0 <私钥路径> <用户@服务器IP>" >&2
+  exit 1
+fi
+
+KEY_PATH="$1"
+TARGET="$2"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+
+if [[ ! -f "$REPO_ROOT/web/dist/index.html" ]]; then
+  echo "缺少前端产物 $REPO_ROOT/web/dist/index.html，请先执行 npm run build:web" >&2
+  exit 1
+fi
+
+echo "正在打包源码与最新前端产物并推送至 $TARGET ..."
+(
+  cd "$REPO_ROOT"
+  COPYFILE_DISABLE=1 tar -czf - \
+    apps/desktop-rust/Cargo.toml \
+    apps/desktop-rust/Cargo.lock \
+    apps/desktop-rust/build.rs \
+    apps/desktop-rust/src \
+    deploy/linux-publish-server \
+    web/dist
+) | ssh -i "$KEY_PATH" -o ConnectTimeout=10 "$TARGET" 'bash -s' <<'REMOTE'
+set -euo pipefail
+USER_NAME="$(id -un)"
+GROUP_NAME="$(id -gn)"
+sudo install -d -o "$USER_NAME" -g "$GROUP_NAME" /opt/workbench-publish/src /opt/workbench-publish/web-dist
+rm -rf /opt/workbench-publish/src/apps /opt/workbench-publish/src/deploy /opt/workbench-publish/src/web
+find /opt/workbench-publish/web-dist -mindepth 1 -delete
+tar -xzf - -C /opt/workbench-publish/src
+cp -r /opt/workbench-publish/src/web/dist/. /opt/workbench-publish/web-dist/
+bash /opt/workbench-publish/src/deploy/linux-publish-server/install-on-oracle.sh
+REMOTE
