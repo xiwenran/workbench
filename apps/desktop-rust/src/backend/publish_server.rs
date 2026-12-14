@@ -165,6 +165,9 @@ pub(crate) fn run_doctor(
 ) -> Result<Value, Box<dyn Error>> {
     let ip = validate_loopback_host(host)?;
     let curl = publishing::verify_system_curl()?;
+    #[cfg(target_os = "linux")]
+    let (ffmpeg, ffprobe) = crate::media::video::verify_system_video_tools()?;
+    let ledger_dir = publishing::verify_ledger_home()?;
     ensure_private_dir(data_dir)?;
     let app_data = ensure_private_dir(&data_dir.join("app-data"))?;
     let projects_root = ensure_private_dir(&data_dir.join("publishing-workspace"))?;
@@ -192,11 +195,21 @@ pub(crate) fn run_doctor(
     }
 
     let tz = std::env::var("TZ").unwrap_or_else(|_| "<system-default>".into());
+    #[cfg(target_os = "linux")]
+    let (ffmpeg_path, ffprobe_path) = (
+        Some(ffmpeg.display().to_string()),
+        Some(ffprobe.display().to_string()),
+    );
+    #[cfg(not(target_os = "linux"))]
+    let (ffmpeg_path, ffprobe_path): (Option<String>, Option<String>) = (None, None);
     Ok(json!({
         "ok": true,
         "hostLabel": host_label,
         "bind": format!("{ip}:{port}"),
         "curl": curl.display().to_string(),
+        "ffmpeg": ffmpeg_path,
+        "ffprobe": ffprobe_path,
+        "accountLedgerDir": ledger_dir.display().to_string(),
         "tzEnv": tz,
         "dataDir": data_dir.canonicalize()?.display().to_string(),
         "publishingWorkspaceId": publishing_id,
@@ -218,6 +231,8 @@ fn ensure_private_dir(path: &Path) -> Result<PathBuf, Box<dyn Error>> {
 fn init_backend(config: &ServeConfig) -> Result<(Arc<Backend>, String), Box<dyn Error>> {
     let _ = validate_loopback_host(&config.host)?;
     let _ = publishing::verify_system_curl()?;
+    #[cfg(target_os = "linux")]
+    let _ = crate::media::video::verify_system_video_tools()?;
     let data_dir = ensure_private_dir(&config.data_dir)?;
     let app_data = ensure_private_dir(&data_dir.join("app-data"))?;
     let projects_root = ensure_private_dir(&data_dir.join("publishing-workspace"))?;

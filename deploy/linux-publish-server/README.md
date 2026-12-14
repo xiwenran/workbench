@@ -31,8 +31,8 @@ sudo install -d -m 0700 -o workbench-pub -g workbench-pub /var/lib/workbench-pub
 sudo install -m 0755 apps/desktop-rust/target/release/workbench-publish-server /usr/local/bin/workbench-publish-server
 sudo install -m 0644 deploy/linux-publish-server/workbench-publish.service /etc/systemd/system/workbench-publish.service
 
-# 启动前体检（失败即停）
-sudo -u workbench-pub TZ=Asia/Shanghai /usr/local/bin/workbench-publish-server \
+# 启动前体检（校验 curl / ffmpeg / ffprobe / 账号账本目录，失败即停）
+sudo -H -u workbench-pub TZ=Asia/Shanghai /usr/local/bin/workbench-publish-server \
   --doctor --data-dir /var/lib/workbench-publish --web-dist /opt/workbench-publish/web-dist
 
 sudo systemctl daemon-reload

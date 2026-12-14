@@ -20,6 +20,8 @@ use time::{
 };
 
 mod account_safety;
+#[cfg(feature = "publish-server")]
+pub(super) use account_safety::verify_ledger_home;
 #[cfg(feature = "desktop")]
 pub(super) use conversation::{import_route, handle_import as handle_conversation_import};
 mod legacy_tasks;

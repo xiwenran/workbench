@@ -19,11 +19,11 @@ if [[ ! -f "$WEB_DIST/index.html" || ! -f "$WEB_DIST/browser-session-worker.js" 
   exit 1
 fi
 
-echo "=== 1. 校准时区与系统基础编译工具 ==="
+echo "=== 1. 校准时区与系统基础编译/音视频工具 ==="
 sudo timedatectl set-timezone Asia/Shanghai
-if ! command -v cc >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+if ! command -v cc >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1 || ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
   sudo apt-get update -y
-  sudo apt-get install -y build-essential curl ca-certificates
+  sudo apt-get install -y build-essential curl ca-certificates ffmpeg
 fi
 
 echo "=== 2. 安装/检查 Rust 工具链 ==="
@@ -57,7 +57,7 @@ sudo install -m 0755 "$SRC_DIR/apps/desktop-rust/target/release/workbench-publis
 sudo install -m 0644 "$SRC_DIR/deploy/linux-publish-server/workbench-publish.service" "$SERVICE_TARGET"
 
 echo "=== 5. 前置 doctor 体检（缺件即停） ==="
-sudo -u workbench-pub TZ=Asia/Shanghai "$BIN_TARGET" \
+sudo -H -u workbench-pub TZ=Asia/Shanghai "$BIN_TARGET" \
   --doctor --data-dir "$DATA_DIR" --web-dist "$WEB_DIST" --host-label cloud-oracle
 
 echo "=== 6. 启用并启动 systemd 服务 ==="

@@ -587,17 +587,18 @@ fn read_profile(
     let key = |slot| connection.read_slot(vault.as_ref().map(Option::as_ref), slot);
     let app_secret = key("feishuAppSecret")?.ok_or("当前工作台配置缺少飞书应用凭据")?;
     let selected = &feishu["tables"][platform.key()]["tableId"];
-    let table = match id_field(selected) {
-        Some(table) => key(platform.app_slot())?.map(|key| (key, table)),
-        None => None,
-    };
-    let (app_token, table_id) = if let Some(pair) = table {
-        pair
-    } else {
-        (
+    let (app_token, table_id) = match id_field(selected) {
+        Some(table) => {
+            let token = match key(platform.app_slot())? {
+                Some(token) => token,
+                None => key("feishuAppToken")?.ok_or("当前平台缺少飞书多维表连接")?,
+            };
+            (token, table)
+        }
+        None => (
             key("feishuAppToken")?.ok_or("当前平台缺少飞书多维表连接")?,
             id_field(&feishu["tableId"]).ok_or("当前平台缺少飞书数据表编号")?,
-        )
+        ),
     };
     if !valid_id(&app_token) {
         return Err("飞书多维表连接格式无效".into());
@@ -866,6 +867,12 @@ fn fetch_page_data(
         ]});
     }
     let response = authorized_post(profile, &records_url, &body, transport, access)?;
+    if !input.status.is_empty() && response.data["code"].as_i64() == Some(1254018) {
+        return Err(format!(
+            "飞书记录读取失败（错误码 1254018：目标数据表缺少「{}」字段，或分表 Table ID / App Token 配置与目标表不匹配）",
+            input.platform.status_field()
+        ));
+    }
     ensure_success(&response, "飞书记录读取失败")?;
     Ok(response.data["data"].clone())
 }

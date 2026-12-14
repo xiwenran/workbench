@@ -21,6 +21,12 @@ pub(crate) struct Tools {
 }
 
 impl Tools {
+    pub(crate) fn load_from_paths(ffmpeg: PathBuf, ffprobe: PathBuf) -> Result<Self, String> {
+        let ffmpeg = verify_system_executable(&ffmpeg, "系统视频编码工具 ffmpeg")?;
+        let ffprobe = verify_system_executable(&ffprobe, "系统视频探测工具 ffprobe")?;
+        Ok(Self { ffmpeg, ffprobe })
+    }
+
     pub(crate) fn load(resources: &Path) -> Result<Self, Box<dyn Error>> {
         let resources = resources.canonicalize()?;
         let manifest: Value =
@@ -178,9 +184,24 @@ pub(crate) struct PublicationVideoProbe(Tools);
 
 impl PublicationVideoProbe {
     pub(crate) fn load(resources: &Path) -> Result<Self, &'static str> {
-        Tools::load(resources)
+        #[cfg(target_os = "linux")]
+        {
+            if let Ok(tools) = Tools::load(resources) {
+                return Ok(Self(tools));
+            }
+            return Tools::load_from_paths(
+                PathBuf::from("/usr/bin/ffmpeg"),
+                PathBuf::from("/usr/bin/ffprobe"),
+            )
             .map(Self)
-            .map_err(|_| "候选包的视频解析资源不可用")
+            .map_err(|_| "系统视频解析工具（/usr/bin/ffmpeg 或 /usr/bin/ffprobe）不可用");
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Tools::load(resources)
+                .map(Self)
+                .map_err(|_| "候选包的视频解析资源不可用")
+        }
     }
 
     pub(crate) fn check(&self, input: &Path) -> Result<PublicationVideoInfo, &'static str> {
@@ -706,4 +727,62 @@ fn publish_directory(
         fs::rename(staging.path().join(file), destination.join(file))?;
     }
     Ok(())
+}
+
+fn verify_system_executable(path: &Path, label: &str) -> Result<PathBuf, String> {
+    let meta = fs::metadata(path).map_err(|_| format!("{label}不存在：{}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{label}不是常规文件：{}", path.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return Err(format!("{label}不可执行：{}", path.display()));
+        }
+    }
+    Ok(path.to_path_buf())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn verify_system_video_tools() -> Result<(PathBuf, PathBuf), String> {
+    let tools = Tools::load_from_paths(
+        PathBuf::from("/usr/bin/ffmpeg"),
+        PathBuf::from("/usr/bin/ffprobe"),
+    )?;
+    Ok((tools.ffmpeg, tools.ffprobe))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_from_paths_validates_existence_and_executable_bits() {
+        let dir = tempfile::tempdir().unwrap();
+        let ffmpeg = dir.path().join("ffmpeg");
+        let ffprobe = dir.path().join("ffprobe");
+
+        assert!(Tools::load_from_paths(ffmpeg.clone(), ffprobe.clone()).is_err());
+
+        fs::write(&ffmpeg, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::write(&ffprobe, "#!/bin/sh\nexit 0\n").unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&ffmpeg, fs::Permissions::from_mode(0o644)).unwrap();
+            fs::set_permissions(&ffprobe, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(Tools::load_from_paths(ffmpeg.clone(), ffprobe.clone()).is_err());
+
+            fs::set_permissions(&ffmpeg, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(Tools::load_from_paths(ffmpeg.clone(), ffprobe.clone()).is_err());
+
+            fs::set_permissions(&ffprobe, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let loaded = Tools::load_from_paths(ffmpeg.clone(), ffprobe.clone()).unwrap();
+        assert_eq!(loaded.ffmpeg, ffmpeg);
+        assert_eq!(loaded.ffprobe, ffprobe);
+    }
 }

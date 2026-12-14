@@ -9,6 +9,7 @@ User=workbench-pub
 Group=workbench-pub
 UMask=0077
 Environment=TZ=Asia/Shanghai
+Environment=HOME=/var/lib/workbench-publish
 WorkingDirectory=/var/lib/workbench-publish
 ExecStart=/usr/local/bin/workbench-publish-server \
   --data-dir /var/lib/workbench-publish \

@@ -466,6 +466,21 @@ fn feishu_settings_round_trip_legacy_format_and_keep_entry_values_host_only() {
     let fallback = read_profile(&root, Platform::Douyin, &state).unwrap();
     assert_eq!(fallback.table_id, "tbl-default");
     assert_eq!(fallback.app_token, "fixture-default-table");
+
+    // 仅配置平台分表 tableId、未单设分表 appToken 时，应保留分表 tableId 并复用默认 feishuAppToken
+    let shared_base_fields = PublicFields {
+        app_id: "test-app".into(),
+        table_id: "tbl-default".into(),
+        wiki_url: String::new(),
+        xiaohongshu_table_id: "tbl-xhs".into(),
+        douyin_table_id: "tbl-douyin".into(),
+    };
+    workspace
+        .save_publishing_feishu_fields(&shared_base_fields.validated().unwrap())
+        .unwrap();
+    let shared_douyin = read_profile(&root, Platform::Douyin, &state).unwrap();
+    assert_eq!(shared_douyin.table_id, "tbl-douyin");
+    assert_eq!(shared_douyin.app_token, "fixture-default-table");
 }
 
 #[cfg(windows)]

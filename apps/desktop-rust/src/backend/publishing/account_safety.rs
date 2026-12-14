@@ -311,6 +311,13 @@ impl AccountLease {
     }
 }
 
+#[cfg(feature = "publish-server")]
+pub(in crate::backend) fn verify_ledger_home() -> Result<PathBuf, String> {
+    let home = current_user_home()?;
+    let _ = ledger_root(&home).map_err(|_| "原发布账本目录无法读取或创建")?;
+    Ok(home.join(".local/share/content-workbench/publishing"))
+}
+
 fn current_user_home() -> Result<PathBuf, String> {
     let path = crate::profile::system_home().map_err(|_| "无法核对系统用户目录，发布已停止")?;
     let inherited = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
