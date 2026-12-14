@@ -424,6 +424,10 @@ async fn route_api(
     if method == Method::GET && path == "/api/bootstrap" {
         return bootstrap_response(backend).await;
     }
+    if method == Method::GET && path == "/api/conversations/directories" {
+        // App.tsx 首屏并发读取工作目录列表，无头发布模式下仅返回只读空数组。
+        return json_response(StatusCode::OK, json!([]));
+    }
     if method == Method::GET && path == "/api/settings/integrations/zhifa" {
         return get_zhifa_settings(backend).await;
     }
@@ -435,6 +439,10 @@ async fn route_api(
     }
     if let Some(project) = publishing::route(&method, &path) {
         return publishing::handle(backend, project).await;
+    }
+    if method == Method::GET && path == "/api/zhifa/workspace-state" {
+        // 无头发布服务不做本地素材草稿导入，返回空草稿快照消除前端提示。
+        return json_response(StatusCode::OK, json!({ "revision": 0, "state": null }));
     }
     if method == Method::GET && path == "/api/zhifa/status" {
         return publishing::zhifa_status(backend, request.uri()).await;
@@ -584,7 +592,20 @@ async fn exchange_browser_session(
     let Some(token) = backend.credentials.exchange(code) else {
         return error(StatusCode::UNAUTHORIZED, "启动链接已过期或已使用，请重新签发");
     };
-    json_response(StatusCode::OK, json!({ "sessionToken": token }))
+    let cookie = format!(
+        "tuyan_session_{}={token}; HttpOnly; SameSite=Strict; Path=/",
+        backend.credentials.port
+    );
+    let payload = serde_json::to_vec(&json!({ "sessionToken": token }))
+        .unwrap_or_else(|_| b"{}".to_vec());
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("x-content-type-options", "nosniff")
+        .header(header::SET_COOKIE, cookie)
+        .body(full_body(payload))
+        .unwrap_or_else(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "响应构建失败"))
 }
 
 async fn bootstrap_response(backend: Arc<Backend>) -> Response<Body> {
@@ -601,6 +622,7 @@ async fn bootstrap_response(backend: Arc<Backend>) -> Response<Body> {
                 "workspaceName".into(),
                 json!(format!("发布主机 · {}", backend.host_label)),
             );
+            settings.insert("sidebarModules".into(), json!(["zhifa"]));
         }
         Ok(boot)
     })

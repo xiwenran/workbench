@@ -29,7 +29,7 @@ export async function initializeBrowserSession(): Promise<void> {
   if (code) {
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
     if (!/^[a-f0-9]{64}$/.test(code)) throw new Error("工作台启动链接无效，请重新启动。");
-    const response = await fetch("/browser-session", { method: "POST", credentials: "omit", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
+    const response = await fetch("/browser-session", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
     const result = await response.json();
     if (!response.ok || typeof result.sessionToken !== "string" || !result.sessionToken || result.sessionToken.length > 8192 || /[\x00-\x20\x7f]/.test(result.sessionToken)) {
       throw new Error("启动链接已过期或已使用，请重新启动。");

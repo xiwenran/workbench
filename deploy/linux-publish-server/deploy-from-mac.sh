@@ -29,7 +29,7 @@ echo "=== [1/2] 打包并传输最新源码与前端产物至 $TARGET ==="
     deploy/linux-publish-server \
     web/dist
 ) | ssh -i "$KEY_PATH" -o ConnectTimeout=10 "$TARGET" \
-  'set -euo pipefail; U="$(id -un)"; G="$(id -gn)"; sudo install -d -o "$U" -g "$G" /opt/workbench-publish/src /opt/workbench-publish/web-dist; rm -rf /opt/workbench-publish/src/apps /opt/workbench-publish/src/deploy /opt/workbench-publish/src/web; find /opt/workbench-publish/web-dist -mindepth 1 -delete; tar -xzf - -C /opt/workbench-publish/src; cp -r /opt/workbench-publish/src/web/dist/. /opt/workbench-publish/web-dist/'
+  'set -euo pipefail; U="$(id -un)"; G="$(id -gn)"; sudo install -d -o "$U" -g "$G" /opt/workbench-publish/src /opt/workbench-publish/web-dist; rm -rf /opt/workbench-publish/src/apps/desktop-rust/src /opt/workbench-publish/src/deploy /opt/workbench-publish/src/web; find /opt/workbench-publish/web-dist -mindepth 1 -delete; tar -xzf - -C /opt/workbench-publish/src; cp -r /opt/workbench-publish/src/web/dist/. /opt/workbench-publish/web-dist/'
 
 echo "=== [2/2] 在服务器执行编译、doctor 体检与 systemd 安装 ==="
 ssh -i "$KEY_PATH" -o ConnectTimeout=10 "$TARGET" \
