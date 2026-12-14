@@ -118,7 +118,7 @@ impl Encoder {
         } else {
             command.arg("-an");
         }
-        Tools::configure_h264(&mut command, use_videotoolbox, w, h, "20");
+        Tools::configure_h264(&mut command, use_videotoolbox, w, h, "23");
         let mut child = command
             .args([
                 "-frames:v",

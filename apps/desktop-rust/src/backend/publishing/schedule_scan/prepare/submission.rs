@@ -631,13 +631,63 @@ fn submit_inner(
                     }
                 };
                 if !materials.video_summary(platform, &key.record_id)?.1 {
-                    let loaded = match probe {
+                    let loaded = match probe.take() {
                         Some(loaded) => loaded,
                         None => crate::media::video::PublicationVideoProbe::load(
                             backend.engine.runtime.resources(),
                         )?,
                     };
                     extracted_cover = Some(loaded.extract_cover_jpeg(video_path)?);
+                    probe = Some(loaded);
+                }
+                const VIDEO_COMPRESS_THRESHOLD_BYTES: u64 = 24 * 1024 * 1024;
+                if bytes > VIDEO_COMPRESS_THRESHOLD_BYTES {
+                    let loaded = match probe.take() {
+                        Some(loaded) => Ok(loaded),
+                        None => crate::media::video::PublicationVideoProbe::load(
+                            backend.engine.runtime.resources(),
+                        ),
+                    };
+                    if let Ok(loaded) = loaded {
+                        if let Ok(temp_out) = tempfile::Builder::new()
+                            .prefix(".publishing-video-opt-")
+                            .suffix(".mp4")
+                            .tempfile_in(&backend.engine.app_data)
+                        {
+                            if let Ok(info) = loaded.compress_for_upload(video_path, temp_out.path()) {
+                                if let Ok(mut compressed_file) = std::fs::File::open(temp_out.path()) {
+                                    let compressed_bytes = compressed_file
+                                        .metadata()
+                                        .map(|m| m.len())
+                                        .unwrap_or(0);
+                                    if compressed_bytes > 0
+                                        && compressed_bytes.saturating_mul(100)
+                                            <= bytes.saturating_mul(85)
+                                    {
+                                        eprintln!(
+                                            "[publishing.video] compressed before upload: {:.1}MB -> {:.1}MB ({}x{})",
+                                            bytes as f64 / (1024.0 * 1024.0),
+                                            compressed_bytes as f64 / (1024.0 * 1024.0),
+                                            info.width,
+                                            info.height
+                                        );
+                                        let duration_ms =
+                                            (info.duration * 1000.0).round().max(1.0) as u64;
+                                        return sender.upload_video(
+                                            backend,
+                                            "video/mp4",
+                                            compressed_bytes,
+                                            duration_ms,
+                                            info.width,
+                                            info.height,
+                                            &mut compressed_file,
+                                            &current,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 sender.upload_video(
                     backend,

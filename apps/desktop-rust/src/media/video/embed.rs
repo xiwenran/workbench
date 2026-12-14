@@ -147,7 +147,7 @@ impl Worker {
                 "-c:a",
                 if info.audio_all_aac { "copy" } else { "aac" },
             ]);
-        Tools::configure_h264(&mut command, use_videotoolbox, w, h, "18");
+        Tools::configure_h264(&mut command, use_videotoolbox, w, h, "23");
         let mut child = command
             .args([
                 "-fps_mode",

@@ -412,7 +412,7 @@ fn encode(
             "-preset",
             "fast",
             "-crf",
-            "20",
+            "23",
             "-pix_fmt",
             "yuv420p",
         ])

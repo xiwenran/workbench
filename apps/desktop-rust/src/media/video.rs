@@ -130,20 +130,19 @@ impl Tools {
     ) {
         if use_videotoolbox {
             let max_dim = width.max(height);
-            let bitrate = if max_dim >= 3000 {
-                "20M"
-            } else if max_dim >= 2200 {
-                "14M"
+            // 采用硬件质量模式（VBR -q:v）替代原 8M~20M 固定高码率，静止页面自动降码率、翻页动效保锐度，体积可降约 50%
+            let quality = if max_dim >= 3000 {
+                "58"
             } else if max_dim >= 1400 {
-                "10M"
+                "55"
             } else {
-                "8M"
+                "52"
             };
             command.args([
                 "-c:v",
                 "h264_videotoolbox",
-                "-b:v",
-                bitrate,
+                "-q:v",
+                quality,
                 "-allow_sw",
                 "1",
                 "-pix_fmt",
@@ -286,6 +285,55 @@ impl PublicationVideoProbe {
             return Err("无法从视频提取默认封面");
         }
         Ok(bytes)
+    }
+
+    pub(crate) fn compress_for_upload(
+        &self,
+        input: &Path,
+        output: &Path,
+    ) -> Result<PublicationVideoInfo, &'static str> {
+        let mut command = self.0.command(&self.0.ffmpeg);
+        command
+            .args([
+                "-f",
+                "mov",
+                "-enable_drefs",
+                "0",
+                "-use_absolute_path",
+                "0",
+                "-i",
+            ])
+            .arg(input)
+            .args([
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a?",
+                "-vf",
+                "scale='if(gt(iw,ih),min(1920,iw),-2)':'if(gt(iw,ih),-2,min(1920,ih))'",
+                "-threads",
+                "2",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "24",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+                "-y",
+                "-f",
+                "mp4",
+            ])
+            .arg(output);
+        run(command).map_err(|_| "视频上传前压缩失败")?;
+        self.check(output)
     }
 }
 

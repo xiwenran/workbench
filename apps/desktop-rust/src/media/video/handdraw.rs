@@ -332,7 +332,7 @@ pub fn render_command(mut args: impl Iterator<Item = OsString>) -> Result<(), Bo
         .arg("-r")
         .arg(fps.to_string())
         .args([
-            "-i", "pipe:0", "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt",
+            "-i", "pipe:0", "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt",
             "yuv420p", "-f", "mp4",
         ])
         .arg(staging.path())
