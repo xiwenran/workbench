@@ -90,6 +90,66 @@ export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: s
       setNotice("已保存工作台中的知发设置。连接状态以检查结果为准。");
     });
   }
+  function accountPlatform(platformName: string): "xiaohongshu" | "douyin" | null {
+    const normalized = platformName.trim().toLowerCase();
+    if (normalized === "xiaohongshu" || platformName.includes("小红书")) return "xiaohongshu";
+    if (normalized === "douyin" || platformName.includes("抖音")) return "douyin";
+    return null;
+  }
+  function isAccountAuthorized(account: ZhifaAccounts["accounts"][number]): boolean {
+    const platform = accountPlatform(account.platformName);
+    const name = account.platformAccountName?.trim();
+    if (!platform || !name || !accounts) return false;
+    return accounts.authorization[platform].includes(name);
+  }
+  async function toggleAccountAuthorization(account: ZhifaAccounts["accounts"][number], enabled: boolean) {
+    if (!projectId || !accounts) return;
+    const platform = accountPlatform(account.platformName);
+    const name = account.platformAccountName?.trim();
+    if (!platform || !name) return;
+    const current = accounts.authorization[platform];
+    const next = enabled
+      ? Array.from(new Set([...current, name]))
+      : current.filter((item) => item !== name);
+    await act(async () => {
+      const authorization = await api.authorizeZhifaAccounts(projectId, platform, next);
+      setAccounts({ ...accounts, authorization });
+      setNotice(enabled ? `已授权「${name}」自动发布。` : `已取消「${name}」的自动发布授权。`);
+    });
+  }
+  async function authorizeAllAccounts() {
+    if (!projectId || !accounts) return;
+    const grouped: Record<"xiaohongshu" | "douyin", string[]> = { xiaohongshu: [], douyin: [] };
+    const counts: Record<"xiaohongshu" | "douyin", Map<string, number>> = {
+      xiaohongshu: new Map(),
+      douyin: new Map(),
+    };
+    for (const account of accounts.accounts) {
+      const platform = accountPlatform(account.platformName);
+      const name = account.platformAccountName?.trim();
+      if (!platform || !name) continue;
+      counts[platform].set(name, (counts[platform].get(name) ?? 0) + 1);
+    }
+    for (const account of accounts.accounts) {
+      const platform = accountPlatform(account.platformName);
+      const name = account.platformAccountName?.trim();
+      if (!platform || !name || account.frozen || account.operable === false) continue;
+      if (counts[platform].get(name) === 1 && !grouped[platform].includes(name)) {
+        grouped[platform].push(name);
+      }
+    }
+    await act(async () => {
+      let latest = accounts.authorization;
+      for (const platform of ["xiaohongshu", "douyin"] as const) {
+        if (grouped[platform].length) {
+          latest = await api.authorizeZhifaAccounts(projectId, platform, grouped[platform]);
+        }
+      }
+      setAccounts({ ...accounts, authorization: latest });
+      const total = latest.xiaohongshu.length + latest.douyin.length;
+      setNotice(`已授权全部可用账号（共 ${total} 个），请回到发布排期点击刷新。`);
+    });
+  }
   async function saveNativeSchedule(change: Parameters<typeof api.saveNativeZhifaSchedule>[1], revision: string) {
     if (!projectId || !revision) return;
     await act(async () => {
@@ -259,11 +319,15 @@ export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: s
       <div className="zf-foot"><button type="button" disabled={busy || !projectId} title={!projectId ? "先在项目管理中选择项目" : undefined} onClick={() => void checkConnection("feishu")}>检查飞书连接</button><button type="button" className="zf-primary" disabled={busy} onClick={() => void save("feishu", { feishu: { appId: settings.feishu.appId, tableId: settings.feishu.tableId, wikiUrl: settings.feishu.wikiUrl, tables: { xiaohongshu: { tableId: settings.feishu.tables.xiaohongshu.tableId }, douyin: { tableId: settings.feishu.tables.douyin.tableId } } } })}>保存飞书配置</button></div>
     </section>}
     {part === "accounts" ? <section className="settings-card zf-settings-card"><h3>蚁小二账号</h3>
-      <div className="zf-row"><span className="zf-row__label">已连接账号</span><div className="zf-row__control"><span className="zf-row__value">{accountsLoading ? "正在读取…" : accounts ? `${accounts.accounts.length} 个` : "未取得账号列表"}</span><button type="button" disabled={busy || accountsLoading || !projectId} onClick={() => setAccountRevision(value => value + 1)}>刷新</button></div></div>
+      <div className="zf-row"><span className="zf-row__label">已连接账号</span><div className="zf-row__control"><span className="zf-row__value">{accountsLoading ? "正在读取…" : accounts ? `${accounts.accounts.length} 个 · 已授权 ${accounts.authorization.xiaohongshu.length + accounts.authorization.douyin.length} 个` : "未取得账号列表"}</span>{accounts && accounts.accounts.length > 0 && <button type="button" className="zf-primary" disabled={busy || accountsLoading || !projectId} onClick={() => void authorizeAllAccounts()}>授权全部可用账号</button>}<button type="button" disabled={busy || accountsLoading || !projectId} onClick={() => setAccountRevision(value => value + 1)}>刷新</button></div></div>
       {accountsError && <p role="alert" className="zf-feedback zf-error">{accountsError}</p>}
       {!projectId && <p className="sc__alert">发布工作区尚未准备好，请重新打开设置。</p>}
       {accounts && !accounts.accounts.length && <p className="sc__hint">蚁小二当前没有返回账号，请检查连接设置。</p>}
-      {accounts?.accounts.map(account => <div className="zf-row" key={account.id}><span className="zf-row__label">{account.platformAccountName || account.id}</span><div className="zf-row__control"><span>{account.platformName}</span>{account.frozen && <span className="zf-tag is-warn">已冻结</span>}{account.operable === false && <span className="zf-tag is-warn">暂不可操作</span>}</div></div>)}
+      {accounts?.accounts.map(account => {
+        const authorized = isAccountAuthorized(account);
+        const canAuthorize = Boolean(projectId && accountPlatform(account.platformName) && account.platformAccountName?.trim());
+        return <div className="zf-row" key={account.id}><span className="zf-row__label">{account.platformAccountName || account.id}</span><div className="zf-row__control"><span>{account.platformName}</span>{account.frozen && <span className="zf-tag is-warn">已冻结</span>}{account.operable === false && <span className="zf-tag is-warn">暂不可操作</span>}{canAuthorize && <label className="sc-switch" title={authorized ? "已授权自动发布，点击取消" : "点击授权该账号自动发布"}><input type="checkbox" role="switch" aria-label={`授权 ${account.platformAccountName || account.id}`} checked={authorized} disabled={busy || accountsLoading} onChange={(event) => void toggleAccountAuthorization(account, event.target.checked)} /><span className="sc-switch__track" /></label>}</div></div>;
+      })}
       {hostSwitch}
     </section> : <>
     {show("accounts") && <><section className="settings-card zf-settings-card"><h3>账号连接状态</h3><dl className="zf-meta"><dt>账号总数</dt><dd>{accounts?.accounts.length ?? "—"}</dd><dt>知发账号范围</dt><dd>{accounts ? accounts.authorization.xiaohongshu.length + accounts.authorization.douyin.length : "—"}</dd></dl><button type="button" disabled={busy || !projectId} onClick={() => projectId && void act(async () => { setAccounts(await api.listZhifaAccounts(projectId)); setNotice("账号状态已刷新，未更改授权。"); })}>刷新账号状态</button></section></>}
