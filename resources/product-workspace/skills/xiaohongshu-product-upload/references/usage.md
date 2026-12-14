@@ -172,9 +172,10 @@ python scripts/upload.py update --workdir /本人的商品工作目录 --config 
 # 获准后，对已有正式商品应用并提交审核
 python scripts/upload.py update --workdir /本人的商品工作目录 --config config.json --sections delivery --apply --submit-review --writeback
 
-# 新建：从本人已确认模板准备并保存草稿，首次正式提交在千帆完成
+# 新建：从本人已确认模板准备并保存草稿；获本人明确授权后可追加 --submit 直接提交商品并回读正式ID与SKU ID
 python scripts/upload.py create --workdir /本人的商品工作目录 --config config.json prepare
 python scripts/upload.py create --workdir /本人的商品工作目录 --config config.json run --save-draft
+python scripts/upload.py create --workdir /本人的商品工作目录 --config config.json run --save-draft --submit
 
 # 新增规格：计划阶段只核对，commit才提交
 python scripts/upload.py sku --workdir /本人的商品工作目录 --config config.json --sku-record 本人的新规格记录ID --delivery-status ready --mode plan

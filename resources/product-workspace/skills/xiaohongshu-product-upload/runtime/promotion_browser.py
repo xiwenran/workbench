@@ -54,7 +54,7 @@ class PromotionBrowser:
 
     def shop(self):
         assert_page_session(self.page)
-        expect(self.page.get_by_text(self.config['shop_name'],exact=True)).to_be_visible()
+        expect(self.page.get_by_text(self.config['shop_name'],exact=True)).to_be_visible(timeout=20000)
 
     def guard_scope(self,plan):
         expected=self.config.get('product_id') or self.config.get('submitted_product_id')
@@ -160,7 +160,11 @@ class PromotionBrowser:
                 raise RuntimeError('选品列表未找到全部指定SKU：'+','.join(sorted(remaining)))
             self.page.wait_for_timeout(100)
         button=self.page.get_by_role('button',name=re.compile(r'^\s*确认选择\s*\('+str(len(changes))+r'\)\s*$'))
-        expect(button).to_have_count(1);button.click()
+        expect(button).to_have_count(1)
+        try:
+            button.click(timeout=5000)
+        except Exception:
+            button.evaluate('(el)=>el.click()')
 
     def _price_input(self,product_id,sku_id):
         wrapper=self.page.locator('[name='+json.dumps(product_id+'_'+sku_id)+']')
@@ -214,10 +218,8 @@ class PromotionBrowser:
         wanted={c['platform_sku_id'] for c in plan['changes']}
         if not wanted:return {}
         viewport=self._pricing_viewport(plan['product_id'])
-        viewport.evaluate('(e)=>{e.scrollTop=0}')
         values={}
-        for _ in range(150):
-            self.page.wait_for_timeout(80)
+        def scan_rows():
             rows=viewport.evaluate('''e=>[...e.querySelectorAll('tr')].map(r=>({
                 sku:r.innerText.match(/规格ID：([a-f0-9]{24})/)?.[1],
                 product:r.innerText.match(/商品ID：([a-f0-9]{24})/)?.[1],
@@ -229,17 +231,42 @@ class PromotionBrowser:
                     if row['sku'] in values and values[row['sku']]!=value:
                         raise RuntimeError('核对期间促销价发生变化')
                     values[row['sku']]=value
-            if set(values)==wanted:return values
-            movement=viewport.evaluate('(e)=>{let old=e.scrollTop;e.scrollTop+=e.clientHeight*.6;return {old,now:e.scrollTop}}')
-            if movement['old']==movement['now']:break
+        # 第 1 轮：从顶到底；如因虚拟列表渲染延迟仍有缺失，第 2 轮从底到顶补扫
+        for direction in (1, -1):
+            if direction == 1:
+                viewport.evaluate('(e)=>{e.scrollTop=0;e.dispatchEvent(new Event("scroll"))}')
+            else:
+                viewport.evaluate('(e)=>{e.scrollTop=e.scrollHeight;e.dispatchEvent(new Event("scroll"))}')
+            self.page.wait_for_timeout(250)
+            for _ in range(240):
+                self.page.wait_for_timeout(120)
+                scan_rows()
+                if set(values)==wanted:return values
+                movement=viewport.evaluate(
+                    '(e,d)=>{const old=e.scrollTop;const step=Math.max(100,Math.min(180,e.clientHeight*.35));e.scrollTop=old+d*step;e.dispatchEvent(new Event("scroll"));return {old,now:e.scrollTop}}',
+                    direction
+                )
+                if movement['old']==movement['now']:
+                    self.page.wait_for_timeout(200)
+                    scan_rows()
+                    if set(values)==wanted:return values
+                    break
         raise RuntimeError('促销价回读不完整，不能把未渲染规格当作已核对')
+
+    def _safe_screenshot(self, filename):
+        try:
+            self.page.screenshot(path=str(self.run/filename), full_page=False, timeout=5000)
+        except Exception as error:
+            atomic_json(self.run/(filename.replace('.png', '')+'-screenshot-status.json'),
+                        {'status':'unavailable','reason':str(error)[:500]})
 
     def fill(self,plan):
         self.guard_scope(plan);self.active_plan=plan
         self._pricing_scroller=None
+        self.page.set_viewport_size({'width': 1600, 'height': 1100})
         activity_id=plan.get('activity_id')
         self.page.goto(BASE+('edit/'+activity_id if activity_id else 'create'));self.shop()
-        self.page.screenshot(path=str(self.run/'before-fill.png'),full_page=True)
+        self._safe_screenshot('before-fill.png')
         if not identity_url(self.page.url,activity_id,not bool(activity_id)):raise RuntimeError('活动编辑页身份不符')
         if not activity_id:
             name=plan.get('activity_name') or ('英语读后续写专题特价-'+self.run.name[-12:])
@@ -274,7 +301,7 @@ class PromotionBrowser:
             target.fill(change['promo_price']);target.blur()
             if money(target.input_value())!=money(change['promo_price']):raise RuntimeError('促销价填写回读不符')
         form=self.read_form(plan);atomic_json(self.run/'filled-form.json',form)
-        self.page.screenshot(path=str(self.run/'after-fill.png'),full_page=True)
+        self._safe_screenshot('after-fill.png')
 
     def read_form(self,plan):
         self.shop();dates=self.page.locator('.d-daterangepicker-content input')

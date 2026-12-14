@@ -144,6 +144,7 @@ def plan_promotion(product, skus, targets=None, joined=None, now=None):
                             kind=sku['kind'], price=sku['price'], promo_price=sku['promo_price']))
     # 依赖不齐时保留候选变化供审阅，执行端必须检查 status。
     return dict(status='blocked' if dependencies else 'planned', activity_id=activity_id,
+                activity_name=product.get('activity_name'),
                 product_id=product_id, targets=list(targets), changes=changes,
                 dependencies=dependencies, activity=activity, pricing=pricing, preserved=preserved,
                 ready_skus=[s for s in actionable if s['platform_sku_id']],

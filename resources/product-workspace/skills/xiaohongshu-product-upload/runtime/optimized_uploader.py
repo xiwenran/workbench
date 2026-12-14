@@ -1,4 +1,4 @@
-"""按素材唯一名选择图片、批量填共用值；仅创建／修改草稿，不提交商品。"""
+"""按素材唯一名选择图片、批量填共用值；默认创建／修改草稿，显式传 --submit 时可首次正式提交商品。"""
 import argparse
 from copy import deepcopy
 from collections import Counter
@@ -1266,11 +1266,192 @@ def _reopen_saved_draft(page, config, data, items, cache, evidence, report, star
                              'run_id': report['run_id']})
 
 
+def _parse_formal_render(render_payload):
+    """解析正式商品页 /product/publish_render 响应，提取正式 itemId、freeReturn 与全部 SKU 映射。"""
+    payload = render_payload.get('data')
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+    detail = ((payload or {}).get('product') or {}).get('productDetail') or {}
+    item = detail.get('item') or {}
+    skus_raw = detail.get('skuList') or detail.get('skuData') or detail.get('skus') or []
+    sku_map = {}
+    for sku in skus_raw:
+        sid = sku.get('skuId') or sku.get('id')
+        name = None
+        for v in (sku.get('skuVariantInfos') or sku.get('variants') or []):
+            val = v.get('variantValue') or v.get('attributeValue') or v.get('value')
+            if val:
+                name = val
+                break
+        if not name:
+            name = sku.get('name') or sku.get('specName')
+        if sid and name:
+            sku_map[name] = sid
+    return {
+        'item_id': item.get('itemId') or item.get('id'),
+        'name': item.get('itemName') or item.get('name'),
+        'free_return': item.get('freeReturn'),
+        'sku_count': len(sku_map),
+        'sku_map': sku_map,
+    }
+
+
+def _resolve_formal_item_id(page, expected_title, submit_started_ms):
+    """通过官方商品列表页 /app-item/list/all 的 search_item_v2 响应解析异步建品生成的正式 item_id。"""
+    for _ in range(5):
+        found = []
+
+        def on_resp(resp):
+            try:
+                if urllib.parse.urlsplit(resp.url).path.endswith('/product/search_item_v2') and resp.status == 200:
+                    body = resp.json()
+                    if isinstance(body, dict) and body.get('success'):
+                        for it in ((body.get('data') or {}).get('items') or []):
+                            if it.get('item_name') == expected_title and not it.get('deleted'):
+                                found.append(it)
+            except Exception:
+                pass
+
+        page.on('response', on_resp)
+        try:
+            page.goto('https://ark.xiaohongshu.com/app-item/list/all', wait_until='domcontentloaded', timeout=30000)
+            page.wait_for_timeout(3500)
+        finally:
+            page.remove_listener('response', on_resp)
+
+        recent = [it for it in found if (it.get('create_time') or 0) >= submit_started_ms - 60000]
+        candidates = recent or found
+        if candidates:
+            candidates.sort(key=lambda x: x.get('create_time') or 0, reverse=True)
+            item_id = candidates[0].get('item_id')
+            if item_id:
+                return item_id
+        time.sleep(4)
+    return None
+
+
+def submit_new_product(page, config, config_path, data, evidence, report):
+    """在明确授权（--submit）下首次提交新建商品，并回读正式商品页核验售后设置与全部正式 SKU ID。"""
+    with operation('write', 'submit_new_product', count=1):
+        report.update(submit_attempted=True)
+        invalidate_persisted_product(page)
+        try:
+            started = _submit_new_product(page, config, config_path, data, evidence, report)
+        finally:
+            invalidate_persisted_product(page)
+        return started
+
+
+def _submit_new_product(page, config, config_path, data, evidence, report):
+    ledger_path = draft_ledger(config)
+    identity = {'product_record': config['product_record'], 'window_id': config['window_id']}
+    # 提交前强制重新对齐「手工上架」与「七天无理由」，防止草稿重开界面默认勾选覆盖。
+    set_services(page, data)
+    verify_services(page, data)
+    errors = page.get_by_text(re.compile(r'^\d+ 项必填$|^错误项'))
+    if errors.count():
+        raise RuntimeError('提交前页面存在错误提示：' + str(errors.all_inner_texts()))
+    write_json(ledger_path, {**identity, 'status': 'submit_attempted', 'editor_url': page.url,
+                             'run_id': report['run_id']})
+    started = time.monotonic()
+    submit_started_ms = int(time.time() * 1000)
+    captured = []
+
+    def on_response(resp):
+        try:
+            if resp.request.method in ('POST', 'PUT', 'PATCH'):
+                path = urllib.parse.urlsplit(resp.url).path
+                if any(k in path.lower() for k in ('product', 'item', 'good', 'publish', 'create', 'submit')):
+                    try:
+                        body = resp.json()
+                    except Exception:
+                        body = resp.text()[:500]
+                    captured.append({'path': path, 'status': resp.status, 'body': body})
+        except Exception:
+            pass
+
+    page.on('response', on_response)
+    try:
+        button = page.get_by_role('button', name='提交商品', exact=True)
+        expect(button).to_have_count(1)
+        expect(button).to_be_enabled()
+        button.click()
+        deadline = time.time() + 35
+        success_url = None
+        while time.time() < deadline:
+            cur = page.url or ''
+            if '/app-item/good/success' in cur:
+                success_url = cur
+                break
+            for btn_txt in ('确认提交', '继续提交', '确定提交'):
+                confirm = page.get_by_role('button', name=btn_txt, exact=True)
+                if confirm.count() and confirm.first.is_visible():
+                    confirm.first.click()
+                    time.sleep(1)
+            time.sleep(0.5)
+    finally:
+        page.remove_listener('response', on_response)
+
+    task_id = None
+    for item in captured:
+        if item['path'].endswith('/product/batch_create_item') and isinstance(item.get('body'), dict):
+            if not item['body'].get('success') or item['body'].get('code') not in (0, 200):
+                write_json(evidence / ('submit-response-' + report['run_id'] + '.json'),
+                           {'final_url': page.url, 'captured': captured})
+                write_json(ledger_path, {**identity, 'status': 'submit_rejected',
+                                         'message': item['body'].get('msg'), 'run_id': report['run_id']})
+                raise RuntimeError('商品提交返回失败，已记录响应；停止重复点击')
+            task_id = (item['body'].get('data') or {}).get('taskId')
+
+    write_json(evidence / ('submit-response-' + report['run_id'] + '.json'),
+               {'final_url': page.url, 'task_id': task_id, 'captured': captured})
+    if not success_url and not task_id:
+        raise RuntimeError('商品提交结果未知（未跳转成功页且未返回 taskId）；已停止重试并保留响应')
+
+    time.sleep(3)
+    with operation('read', 'verify_submitted_product', recovery=True):
+        product_id = _resolve_formal_item_id(page, data['title'], submit_started_ms)
+        if not product_id:
+            write_json(ledger_path, {**identity, 'status': 'submitted_needs_readback',
+                                     'task_id': task_id, 'run_id': report['run_id']})
+            raise RuntimeError('商品已提交受理，但列表暂未查到正式商品 ID；禁止重复提交，请人工核查')
+        formal_url = 'https://ark.xiaohongshu.com/app-item/good/edit/' + product_id
+        with page.expect_response(lambda r: urllib.parse.urlsplit(r.url).path.endswith('/product/publish_render'),
+                                  timeout=30000) as rendered:
+            page.goto(formal_url, wait_until='domcontentloaded')
+        formal_payload = rendered.value.json()
+        if not formal_payload.get('success'):
+            raise RuntimeError('正式商品页回读失败')
+        parsed = _parse_formal_render(formal_payload)
+        if data.get('settings', {}).get('seven_day_returns') is False and parsed['free_return'] != 2:
+            raise RuntimeError('提交后后台七天无理由设置不是不支持')
+        expected_names = {s['name'] for s in data['skus']}
+        if set(parsed['sku_map']) != expected_names:
+            raise RuntimeError('提交后正式商品规格集合与输入不符')
+        final_id = parsed['item_id'] or product_id
+        config['product_id'] = final_id
+        config['submitted_product_id'] = final_id
+        write_json(config_path, config)
+        write_json(ledger_path, {**identity, 'status': 'submitted_and_verified', 'product_id': final_id,
+                                 'task_id': task_id, 'run_id': report['run_id']})
+        report.update(
+            submitted=True,
+            product_id=final_id,
+            task_id=task_id,
+            formal_url='https://ark.xiaohongshu.com/app-item/good/edit/' + final_id,
+            formal_sku_map=parsed['sku_map'],
+            stored_free_return_code=parsed['free_return'],
+            submit_seconds=round(time.monotonic() - started, 2),
+        )
+    return started
+
+
 def _legacy_main():
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['prepare', 'fill', 'run'])
     parser.add_argument('--config', default='optimized-config.json')
     parser.add_argument('--save-draft', action='store_true')
+    parser.add_argument('--submit', action='store_true', help='获本人明确授权后首次正式提交新商品并回读正式商品ID与SKU ID')
     parser.add_argument('--no-spec-images', action='store_true', help='无规格图模式：关闭千帆添加规格图开关，不上传或校验规格图')
     args = parser.parse_args()
     config_path = ROOT / args.config
@@ -1386,10 +1567,14 @@ def _legacy_main():
             if args.save_draft:
                 write_json(report_path, report)
                 save_draft(page, config, config_path, data, items, cache, evidence, report)
+            if args.submit:
+                write_json(report_path, report)
+                submit_new_product(page, config, config_path, data, evidence, report)
             report['elapsed_seconds'] = round(time.monotonic() - started, 2)
             write_json(report_path, report)
             write_json(evidence / 'latest.json', report)
-            log('optimized_finished', report=str(report_path), fill_seconds=report['fill_seconds'], submitted=False)
+            log('optimized_finished', report=str(report_path), fill_seconds=report['fill_seconds'],
+                submitted=bool(report.get('submitted')))
         except Exception as error:
             report['error'] = 'product-step-result-unknown'
             report['error_class'] = type(error).__name__ if type(error).__name__ in ('RuntimeError', 'ValueError', 'TimeoutError', 'ControlStop') else 'OperationError'

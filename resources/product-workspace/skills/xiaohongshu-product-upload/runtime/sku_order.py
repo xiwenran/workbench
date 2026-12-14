@@ -30,15 +30,42 @@ def _images(page,ui):
     })).filter(r=>r.name)''')}
 
 
+def spec_names(page):
+    return [name for name in page.get_by_placeholder('请输入规格值', exact=True).evaluate_all('es=>es.map(e=>e.value)') if name]
+
+
+def ordered_names(names):
+    def rank(name):
+        if any(k in name for k in ('全部打包', '全科打包', '全打包', '全部期末评语打包', '6单元打包', '全部打包')):
+            return 0
+        if '打包' in name or '合集' in name:
+            return 1
+        return 2
+    return sorted(names, key=rank)
+
+
+def verify_spec_order(page, expected):
+    target = expected.get('after') if isinstance(expected, dict) else list(expected)
+    actual = spec_names(page)
+    if actual != target:
+        raise RuntimeError('草稿重开后规格顺序与预期不符')
+    return actual
+
+
 def apply_spec_order(page,records,evidence):
     import optimized_uploader as ui
     from playwright.sync_api import expect
-    names=[name for name in page.get_by_placeholder('请输入规格值',exact=True).evaluate_all('es=>es.map(e=>e.value)') if name]
-    by_name={item['name']:item for item in records}
-    if len(by_name)!=len(records) or len(set(names))!=len(names) or set(names)!=set(by_name):
-        raise RuntimeError('排序资料与当前页面规格不一致，不猜测归属')
-    # 同价以当前页面顺序为准，不采用飞书返回顺序。
-    desired=[item['name'] for item in order_specs([by_name[name] for name in names])]
+    names=spec_names(page)
+    if records and isinstance(records[0], str):
+        if len(set(records))!=len(records) or len(set(names))!=len(names) or set(names)!=set(records):
+            raise RuntimeError('排序资料与当前页面规格不一致，不猜测归属')
+        desired=list(records)
+    else:
+        by_name={item['name']:item for item in records}
+        if len(by_name)!=len(records) or len(set(names))!=len(names) or set(names)!=set(by_name):
+            raise RuntimeError('排序资料与当前页面规格不一致，不猜测归属')
+        # 同价以当前页面顺序为准，不采用飞书返回顺序。
+        desired=[item['name'] for item in order_specs([by_name[name] for name in names])]
     before_images=_images(page,ui)
     modal=page.locator('.d-modal:visible').filter(has_text='调整顺序')
     if not modal.count():page.get_by_text('规格值排序',exact=True).click()
