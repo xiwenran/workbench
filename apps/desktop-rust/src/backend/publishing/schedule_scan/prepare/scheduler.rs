@@ -40,6 +40,8 @@ const PRE_DOWNLOAD_LEAD_MS: i64 = 30 * 60 * 1000;
 const INITIAL_FOLLOWUP_MS: i64 = 20_000;
 const PENDING_FOLLOWUP_MS: i64 = 30_000;
 const MAX_FOLLOWUP_FAILURES: u8 = 3;
+const MAX_UPLOAD_RETRIES: u8 = 3;
+const UPLOAD_RETRY_BASE_MS: i64 = 120_000;
 const MAX_CONSECUTIVE_FOLLOWUPS: u8 = 3;
 const TERMINAL_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const MAX_TERMINAL_JOBS: usize = 200;
@@ -62,6 +64,11 @@ fn is_obsolete_feishu_snapshot(message: &str) -> bool {
     OBSOLETE_FEISHU_REASONS
         .iter()
         .any(|pattern| message.contains(pattern))
+}
+
+fn is_pre_submit_upload_failure(message: &str) -> bool {
+    matches!(message, "素材上传未完成" | "素材上传未取得结果")
+        || message.contains("尚未提交发布任务")
 }
 
 pub(super) fn close_obsolete_reviews(app_data: &Path, project: &str) -> Result<usize, String> {
@@ -1197,9 +1204,13 @@ fn execute_job(
     // Feishu may change after the initial read, including while preparing the upload.
     // Do not put a submitted or uncertain attempt back into the dispatch queue.
     let verified_change = result.is_err() && discovery::changed(backend, &running) == Ok(true);
+    let pre_submit_upload_failed = result
+        .as_ref()
+        .err()
+        .is_some_and(|error| is_pre_submit_upload_failure(error));
     let may_have_sent = match &result {
         Ok(response) => response["receipt"]["state"] != "failed_confirmed",
-        Err(_) => !verified_change,
+        Err(_) => !verified_change && !pre_submit_upload_failed,
     };
     if let Some(reservation) = reservation {
         reservation.finish(app_data, dir, may_have_sent, now_ms())?;
@@ -1213,6 +1224,9 @@ fn execute_job(
         Err(error) if is_obsolete_feishu_snapshot(&error) => transition(
             app_data, &running, Phase::Cancelled, now_ms(), OBSOLETE_FEISHU_CLOSED_MESSAGE,
         ),
+        Err(error) if pre_submit_upload_failed => {
+            retry_pre_submit_upload(app_data, &running, Phase::Queued, &error, now_ms())
+        }
         Err(error) => {
             if let Err(log_error) = schedule_log(app_data, &job.approval.project_id, "warn",
                 format!("《{}》提交状态待核对：{error}", job.title))
@@ -1319,8 +1333,15 @@ fn recover_job(backend: &Backend, dir: &Dir, job: &Job, guard: &impl Fn() -> Res
             cadence::Decision::Wait(until) => { delayed.set(Some(until)); Err("等待账号发布间隔".into()) }
         }
     });
+    let pre_submit_upload_failed = result
+        .as_ref()
+        .err()
+        .is_some_and(|error| is_pre_submit_upload_failure(error));
     if let Some(lease) = reservation.into_inner() {
-        let may_have_sent = result.as_ref().map_or(true, |reply| reply["receipt"]["state"] != "failed_confirmed");
+        let may_have_sent = match &result {
+            Ok(reply) => reply["receipt"]["state"] != "failed_confirmed",
+            Err(_) => !pre_submit_upload_failed,
+        };
         lease.finish(app, dir, may_have_sent, now_ms())?;
     }
     if let Some(until) = delayed.get() {
@@ -1331,6 +1352,9 @@ fn recover_job(backend: &Backend, dir: &Dir, job: &Job, guard: &impl Fn() -> Res
         Err(error) if is_obsolete_feishu_snapshot(&error) => transition(
             app, &running, Phase::Cancelled, now_ms(), OBSOLETE_FEISHU_CLOSED_MESSAGE,
         ),
+        Err(error) if pre_submit_upload_failed => {
+            retry_pre_submit_upload(app, &running, Phase::RetryQueued, &error, now_ms())
+        }
         Err(error) => transition(app, &running, Phase::Review, now_ms(), &error),
     }
 }
@@ -1518,6 +1542,32 @@ fn retry_followup(backend: &Backend, original: &Job, message: &str) -> Result<()
     })
 }
 
+fn retry_pre_submit_upload(
+    app_data: &Path,
+    original: &Job,
+    return_phase: Phase,
+    message: &str,
+    now: i64,
+) -> Result<(), String> {
+    update_job(app_data, original, |job| {
+        job.followup_failures = job.followup_failures.saturating_add(1);
+        if job.followup_failures <= MAX_UPLOAD_RETRIES {
+            let shift = job.followup_failures.saturating_sub(1).min(MAX_UPLOAD_RETRIES - 1);
+            let delay = UPLOAD_RETRY_BASE_MS * (1i64 << shift);
+            job.set_phase(return_phase, now);
+            job.next_at = now + delay;
+            job.message = format!(
+                "素材上传网络波动，等待第 {} 次自动重传：{message}",
+                job.followup_failures
+            );
+        } else {
+            job.set_phase(Phase::Review, now);
+            job.next_at = now;
+            job.message = format!("素材连续重传 {MAX_UPLOAD_RETRIES} 次仍未完成：{message}");
+        }
+    })
+}
+
 fn transition(
     app_data: &Path,
     original: &Job,
@@ -1529,7 +1579,9 @@ fn transition(
         current.set_phase(phase, now_ms());
         current.next_at = next_at;
         current.message = message.into();
-        current.followup_failures = 0;
+        if phase != Phase::Running {
+            current.followup_failures = 0;
+        }
     })
 }
 
@@ -2546,4 +2598,69 @@ fn compute_sleep_secs_clamps_to_next_future_deadline() {
         logs: Vec::new(),
     };
     assert_eq!(compute_sleep_secs(&q_blocked, now), 15);
+}
+
+#[cfg(test)]
+#[test]
+fn pre_submit_upload_failure_auto_retries_three_times_then_reviews() {
+    assert!(is_pre_submit_upload_failure("素材上传未完成"));
+    assert!(is_pre_submit_upload_failure("蚁小二图片上传中断（连接错误 28），尚未提交发布任务"));
+    assert!(!is_pre_submit_upload_failure("蚁小二提交结果待核对（HTTP 403，业务错误码 403）"));
+    assert!(!is_pre_submit_upload_failure("原回执待核对"));
+
+    let temp = tempfile::tempdir().unwrap();
+    let app_data = dunce::canonicalize(temp.path()).unwrap();
+    let project = Uuid::new_v4().to_string();
+    let job_id = Uuid::new_v4().to_string();
+    let approval = Submit {
+        project_id: project.clone(),
+        id: Uuid::new_v4().to_string(),
+        record_id: "recUploadRetry".into(),
+        platform: "xiaohongshu".into(),
+        dispatch_fingerprint: Some("a".repeat(64)),
+        confirmed: Some(true),
+        approved_music: None,
+    };
+    let initial = Job {
+        id: job_id.clone(),
+        approval: approval.clone(),
+        account: "测试账号".into(),
+        title: "上传重传单测".into(),
+        due_at: 1_780_000_000_000,
+        next_at: 1_780_000_000_000,
+        phase: Phase::Queued,
+        message: "等待发布".into(),
+        followup_failures: 0,
+        manual_override: false,
+        revision_cancelled: false,
+        finished_at: None,
+    };
+    edit_queue(&app_data, |queue| {
+        queue.jobs.insert(job_id.clone(), initial);
+        Ok(((), true))
+    })
+    .unwrap();
+
+    for expected_attempt in 1..=3u8 {
+        let live = read_queue(&app_data).unwrap().1.jobs.remove(&job_id).unwrap();
+        assert_eq!(live.phase, Phase::Queued);
+        transition(&app_data, &live, Phase::Running, 1_780_000_100_000, "正在执行原排期").unwrap();
+        let running = read_queue(&app_data).unwrap().1.jobs.remove(&job_id).unwrap();
+        assert_eq!(running.followup_failures, expected_attempt - 1);
+        let now = 1_780_000_200_000;
+        retry_pre_submit_upload(&app_data, &running, Phase::Queued, "素材上传未完成", now).unwrap();
+        let after = read_queue(&app_data).unwrap().1.jobs.remove(&job_id).unwrap();
+        assert_eq!(after.phase, Phase::Queued);
+        assert_eq!(after.followup_failures, expected_attempt);
+        assert_eq!(after.next_at, now + UPLOAD_RETRY_BASE_MS * (1i64 << (expected_attempt - 1)));
+    }
+
+    // 第 4 次失败才落入 Review 交人工核对
+    let live = read_queue(&app_data).unwrap().1.jobs.remove(&job_id).unwrap();
+    transition(&app_data, &live, Phase::Running, 1_780_000_300_000, "正在执行原排期").unwrap();
+    let running = read_queue(&app_data).unwrap().1.jobs.remove(&job_id).unwrap();
+    retry_pre_submit_upload(&app_data, &running, Phase::Queued, "素材上传未完成", 1_780_000_400_000).unwrap();
+    let final_job = read_queue(&app_data).unwrap().1.jobs.remove(&job_id).unwrap();
+    assert_eq!(final_job.phase, Phase::Review);
+    assert!(final_job.message.contains("连续重传 3 次仍未完成"));
 }

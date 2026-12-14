@@ -23,6 +23,8 @@ use subtle::ConstantTimeEq;
 
 const LAUNCH_TTL: Duration = Duration::from_secs(300);
 const LAUNCH_SOCKET: &str = "launch.sock";
+const SESSION_FILE: &str = ".publish-server-session";
+const SESSION_COOKIE_MAX_AGE: u64 = 30 * 24 * 60 * 60;
 const POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 pub(crate) type Body = UnsyncBoxBody<Bytes, std::io::Error>;
@@ -71,11 +73,11 @@ struct Credentials {
 }
 
 impl Credentials {
-    fn new(port: u16) -> Result<Self, String> {
+    fn new(port: u16, app_data: &Path) -> Result<Self, String> {
         Ok(Self {
             port,
             launch: Mutex::new(None),
-            session: random_hex_32()?,
+            session: load_or_create_session(app_data)?,
         })
     }
 
@@ -123,6 +125,32 @@ impl Credentials {
             &self.session,
         )
     }
+}
+
+fn load_or_create_session(app_data: &Path) -> Result<String, String> {
+    let path = app_data.join(SESSION_FILE);
+    if let Ok(meta) = fs::symlink_metadata(&path) {
+        if meta.is_file() {
+            if let Ok(raw) = fs::read_to_string(&path) {
+                let token = raw.trim();
+                if token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Ok(token.to_owned());
+                }
+            }
+        }
+    }
+    let token = random_hex_32()?;
+    let mut temp = tempfile::Builder::new()
+        .prefix(".publish-session-")
+        .make_in(app_data, publishing::private_new_file)
+        .map_err(|_| "无法创建持久化会话文件")?;
+    temp.write_all(token.as_bytes())
+        .and_then(|_| temp.flush())
+        .and_then(|_| temp.as_file().sync_all())
+        .map_err(|_| "无法写入持久化会话文件")?;
+    temp.persist(&path)
+        .map_err(|_| "无法保存持久化会话文件")?;
+    Ok(token)
 }
 
 fn random_hex_32() -> Result<String, String> {
@@ -254,7 +282,7 @@ fn init_backend(config: &ServeConfig) -> Result<(Arc<Backend>, String), Box<dyn 
     let resources = ensure_private_dir(&data_dir.join("resources"))?;
     let home = crate::profile::system_home().unwrap_or_else(|_| data_dir.clone());
     let backend = Arc::new(Backend {
-        credentials: Credentials::new(config.port)?,
+        credentials: Credentials::new(config.port, &app_data)?,
         renderer,
         host_label: config.host_label.clone(),
         engine: Engine {
@@ -612,7 +640,7 @@ async fn exchange_browser_session(
         return error(StatusCode::UNAUTHORIZED, "启动链接已过期或已使用，请重新签发");
     };
     let cookie = format!(
-        "tuyan_session_{}={token}; HttpOnly; SameSite=Strict; Path=/",
+        "tuyan_session_{}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_COOKIE_MAX_AGE}",
         backend.credentials.port
     );
     let payload = serde_json::to_vec(&json!({ "sessionToken": token }))
@@ -1006,6 +1034,27 @@ mod tests {
         assert!(validate_loopback_host("::1").is_ok());
         assert!(validate_loopback_host("0.0.0.0").is_err());
         assert!(validate_loopback_host("192.168.1.10").is_err());
+    }
+
+    #[test]
+    fn persisted_session_survives_restart_with_private_permissions() {
+        let dir = TempDir::new().unwrap();
+        let app_data = dir.path().join("app-data");
+        fs::create_dir_all(&app_data).unwrap();
+        let first = Credentials::new(18769, &app_data).unwrap();
+        let second = Credentials::new(18769, &app_data).unwrap();
+        assert_eq!(first.session.len(), 64);
+        assert_eq!(first.session, second.session);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(app_data.join(SESSION_FILE))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
     }
 
     #[test]
