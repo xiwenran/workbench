@@ -725,13 +725,7 @@ fn directory(parent: &Dir, name: &str) -> Result<Dir, String> {
 }
 
 fn sync_dir(dir: &Dir) -> Result<(), String> {
-    #[cfg(unix)]
-    dir.try_clone()
-        .and_then(|dir| dir.into_std_file().sync_all())
-        .map_err(|_| WRITE)?;
-    #[cfg(not(unix))]
-    let _ = dir;
-    Ok(())
+    crate::file_identity::sync_directory(dir).map_err(|_| WRITE.into())
 }
 
 fn stage(dir: &Dir, name: &str, bytes: &[u8]) -> Result<(), String> {

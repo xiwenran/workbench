@@ -243,3 +243,74 @@ test("待核对异常点击「确认未发 · 补发」经确认后调用单条�
     for (const name of methods) Object.assign(workbenchApi, { [name]: originals[name] });
   }
 });
+
+test("待核对异常 >= 2 条时展示一键批量补发与批量收口按钮，并走二次确认", async () => {
+  const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, HTMLButtonElement: window.HTMLButtonElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
+  const methods = ["getZhifaStatus", "getZhifaWorkspaceState", "saveZhifaWorkspaceState", "publishZhifaRecord", "cancelZhifaScheduledJob"] as const;
+  const originals = Object.fromEntries(methods.map(name => [name, workbenchApi[name]]));
+  const publishCalls: Array<unknown[]> = [];
+  const cancelCalls: Array<unknown[]> = [];
+  let activeJobs = [
+    { id: "job-r1", recordId: "recR1", title: "异常笔记一", account: "小陈老师", platform: "xiaohongshu", phase: "review", message: "原回执待核对" },
+    { id: "job-r2", recordId: "recR2", title: "异常笔记二", account: "小鱼老师", platform: "xiaohongshu", phase: "review", message: "原回执待核对" },
+  ];
+  const makeScheduler = () => ({
+    running: true,
+    activePlatforms: ["xiaohongshu"],
+    nextCheck: null,
+    scheduledCount: 0,
+    scheduledTasks: [],
+    activeJobs,
+    reviewCount: activeJobs.filter(job => job.phase === "review").length,
+    recentLogs: [],
+    currentProgress: null,
+    schedule: { periods: [{ startTime: "06:00", endTime: "23:52", intervalMinutes: 10 }] },
+  });
+  workbenchApi.getZhifaStatus = async () => ({
+    capabilities: { publisherControl: true, schedulerPlatforms: ["xiaohongshu"] },
+    configured: { feishu: true, yixiaoer: true },
+    scheduler: makeScheduler(),
+    imports: [],
+  } as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
+  workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 0, state: null });
+  workbenchApi.saveZhifaWorkspaceState = async (_project, revision, state) => ({ revision: revision + 1, state });
+  workbenchApi.publishZhifaRecord = async (...args) => {
+    publishCalls.push(args);
+    return makeScheduler() as Awaited<ReturnType<typeof workbenchApi.publishZhifaRecord>>;
+  };
+  workbenchApi.cancelZhifaScheduledJob = async (...args) => {
+    cancelCalls.push(args);
+    activeJobs = activeJobs.filter(job => job.id !== args[1]);
+    return {};
+  };
+  const root = createRoot(document.getElementById("root")!);
+  const button = (name: string) => [...document.querySelectorAll("button")].find(btn => btn.textContent?.trim() === name);
+  try {
+    await act(async () => root.render(<ZhifaModule projectId="p1" onOpenSettings={() => undefined} />));
+    assert.ok(button("全部确认未发 · 补发"), "多条待核对异常应显示一键批量补发按钮");
+    assert.ok(button("全部已发布 · 收口"), "多条待核对异常应显示一键批量收口按钮");
+
+    // 点击批量补发并确认
+    await act(async () => button("全部确认未发 · 补发")!.click());
+    assert.ok(button("确认补发 (2)"));
+    await act(async () => button("确认补发 (2)")!.click());
+    assert.deepEqual(publishCalls, [
+      ["p1", "recR1", undefined, "xiaohongshu"],
+      ["p1", "recR2", undefined, "xiaohongshu"],
+    ]);
+
+    // 点击批量收口并确认
+    await act(async () => button("全部已发布 · 收口")!.click());
+    assert.ok(button("确认收口 (2)"));
+    await act(async () => button("确认收口 (2)")!.click());
+    assert.deepEqual(cancelCalls, [
+      ["p1", "job-r1"],
+      ["p1", "job-r2"],
+    ]);
+    assert.equal(document.querySelector('[aria-label="待核对异常"]'), null);
+  } finally {
+    await act(async () => root.unmount());
+    for (const name of methods) Object.assign(workbenchApi, { [name]: originals[name] });
+  }
+});

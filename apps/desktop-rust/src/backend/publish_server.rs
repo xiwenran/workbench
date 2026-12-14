@@ -170,6 +170,10 @@ pub(crate) fn run_doctor(
     let ledger_dir = publishing::verify_ledger_home()?;
     ensure_private_dir(data_dir)?;
     let app_data = ensure_private_dir(&data_dir.join("app-data"))?;
+    let app_data_cap = cap_std::fs::Dir::open_ambient_dir(&app_data, cap_std::ambient_authority())
+        .map_err(|_| "发布数据目录无法以受控句柄打开")?;
+    crate::file_identity::sync_directory(&app_data_cap)
+        .map_err(|error| format!("发布数据目录同步校验失败：{error}"))?;
     let projects_root = ensure_private_dir(&data_dir.join("publishing-workspace"))?;
     let workspace = Workspace::new(app_data.clone(), projects_root.clone());
     let boot = workspace.bootstrap()?;

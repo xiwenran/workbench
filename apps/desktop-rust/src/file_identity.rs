@@ -173,6 +173,36 @@ pub(crate) fn rename_relative_noclobber_to(
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn sync_directory(dir: &cap_std::fs::Dir) -> io::Result<()> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    // Linux 上 cap_std::fs::Dir 默认以 O_PATH 打开，直接对 O_PATH fd 调用 fsync 会返回 EBADF；
+    // 通过 openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC) 基于同一目录锚点重开可读 fd 再 sync_all，
+    // 兼顾零路径 TOCTOU 与目录项真正落盘。
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            c".".as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let opened = unsafe { File::from_raw_fd(fd) };
+    opened.sync_all()
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+pub(crate) fn sync_directory(dir: &cap_std::fs::Dir) -> io::Result<()> {
+    dir.try_clone()?.into_std_file().sync_all()
+}
+
+#[cfg(not(unix))]
+pub(crate) fn sync_directory(_dir: &cap_std::fs::Dir) -> io::Result<()> {
+    Ok(())
+}
+
 #[cfg(windows)]
 pub fn identify(file: &File) -> io::Result<Identity> {
     use std::os::windows::io::AsRawHandle;
@@ -189,4 +219,12 @@ pub fn identify(file: &File) -> io::Result<Identity> {
         inode: u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
         links: u64::from(info.nNumberOfLinks),
     })
+}
+
+#[cfg(test)]
+#[test]
+fn sync_directory_succeeds_on_real_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = cap_std::fs::Dir::open_ambient_dir(temp.path(), cap_std::ambient_authority()).unwrap();
+    sync_directory(&dir).unwrap();
 }

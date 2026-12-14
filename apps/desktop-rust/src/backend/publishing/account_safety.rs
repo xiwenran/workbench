@@ -302,9 +302,7 @@ impl AccountLease {
             }
             root.rename(&temporary, root, &self.file)
                 .map_err(|_| "原账号暂停记录无法替换")?;
-            #[cfg(unix)]
-            root.try_clone()
-                .and_then(|dir| dir.into_std_file().sync_all())
+            crate::file_identity::sync_directory(root)
                 .map_err(|_| "原账号暂停记录尚未确认同步")?;
             self.verify()
         })()

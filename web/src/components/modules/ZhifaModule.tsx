@@ -52,8 +52,10 @@ export function ZhifaModule(props: { projectId: string | null; onOpenSettings: (
           <ZhifaScheduleDashboard
             scheduler={remote.status?.scheduler}
             onRetryReview={remote.retryReviewJob}
+            onRetryAllReview={remote.retryAllReviewJobs}
             retryDisabled={remote.busy || !remote.configured}
             onDismissReview={remote.dismissReviewJob}
+            onDismissAllReview={remote.dismissAllReviewJobs}
           />
         </div>
       </div>

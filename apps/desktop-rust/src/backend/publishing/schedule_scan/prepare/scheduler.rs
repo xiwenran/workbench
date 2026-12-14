@@ -1647,8 +1647,7 @@ fn save(app_data: &Path, dir: &Dir, name: &str, state: &impl Serialize) -> Resul
     }
     let data = serde_json::to_value(state).map_err(|_| "发布排期记录无法保存")?;
     write_json(&app_data.join(name), &data).map_err(|_| "发布排期记录无法保存")?;
-    #[cfg(unix)]
-    opened.sync_all().map_err(|_| "发布排期记录无法同步")?;
+    crate::file_identity::sync_directory(dir).map_err(|_| "发布排期记录无法同步")?;
     Ok(())
 }
 

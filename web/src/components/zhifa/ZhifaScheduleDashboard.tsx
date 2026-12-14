@@ -189,13 +189,17 @@ function logTime(raw?: string): string {
 export function ZhifaScheduleDashboard({
   scheduler,
   onRetryReview,
+  onRetryAllReview,
   retryDisabled,
   onDismissReview,
+  onDismissAllReview,
 }: {
   scheduler?: ZhifaSchedulerStatus;
   onRetryReview?: (job: ZhifaActiveJob) => void;
+  onRetryAllReview?: (jobs: ZhifaActiveJob[]) => void;
   retryDisabled?: boolean;
   onDismissReview?: (job: ZhifaActiveJob) => Promise<void> | void;
+  onDismissAllReview?: (jobs: ZhifaActiveJob[]) => void;
 }) {
   const [selectedAccount, setSelectedAccount] = useState("all");
   const [dayBucket, setDayBucket] = useState<"all" | "today" | "tomorrow" | "later">("all");
@@ -565,6 +569,32 @@ export function ZhifaScheduleDashboard({
               <div className="zf-status-group zf-status-group--review" aria-label="待核对异常">
                 <div className="zf-status-group__head">
                   <span>待核对异常（{reviewJobs.length}）</span>
+                  {reviewJobs.length >= 2 && (onRetryAllReview || onDismissAllReview) && (
+                    <span className="zf-review-actions">
+                      {onRetryAllReview && reviewJobs.some(job => job.recordId && (job.platform === "xiaohongshu" || job.platform === "xhs" || job.platform === "douyin")) && (
+                        <button
+                          type="button"
+                          className="zf-retry-btn"
+                          disabled={Boolean(dismissingKey) || retryDisabled}
+                          title="批量核对当前全部待核对异常，确认未发出后按原账号依次补发"
+                          onClick={() => onRetryAllReview(reviewJobs)}
+                        >
+                          全部确认未发 · 补发
+                        </button>
+                      )}
+                      {onDismissAllReview && reviewJobs.some(job => Boolean(job.id)) && (
+                        <button
+                          type="button"
+                          className="zf-dismiss-btn"
+                          disabled={Boolean(dismissingKey)}
+                          title="一次性收口当前全部待核对异常，本轮不再重发"
+                          onClick={() => onDismissAllReview(reviewJobs)}
+                        >
+                          全部已发布 · 收口
+                        </button>
+                      )}
+                    </span>
+                  )}
                 </div>
                 <ul className="zf-active-list">
                   {reviewJobs.map(job => {

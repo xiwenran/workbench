@@ -435,6 +435,50 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
       run: () => publishAndRefresh(target.recordId, undefined, recordPlatform),
     });
   }
+  function retryAllReviewJobs(targets: ZhifaActiveJob[]) {
+    if (!projectId) return;
+    const valid = targets
+      .map(target => {
+        const platform: ZhifaPlatform | undefined =
+          target.platform === "xiaohongshu" || target.platform === "xhs"
+            ? "xiaohongshu"
+            : target.platform === "douyin"
+              ? "douyin"
+              : undefined;
+        return target.recordId && platform ? { target, platform } : null;
+      })
+      .filter((item): item is { target: ZhifaActiveJob; platform: ZhifaPlatform } => item !== null);
+    if (!valid.length) {
+      setError("当前待核对异常均缺少原记录编号或平台信息，请刷新后核对。");
+      return;
+    }
+    setConfirm({
+      label: "批量确认未发并补发",
+      actionLabel: `确认补发 (${valid.length})`,
+      description: `将依次核对当前 ${valid.length} 条待核对异常的原发布任务；确认未发出后按原账号依次补发，若平台已发出会自动同步飞书，不会重复发布。`,
+      run: async () => {
+        let okCount = 0;
+        const failures: string[] = [];
+        for (const item of valid) {
+          try {
+            await api.publishZhifaRecord(projectId, item.target.recordId, undefined, item.platform);
+            okCount += 1;
+          } catch (cause) {
+            failures.push(`「${item.target.title || item.target.recordId}」${cause instanceof Error ? cause.message : String(cause)}`);
+          }
+        }
+        await refreshStatus();
+        if (tab === "publish") await loadRecords();
+        if (failures.length && !okCount) {
+          setError(`批量核对补发失败：${failures.slice(0, 2).join("；")}`);
+        } else if (failures.length) {
+          setError(`已安排 ${okCount} 条核对补发，${failures.length} 条未能安排：${failures.slice(0, 2).join("；")}`);
+        } else {
+          setNotice(`已批量安排 ${okCount} 条待核对异常核对补发；已发布的将自动同步飞书，确认未发布的按原账号依次补发。`);
+        }
+      },
+    });
+  }
   async function dismissReviewJob(target: ZhifaActiveJob) {
     if (!projectId || !target.id) return;
     await action(async () => {
@@ -443,5 +487,38 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
       setNotice(`已收口「${target.title || target.recordId}」的待核对异常，本轮不再重发。`);
     });
   }
-  return { status, stageLabel, busy, configured, notes, controls, renderSingleBar, activeTaskBanner, feedback, overviewPreview, recordsMain, recordsPreview, sourceControls, scanTable, notePreview, importReport, retryReviewJob, dismissReviewJob, clearSelected: () => workspace.update({ selectedNoteKey: "" }) };
+  function dismissAllReviewJobs(targets: ZhifaActiveJob[]) {
+    if (!projectId) return;
+    const valid = targets.filter(target => Boolean(target.id));
+    if (!valid.length) {
+      setError("当前待核对异常缺少排期编号，请刷新后核对。");
+      return;
+    }
+    setConfirm({
+      label: "批量收口待核对异常",
+      actionLabel: `确认收口 (${valid.length})`,
+      description: `将一次性收口当前 ${valid.length} 条待核对异常，本轮不再重发。请先确认这些笔记已在平台发布，或本轮暂不补发。`,
+      run: async () => {
+        let okCount = 0;
+        const failures: string[] = [];
+        for (const item of valid) {
+          try {
+            await api.cancelZhifaScheduledJob(projectId, item.id!);
+            okCount += 1;
+          } catch (cause) {
+            failures.push(`「${item.title || item.recordId}」${cause instanceof Error ? cause.message : String(cause)}`);
+          }
+        }
+        await refreshStatus();
+        if (failures.length && !okCount) {
+          setError(`批量收口失败：${failures.slice(0, 2).join("；")}`);
+        } else if (failures.length) {
+          setError(`已收口 ${okCount} 条待核对异常，${failures.length} 条未能收口：${failures.slice(0, 2).join("；")}`);
+        } else {
+          setNotice(`已批量收口 ${okCount} 条待核对异常，本轮不再重发。`);
+        }
+      },
+    });
+  }
+  return { status, stageLabel, busy, configured, notes, controls, renderSingleBar, activeTaskBanner, feedback, overviewPreview, recordsMain, recordsPreview, sourceControls, scanTable, notePreview, importReport, retryReviewJob, retryAllReviewJobs, dismissReviewJob, dismissAllReviewJobs, clearSelected: () => workspace.update({ selectedNoteKey: "" }) };
 }
