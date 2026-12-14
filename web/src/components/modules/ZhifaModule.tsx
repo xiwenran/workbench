@@ -51,6 +51,8 @@ export function ZhifaModule(props: { projectId: string | null; onOpenSettings: (
           {!props.projectId && <p className="zf-feedback">请先选择一个工作台项目。</p>}
           <ZhifaScheduleDashboard
             scheduler={remote.status?.scheduler}
+            onRetryReview={remote.retryReviewJob}
+            retryDisabled={remote.busy || !remote.configured}
             onDismissReview={remote.dismissReviewJob}
           />
         </div>

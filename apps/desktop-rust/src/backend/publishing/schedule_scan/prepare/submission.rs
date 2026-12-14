@@ -257,20 +257,23 @@ fn submit_inner(
     {
         return Err("原回执属于其他发布渠道，请核对原尝试".into());
     }
-    let new_round = if recovering {
-        false
-    } else {
-        let facts = facts()?;
-        let record = batch.source.records.first().ok_or("飞书原记录已不存在")?;
-        if facts.record(&batch.source, &key.record_id, record)?.is_some() {
-            return Err("已有发布尝试或其他发布事实，请查询原回执".into());
-        }
-        platform == Platform::Xiaohongshu && facts.has_attempt_state(&row.scope_hash)?
-    };
-    if new_round && send && !scheduled {
+    let resuming_aborted = previous
+        .as_ref()
+        .is_some_and(|item| item.state == "aborted");
+    let new_round = resolve_new_round(
+        &facts()?,
+        &batch.source,
+        platform,
+        &key.record_id,
+        &row.scope_hash,
+        recovering,
+        previous.is_some(),
+        resuming_aborted,
+    )?;
+    if new_round && send && !scheduled && !recovering {
         return Err("飞书已重设为待发布，请通过原排期队列发布新一轮".into());
     }
-    let original = if previous.is_some() {
+    let original = if previous.is_some() && !resuming_aborted {
         original_record(&batch.source, row)?
     } else {
         ready_record(&batch.source, row)?
@@ -328,9 +331,6 @@ fn submit_inner(
     let mut evidence = None;
     if recovering {
         if let Some(previous) = &previous {
-            if previous.state == "aborted" {
-                return Err("原发布尝试已在提交前中止，请在飞书重新确认排期".into());
-            }
             if previous.snapshot["contentHash"] != digest
                 || previous.snapshot["publishTimeMs"] != publish_time_ms
             {
@@ -402,7 +402,7 @@ fn submit_inner(
                         _ => unreachable!(),
                     };
                     if let Some(previous) = &previous {
-                        if previous.state == "failed_confirmed" {
+                        if previous.state == "failed_confirmed" || previous.state == "aborted" {
                             return Err(format!(
                                 "蚁小二已有同账号同标题任务 {task}，请核对原任务后再补发"
                             ));
@@ -455,30 +455,48 @@ fn submit_inner(
     };
     if let Some(found) = recovered_without_attempt {
         let _prevent_cancel = store.lock_plan(&plan.id)?;
-        let receipt = submit_receipted(
-            &backend.engine.app_data,
-            &project,
-            &request.project_id,
-            &batch.source,
-            &key.record_id,
-            snapshot,
-            None,
-            &current,
-            &verify_remote,
-            || Ok(()),
-            || Ok(found),
-        )?;
+        let receipt = if new_round {
+            submit_new_round(
+                &backend.engine.app_data,
+                &project,
+                &request.project_id,
+                &batch.source,
+                &key.record_id,
+                snapshot,
+                None,
+                &current,
+                || verify_remote().map(|_| None),
+                || Ok(()),
+                || Ok(found),
+            )?
+        } else {
+            submit_receipted(
+                &backend.engine.app_data,
+                &project,
+                &request.project_id,
+                &batch.source,
+                &key.record_id,
+                snapshot,
+                None,
+                &current,
+                &verify_remote,
+                || Ok(()),
+                || Ok(found),
+            )?
+        };
         return Ok(response(
             serde_json::to_value(receipt).map_err(|_| "发布回执无法读取")?,
         ));
     }
-    if let (Some(previous), Some(evidence)) = (&previous, &evidence) {
-        check_retry_basis(previous, &snapshot, evidence)?;
-    } else if recovering && facts()?.record(&batch.source, &key.record_id, original)?.is_some() {
-        return Err("已有其他发布事实，请核对原回执后再补发".into());
+    if !resuming_aborted {
+        if let (Some(previous), Some(evidence)) = (&previous, &evidence) {
+            check_retry_basis(previous, &snapshot, evidence)?;
+        } else if recovering && facts()?.record(&batch.source, &key.record_id, original)?.is_some() {
+            return Err("已有其他发布事实，请核对原回执后再补发".into());
+        }
     }
-    let record_account_failure =
-        platform == Platform::Xiaohongshu && (scheduled || (recovering && previous.is_none()));
+    let record_account_failure = platform == Platform::Xiaohongshu
+        && (scheduled || (recovering && (previous.is_none() || resuming_aborted)));
     let (sender, account_failure) =
         Sender::authorize(backend, platform, &row.account_id, &row.account, &current)?;
     if let Some(failure) = account_failure.filter(|_| !record_account_failure) {
@@ -700,7 +718,7 @@ fn submit_inner(
         },
         SubmissionReceipt::Unknown(reason) => WireReceipt::UnknownWithReason(reason),
     };
-    let receipt = if let Some(previous) = &previous {
+    let receipt = if let Some(previous) = previous.as_ref().filter(|_| !resuming_aborted) {
         let evidence = evidence.ok_or("缺少原发布尝试的补发依据")?;
         facts()?.submit_retry(
             &backend.engine.app_data,
@@ -733,6 +751,31 @@ fn submit_inner(
     Ok(response(
         serde_json::to_value(receipt).map_err(|_| "发布回执无法读取")?,
     ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_new_round(
+    facts: &Facts,
+    source: &feishu::ScanSource,
+    platform: Platform,
+    record_id: &str,
+    scope_hash: &str,
+    recovering: bool,
+    has_previous: bool,
+    resuming_aborted: bool,
+) -> Result<bool, String> {
+    if recovering && has_previous && !resuming_aborted {
+        return Ok(false);
+    }
+    let record = source.records.first().ok_or("飞书原记录已不存在")?;
+    if facts.record(source, record_id, record)?.is_some() {
+        return Err(if recovering {
+            "已有其他发布事实，请核对原回执后再补发".into()
+        } else {
+            "已有发布尝试或其他发布事实，请查询原回执".into()
+        });
+    }
+    Ok(platform == Platform::Xiaohongshu && facts.has_attempt_state(scope_hash)?)
 }
 
 pub(super) fn ready_record<'a>(
@@ -961,4 +1004,310 @@ fn old_preparation_keeps_its_dispatch_fingerprint_and_passes_submission_checks()
     assert!(ready_record(&source, row).is_ok());
     source.records[0]["contentType"] = json!("文章");
     assert!(ready_record(&source, row).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn recovery_allows_new_round_after_synced_failure_or_pre_wire_abort_and_blocks_unsafe_states() {
+    use cap_std::{ambient_authority, fs::Dir};
+    use std::fs;
+    use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+    use uuid::Uuid;
+
+    let base = std::env::temp_dir().join(format!("workbench-recovery-new-round-{}", Uuid::new_v4()));
+    let app_data = base.join("app");
+    let project_path = base.join("project");
+    fs::create_dir_all(&app_data).unwrap();
+    fs::create_dir_all(&project_path).unwrap();
+    let app_data = dunce::canonicalize(&app_data).unwrap();
+    let project_path = dunce::canonicalize(&project_path).unwrap();
+    let project = Dir::open_ambient_dir(&project_path, ambient_authority()).unwrap();
+    let now_ms = (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64;
+    let due_ms = now_ms - 60_000;
+    let due_iso = OffsetDateTime::from_unix_timestamp(due_ms / 1_000)
+        .unwrap()
+        .format(&Rfc3339)
+        .unwrap();
+
+    let make_source = |record_id: &str, status: &str, version: i64| {
+        let mut source = feishu::ScanSource::fixture();
+        source.records.push(json!({
+            "recordId": record_id,
+            "xiaohongshuAccount": "示例号",
+            "title": "样例",
+            "contentType": "图文",
+            "xiaohongshuPublishChannel": "蚁小二",
+            "publishTime": due_iso,
+            "xiaohongshuStatus": status,
+            "serverModifiedTime": version,
+        }));
+        source
+    };
+    let make_snapshot = |version: i64, prep_id: &'static str, hash: &'static str| Snapshot {
+        status: "待发布",
+        publish_time_ms: due_ms,
+        account_id: "acc-1",
+        account_name: "示例号",
+        content_hash: hash,
+        observed_version: Some(version),
+        preparation_id: Some(prep_id),
+    };
+    let hash1 = "1111111111111111111111111111111111111111111111111111111111111111";
+    let hash2 = "2222222222222222222222222222222222222222222222222222222222222222";
+    let hash3 = "3333333333333333333333333333333333333333333333333333333333333333";
+
+    // 场景 1：旧轮已确认失败且同步飞书，新一轮提交前中断（previous == None），补发应走 submit_new_round 成功；
+    // 若飞书版本未超过旧轮水位线或已改状态，则仍严格拦截。
+    let rec1 = "recRetryNewRound1";
+    let src1_old = make_source(rec1, "待发布", 100);
+    let scope1 = src1_old.scope_hash(rec1).unwrap();
+    let first = submit_checked(
+        &app_data,
+        &project,
+        "proj-1",
+        &src1_old,
+        rec1,
+        make_snapshot(100, "prep-old", hash1),
+        None,
+        || Ok(()),
+        || Ok(None),
+        || Ok(()),
+        || {
+            Ok(WireReceipt::Rejected {
+                http_status: 200,
+                code: "1001",
+                reason: "检测客户端设备未连接,请稍后再试".into(),
+            })
+        },
+    )
+    .unwrap();
+    assert_eq!(serde_json::to_value(&first).unwrap()["state"], "failed_confirmed");
+
+    // 旧轮尚未同步飞书时，补发必须拦截
+    let src1_new = make_source(rec1, "待发布", 105);
+    let facts1 = Facts::open(&app_data, &project, "proj-1").unwrap();
+    assert!(resolve_new_round(
+        &facts1,
+        &src1_new,
+        Platform::Xiaohongshu,
+        rec1,
+        &scope1,
+        true,
+        false,
+        false,
+    )
+    .is_err());
+
+    // 同步旧轮失败结果（水位线 101）
+    let saved1 = facts1
+        .saved_receipt(&scope1, "xiaohongshu", rec1, "acc-1", "示例号", Some("prep-old"))
+        .unwrap()
+        .unwrap();
+    facts1
+        .sync_final_outcome(&app_data, &scope1, &saved1, |_, mark| {
+            mark()?;
+            Ok(101)
+        })
+        .unwrap();
+
+    // 飞书版本 <= 水位线（101）或状态非待发布时仍拦截
+    let facts1_synced = Facts::open(&app_data, &project, "proj-1").unwrap();
+    let src1_stale = make_source(rec1, "待发布", 101);
+    assert!(resolve_new_round(
+        &facts1_synced,
+        &src1_stale,
+        Platform::Xiaohongshu,
+        rec1,
+        &scope1,
+        true,
+        false,
+        false,
+    )
+    .is_err());
+    let src1_published = make_source(rec1, "已发布", 105);
+    assert!(resolve_new_round(
+        &facts1_synced,
+        &src1_published,
+        Platform::Xiaohongshu,
+        rec1,
+        &scope1,
+        true,
+        false,
+        false,
+    )
+    .is_err());
+
+    // 飞书重设为待发布且版本 105 > 101：补发通道允许进入 new_round 并真实提交成功
+    assert_eq!(
+        resolve_new_round(
+            &facts1_synced,
+            &src1_new,
+            Platform::Xiaohongshu,
+            rec1,
+            &scope1,
+            true,
+            false,
+            false,
+        )
+        .unwrap(),
+        true
+    );
+    let second = submit_new_round(
+        &app_data,
+        &project,
+        "proj-1",
+        &src1_new,
+        rec1,
+        make_snapshot(105, "prep-new", hash1),
+        None,
+        || Ok(()),
+        || Ok(None),
+        || Ok(()),
+        || Ok(WireReceipt::Accepted("task-new-round-1".into())),
+    )
+    .unwrap();
+    assert_eq!(serde_json::to_value(&second).unwrap()["state"], "accepted");
+
+    // 场景 2：旧轮失败已同步 + 新一轮提交前中止（aborted），补发应放行并以同版本（105）恢复提交成功
+    let rec2 = "recRetryAborted2";
+    let src2_old = make_source(rec2, "待发布", 100);
+    let scope2 = src2_old.scope_hash(rec2).unwrap();
+    submit_checked(
+        &app_data,
+        &project,
+        "proj-1",
+        &src2_old,
+        rec2,
+        make_snapshot(100, "prep-2-old", hash2),
+        None,
+        || Ok(()),
+        || Ok(None),
+        || Ok(()),
+        || {
+            Ok(WireReceipt::Rejected {
+                http_status: 200,
+                code: "1001",
+                reason: "检测客户端设备未连接".into(),
+            })
+        },
+    )
+    .unwrap();
+    let facts2 = Facts::open(&app_data, &project, "proj-1").unwrap();
+    let saved2 = facts2
+        .saved_receipt(&scope2, "xiaohongshu", rec2, "acc-1", "示例号", Some("prep-2-old"))
+        .unwrap()
+        .unwrap();
+    facts2
+        .sync_final_outcome(&app_data, &scope2, &saved2, |_, mark| {
+            mark()?;
+            Ok(101)
+        })
+        .unwrap();
+    let src2_new = make_source(rec2, "待发布", 105);
+    let aborted = submit_new_round(
+        &app_data,
+        &project,
+        "proj-1",
+        &src2_new,
+        rec2,
+        make_snapshot(105, "prep-2-new", hash2),
+        None,
+        || Ok(()),
+        || Ok(None),
+        || Err("HTTPS 安全握手失败，请检查网络或代理设置".into()),
+        || panic!("提交前中止不得触发渠道 POST"),
+    );
+    assert!(aborted.is_err());
+
+    let facts2_after = Facts::open(&app_data, &project, "proj-1").unwrap();
+    let prev2 = facts2_after
+        .saved_receipt(&scope2, "xiaohongshu", rec2, "acc-1", "示例号", Some("prep-2-new"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(prev2.state, "aborted");
+    assert_eq!(
+        resolve_new_round(
+            &facts2_after,
+            &src2_new,
+            Platform::Xiaohongshu,
+            rec2,
+            &scope2,
+            true,
+            true,
+            true,
+        )
+        .unwrap(),
+        true
+    );
+    let resumed = submit_new_round(
+        &app_data,
+        &project,
+        "proj-1",
+        &src2_new,
+        rec2,
+        make_snapshot(105, "prep-2-new", hash2),
+        None,
+        || Ok(()),
+        || Ok(None),
+        || Ok(()),
+        || Ok(WireReceipt::Accepted("task-resumed-aborted-2".into())),
+    )
+    .unwrap();
+    assert_eq!(serde_json::to_value(&resumed).unwrap()["state"], "accepted");
+
+    // 场景 3：首轮即提交前中止（aborted，无旧轮有效尝试），补发同样允许恢复提交
+    let rec3 = "recRetryFirstAborted3";
+    let src3 = make_source(rec3, "待发布", 200);
+    let scope3 = src3.scope_hash(rec3).unwrap();
+    let first_aborted = submit_checked(
+        &app_data,
+        &project,
+        "proj-1",
+        &src3,
+        rec3,
+        make_snapshot(200, "prep-3", hash3),
+        None,
+        || Ok(()),
+        || Ok(None),
+        || Err("HTTPS 安全握手失败，请检查网络或代理设置".into()),
+        || panic!("提交前中止不得触发渠道 POST"),
+    );
+    assert!(first_aborted.is_err());
+    let facts3 = Facts::open(&app_data, &project, "proj-1").unwrap();
+    let prev3 = facts3
+        .saved_receipt(&scope3, "xiaohongshu", rec3, "acc-1", "示例号", Some("prep-3"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(prev3.state, "aborted");
+    assert_eq!(
+        resolve_new_round(
+            &facts3,
+            &src3,
+            Platform::Xiaohongshu,
+            rec3,
+            &scope3,
+            true,
+            true,
+            true,
+        )
+        .unwrap(),
+        true
+    );
+    let resumed3 = submit_new_round(
+        &app_data,
+        &project,
+        "proj-1",
+        &src3,
+        rec3,
+        make_snapshot(200, "prep-3", hash3),
+        None,
+        || Ok(()),
+        || Ok(None),
+        || Ok(()),
+        || Ok(WireReceipt::Accepted("task-resumed-aborted-3".into())),
+    )
+    .unwrap();
+    assert_eq!(serde_json::to_value(&resumed3).unwrap()["state"], "accepted");
+
+    let _ = fs::remove_dir_all(&base);
 }

@@ -108,8 +108,9 @@ test("发布排期以 2x2 四宫格展示：账号分布联动排期明细、左
     await act(async () => button("隐藏系统扫描").click());
     assert.equal(document.querySelectorAll(".zf-log-row").length, 3);
 
-    // 点击「已核对」按钮单条关闭待核对异常
-    await act(async () => button("已核对").click());
+    // 点击「已发布 · 收口」按钮单条关闭待核对异常（确认同时存在「确认未发 · 补发」按钮）
+    assert.ok(button("确认未发 · 补发"), "待核对异常行应提供「确认未发 · 补发」按钮");
+    await act(async () => button("已发布 · 收口").click());
     assert.deepEqual(cancelledIds, ["job-real-review"]);
     assert.equal(document.querySelector('[aria-label="待核对异常"]'), null, "收口后待核对异常区消失");
 
@@ -166,6 +167,77 @@ test("无执行任务且无待核对异常时，左下宫格渲染固定空态�
     const statusPanel = document.querySelector('[aria-label="实时进度与待核对异常"]');
     assert.ok(statusPanel, "左下宫格在空态时仍固定占位");
     assert.match(statusPanel.textContent ?? "", /当前无执行中任务，暂无待核对异常/);
+  } finally {
+    await act(async () => root.unmount());
+    for (const name of methods) Object.assign(workbenchApi, { [name]: originals[name] });
+  }
+});
+
+test("待核对异常点击「确认未发 · 补发」经确认后调用单条补发接口，取消不触发且不调用收口", async () => {
+  const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, HTMLButtonElement: window.HTMLButtonElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
+  const methods = ["getZhifaStatus", "getZhifaWorkspaceState", "saveZhifaWorkspaceState", "publishZhifaRecord", "cancelZhifaScheduledJob"] as const;
+  const originals = Object.fromEntries(methods.map(name => [name, workbenchApi[name]]));
+  const publishCalls: Array<unknown[]> = [];
+  const cancelCalls: Array<unknown[]> = [];
+  const baseScheduler = {
+    running: true,
+    activePlatforms: ["xiaohongshu"],
+    nextCheck: null,
+    scheduledCount: 0,
+    scheduledTasks: [],
+    activeJobs: [
+      { id: "job-review-1", recordId: "recRetry1", title: "待补发测试笔记", account: "小陈老师", platform: "xiaohongshu", phase: "review", message: "提交状态待核对" },
+    ],
+    reviewCount: 1,
+    recentLogs: [],
+    currentProgress: null,
+    schedule: { periods: [{ startTime: "06:00", endTime: "23:52", intervalMinutes: 10 }] },
+  };
+  workbenchApi.getZhifaStatus = async () => ({
+    capabilities: { publisherControl: true, schedulerPlatforms: ["xiaohongshu"] },
+    configured: { feishu: true, yixiaoer: true },
+    scheduler: baseScheduler,
+    imports: [],
+  } as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
+  workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 0, state: null });
+  workbenchApi.saveZhifaWorkspaceState = async (_project, revision, state) => ({ revision: revision + 1, state });
+  workbenchApi.cancelZhifaScheduledJob = async (...args) => {
+    cancelCalls.push(args);
+    return {};
+  };
+  workbenchApi.publishZhifaRecord = async (...args) => {
+    publishCalls.push(args);
+    return {
+      ...baseScheduler,
+      activeJobs: [
+        { id: "job-review-1", recordId: "recRetry1", title: "待补发测试笔记", account: "小陈老师", platform: "xiaohongshu", phase: "retry_queued", message: "已安排核对原发布任务" },
+      ],
+      reviewCount: 0,
+      currentProgress: { stage: "checking", detail: "已安排核对 1 条原排期；已发布的同步飞书，确认未发布的按原账号补发。" },
+    } as Awaited<ReturnType<typeof workbenchApi.publishZhifaRecord>>;
+  };
+  const root = createRoot(document.getElementById("root")!);
+  const button = (name: string) => [...document.querySelectorAll("button")].find(btn => btn.textContent?.trim() === name);
+  try {
+    await act(async () => root.render(<ZhifaModule projectId="p1" onOpenSettings={() => undefined} />));
+    assert.ok(button("确认未发 · 补发"));
+    assert.ok(button("已发布 · 收口"));
+
+    // 先点取消，不触发补发也不触发收口
+    await act(async () => button("确认未发 · 补发")!.click());
+    assert.ok(button("确认补发"), "应弹出确认弹窗");
+    await act(async () => button("取消")!.click());
+    assert.equal(publishCalls.length, 0);
+    assert.equal(cancelCalls.length, 0);
+
+    // 再次点击并确认补发，精确调用单条补发接口且异常区转入处理中
+    await act(async () => button("确认未发 · 补发")!.click());
+    await act(async () => button("确认补发")!.click());
+    assert.deepEqual(publishCalls, [["p1", "recRetry1", undefined, "xiaohongshu"]]);
+    assert.equal(cancelCalls.length, 0);
+    assert.equal(document.querySelector('[aria-label="待核对异常"]'), null, "转入补发核对后应离开待核对异常区");
+    assert.match(document.body.textContent ?? "", /已安排核对 1 条原排期/);
   } finally {
     await act(async () => root.unmount());
     for (const name of methods) Object.assign(workbenchApi, { [name]: originals[name] });

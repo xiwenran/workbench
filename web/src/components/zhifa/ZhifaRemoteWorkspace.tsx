@@ -416,13 +416,32 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
   </section>;
   const notePreview = selectedNote && noteDraft ? <section><div className="zf-preview-head"><h3>{selectedNote.folderName}</h3><button type="button" onClick={() => workspace.update({ selectedNoteKey: "" })}>返回预演</button></div>{noteDraft.imageIndexes[image] !== undefined && selectedNote.images.find((media) => media.imageIndex === noteDraft.imageIndexes[image]) && <img className="zf-preview-main-image" src={selectedNote.images.find((media) => media.imageIndex === noteDraft.imageIndexes[image])!.url} alt="目录素材预览" />}<ol className="zf-preview-thumbs">{noteDraft.imageIndexes.map((index, position) => <li key={index} className={image === position ? "active" : ""}><button type="button" onClick={() => setImage(position)}><img src={selectedNote.images.find((media) => media.imageIndex === index)?.url} alt={`图片 ${position + 1}`} /></button><span>{position + 1}{position === 0 ? " · 首图" : ""}</span><div className="zf-actions"><button type="button" disabled={position === 0 || busy} onClick={() => { const indexes = [...noteDraft.imageIndexes]; [indexes[position - 1], indexes[position]] = [indexes[position]!, indexes[position - 1]!]; updateNote({ imageIndexes: indexes }); setImage(position - 1); }}>前移</button><button type="button" disabled={position >= noteDraft.imageIndexes.length - 1 || busy} onClick={() => { const indexes = [...noteDraft.imageIndexes]; [indexes[position], indexes[position + 1]] = [indexes[position + 1]!, indexes[position]!]; updateNote({ imageIndexes: indexes }); setImage(position + 1); }}>后移</button></div></li>)}</ol>{selectedNote.videos.map((media) => <video key={media.imageIndex} controls preload="metadata" src={media.url} className="zf-preview-main-image" />)}<label className="zf-field">标题<input value={noteDraft.title} onChange={(event) => updateNote({ title: event.target.value })} /></label><label className="zf-field">正文<textarea rows={7} value={noteDraft.body} onChange={(event) => updateNote({ body: event.target.value })} /></label><label className="zf-field">标签（每行一个）<textarea rows={3} value={noteDraft.tags.join("\n")} onChange={(event) => updateNote({ tags: event.target.value.split("\n").map((value) => value.trim()).filter(Boolean) })} /></label><label className="zf-check"><input type="checkbox" checked={noteDraft.skipped} onChange={(event) => updateNote({ skipped: event.target.checked })} />本次跳过</label></section> : null;
   const importReport = <>{Boolean(status?.imports.length) && <WorkbenchSelect label="查看导入任务" value={job?.id ?? ""} options={status!.imports.map((task) => ({ value: task.id, label: `${task.id.slice(-8)} · ${task.state} · ${task.progress.done}/${task.progress.total}` }))} onChange={(id) => projectId && void action(async () => { const version = epoch.current; const value = await api.getZhifaImportJob(projectId, id); if (version === epoch.current) setJob(value); })} />}{preview && <section className="zf-preview-block"><h3>导入预览</h3><p>可导入 {preview.summary.ready} · 已存在 {preview.summary.skipped} · 失败 {preview.summary.failed}</p>{preview.records.map((result, index) => <p key={index}><button type="button" onClick={() => selectNote(result.noteKey)}>{notes.find((note) => note.noteKey === result.noteKey)?.folderName || result.noteKey}</button> · {result.status}{result.error ? `：${result.error}` : ""}</p>)}</section>}{job && <section className="zf-preview-block"><h3>导入任务</h3><p>{job.state} · 笔记 {job.progress.done}/{job.progress.total} · 当前图片 {job.progress.imageDone}/{job.progress.imageTotal}</p>{job.results.map((result, index) => <p key={index}>{notes.find((note) => note.noteKey === result.noteKey)?.folderName || result.noteKey} · {result.status === "created" ? "已创建飞书记录" : result.status === "skipped" ? "已存在，跳过" : result.status === "unknown" ? "结果未知，需核验" : result.error || result.status}</p>)}<div className="zf-actions"><button type="button" disabled={busy} onClick={() => projectId && void action(async () => { const version = epoch.current; const value = await api.getZhifaImportJob(projectId, job.id); if (version === epoch.current) setJob(value); })}>刷新任务状态</button><button type="button" disabled={busy || job.state === "running" || !job.results.some((result) => result.status === "failed")} onClick={() => void action(() => previewImport(new Set(job.results.filter((result) => result.status === "failed").map((result) => result.noteKey))))}>仅重新预览失败项</button></div></section>}</>;
+  function retryReviewJob(target: ZhifaActiveJob) {
+    if (!projectId) return;
+    const recordPlatform: ZhifaPlatform | undefined =
+      target.platform === "xiaohongshu" || target.platform === "xhs"
+        ? "xiaohongshu"
+        : target.platform === "douyin"
+          ? "douyin"
+          : undefined;
+    if (!target.recordId || !recordPlatform) {
+      setError("该异常缺少原记录编号或平台信息，请刷新后核对。");
+      return;
+    }
+    setConfirm({
+      label: "确认未发并补发",
+      actionLabel: "确认补发",
+      description: `将核对${recordPlatform === "douyin" ? "抖音" : "小红书"}笔记「${target.title || target.recordId}」的原发布任务；确认未发出后按原账号补发，若已发出会自动同步飞书，不会重复发布。`,
+      run: () => publishAndRefresh(target.recordId, undefined, recordPlatform),
+    });
+  }
   async function dismissReviewJob(target: ZhifaActiveJob) {
     if (!projectId || !target.id) return;
     await action(async () => {
       await api.cancelZhifaScheduledJob(projectId, target.id!);
       await refreshStatus();
-      setNotice(`已收口「${target.title || target.recordId}」的待核对异常。`);
+      setNotice(`已收口「${target.title || target.recordId}」的待核对异常，本轮不再重发。`);
     });
   }
-  return { status, stageLabel, busy, notes, controls, renderSingleBar, activeTaskBanner, feedback, overviewPreview, recordsMain, recordsPreview, sourceControls, scanTable, notePreview, importReport, dismissReviewJob, clearSelected: () => workspace.update({ selectedNoteKey: "" }) };
+  return { status, stageLabel, busy, configured, notes, controls, renderSingleBar, activeTaskBanner, feedback, overviewPreview, recordsMain, recordsPreview, sourceControls, scanTable, notePreview, importReport, retryReviewJob, dismissReviewJob, clearSelected: () => workspace.update({ selectedNoteKey: "" }) };
 }

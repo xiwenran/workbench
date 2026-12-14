@@ -188,9 +188,13 @@ function logTime(raw?: string): string {
 
 export function ZhifaScheduleDashboard({
   scheduler,
+  onRetryReview,
+  retryDisabled,
   onDismissReview,
 }: {
   scheduler?: ZhifaSchedulerStatus;
+  onRetryReview?: (job: ZhifaActiveJob) => void;
+  retryDisabled?: boolean;
   onDismissReview?: (job: ZhifaActiveJob) => Promise<void> | void;
 }) {
   const [selectedAccount, setSelectedAccount] = useState("all");
@@ -566,21 +570,42 @@ export function ZhifaScheduleDashboard({
                   {reviewJobs.map(job => {
                     const jobKey = job.id || job.recordId;
                     const busy = dismissingKey === jobKey;
+                    const canRetry = Boolean(
+                      onRetryReview &&
+                        job.recordId &&
+                        (job.platform === "xiaohongshu" || job.platform === "xhs" || job.platform === "douyin"),
+                    );
+                    const canDismiss = Boolean(onDismissReview && job.id);
                     return (
                       <li key={`${jobKey}:review`} className="zf-active-row zf-active-row--review">
                         <span className="zf-badge zf-badge--review">待核对</span>
                         {job.account && <span className="zf-account-tag">{job.account}</span>}
                         <span className="zf-active-row__title">{job.title || job.recordId}</span>
-                        {onDismissReview && job.id && (
-                          <button
-                            type="button"
-                            className="zf-dismiss-btn"
-                            disabled={busy}
-                            title="标记已人工核对并收口此异常"
-                            onClick={() => void handleDismissReview(job)}
-                          >
-                            {busy ? "收口中…" : "已核对"}
-                          </button>
+                        {(canRetry || canDismiss) && (
+                          <span className="zf-review-actions">
+                            {canRetry && (
+                              <button
+                                type="button"
+                                className="zf-retry-btn"
+                                disabled={busy || retryDisabled}
+                                title="确认平台未发出，核对原任务后按原账号补发"
+                                onClick={() => onRetryReview!(job)}
+                              >
+                                确认未发 · 补发
+                              </button>
+                            )}
+                            {canDismiss && (
+                              <button
+                                type="button"
+                                className="zf-dismiss-btn"
+                                disabled={busy}
+                                title="确认平台已发布或本轮不再发送，收口此异常并防重发"
+                                onClick={() => void handleDismissReview(job)}
+                              >
+                                {busy ? "收口中…" : "已发布 · 收口"}
+                              </button>
+                            )}
+                          </span>
                         )}
                         {job.message && <small className="zf-active-row__msg zf-active-row__msg--full">{job.message}</small>}
                       </li>
