@@ -37,7 +37,16 @@ export async function initializeBrowserSession(): Promise<void> {
     window.sessionStorage.setItem(key, result.sessionToken);
   }
   const token = window.sessionStorage.getItem(key);
-  if (!token) throw new Error("请通过本机工作台启动入口打开此页面。");
+  if (!token) {
+    // 新开标签页、点击书签或重开浏览器后 sessionStorage 为空；
+    // 先尝试复用同源持久 HttpOnly Cookie，确认有效则直接放行，无需重复签发启动链接。
+    const probe = await fetch("/api/bootstrap", {
+      credentials: "same-origin",
+      cache: "no-store"
+    }).catch(() => null);
+    if (probe?.ok) return;
+    throw new Error("请通过本机工作台启动入口打开此页面。");
+  }
   if (!navigator.serviceWorker) throw new Error("当前浏览器不支持工作台的安全会话，请使用桌面版或更新浏览器。");
   await navigator.serviceWorker.register("/browser-session-worker.js", { scope: "/" });
   await navigator.serviceWorker.ready;
