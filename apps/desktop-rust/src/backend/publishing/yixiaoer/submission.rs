@@ -508,6 +508,33 @@ fn unconfirmed_reply_reason(reply: &Reply) -> String {
         })
         .collect::<Vec<_>>();
     codes.dedup();
+    if !response_ok(reply) {
+        let safe_msg = ["message", "msg", "errorMsg"]
+            .iter()
+            .find_map(|key| reply.data.get(*key).and_then(Value::as_str))
+            .map(|raw| {
+                raw.split_whitespace()
+                    .filter(|token| {
+                        !token.contains("://")
+                            && !token.to_ascii_lowercase().contains("bearer")
+                            && !token.to_ascii_lowercase().contains("token=")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(120)
+                    .collect::<String>()
+            })
+            .unwrap_or_default();
+        if safe_msg.is_empty() {
+            eprintln!("[publishing.yixiaoer] unconfirmed reply status={status} codes={codes:?}");
+        } else {
+            eprintln!(
+                "[publishing.yixiaoer] unconfirmed reply status={status} codes={codes:?} msg={safe_msg}"
+            );
+        }
+    }
     if !codes.is_empty() {
         return format!(
             "蚁小二提交结果待核对（HTTP {status}，业务错误码 {}）",

@@ -238,8 +238,20 @@ pub(in crate::backend::publishing) fn upload_yixiaoer_asset(
     bytes: &[u8],
     mime: &str,
 ) -> Result<(), String> {
-    let mut cursor = std::io::Cursor::new(bytes);
-    upload_yixiaoer_reader(app_data, url, &mut cursor, bytes.len() as u64, mime)
+    let mut last_error = String::new();
+    for attempt in 0..2 {
+        let mut cursor = std::io::Cursor::new(bytes);
+        match upload_yixiaoer_reader(app_data, url, &mut cursor, bytes.len() as u64, mime) {
+            Ok(()) => return Ok(()),
+            Err((retryable, error)) if attempt == 0 && retryable => {
+                eprintln!("[publishing.transport] yixiaoer asset upload stalled/interrupted, retrying once: {error}");
+                last_error = error;
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
+            Err((_, error)) => return Err(error),
+        }
+    }
+    Err(last_error)
 }
 
 pub(in crate::backend::publishing) fn upload_yixiaoer_file(
@@ -249,8 +261,26 @@ pub(in crate::backend::publishing) fn upload_yixiaoer_file(
     size: u64,
     mime: &str,
 ) -> Result<(), String> {
-    let mut reader = std::io::Read::take(file, size);
-    upload_yixiaoer_reader(app_data, url, &mut reader, size, mime)
+    use std::io::Seek;
+    let start_pos = file.stream_position().unwrap_or(0);
+    let mut last_error = String::new();
+    for attempt in 0..2 {
+        if attempt > 0 {
+            file.seek(std::io::SeekFrom::Start(start_pos))
+                .map_err(|_| "素材文件重置读取位置失败")?;
+        }
+        let mut reader = std::io::Read::take(&mut *file, size);
+        match upload_yixiaoer_reader(app_data, url, &mut reader, size, mime) {
+            Ok(()) => return Ok(()),
+            Err((retryable, error)) if attempt == 0 && retryable => {
+                eprintln!("[publishing.transport] yixiaoer file upload stalled/interrupted, retrying once: {error}");
+                last_error = error;
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
+            Err((_, error)) => return Err(error),
+        }
+    }
+    Err(last_error)
 }
 
 fn upload_yixiaoer_reader(
@@ -259,31 +289,37 @@ fn upload_yixiaoer_reader(
     reader: &mut impl std::io::Read,
     size: u64,
     mime: &str,
-) -> Result<(), String> {
+) -> Result<(), (bool, String)> {
     let is_video = matches!(mime, "video/mp4" | "video/quicktime");
     let is_image = matches!(mime, "image/png" | "image/jpeg" | "image/webp");
     if !valid_yixiaoer_upload(url) || size == 0 || (!is_image && !is_video) {
-        return Err("蚁小二素材上传地址或格式无效".into());
+        return Err((false, "蚁小二素材上传地址或格式无效".into()));
     }
-    let address = serde_json::to_string(url.as_str()).map_err(|_| "无法准备素材上传")?;
+    let address =
+        serde_json::to_string(url.as_str()).map_err(|_| (false, "无法准备素材上传".into()))?;
     let config = format!(
         "url = {address}\nheader = \"Content-Type: {mime}\"\nheader = \"Content-Length: {size}\"\n"
     );
     let mut temporary = tempfile::Builder::new()
         .prefix(".publishing-upload-")
         .make_in(app_data, super::connection::private_new_file)
-        .map_err(|_| "无法准备私有签名上传配置")?;
+        .map_err(|_| (false, "无法准备私有签名上传配置".into()))?;
     temporary
         .write_all(config.as_bytes())
         .and_then(|_| temporary.flush())
-        .map_err(|_| "无法保存私有签名上传配置")?;
+        .map_err(|_| (false, "无法保存私有签名上传配置".into()))?;
     let config = temporary.into_temp_path();
     let timeout = if is_video { "600" } else { "120" };
-    let mut command = system_command_with_config("PUT", timeout, config.as_ref())?;
+    let mut command =
+        system_command_with_config("PUT", timeout, config.as_ref()).map_err(|e| (false, e))?;
     let sink = if cfg!(windows) { "NUL" } else { "/dev/null" };
     command.args([
         "--fail",
         "--globoff",
+        "--speed-limit",
+        "10240",
+        "--speed-time",
+        "60",
         "--output",
         sink,
         "--write-out",
@@ -296,33 +332,46 @@ fn upload_yixiaoer_reader(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| "素材上传客户端无法启动")?;
+        .map_err(|_| (false, "素材上传客户端无法启动".into()))?;
     let wrote = child
         .stdin
         .take()
-        .ok_or("素材上传请求无法准备")
+        .ok_or((false, "素材上传请求无法准备".into()))
         .and_then(|mut stdin| {
-            let copied = std::io::copy(reader, &mut stdin).map_err(|_| "素材上传未完成")?;
+            let copied = std::io::copy(reader, &mut stdin)
+                .map_err(|_| (true, "素材上传未完成".into()))?;
             if copied != size {
-                return Err("素材上传长度与预期不符");
+                return Err((false, "素材上传长度与预期不符".into()));
             }
             Ok(())
         });
     if wrote.is_err() {
         let _ = child.kill();
     }
-    let returned = child.wait_with_output().map_err(|_| "素材上传未取得结果")?;
+    let returned = child
+        .wait_with_output()
+        .map_err(|_| (true, "素材上传未取得结果".into()))?;
     wrote?;
     let status = std::str::from_utf8(&returned.stdout)
-            .ok()
-            .and_then(|value| value.trim().parse::<u16>().ok());
+        .ok()
+        .and_then(|value| value.trim().parse::<u16>().ok());
     if returned.status.success() && status.is_some_and(|code| (200..300).contains(&code)) {
         Ok(())
     } else if let Some(code) = status.filter(|code| *code > 0) {
-        Err(format!("蚁小二图片上传失败（HTTP {code}），尚未提交发布任务"))
+        let retryable = code >= 500 || code == 408 || code == 429;
+        Err((
+            retryable,
+            format!("蚁小二图片上传失败（HTTP {code}），尚未提交发布任务"),
+        ))
     } else {
-        Err(format!("蚁小二图片上传中断（连接错误 {}），尚未提交发布任务",
-            returned.status.code().unwrap_or(-1)))
+        let exit_code = returned.status.code();
+        Err((
+            is_retryable_curl_code(exit_code),
+            format!(
+                "蚁小二图片上传中断（连接错误 {}），尚未提交发布任务",
+                exit_code.unwrap_or(-1)
+            ),
+        ))
     }
 }
 
@@ -641,6 +690,10 @@ pub(super) fn download_media(
         let mut command = system_command("GET", "360")?;
         command.args([
             "--fail",
+            "--speed-limit",
+            "10240",
+            "--speed-time",
+            "60",
             "--max-filesize",
             &size.to_string(),
             "--write-out",
