@@ -18,7 +18,7 @@ if [[ ! -f "$REPO_ROOT/web/dist/index.html" ]]; then
   exit 1
 fi
 
-echo "正在打包源码与最新前端产物并推送至 $TARGET ..."
+echo "=== [1/2] 打包并传输最新源码与前端产物至 $TARGET ==="
 (
   cd "$REPO_ROOT"
   COPYFILE_DISABLE=1 tar -czf - \
@@ -28,14 +28,9 @@ echo "正在打包源码与最新前端产物并推送至 $TARGET ..."
     apps/desktop-rust/src \
     deploy/linux-publish-server \
     web/dist
-) | ssh -i "$KEY_PATH" -o ConnectTimeout=10 "$TARGET" 'bash -s' <<'REMOTE'
-set -euo pipefail
-USER_NAME="$(id -un)"
-GROUP_NAME="$(id -gn)"
-sudo install -d -o "$USER_NAME" -g "$GROUP_NAME" /opt/workbench-publish/src /opt/workbench-publish/web-dist
-rm -rf /opt/workbench-publish/src/apps /opt/workbench-publish/src/deploy /opt/workbench-publish/src/web
-find /opt/workbench-publish/web-dist -mindepth 1 -delete
-tar -xzf - -C /opt/workbench-publish/src
-cp -r /opt/workbench-publish/src/web/dist/. /opt/workbench-publish/web-dist/
-bash /opt/workbench-publish/src/deploy/linux-publish-server/install-on-oracle.sh
-REMOTE
+) | ssh -i "$KEY_PATH" -o ConnectTimeout=10 "$TARGET" \
+  'set -euo pipefail; U="$(id -un)"; G="$(id -gn)"; sudo install -d -o "$U" -g "$G" /opt/workbench-publish/src /opt/workbench-publish/web-dist; rm -rf /opt/workbench-publish/src/apps /opt/workbench-publish/src/deploy /opt/workbench-publish/src/web; find /opt/workbench-publish/web-dist -mindepth 1 -delete; tar -xzf - -C /opt/workbench-publish/src; cp -r /opt/workbench-publish/src/web/dist/. /opt/workbench-publish/web-dist/'
+
+echo "=== [2/2] 在服务器执行编译、doctor 体检与 systemd 安装 ==="
+ssh -i "$KEY_PATH" -o ConnectTimeout=10 "$TARGET" \
+  'bash /opt/workbench-publish/src/deploy/linux-publish-server/install-on-oracle.sh'
