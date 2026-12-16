@@ -1780,7 +1780,7 @@ export class ConversationService {
           limit: 30 - threads.length,
           sortKey: "recency_at",
           sourceKinds: ["cli", "vscode", "appServer"],
-          ...(this.options.providerConfig ? { modelProviders: ['openai', 'deepseek'] } : {}),
+          ...(this.options.providerConfig ? { modelProviders: ['openai', 'deepseek', 'gemini'] } : {}),
           useStateDbOnly: !scan
         });
         threads.push(...response.data.filter((thread) => !managed || this.#links.has(thread.id) && !this.#links.get(thread.id)?.hostTask));
@@ -1806,7 +1806,7 @@ export class ConversationService {
   async saveClientState(key: string, value: { draft: string; controls?: Record<string, unknown>; attachments?: Array<{ path: string; name: string; type: string }> }) {
     if (typeof key !== "string" || !key || key.length > 4096 || !value || typeof value.draft !== "string" || value.draft.length > 250_000) throw new Error("会话草稿或选择无效");
     if (value.controls && Object.keys(value.controls).some((field) => !["provider", "model", "effort", "mode", "serviceTier", "permissions", "approvalMode", "summary"].includes(field))) throw new Error("会话选择包含未知字段");
-    if(value.controls?.provider!==undefined&&!['openai','deepseek'].includes(String(value.controls.provider)))throw new Error('草稿中的 AI 服务无效。');
+    if(value.controls?.provider!==undefined&&!['openai','deepseek','gemini'].includes(String(value.controls.provider)))throw new Error('草稿中的 AI 服务无效。');
     const write = this.#clientStateSaving.catch(() => {}).then(async () => {
       const state = await this.clientState();
       const next = { ...state, [key]: value };

@@ -36,9 +36,7 @@ pub fn list(engine: &Engine, query: &HashMap<String, String>) -> Result<Value, S
         {
             return Err("会话分页返回重复游标，请刷新列表".into());
         }
-        let mut params = json!({"limit":30-threads.len(),"sortKey":"recency_at",
-            "sourceKinds":["cli","vscode","appServer"],"modelProviders":["openai","deepseek"],
-            "useStateDbOnly":query.get("scan").is_none_or(|value| value!="1")});
+        let mut params = list_request_params(30 - threads.len(), query);
         if let Some(cursor) = &cursor {
             params["cursor"] = cursor.as_str().into();
         }
@@ -153,4 +151,26 @@ pub(super) fn json_array(path: &Path, label: &str) -> Result<Vec<Value>, String>
     }
     let bytes = fs::read(path).map_err(|_| format!("{label}不可读"))?;
     serde_json::from_slice(&bytes).map_err(|_| format!("{label}格式错误"))
+}
+
+fn list_request_params(limit: usize, query: &HashMap<String, String>) -> Value {
+    json!({
+        "limit": limit,
+        "sortKey": "recency_at",
+        "sourceKinds": ["cli", "vscode", "appServer"],
+        "modelProviders": ["openai", "deepseek", "gemini"],
+        "useStateDbOnly": query.get("scan").is_none_or(|value| value != "1")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thread_list_params_includes_gemini_provider() {
+        let params = list_request_params(30, &HashMap::new());
+        assert_eq!(params["modelProviders"], json!(["openai", "deepseek", "gemini"]));
+        assert_eq!(params["useStateDbOnly"], json!(true));
+    }
 }
