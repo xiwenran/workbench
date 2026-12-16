@@ -194,7 +194,7 @@ pub(crate) fn compose(
     if min_x == max_x || min_y == max_y {
         return Err("模板四角在背景范围之外");
     }
-    let realism = (realism_strength > 0).then(|| {
+    let realism = (surface != Surface::Paper && realism_strength > 0).then(|| {
         realism::Realism::prepare(
             &result,
             points,
@@ -425,4 +425,80 @@ fn sample_bilinear(source: &RgbImage, x: f64, y: f64) -> [f32; 3] {
             + f32::from(source[(x1, y1)][channel]) * dx;
         (top * (1.0 - dy) + bottom * dy).floor()
     })
+}
+
+#[cfg(test)]
+#[test]
+fn compose_disables_realism_for_document_paper_surface() {
+    let source = RgbImage::from_fn(80, 100, |x, y| {
+        if (x + y) % 10 < 2 {
+            Rgb([30, 60, 180])
+        } else {
+            Rgb([252, 252, 252])
+        }
+    });
+    let background = RgbImage::from_fn(120, 160, |x, y| {
+        Rgb([
+            (40 + x % 30) as u8,
+            (45 + y % 30) as u8,
+            (55 + (x + y) % 20) as u8,
+        ])
+    });
+    let quad = [[15.0, 20.0], [105.0, 22.0], [103.0, 140.0], [17.0, 138.0]];
+
+    let paper_off = compose(
+        source.clone(),
+        background.clone(),
+        quad,
+        Fit::Stretch,
+        0,
+        None,
+        0,
+        Surface::Paper,
+    )
+    .unwrap();
+    let paper_on = compose(
+        source.clone(),
+        background.clone(),
+        quad,
+        Fit::Stretch,
+        0,
+        None,
+        80,
+        Surface::Paper,
+    )
+    .unwrap();
+    assert_eq!(
+        paper_off.as_raw(),
+        paper_on.as_raw(),
+        "document_paper surface must ignore realism_strength"
+    );
+
+    let screen_off = compose(
+        source.clone(),
+        background.clone(),
+        quad,
+        Fit::Stretch,
+        0,
+        None,
+        0,
+        Surface::Screen,
+    )
+    .unwrap();
+    let screen_on = compose(
+        source,
+        background,
+        quad,
+        Fit::Stretch,
+        0,
+        None,
+        80,
+        Surface::Screen,
+    )
+    .unwrap();
+    assert_ne!(
+        screen_off.as_raw(),
+        screen_on.as_raw(),
+        "screen surface must keep applying realism_strength"
+    );
 }

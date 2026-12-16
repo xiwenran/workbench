@@ -436,33 +436,36 @@ fn cover_rank(name: &str) -> Option<u8> {
         .to_lowercase()
         .replace('（', "(")
         .replace('）', ")");
-    match stem.as_str() {
-        "0" => Some(0),
-        "cover" => Some(1),
-        "封面" => Some(2),
-        _ if rank(name).is_some_and(|(major, minor)| major == 0 && minor >= 0)
-            && (stem.starts_with("0(") || stem.starts_with("0.")) =>
-        {
-            Some(3)
-        }
-        _ => None,
+    if !stem.is_empty() && stem.bytes().all(|byte| byte == b'0') {
+        return Some(0);
     }
+    if stem == "cover"
+        || stem.ends_with("-cover")
+        || stem.ends_with("_cover")
+        || stem.starts_with("cover-")
+        || stem.starts_with("cover_")
+    {
+        return Some(1);
+    }
+    if stem == "封面"
+        || stem.starts_with("封面")
+        || stem.ends_with("-封面")
+        || stem.ends_with("_封面")
+    {
+        return Some(2);
+    }
+    if rank(name).is_some_and(|(major, minor)| major == 0 && minor >= 0) {
+        return Some(3);
+    }
+    None
 }
 
-fn note(
-    folder: &Directory,
-    key: String,
-    nested: bool,
-    prioritize: bool,
-    covers: &[&ScanMedia],
-) -> Note {
+fn note(folder: &Directory, key: String, nested: bool, covers: &[&ScanMedia]) -> Note {
     let (mut images, videos): (Vec<_>, Vec<_>) = folder
         .collect(nested)
         .into_iter()
         .partition(ScanMedia::image);
-    if prioritize {
-        images.sort_by_key(|image| cover(image).unwrap_or(u8::MAX));
-    }
+    images.sort_by_key(|image| cover(image).unwrap_or(u8::MAX));
     if let Some(shared) = covers
         .first()
         .filter(|_| images.iter().all(|image| cover(image).is_none()))
@@ -497,13 +500,7 @@ fn grouped(root: &Directory) -> Result<Vec<Group>, String> {
             let folders: Vec<_> = group.folders().collect();
             let mut notes = Vec::new();
             if folders.is_empty() && group.media().next().is_some() {
-                notes.push(note(
-                    group,
-                    format!("{0}/{0}", group.name),
-                    false,
-                    false,
-                    &[],
-                ));
+                notes.push(note(group, format!("{0}/{0}", group.name), false, &[]));
             }
             for folder in folders {
                 let children: Vec<_> = folder
@@ -536,7 +533,6 @@ fn grouped(root: &Directory) -> Result<Vec<Group>, String> {
                                     child,
                                     format!("{}/{}/{}", group.name, folder.name, child.name),
                                     true,
-                                    true,
                                     &covers,
                                 )
                             }),
@@ -545,7 +541,6 @@ fn grouped(root: &Directory) -> Result<Vec<Group>, String> {
                     notes.push(note(
                         folder,
                         format!("{}/{}", group.name, folder.name),
-                        true,
                         true,
                         &[],
                     ));
@@ -599,7 +594,7 @@ pub(super) fn scan_with_layout(
     let mut groups = if leaves * 5 >= count * 4 {
         let notes = tree
             .folders()
-            .map(|dir| note(dir, format!("{label}/{}", dir.name), true, false, &[]))
+            .map(|dir| note(dir, format!("{label}/{}", dir.name), true, &[]))
             .collect();
         vec![Group {
             topic: label.into(),
@@ -659,4 +654,64 @@ fn publishing_source_scan_matches_legacy_chinese_numeric_order() {
             "章节10.png"
         ]
     );
+}
+
+#[cfg(test)]
+#[test]
+fn publishing_source_scan_prioritizes_common_cover_variants_in_flat_and_grouped_dirs() {
+    let variants = [
+        "0.jpg",
+        "00.jpg",
+        "00-cover.jpg",
+        "0-cover.png",
+        "a4-cover.jpg",
+        "cover.jpg",
+        "cover-main.jpg",
+        "封面.jpg",
+        "封面1.png",
+        "00-封面.jpg",
+    ];
+    for cover_name in variants {
+        let fixture = tempfile::tempdir().unwrap();
+        // 平铺单层笔记目录（leaves * 5 >= count * 4 分支）
+        let flat = fixture.path().join("笔记A");
+        std::fs::create_dir(&flat).unwrap();
+        for name in ["14.jpg", "02.jpg", "01.jpg", "10.jpg", cover_name] {
+            std::fs::write(flat.join(name), b"img").unwrap();
+        }
+        let root = Dir::open_ambient_dir(fixture.path(), cap_std::ambient_authority()).unwrap();
+        let groups = scan(&root, "批次", &mut 200).unwrap();
+        let ordered: Vec<_> = groups[0].notes[0]
+            .images
+            .iter()
+            .map(|file| file.name.as_str())
+            .collect();
+        assert_eq!(
+            ordered,
+            [cover_name, "01.jpg", "02.jpg", "10.jpg", "14.jpg"],
+            "flat dir cover failed for {cover_name}"
+        );
+    }
+
+    // 嵌套主题目录（grouped 分支）
+    let fixture = tempfile::tempdir().unwrap();
+    let nested = fixture.path().join("账号A/笔记B");
+    std::fs::create_dir_all(&nested).unwrap();
+    for name in ["09.jpg", "01.jpg", "00-cover.jpg", "03.jpg"] {
+        std::fs::write(nested.join(name), b"img").unwrap();
+    }
+    let root = Dir::open_ambient_dir(fixture.path(), cap_std::ambient_authority()).unwrap();
+    let groups = scan(&root, "批次", &mut 200).unwrap();
+    let ordered: Vec<_> = groups[0].notes[0]
+        .images
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert_eq!(ordered, ["00-cover.jpg", "01.jpg", "03.jpg", "09.jpg"]);
+
+    // 正文数字文件名不应误判为封面
+    assert_eq!(cover_rank("01.jpg"), None);
+    assert_eq!(cover_rank("10.jpg"), None);
+    assert_eq!(cover_rank("01-正文.jpg"), None);
+    assert_eq!(cover_rank("00-cover.mp4"), None);
 }

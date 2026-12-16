@@ -1,4 +1,4 @@
-use super::{select_local_format, Tools};
+use super::{select_local_format, Tools, MP4_COMPAT_FLAGS};
 #[cfg(target_os = "macos")]
 mod core_image;
 use crate::media::{check_image_size, perspective, sample_bilinear, transform_point};
@@ -120,12 +120,8 @@ impl Encoder {
         }
         Tools::configure_h264(&mut command, use_videotoolbox, w, h, "23");
         let mut child = command
-            .args([
-                "-frames:v",
-                &timings,
-                "-movflags",
-                "+faststart",
-            ])
+            .args(["-frames:v", &timings])
+            .args(MP4_COMPAT_FLAGS)
             .arg(output)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

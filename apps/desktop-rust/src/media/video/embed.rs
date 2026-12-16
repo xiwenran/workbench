@@ -1,4 +1,4 @@
-use super::{select_local_format, Tools};
+use super::{select_local_format, Tools, MP4_COMPAT_FLAGS};
 use crate::media::{self, Fit, Quad, Surface};
 use image::{imageops, Rgb, RgbImage};
 use serde_json::Value;
@@ -149,14 +149,8 @@ impl Worker {
             ]);
         Tools::configure_h264(&mut command, use_videotoolbox, w, h, "23");
         let mut child = command
-            .args([
-                "-fps_mode",
-                "passthrough",
-                "-map_metadata",
-                "-1",
-                "-movflags",
-                "+faststart",
-            ])
+            .args(["-fps_mode", "passthrough", "-map_metadata", "-1"])
+            .args(MP4_COMPAT_FLAGS)
             .arg(output)
             .stdout(Stdio::null())
             .stderr(diagnostics.try_clone()?)
@@ -284,4 +278,116 @@ fn rongjing_video_template_keeps_background_outside_the_screen() {
         .into_iter()
         .all(|gain| gain >= 254));
     assert!(screen.graph(2).starts_with("[0:2]scale=100:80"));
+}
+
+#[cfg(test)]
+#[test]
+fn rongjing_video_embed_writes_standard_mp4_timescale_and_non_negative_audio_pts() {
+    use std::path::PathBuf;
+
+    let candidates = [
+        (
+            PathBuf::from("/Applications/工作台.app/Contents/Resources/bin/ffmpeg"),
+            PathBuf::from("/Applications/工作台.app/Contents/Resources/bin/ffprobe"),
+        ),
+        (
+            PathBuf::from("/opt/homebrew/bin/ffmpeg"),
+            PathBuf::from("/opt/homebrew/bin/ffprobe"),
+        ),
+        (
+            PathBuf::from("/usr/bin/ffmpeg"),
+            PathBuf::from("/usr/bin/ffprobe"),
+        ),
+    ];
+    let Some(tools) = candidates
+        .into_iter()
+        .find_map(|(ffmpeg, ffprobe)| Tools::load_from_paths(ffmpeg, ffprobe).ok())
+    else {
+        return;
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mp4");
+    let out = dir.path().join("out.mp4");
+    let status = std::process::Command::new(&tools.ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=160x90:r=30:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=1",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-ar",
+            "48000",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let worker = Worker(tools);
+    let info = worker.inspect(&src, "mov").unwrap();
+    let bg = RgbImage::from_pixel(120, 160, Rgb([40, 70, 100]));
+    let screen = Screen::new(
+        bg,
+        [[10.0, 20.0], [110.0, 20.0], [110.0, 140.0], [10.0, 140.0]],
+        None,
+        0,
+        0,
+    )
+    .unwrap();
+    worker
+        .encode(&src, "mov", &info, &screen, dir.path(), &out, || Ok(()))
+        .unwrap();
+
+    let raw = std::fs::read(&out).unwrap();
+    let moov = raw.windows(4).position(|w| w == b"moov").unwrap();
+    let mdat = raw.windows(4).position(|w| w == b"mdat").unwrap();
+    assert!(moov < mdat, "moov must precede mdat (+faststart)");
+    assert!(
+        raw.windows(4).position(|w| w == b"elst").is_none(),
+        "output mp4 must not contain elst edit list"
+    );
+    let mvhd = raw.windows(4).position(|w| w == b"mvhd").unwrap();
+    let version = raw[mvhd + 4];
+    let ts_off = if version == 0 { mvhd + 16 } else { mvhd + 24 };
+    let timescale = u32::from_be_bytes(raw[ts_off..ts_off + 4].try_into().unwrap());
+    assert_eq!(timescale, 1000, "mvhd timescale must be 1000");
+
+    let probe = std::process::Command::new(&worker.0.ffprobe)
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "packet=pts",
+            "-read_intervals",
+            "%+#2",
+            "-of",
+            "json",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(probe.status.success());
+    let parsed: Value = serde_json::from_slice(&probe.stdout).unwrap();
+    let first_pts = parsed["packets"][0]["pts"].as_i64().unwrap();
+    assert!(
+        first_pts >= 0,
+        "first audio packet pts must be non-negative, got {first_pts}"
+    );
 }

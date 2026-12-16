@@ -15,6 +15,17 @@ pub(crate) mod embed;
 
 const CLOSING_MARKS: &str = "，。；：、！？…）》」』】〕〉”’％．.,;:!?)]}";
 
+pub(crate) const MP4_COMPAT_FLAGS: [&str; 8] = [
+    "-movie_timescale",
+    "1000",
+    "-use_editlist",
+    "0",
+    "-avoid_negative_ts",
+    "make_zero",
+    "-movflags",
+    "+faststart",
+];
+
 pub(crate) struct Tools {
     pub(crate) ffmpeg: PathBuf,
     pub(crate) ffprobe: PathBuf,
@@ -325,8 +336,9 @@ impl PublicationVideoProbe {
                 "aac",
                 "-b:a",
                 "128k",
-                "-movflags",
-                "+faststart",
+            ])
+            .args(MP4_COMPAT_FLAGS)
+            .args([
                 "-y",
                 "-f",
                 "mp4",
@@ -584,7 +596,7 @@ fn assemble(
             "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-t",
         ])
         .arg(rendered_duration.to_string())
-        .args(["-movflags", "+faststart"])
+        .args(MP4_COMPAT_FLAGS)
         .arg(&video);
     run(command)?;
     let result = tools.probe(&video)?;
