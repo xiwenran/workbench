@@ -1,0 +1,216 @@
+/**
+ * B 池双画幅章节与节奏重置插件集（6 个）
+ * 严格遵循：Apple 发布会单句大字定音哲学，绝不堆叠大段散文小字，全部恢复苹果同色系渐变重点字。
+ */
+(function (global) {
+  'use strict';
+  const Stage = global.IPKeynoteStage;
+  if (!Stage || typeof Stage.registerKind !== 'function') return;
+
+  // 1. keynote-pause：苹果发布会单句大字定音 + 极简进度点（1.5–2.2s 呼吸重置）
+  Stage.registerKind('B', 'keynote-pause', {
+    exemptEmptyCheck: true,
+    build(ctx) {
+      const { beat, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderTitleLines, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      const total = Math.max(1, Number(beat.totalSteps || 3));
+      const curr = Math.max(1, Math.min(total, Number(beat.stepIndex || 1)));
+      const dots = Array.from({ length: total }, (_, i) => {
+        const on = i + 1 === curr;
+        return `<span style="display:inline-block; height:14px; width:${on ? 58 : 14}px; border-radius:999px; background:${on ? accent.hex : skin.accentSoft};"></span>`;
+      }).join('');
+
+      inner.innerHTML = `
+        <div class="ks-pool-root" style="width:${isPortrait ? 900 : 1440}px; display:flex; flex-direction:column; align-items:center; text-align:center;">
+          <div data-role="kp-title" style="font-family:${tf}; font-size:${isPortrait ? 96 : 104}px; font-weight:700; color:${skin.ink};">
+            ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
+          </div>
+          ${beat.subline ? `<div data-role="kp-sub" style="margin-top:42px; font-size:${isPortrait ? 34 : 36}px; font-weight:400; color:${skin.inkSub}; line-height:1.5;">${escapeHtml(beat.subline)}</div>` : ''}
+          <div data-role="kp-dots" style="margin-top:64px; display:flex; align-items:center; gap:14px;">${dots}</div>
+        </div>`;
+    },
+    update(ctx) {
+      const { el, stageT, helpers } = ctx;
+      const { clamp, lerp, spring } = helpers;
+      const ttl = el.querySelector('[data-role="kp-title"]');
+      const sub = el.querySelector('[data-role="kp-sub"]');
+      if (ttl) {
+        const p = clamp(spring(stageT, 'settle'), 0, 1);
+        ttl.style.opacity = String(p.toFixed(3));
+        ttl.style.transform = `scale(${lerp(0.92, 1.0, p).toFixed(4)})`;
+      }
+      if (sub) {
+        const p = clamp(spring(Math.max(0, stageT - 0.22), 'snappy'), 0, 1);
+        sub.style.opacity = String(p.toFixed(3));
+        sub.style.transform = `translate3d(0, ${lerp(20, 0, p).toFixed(1)}px, 0)`;
+      }
+    },
+  });
+
+  // 2. chapter-num-left：超大序号左置 + 一句短标题
+  Stage.registerKind('B', 'chapter-num-left', {
+    exemptEmptyCheck: true,
+    build(ctx) {
+      const { beat, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderTitleLines, renderGradientText, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      inner.innerHTML = `
+        <div class="ks-pool-root" style="width:${isPortrait ? 900 : 1460}px; display:flex; flex-direction:${isPortrait ? 'column' : 'row'};
+             align-items:${isPortrait ? 'flex-start' : 'center'}; gap:${isPortrait ? 28 : 54}px;">
+          <div data-role="cn-num" style="font-family:${tf}; font-size:${isPortrait ? 180 : 210}px; font-weight:700; line-height:0.95;">
+            ${renderGradientText(beat.num || '01', beat.num || '01', skin, accent)}
+          </div>
+          <div data-role="cn-body">
+            <div style="font-family:${tf}; font-size:${isPortrait ? 80 : 84}px; font-weight:700; color:${skin.ink}; text-align:left;">
+              ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
+            </div>
+            ${beat.subline ? `<div style="margin-top:30px; font-size:32px; font-weight:400; color:${skin.inkSub}; line-height:1.5;">${escapeHtml(beat.subline)}</div>` : ''}
+          </div>
+        </div>`;
+    },
+    update(ctx) {
+      const { el, stageT, helpers } = ctx;
+      const { clamp, lerp, spring } = helpers;
+      const num = el.querySelector('[data-role="cn-num"]');
+      const body = el.querySelector('[data-role="cn-body"]');
+      if (num) {
+        const p = clamp(spring(stageT, 'bouncy'), 0, 1);
+        num.style.opacity = String(p.toFixed(3));
+        num.style.transform = `translate3d(${lerp(-36, 0, p).toFixed(1)}px, 0, 0)`;
+      }
+      if (body) {
+        const p = clamp(spring(Math.max(0, stageT - 0.14), 'snappy'), 0, 1);
+        body.style.opacity = String(p.toFixed(3));
+        body.style.transform = `translate3d(${lerp(28, 0, p).toFixed(1)}px, 0, 0)`;
+      }
+    },
+  });
+
+  // 3. keyword-zoom：单关键词苹果渐变巨字放大定调
+  Stage.registerKind('B', 'keyword-zoom', {
+    exemptEmptyCheck: true,
+    build(ctx) {
+      const { beat, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderGradientText, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      const word = beat.keyword || beat.title || '';
+      inner.innerHTML = `
+        <div class="ks-pool-root" style="width:${isPortrait ? 920 : 1520}px; text-align:center;">
+          <div data-role="kz-word" style="font-family:${tf}; font-size:${isPortrait ? 136 : 156}px; font-weight:700; line-height:1.1;">
+            ${renderGradientText(word, word, skin, accent)}
+          </div>
+          ${beat.subline ? `<div data-role="kz-sub" style="margin-top:38px; font-size:36px; font-weight:500; color:${skin.ink};">${escapeHtml(beat.subline)}</div>` : ''}
+        </div>`;
+    },
+    update(ctx) {
+      const { el, stageT, helpers } = ctx;
+      const { clamp, lerp, spring } = helpers;
+      const w = el.querySelector('[data-role="kz-word"]');
+      const s = el.querySelector('[data-role="kz-sub"]');
+      if (w) {
+        const p = clamp(spring(stageT, 'settle'), 0, 1);
+        w.style.transform = `scale(${lerp(0.78, 1.0, p).toFixed(4)})`;
+        w.style.opacity = String(clamp(p * 1.4, 0, 1).toFixed(3));
+      }
+      if (s) {
+        const p = clamp(spring(Math.max(0, stageT - 0.20), 'snappy'), 0, 1);
+        s.style.opacity = String(p.toFixed(3));
+      }
+    },
+  });
+
+  // 4. divider-verdict：极细色条分界 + 两行翻转判断
+  Stage.registerKind('B', 'divider-verdict', {
+    exemptEmptyCheck: true,
+    build(ctx) {
+      const { beat, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderGradientText, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      inner.innerHTML = `
+        <div class="ks-pool-root" style="width:${isPortrait ? 900 : 1420}px; display:flex; flex-direction:column; align-items:flex-start; text-align:left;">
+          <div data-role="dv-top" style="font-family:${tf}; font-size:${isPortrait ? 64 : 68}px; color:${skin.inkMute}; line-height:1.28;">
+            ${escapeHtml(beat.topText || '')}
+          </div>
+          <div data-role="dv-line" style="width:120px; height:7px; border-radius:99px; background:${accent.hex}; margin:38px 0; transform-origin:left center;"></div>
+          <div data-role="dv-bot" style="font-family:${tf}; font-size:${isPortrait ? 82 : 88}px; color:${skin.ink}; line-height:1.24;">
+            ${renderGradientText(beat.bottomText || beat.title || '', beat.highlight || beat.bottomText, skin, accent)}
+          </div>
+        </div>`;
+    },
+    update(ctx) {
+      const { el, stageT, helpers } = ctx;
+      const { clamp, lerp, spring } = helpers;
+      const ln = el.querySelector('[data-role="dv-line"]');
+      const bot = el.querySelector('[data-role="dv-bot"]');
+      if (ln) ln.style.transform = `scaleX(${clamp(spring(stageT, 'snappy'), 0, 1).toFixed(3)})`;
+      if (bot) {
+        const p = clamp(spring(Math.max(0, stageT - 0.24), 'bouncy'), 0, 1);
+        bot.style.opacity = String(p.toFixed(3));
+        bot.style.transform = `translate3d(0, ${lerp(32, 0, p).toFixed(1)}px, 0)`;
+      }
+    },
+  });
+
+  // 5. question-flip：反问短句 + 反转答案弹簧翻出
+  Stage.registerKind('B', 'question-flip', {
+    exemptEmptyCheck: true,
+    build(ctx) {
+      const { beat, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderGradientText, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      inner.innerHTML = `
+        <div class="ks-pool-root" style="width:${isPortrait ? 900 : 1460}px; text-align:center;">
+          <div data-role="qf-q" style="font-family:${tf}; font-size:${isPortrait ? 66 : 70}px; color:${skin.inkSub}; line-height:1.3;">
+            ${escapeHtml(beat.question || beat.title || '')}
+          </div>
+          <div data-role="qf-a" style="margin-top:46px; font-family:${tf}; font-size:${isPortrait ? 92 : 98}px; line-height:1.2;">
+            ${renderGradientText(beat.answer || '', beat.answer || '', skin, accent)}
+          </div>
+        </div>`;
+    },
+    update(ctx) {
+      const { el, stageT, beat, helpers } = ctx;
+      const { clamp, lerp, spring } = helpers;
+      const q = el.querySelector('[data-role="qf-q"]');
+      const a = el.querySelector('[data-role="qf-a"]');
+      const flipAt = Number(beat.flipAt != null ? beat.flipAt : 0.65);
+      const pA = clamp(spring(Math.max(0, stageT - flipAt), 'bouncy'), 0, 1);
+      if (q) q.style.opacity = String(lerp(1.0, 0.45, pA).toFixed(3));
+      if (a) {
+        a.style.opacity = String(clamp(pA * 1.4, 0, 1).toFixed(3));
+        a.style.transform = `translate3d(0, ${lerp(42, 0, pA).toFixed(1)}px, 0) scale(${lerp(0.90, 1.0, pA).toFixed(3)})`;
+      }
+    },
+  });
+
+  // 6. contrast-beat：深板岩/纯白瞬切对比定调（1.5s 强节奏切换）
+  Stage.registerKind('B', 'contrast-beat', {
+    exemptEmptyCheck: true,
+    build(ctx) {
+      const { beat, el, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderTitleLines, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      const invertDark = skin.mode !== 'dark';
+      el.style.backgroundColor = invertDark ? (skin.propDarkSurface || '#161B22') : '#F6F8FC';
+      const txtColor = invertDark ? '#F8FAFC' : '#141824';
+      const subColor = invertDark ? '#94A3B8' : '#526075';
+      inner.innerHTML = `
+        <div class="ks-pool-root" style="width:${isPortrait ? 900 : 1460}px; text-align:center;">
+          <div data-role="cb-title" style="font-family:${tf}; font-size:${isPortrait ? 92 : 98}px; font-weight:700; color:${txtColor};">
+            ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
+          </div>
+          ${beat.subline ? `<div data-role="cb-sub" style="margin-top:34px; font-size:34px; color:${subColor};">${escapeHtml(beat.subline)}</div>` : ''}
+        </div>`;
+    },
+    update(ctx) {
+      const { el, stageT, helpers } = ctx;
+      const { clamp, lerp, spring } = helpers;
+      const t = el.querySelector('[data-role="cb-title"]');
+      if (t) {
+        const p = clamp(spring(stageT, 'snappy'), 0, 1);
+        t.style.transform = `scale(${lerp(1.08, 1.0, p).toFixed(4)})`;
+      }
+    },
+  });
+})(typeof window !== 'undefined' ? window : globalThis);

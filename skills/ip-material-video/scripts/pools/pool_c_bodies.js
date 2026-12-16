@@ -1,0 +1,480 @@
+/**
+ * C 池双画幅新正文插件集（7 个全新 + 原有 11 个正文拍型 = 18 个 C 池正文）
+ * 严格遵循：
+ *   - Bento Hero 面积差、短边 18% 圆角、横 16 / 纵 24 间距（按画幅等比）、1% 微灰差悬浮
+ *   - 苹果同色系渐变重点字 + Medium 1.8x / Light 1.5x 行距
+ *   - 严禁大圆角弯弧 border-left（改笔直内嵌短圆角色条）、严禁下半幅大块空洞
+ */
+(function (global) {
+  'use strict';
+  const Stage = global.IPKeynoteStage;
+  if (!Stage || typeof Stage.registerKind !== 'function') return;
+
+  function cardStyle(skin, extra) {
+    const border = skin.cardBorder && skin.cardBorder !== 'none' ? `border:${skin.cardBorder};` : '';
+    return `background:${skin.surface}; box-shadow:${skin.shadow}; ${border} ${extra || ''}`;
+  }
+
+  function applyInlineHighlight(text, phrases, skin, accent, escapeHtml) {
+    let html = escapeHtml(text || '');
+    const list = Array.isArray(phrases) ? phrases : (phrases ? [phrases] : []);
+    list.forEach(p => {
+      const ep = escapeHtml(p);
+      if (ep && html.includes(ep)) {
+        html = html.split(ep).join(
+          `<span style="background:linear-gradient(transparent 54%, ${accent.soft} 54%); padding:0 5px; font-weight:600; color:${skin.ink};">${ep}</span>`
+        );
+      }
+    });
+    return html;
+  }
+
+  // 1. bento-showcase：Bento 便当宫格（1 大 Hero 实机卡 + 2 小指标卡，横 16 / 纵 24 比例）
+  Stage.registerKind('C', 'bento-showcase', {
+    build(ctx) {
+      const { beat, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderTitleLines, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      const hero = beat.hero || {};
+      const cards = Array.isArray(beat.cards) ? beat.cards.slice(0, 2) : [];
+      const padW = isPortrait ? 944 : 1620;
+
+      const heroHtml = `
+        <div data-role="bs-hero" style="${cardStyle(skin, `border-radius:42px; padding:${isPortrait ? '34px 36px' : '34px 40px'}; display:grid; grid-template-columns:${isPortrait ? '1fr 330px' : '1fr 460px'}; gap:28px; align-items:center;`)}">
+          <div>
+            <div style="font-family:${tf}; font-size:${isPortrait ? 44 : 42}px; color:${accent.hex}; margin-bottom:16px;">${escapeHtml(hero.title || '')}</div>
+            <div style="font-size:${isPortrait ? 27 : 25}px; color:${skin.inkSub}; line-height:1.8;">
+              ${applyInlineHighlight(hero.desc || '', hero.highlights, skin, accent, escapeHtml).replace(/\n/g, '<br/>')}
+            </div>
+          </div>
+          ${hero.image ? `<div style="border-radius:26px; overflow:hidden; border:1px solid ${skin.surfaceSoft}; box-shadow:0 14px 30px rgba(15,23,42,0.08);">
+            <img src="${escapeHtml(hero.image)}" style="width:100%; height:${isPortrait ? 310 : 330}px; object-fit:cover; object-position:top; display:block;" alt="" />
+          </div>` : ''}
+        </div>`;
+
+      const smallHtml = cards.map((c, i) => `
+        <div data-role="bs-card-${i}" style="${cardStyle(skin, `border-radius:36px; padding:${isPortrait ? '30px 34px' : '28px 34px'}; display:flex; flex-direction:column; justify-content:space-between;`)}">
+          <div style="font-size:24px; color:${skin.inkSub};">${escapeHtml(c.label || '')}</div>
+          <div style="margin-top:12px; font-family:${tf}; font-size:${isPortrait ? 72 : 68}px; color:${i === 0 ? accent.hex : skin.ink}; line-height:1.08;">${escapeHtml(c.value || '')}</div>
+          ${c.desc ? `<div style="margin-top:10px; font-size:22px; color:${skin.inkMute};">${escapeHtml(c.desc)}</div>` : ''}
+        </div>`).join('');
+
+      if (isPortrait) {
+        inner.innerHTML = `
+          <div class="ks-pool-root" style="width:${padW}px; display:flex; flex-direction:column; gap:26px;">
+            <div style="font-family:${tf}; font-size:78px; font-weight:700; color:${skin.ink}; text-align:left;">
+              ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
+            </div>
+            ${beat.subline ? `<div style="font-size:28px; font-weight:300; line-height:1.5; color:${skin.inkSub};">${escapeHtml(beat.subline)}</div>` : ''}
+            <div style="display:flex; flex-direction:column; gap:28px; margin-top:8px;">
+              ${heroHtml}
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px;">${smallHtml}</div>
+            </div>
+          </div>`;
+      } else {
+        inner.innerHTML = `
+          <div class="ks-pool-root" style="width:${padW}px; display:flex; flex-direction:column; gap:28px;">
+            <div style="font-family:${tf}; font-size:70px; font-weight:700; color:${skin.ink}; text-align:left;">
+              ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
+            </div>
+            <div style="display:grid; grid-template-columns:1.55fr 1fr; gap:24px; align-items:stretch;">
+              ${heroHtml}
+              <div style="display:flex; flex-direction:column; gap:24px;">${smallHtml}</div>
+            </div>
+          </div>`;
+      }
+    },
+    update(ctx) {
+      const { el, stageT, helpers } = ctx;
+      const { clamp, lerp, spring } = helpers;
+      const hero = el.querySelector('[data-role="bs-hero"]');
+      if (hero) {
+        const p = clamp(spring(stageT, 'snappy'), 0, 1);
+        hero.style.opacity = String(p.toFixed(3));
+        hero.style.transform = `translate3d(0, ${lerp(32, 0, p).toFixed(1)}px, 0)`;
+      }
+      [0, 1].forEach(i => {
+        const c = el.querySelector(`[data-role="bs-card-${i}"]`);
+        if (!c) return;
+        const p = clamp(spring(Math.max(0, stageT - (0.18 + i * 0.14)), 'bouncy'), 0, 1);
+        c.style.opacity = String(clamp(p * 1.4, 0, 1).toFixed(3));
+        c.style.transform = `translate3d(0, ${lerp(34, 0, p).toFixed(1)}px, 0)`;
+      });
+    },
+  });
+
+  // 2. cyber-dashboard：轻赛博深板岩仪表盘（柱状图 + 进度条 + 活跃热力格，严格单一强调色）
+  Stage.registerKind('C', 'cyber-dashboard', {
+    build(ctx) {
+      const { beat, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderTitleLines, renderGradientText, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      const bars = Array.isArray(beat.bars) && beat.bars.length ? beat.bars : [26, 38, 34, 52, 48, 64, 78, 95, 86, 100];
+      const maxBar = Math.max(...bars) || 1;
+      const prog = beat.progress || { label: '缓存命中率', value: '82.1%', ratio: 0.82 };
+      const heat = beat.heatmap || { label: '每一天，都有真实跑批记录', badge: '184 活跃日', cells: 18 };
+      const padW = isPortrait ? 944 : 1620;
+
+      const cardCss = cardStyle(skin, 'border-radius:32px; padding:32px 36px; display:flex; flex-direction:column; justify-content:space-between;');
+      inner.innerHTML = `
+        <div class="ks-pool-root" style="width:${padW}px; display:flex; flex-direction:column; gap:${isPortrait ? 30 : 28}px;">
+          <div style="font-family:${tf}; font-size:${isPortrait ? 76 : 70}px; font-weight:700; color:${skin.ink}; text-align:left;">
+            ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
+          </div>
+          <div style="display:grid; grid-template-columns:${isPortrait ? '1.15fr 0.85fr' : '1.2fr 1fr'}; gap:22px;">
+            <div data-role="cd-c0" style="${cardCss} min-height:${isPortrait ? 320 : 290}px;">
+              <div style="font-size:24px; color:${skin.inkSub};">${escapeHtml(beat.mainLabel || '累计处理总量')}</div>
+              <div style="font-family:${tf}; font-size:${isPortrait ? 84 : 80}px; line-height:1.05;">
+                ${renderGradientText(beat.mainValue || '1.28 B', beat.mainValue || '1.28 B', skin, accent)}
+              </div>
+              <div style="display:flex; align-items:flex-end; gap:10px; height:84px; margin-top:16px;">
+                ${bars.map((b, i) => `<div data-role="cd-bar-${i}" data-target="${Math.max(16, Math.round((b / maxBar) * 100))}"
+                     style="flex:1; height:10%; border-radius:6px; background:${i >= bars.length - 4 ? accent.hex : skin.accentSoft};"></div>`).join('')}
+              </div>
+            </div>
+            <div data-role="cd-c1" style="${cardCss} min-height:${isPortrait ? 320 : 290}px;">
+              <div style="font-size:24px; color:${skin.inkSub};">${escapeHtml(prog.label || '')}</div>
+              <div style="font-family:${tf}; font-size:${isPortrait ? 80 : 76}px; color:${skin.ink}; line-height:1.05;">
+                ${escapeHtml(prog.value || '')}
+              </div>
+              <div style="height:14px; border-radius:999px; background:${skin.surfaceSoft}; overflow:hidden; margin-top:20px;">
+                <div data-role="cd-prog" data-ratio="${Number(prog.ratio != null ? prog.ratio : 0.8)}"
+                     style="height:100%; width:0%; border-radius:999px; background:${skin.videoGradient || accent.hex};"></div>
+              </div>
+            </div>
+            <div data-role="cd-c2" style="${cardCss} grid-column:span 2; gap:22px;">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span style="font-size:24px; color:${skin.inkSub};">${escapeHtml(heat.label || '')}</span>
+                <span style="font-size:24px; font-weight:700; color:${accent.hex};">${escapeHtml(heat.badge || '')}</span>
+              </div>
+              <div style="display:grid; grid-template-columns:repeat(${Number(heat.cells || 18)}, 1fr); gap:10px;">
+                ${Array.from({ length: Number(heat.cells || 18) }, (_, i) => {
+                  const lvl = (i * 7 + 3) % 5;
+                  const bg = lvl >= 3 ? accent.hex : (lvl >= 1 ? accent.glow : skin.accentSoft);
+                  return `<div data-role="cd-heat-${i}" style="height:26px; border-radius:5px; background:${bg}; opacity:0.2;"></div>`;
+                }).join('')}
+              </div>
+            </div>
+          </div>
+        </div>`;
+    },
+    update(ctx) {
+      const { el, stageT, helpers } = ctx;
+      const { clamp, invLerp, EASE } = helpers;
+      el.querySelectorAll('[data-role^="cd-bar-"]').forEach((bar, i) => {
+        const u = EASE.expoOut(invLerp(0.08 + i * 0.04, 0.58 + i * 0.04, stageT));
+        bar.style.height = `${(Number(bar.dataset.target || 50) * u).toFixed(1)}%`;
+      });
+      const pr = el.querySelector('[data-role="cd-prog"]');
+      if (pr) {
+        const u = EASE.expoOut(invLerp(0.18, 0.92, stageT));
+        pr.style.width = `${(Number(pr.dataset.ratio || 0.8) * 100 * u).toFixed(1)}%`;
+      }
+      el.querySelectorAll('[data-role^="cd-heat-"]').forEach((cell, i) => {
+        const u = clamp((stageT - (0.28 + i * 0.025)) / 0.18, 0.15, 1);
+        cell.style.opacity = String(u.toFixed(3));
+      });
+    },
+  });
+
+  // 3. steps-split：苹果官网「左选右切」（左侧 3 步按 at 依次点亮微灰悬浮 + 笔直短条，右侧实机同步）
+  Stage.registerKind('C', 'steps-split', {
+    build(ctx) {
+      const { beat, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderTitleLines, renderBarPill, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      const steps = Array.isArray(beat.steps) ? beat.steps.slice(0, 3) : [];
+      const padW = isPortrait ? 944 : 1640;
+
+      const listHtml = `
+        <div style="display:flex; flex-direction:column; gap:18px; width:100%;">
+          ${steps.map((st, i) => `
+            <div data-role="ss-step-${i}" style="border-radius:26px; padding:22px 26px; display:flex; align-items:flex-start; gap:16px; transition:none;">
+              <span data-role="ss-bar-${i}" style="display:inline-block; width:6px; height:32px; border-radius:99px; background:${skin.surfaceSoft}; flex-shrink:0; margin-top:4px;"></span>
+              <div>
+                <div style="font-size:${isPortrait ? 30 : 28}px; font-weight:700; color:${skin.ink};">${escapeHtml(st.title || '')}</div>
+                ${st.desc ? `<div style="margin-top:8px; font-size:${isPortrait ? 23 : 22}px; color:${skin.inkSub}; line-height:1.6;">${escapeHtml(st.desc)}</div>` : ''}
+              </div>
+            </div>`).join('')}
+        </div>`;
+
+      const mediaHtml = `
+        <div data-role="ss-media" style="position:relative; display:flex; justify-content:center; align-items:center;">
+          <div style="width:${isPortrait ? 380 : 380}px; border-radius:${beat.phoneFrame === false ? 32 : 52}px; background:${beat.phoneFrame === false ? skin.surface : skin.ink};
+               padding:${beat.phoneFrame === false ? 12 : 14}px; box-shadow:0 30px 68px rgba(15,23,42,0.16);">
+            <img data-role="ss-img" src="${escapeHtml(beat.image || (steps[0] && steps[0].image) || '')}"
+                 style="width:100%; max-height:${isPortrait ? 470 : 620}px; object-fit:cover; border-radius:${beat.phoneFrame === false ? 22 : 40}px; display:block;" alt="" />
+          </div>
+          ${beat.stamp ? `<div style="position:absolute; top:-16px; right:${isPortrait ? 180 : -14}px; background:${skin.surface}; color:${accent.hex};
+               border:3px solid ${accent.hex}; border-radius:16px; padding:8px 20px; font-family:${tf}; font-size:26px; transform:rotate(6deg);">${escapeHtml(beat.stamp)}</div>` : ''}
+        </div>`;
+
+      if (isPortrait) {
+        inner.innerHTML = `
+          <div class="ks-pool-root" style="width:${padW}px; display:flex; flex-direction:column; gap:26px;">
+            <div style="font-family:${tf}; font-size:74px; font-weight:700; color:${skin.ink}; text-align:left;">
+              ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
+            </div>
+            ${listHtml}
+            ${mediaHtml}
+          </div>`;
+      } else {
+        inner.innerHTML = `
+          <div class="ks-pool-root" style="width:${padW}px; display:grid; grid-template-columns:1.15fr 0.85fr; gap:56px; align-items:center;">
+            <div style="display:flex; flex-direction:column; gap:32px;">
+              <div style="font-family:${tf}; font-size:72px; font-weight:700; color:${skin.ink}; text-align:left;">
+                ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
+              </div>
+              ${listHtml}
+            </div>
+            ${mediaHtml}
+          </div>`;
+      }
+    },
+    update(ctx) {
+      const { el, beat, local, stageT, beatDur, transDur, skin, accent } = ctx;
+      const steps = Array.isArray(beat.steps) ? beat.steps.slice(0, 3) : [];
+      const hasAt = steps.some(s => s && s.at != null);
+      let activeIdx = 0;
+      if (hasAt) {
+        steps.forEach((s, i) => { if (s && s.at != null && local >= Number(s.at)) activeIdx = i; });
+      } else if (steps.length) {
+        const usable = Math.max(0.6, beatDur - transDur * 0.65);
+        activeIdx = Math.min(steps.length - 1, Math.floor((stageT / usable) * steps.length));
+      }
+      steps.forEach((st, i) => {
+        const row = el.querySelector(`[data-role="ss-step-${i}"]`);
+        const bar = el.querySelector(`[data-role="ss-bar-${i}"]`);
+        if (!row) return;
+        const on = i === activeIdx;
+        row.style.background = on ? skin.surface : 'transparent';
+        row.style.boxShadow = on ? skin.shadow : 'none';
+        row.style.opacity = on ? '1' : '0.48';
+        if (bar) bar.style.background = on ? accent.hex : skin.surfaceSoft;
+      });
+      const img = el.querySelector('[data-role="ss-img"]');
+      if (img && steps[activeIdx] && steps[activeIdx].image) {
+        const targetSrc = steps[activeIdx].image;
+        if (img.getAttribute('src') !== targetSrc) img.setAttribute('src', targetSrc);
+      }
+    },
+  });
+
+  // 4. metrics-matrix：苹果官网关键数据矩阵（1 Hero 大数 + 2 小数 Bento，1% 微灰差悬浮）
+  Stage.registerKind('C', 'metrics-matrix', {
+    build(ctx) {
+      const { beat, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderTitleLines, renderGradientText, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      const hero = beat.hero || {};
+      const cards = Array.isArray(beat.cards) ? beat.cards.slice(0, 2) : [];
+      const padW = isPortrait ? 944 : 1620;
+
+      inner.innerHTML = `
+        <div class="ks-pool-root" style="width:${padW}px; display:flex; flex-direction:column; gap:30px;">
+          <div style="font-family:${tf}; font-size:${isPortrait ? 74 : 68}px; font-weight:700; color:${skin.ink}; text-align:left;">
+            ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
+          </div>
+          <div style="display:grid; grid-template-columns:${isPortrait ? '1fr' : '1.15fr 1fr'}; gap:24px; align-items:stretch;">
+            <div data-role="mm-hero" style="${cardStyle(skin, `border-radius:42px; padding:${isPortrait ? '44px 46px' : '46px 48px'}; display:flex; flex-direction:column; justify-content:space-between; min-height:${isPortrait ? 380 : 440}px;`)}">
+              <div style="font-size:26px; color:${skin.inkSub};">${escapeHtml(hero.label || '')}</div>
+              <div style="font-family:${tf}; font-size:${isPortrait ? 116 : 112}px; font-weight:700; line-height:1; letter-spacing:-2px; margin:20px 0;">
+                ${renderGradientText(hero.value || '', hero.value || '', skin, accent)}
+              </div>
+              <div style="font-size:25px; font-weight:300; line-height:1.55; color:${skin.inkMute};">${escapeHtml(hero.desc || '')}</div>
+            </div>
+            <div style="display:grid; grid-template-columns:${isPortrait ? '1fr 1fr' : '1fr'}; gap:24px;">
+              ${cards.map((c, i) => `
+                <div data-role="mm-c-${i}" style="${cardStyle(skin, `border-radius:36px; padding:34px 38px; display:flex; ${isPortrait ? 'flex-direction:column; justify-content:space-between;' : 'align-items:center; justify-content:space-between;'}`)}">
+                  <div>
+                    <div style="font-size:26px; color:${skin.inkSub};">${escapeHtml(c.label || '')}</div>
+                    ${c.desc ? `<div style="margin-top:8px; font-size:22px; font-weight:300; color:${skin.inkMute};">${escapeHtml(c.desc)}</div>` : ''}
+                  </div>
+                  <div style="font-family:${tf}; font-size:${isPortrait ? 76 : 74}px; font-weight:700; color:${skin.ink}; letter-spacing:-1.5px; ${isPortrait ? 'margin-top:18px;' : ''}">${escapeHtml(c.value || '')}</div>
+                </div>`).join('')}
+            </div>
+          </div>
+        </div>`;
+    },
+    update(ctx) {
+      const { el, stageT, helpers } = ctx;
+      const { clamp, lerp, spring } = helpers;
+      ['mm-hero', 'mm-c-0', 'mm-c-1'].forEach((role, i) => {
+        const n = el.querySelector(`[data-role="${role}"]`);
+        if (!n) return;
+        const p = clamp(spring(Math.max(0, stageT - i * 0.14), 'snappy'), 0, 1);
+        n.style.opacity = String(p.toFixed(3));
+        n.style.transform = `translate3d(0, ${lerp(30, 0, p).toFixed(1)}px, 0)`;
+      });
+    },
+  });
+
+  // 5. annotate-doc：文档/AI 腔批注拆解卡（Medium 1.8x + 内联荧光笔/圈选 + 印章 + 斜挂批注条）
+  Stage.registerKind('C', 'annotate-doc', {
+    build(ctx) {
+      const { beat, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderTitleLines, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      const doc = beat.doc || {};
+      let bodyHtml = applyInlineHighlight(doc.text || '', doc.highlights, skin, accent, escapeHtml);
+      if (doc.circleWord) {
+        const ew = escapeHtml(doc.circleWord);
+        if (bodyHtml.includes(ew)) {
+          bodyHtml = bodyHtml.replace(
+            ew,
+            `<span style="position:relative; display:inline-block; padding:0 8px; font-weight:700;">${ew}<svg viewBox="0 0 120 66" style="position:absolute; left:-10px; top:-8px; width:calc(100% + 20px); height:calc(100% + 16px); pointer-events:none;"><path data-role="ad-circle" d="M 12 36 C 14 10, 98 8, 108 32 C 114 52, 74 60, 34 58 C 12 56, 6 42, 20 26" fill="none" stroke="${accent.hex}" stroke-width="5" stroke-linecap="round" stroke-dasharray="360" stroke-dashoffset="360"/></svg></span>`
+          );
+        }
+      }
+      const padW = isPortrait ? 944 : 1540;
+      inner.innerHTML = `
+        <div class="ks-pool-root" style="width:${padW}px; display:flex; flex-direction:column;">
+          <div style="font-family:${tf}; font-size:${isPortrait ? 78 : 72}px; font-weight:700; color:${skin.ink}; text-align:left;">
+            ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
+          </div>
+          ${beat.subline ? `<div style="margin-top:34px; font-size:28px; font-weight:300; line-height:1.5; color:${skin.inkSub};">${escapeHtml(beat.subline)}</div>` : ''}
+          <div data-role="ad-card" style="${cardStyle(skin, `margin-top:36px; border-radius:42px; padding:${isPortrait ? '42px 44px 48px' : '38px 46px 44px'}; position:relative;`)}">
+            <div style="display:flex; justify-content:space-between; font-size:24px; color:${skin.inkMute}; margin-bottom:24px;">
+              <span>${escapeHtml(doc.headerLeft || '')}</span>
+              <span style="color:${accent.hex}; font-weight:700;">${escapeHtml(doc.headerRight || '')}</span>
+            </div>
+            <div style="font-size:${isPortrait ? 34 : 32}px; color:${skin.ink}; line-height:1.85; font-weight:400;">
+              ${bodyHtml}
+            </div>
+            ${beat.stamp ? `<div data-role="ad-stamp" style="position:absolute; right:26px; bottom:-30px; background:${skin.ground}; color:${accent.hex};
+                 border:3.5px solid ${accent.hex}; border-radius:18px; padding:10px 26px; font-family:${tf}; font-size:30px; transform:rotate(-5deg);
+                 box-shadow:0 12px 26px ${accent.soft};">${escapeHtml(beat.stamp)}</div>` : ''}
+          </div>
+          ${beat.callout ? `<div data-role="ad-callout" style="margin-top:58px; align-self:flex-start; background:${skin.ink}; color:#FFFFFF;
+               font-size:29px; font-weight:600; padding:18px 34px; border-radius:20px; transform:rotate(-1.8deg);
+               box-shadow:0 18px 38px rgba(15,23,42,0.20);">${escapeHtml(beat.callout)}</div>` : ''}
+        </div>`;
+    },
+    update(ctx) {
+      const { el, stageT, helpers } = ctx;
+      const { clamp, lerp, spring, invLerp, EASE } = helpers;
+      const circ = el.querySelector('[data-role="ad-circle"]');
+      const stamp = el.querySelector('[data-role="ad-stamp"]');
+      const callout = el.querySelector('[data-role="ad-callout"]');
+      if (circ) {
+        const u = EASE.cubicOut(invLerp(0.32, 0.80, stageT));
+        circ.setAttribute('stroke-dashoffset', String((360 * (1 - u)).toFixed(1)));
+      }
+      if (stamp) {
+        const p = spring(Math.max(0, stageT - 0.55), 'bouncy');
+        stamp.style.opacity = String(clamp((stageT - 0.52) / 0.1, 0, 1).toFixed(3));
+        stamp.style.transform = `rotate(-5deg) scale(${lerp(1.65, 1.0, clamp(p, 0, 1.15)).toFixed(3)})`;
+      }
+      if (callout) {
+        const p = clamp(spring(Math.max(0, stageT - 0.78), 'snappy'), 0, 1);
+        callout.style.opacity = String(p.toFixed(3));
+        callout.style.transform = `rotate(-1.8deg) translate3d(0, ${lerp(24, 0, p).toFixed(1)}px, 0)`;
+      }
+    },
+  });
+
+  // 6. cards-rail：苹果官网横向重点卡推进（每拍突出 1 张结果卡）
+  Stage.registerKind('C', 'cards-rail', {
+    build(ctx) {
+      const { beat, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderTitleLines, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      const cards = Array.isArray(beat.cards) ? beat.cards.slice(0, 3) : [];
+      const padW = isPortrait ? 944 : 1640;
+      inner.innerHTML = `
+        <div class="ks-pool-root" style="width:${padW}px; display:flex; flex-direction:column; gap:30px;">
+          <div style="font-family:${tf}; font-size:${isPortrait ? 74 : 68}px; font-weight:700; color:${skin.ink}; text-align:left;">
+            ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
+          </div>
+          <div style="display:grid; grid-template-columns:${isPortrait ? '1fr' : `repeat(${Math.max(1, cards.length)}, 1fr)`}; gap:24px;">
+            ${cards.map((c, i) => `
+              <div data-role="cr-card-${i}" style="${cardStyle(skin, `border-radius:36px; padding:32px 34px; display:flex; flex-direction:column; justify-content:space-between; gap:18px;`)}">
+                <div style="display:flex; align-items:center; justify-content:space-between;">
+                  <span style="font-family:${tf}; font-size:32px; color:${accent.hex};">0${i + 1}</span>
+                  ${c.badge ? `<span style="font-size:22px; color:${skin.inkSub}; font-weight:600;">${escapeHtml(c.badge)}</span>` : ''}
+                </div>
+                ${c.image ? `<img src="${escapeHtml(c.image)}" style="width:100%; height:${isPortrait ? 180 : 220}px; object-fit:cover; border-radius:20px; display:block;" alt="" />` : ''}
+                <div>
+                  <div style="font-size:32px; font-weight:700; color:${skin.ink};">${escapeHtml(c.title || '')}</div>
+                  ${c.desc ? `<div style="margin-top:10px; font-size:23px; color:${skin.inkSub}; line-height:1.6;">${escapeHtml(c.desc)}</div>` : ''}
+                </div>
+              </div>`).join('')}
+          </div>
+        </div>`;
+    },
+    update(ctx) {
+      const { el, beat, local, stageT, beatDur, transDur, helpers } = ctx;
+      const { clamp, lerp, spring } = helpers;
+      const cards = Array.isArray(beat.cards) ? beat.cards.slice(0, 3) : [];
+      const hasAt = cards.some(c => c && c.at != null);
+      let activeIdx = 0;
+      if (hasAt) {
+        cards.forEach((c, i) => { if (c && c.at != null && local >= Number(c.at)) activeIdx = i; });
+      } else if (cards.length) {
+        activeIdx = Math.min(cards.length - 1, Math.floor((stageT / Math.max(0.6, beatDur - transDur * 0.65)) * cards.length));
+      }
+      cards.forEach((_, i) => {
+        const n = el.querySelector(`[data-role="cr-card-${i}"]`);
+        if (!n) return;
+        const enter = clamp(spring(Math.max(0, stageT - i * 0.14), 'snappy'), 0, 1);
+        const on = i === activeIdx;
+        n.style.opacity = String((enter * (on ? 1.0 : 0.62)).toFixed(3));
+        n.style.transform = `translate3d(${lerp(36, 0, enter).toFixed(1)}px, ${on ? -6 : 0}px, 0) scale(${on ? 1.02 : 0.98})`;
+      });
+    },
+  });
+
+  // 7. pitfall-compare：踩坑旧做法 vs 实操新写法 + 底部收益双卡（零弯弧边、零下方空洞）
+  Stage.registerKind('C', 'pitfall-compare', {
+    build(ctx) {
+      const { beat, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderTitleLines, renderBarPill, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      const bef = beat.before || {};
+      const aft = beat.after || {};
+      const stats = Array.isArray(beat.stats) ? beat.stats.slice(0, 2) : [];
+      const padW = isPortrait ? 944 : 1620;
+
+      inner.innerHTML = `
+        <div class="ks-pool-root" style="width:${padW}px; display:flex; flex-direction:column; gap:26px;">
+          <div style="font-family:${tf}; font-size:${isPortrait ? 74 : 68}px; font-weight:700; color:${skin.ink}; text-align:left;">
+            ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
+          </div>
+          <div style="display:grid; grid-template-columns:${isPortrait ? '1fr' : '1fr 1fr'}; gap:24px;">
+            <div data-role="pc-bad" style="border-radius:36px; padding:34px 38px; background:${skin.surfaceSoft}; color:${skin.inkMute}; position:relative;">
+              ${beat.badStamp ? `<div style="position:absolute; right:24px; top:-18px; background:${skin.surface}; color:${accent.hex}; border:3px solid ${accent.hex}; border-radius:14px; padding:6px 18px; font-family:${tf}; font-size:24px; transform:rotate(5deg);">${escapeHtml(beat.badStamp)}</div>` : ''}
+              <div style="font-size:24px; font-weight:600; margin-bottom:14px;">× ${escapeHtml(bef.label || '以前直接问')}</div>
+              <div style="font-size:30px; line-height:1.75; text-decoration:line-through;">${escapeHtml(bef.text || '')}</div>
+            </div>
+            <div data-role="pc-good" style="${cardStyle(skin, 'border-radius:36px; padding:34px 38px;')}">
+              <div style="display:flex; align-items:center; gap:14px; font-size:25px; font-weight:700; color:${accent.hex}; margin-bottom:14px;">
+                ${renderBarPill(accent.hex, 28)}
+                <span>✓ ${escapeHtml(aft.label || '直接照抄的新写法')}</span>
+              </div>
+              <div style="font-size:32px; line-height:1.75; color:${skin.ink}; font-weight:500;">
+                ${applyInlineHighlight(aft.text || '', aft.highlights, skin, accent, escapeHtml)}
+              </div>
+            </div>
+          </div>
+          ${stats.length ? `<div data-role="pc-stats" style="display:grid; grid-template-columns:1fr 1fr; gap:24px;">
+            ${stats.map((st, i) => `
+              <div style="${cardStyle(skin, 'border-radius:34px; padding:30px 36px; display:flex; align-items:baseline; justify-content:space-between;')}">
+                <span style="font-size:25px; color:${skin.inkSub};">${escapeHtml(st.label || '')}</span>
+                <span style="font-family:${tf}; font-size:58px; color:${i === 0 ? accent.hex : skin.ink};">${escapeHtml(st.value || '')}</span>
+              </div>`).join('')}
+          </div>` : ''}
+        </div>`;
+    },
+    update(ctx) {
+      const { el, stageT, helpers } = ctx;
+      const { clamp, lerp, spring } = helpers;
+      ['pc-bad', 'pc-good', 'pc-stats'].forEach((role, i) => {
+        const n = el.querySelector(`[data-role="${role}"]`);
+        if (!n) return;
+        const p = clamp(spring(Math.max(0, stageT - i * 0.22), 'snappy'), 0, 1);
+        n.style.opacity = String(p.toFixed(3));
+        n.style.transform = `translate3d(0, ${lerp(30, 0, p).toFixed(1)}px, 0)`;
+      });
+    },
+  });
+})(typeof window !== 'undefined' ? window : globalThis);

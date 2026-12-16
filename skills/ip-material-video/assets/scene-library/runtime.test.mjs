@@ -31,17 +31,14 @@ test('带相机动画时图层报错仍恢复原始 Canvas 变换',()=>{
  assert.throws(()=>render(ctx,s,150,{}));assert.equal(ctx.getTransform().a,1);assert.equal(ctx.getTransform().e,0);assert.equal(ctx.getTransform().f,0);
 });
 
-test('两种风格共用相同布局，成像不同；换字体后重新适配',()=>{
+test('apple 风格在共用版式上稳定渲染，已下线的 handdraw 明确拒绝',()=>{
  for(const implementation of registry.sharedLayouts){
   const base=shot(implementation,{layers:implementation==='input'?[{id:'title',role:'title',text:'先把需求讲清楚'},{id:'hero',role:'hero',assetId:'page'},{id:'detail',role:'detail',assetId:'page'}]:[{id:'title',role:'title',text:'先把需求讲清楚'},{id:'a',role:'item',text:'提供资料\n说明用途'},{id:'b',role:'item',text:'确认方案\n再开始搭建'}]});
-  const apple={...base,stylePreset:'apple'},handdraw={...base,stylePreset:'handdraw'};
-  assert.deepEqual(layoutSlots(apple),layoutSlots(handdraw));
-  assert.notEqual(hash(frame(apple,270)),hash(frame(handdraw,270)));
+  const apple={...base,stylePreset:'apple'};
+  assert.ok(layoutSlots(apple).length>=3);
+  assert.ok(hash(frame(apple,270)).length===64);
+  assert.throws(()=>frame({...base,stylePreset:'handdraw'}),/未知视觉风格/);
  }
-});
-test('手绘线条按明确事件逐笔出现且同帧确定',()=>{
- const s=shot('difference',{stylePreset:'handdraw',layers:[{id:'a',role:'item',text:'说明用途'},{id:'b',role:'item',text:'确认再做'}],events:[{id:'trace',kind:'advance',startFrame:110,endFrame:170}]});
- assert.notEqual(hash(frame(s,115)),hash(frame(s,150)));assert.equal(hash(frame(s,150)),hash(frame(s,150)));assert.equal(hash(frame(s,180)),hash(frame(s,270)));
 });
 test('未知风格与超范围版式明确报错',()=>{
  assert.throws(()=>frame(shot('input',{stylePreset:'unknown'})),/未知视觉风格/);

@@ -235,15 +235,69 @@
     return { prev, curr, progress: u };
   }
 
-  function resolveAccent(name) {
-    if (!name) return ACCENTS.appleBlue;
-    if (ACCENTS[name]) return ACCENTS[name];
-    return { hex: name, soft: 'rgba(0, 113, 227, 0.14)', glow: 'rgba(0, 113, 227, 0.28)' };
+  const KIND_REGISTRY = new Map();
+
+  function registerKind(pool, name, handler) {
+    if (!name || !handler || typeof handler.build !== 'function') {
+      throw new Error('registerKind 需要有效的 name 与 handler.build');
+    }
+    const poolCode = String(pool || 'C').toUpperCase();
+    KIND_REGISTRY.set(name, {
+      pool: poolCode,
+      name,
+      build: handler.build,
+      update: typeof handler.update === 'function' ? handler.update : null,
+      inspectSelector: handler.inspectSelector || '.ks-pool-root',
+      exemptEmptyCheck: Boolean(handler.exemptEmptyCheck),
+    });
+  }
+
+  function listRegisteredKinds() {
+    const out = { A: [], B: [], C: [], D: [] };
+    KIND_REGISTRY.forEach(entry => {
+      if (!out[entry.pool]) out[entry.pool] = [];
+      out[entry.pool].push(entry.name);
+    });
+    return out;
+  }
+
+  function resolveSkinObject(beatTheme, planSkin) {
+    const skinApi = global.IPVideoSkins;
+    if (skinApi && typeof skinApi.resolveSkinForBeat === 'function') {
+      const s = skinApi.resolveSkinForBeat(beatTheme, planSkin);
+      return Object.assign({}, s, { name: s.mode || 'light' });
+    }
+    if (beatTheme === 'dark' || beatTheme === 'light') return THEMES[beatTheme];
+    return planSkin === 'apple-dark' ? THEMES.dark : THEMES.light;
+  }
+
+  function resolveAccent(name, skinObj) {
+    if (!name || name === 'skin') {
+      if (skinObj && skinObj.solidAccent) {
+        return {
+          hex: skinObj.solidAccent,
+          soft: skinObj.accentSoft || 'rgba(22, 93, 255, 0.14)',
+          glow: skinObj.accentGlow || 'rgba(22, 93, 255, 0.26)',
+          gradient: skinObj.videoGradient || null,
+        };
+      }
+      return ACCENTS.appleBlue;
+    }
+    if (ACCENTS[name]) {
+      return Object.assign({}, ACCENTS[name], {
+        gradient: (skinObj && skinObj.videoGradient) || null,
+      });
+    }
+    return {
+      hex: name,
+      soft: (skinObj && skinObj.accentSoft) || 'rgba(0, 113, 227, 0.14)',
+      glow: (skinObj && skinObj.accentGlow) || 'rgba(0, 113, 227, 0.28)',
+      gradient: (skinObj && skinObj.videoGradient) || null,
+    };
   }
 
   function resolveTheme(beatTheme, planSkin) {
-    if (beatTheme === 'dark' || beatTheme === 'light') return THEMES[beatTheme];
-    return planSkin === 'apple-dark' ? THEMES.dark : THEMES.light;
+    return resolveSkinObject(beatTheme, planSkin);
   }
 
   function escapeHtml(str) {
@@ -252,6 +306,47 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  // 在视频开头/正片中用苹果同色系渐变渲染重点词（封面禁用，封面独立走 cover_gen.py 纯色）
+  function renderGradientText(text, highlight, skinObj, accentObj) {
+    const raw = String(text == null ? '' : text);
+    const grad = (skinObj && skinObj.videoGradient) || (accentObj && accentObj.gradient);
+    const solid = (accentObj && accentObj.hex) || (skinObj && skinObj.solidAccent) || '#165DFF';
+    const spanHtml = w => grad
+      ? `<span class="ks-grad-text" style="background:${grad}; -webkit-background-clip:text; -webkit-text-fill-color:transparent;">${escapeHtml(w)}</span>`
+      : `<span style="color:${solid};">${escapeHtml(w)}</span>`;
+    if (!highlight) return escapeHtml(raw);
+    const keys = Array.isArray(highlight) ? highlight.filter(Boolean) : [String(highlight)];
+    if (!keys.length) return escapeHtml(raw);
+    let html = escapeHtml(raw);
+    keys.forEach(k => {
+      const ek = escapeHtml(k);
+      if (ek && html.includes(ek)) {
+        html = html.split(ek).join(spanHtml(k));
+      }
+    });
+    return html;
+  }
+
+  function renderTitleLines(titleOrLines, highlight, skinObj, accentObj) {
+    const lines = Array.isArray(titleOrLines)
+      ? titleOrLines.filter(Boolean)
+      : String(titleOrLines || '').split('\n').filter(Boolean);
+    return lines.map(line => `<div class="ks-title-line">${renderGradientText(line, highlight, skinObj, accentObj)}</div>`).join('');
+  }
+
+  // 笔直内嵌短圆角色条（彻底替代大圆角弯弧 border-left）
+  function renderBarPill(color, heightPx) {
+    const h = heightPx || 24;
+    return `<span class="ks-bar-pill" style="background:${color}; height:${h}px;"></span>`;
+  }
+
+  function getSkinTitleFont(skinObj) {
+    if (skinObj && skinObj.titleFont === 'DouyinSans') {
+      return "'DouyinSans', 'PingFang SC', -apple-system, BlinkMacSystemFont, sans-serif";
+    }
+    return "'PingFang SC', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif";
   }
 
   function mountStage(rootEl, plan) {
@@ -269,11 +364,31 @@
       const style = document.createElement('style');
       style.id = 'ip-keynote-stage-style';
       style.textContent = `
+        @font-face {
+          font-family: "DouyinSans";
+          src: url("../assets/fonts/DouyinSansBold.ttf") format("truetype");
+          font-weight: 700;
+          font-style: normal;
+        }
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body { overflow: hidden; background: ${defaultTheme.ground}; font-family: "PingFang SC", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }
         .ks-viewport { position: relative; overflow: hidden; }
         .ks-beat { position: absolute; inset: 0; display: none; flex-direction: column; justify-content: center; align-items: center; padding: ${spec.safeTop}px ${spec.safeX}px ${padBottom}px; overflow: hidden; will-change: transform, clip-path; }
-        .ks-inner { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        .ks-inner { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; z-index: 4; }
+        .ks-title-line { line-height: 1.24; }
+        .ks-grad-text { display: inline-block; background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .ks-bar-pill { display: inline-block; width: 6px; border-radius: 999px; flex-shrink: 0; }
+        .ks-pool-root { width: 100%; position: relative; }
+        .ks-bento-card { border-radius: 34px; position: relative; overflow: hidden; }
+        .ks-anno-layer { position: absolute; inset: 0; pointer-events: none; z-index: 24; overflow: hidden; }
+        .ks-mascot-bubble {
+          position: absolute; pointer-events: none; z-index: 52;
+          padding: 9px 20px; border-radius: 999px;
+          font-family: "DouyinSans", "PingFang SC", sans-serif;
+          font-size: ${isPortrait ? 22 : 24}px; font-weight: 700; white-space: nowrap;
+          box-shadow: 0 10px 24px rgba(0, 0, 0, 0.16);
+          display: none; transform-origin: right bottom;
+        }
         .ks-hero-line { font-size: ${isPortrait ? 68 : 78}px; font-weight: 700; line-height: 1.2; letter-spacing: -0.025em; text-align: center; max-width: ${isPortrait ? 920 : 1480}px; }
         .ks-subline { font-size: ${isPortrait ? 30 : 32}px; font-weight: 500; line-height: 1.48; text-align: center; margin-top: 26px; max-width: ${isPortrait ? 840 : 1260}px; }
         .ks-inline-row { display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 20px; margin: 18px 0; }
@@ -398,16 +513,33 @@
       const el = document.createElement('section');
       el.className = 'ks-beat';
       el.dataset.beatId = beat.id || ('beat-' + (idx + 1));
-      const th = resolveTheme(beat.theme, planSkin);
-      const ac = resolveAccent(beat.accent || plan.accent || 'appleBlue');
-      el.style.background = beat.ground || th.ground;
+      const th = resolveTheme(beat.theme, beat.skin || planSkin);
+      const isLegacySkin = (beat.skin || planSkin) === 'apple-light' || (beat.skin || planSkin) === 'apple-dark';
+      const rawAccentName = beat.accent || (isLegacySkin ? (plan.accent || 'appleBlue') : 'skin');
+      const ac = resolveAccent(rawAccentName, th);
+      el.style.backgroundColor = beat.ground || th.ground;
+      if (th.groundPattern && th.groundPattern !== 'none' && !beat.ground) {
+        el.style.backgroundImage = th.groundPattern;
+        el.style.backgroundSize = th.groundPatternSize || '22px 22px';
+      }
       el.style.color = th.ink;
 
       const inner = document.createElement('div');
       inner.className = 'ks-inner';
       inner.dataset.role = 'inner';
+      const plugin = KIND_REGISTRY.get(beat.kind);
+      const pluginCtx = {
+        beat, idx, el, inner, spec, isPortrait, padBottom,
+        theme: th, skin: th, accent: ac, plan,
+        helpers: {
+          escapeHtml, renderGradientText, renderTitleLines, renderBarPill, getSkinTitleFont,
+          clamp, lerp, invLerp, EASE, spring, swiftSpring, tickNumber, pressFill, impactShake,
+        },
+      };
 
-      if (beat.kind === 'inline-switch') {
+      if (plugin) {
+        plugin.build(pluginCtx);
+      } else if (beat.kind === 'inline-switch') {
         inner.innerHTML = `
           <div class="ks-hero-line" style="color:${th.ink};">${escapeHtml(beat.prefix || '')}</div>
           <div class="ks-hero-line ks-inline-row" style="color:${th.ink};">
@@ -646,8 +778,14 @@
       }
 
       el.appendChild(inner);
+      let annoInstance = null;
+      if (Array.isArray(beat.annotations) && beat.annotations.length && global.IPStageAnnotations) {
+        annoInstance = global.IPStageAnnotations.mount(el, beat.annotations, {
+          spec, isPortrait, theme: th, skin: th, accent: ac, beat,
+        });
+      }
       rootEl.appendChild(el);
-      return { beat, el, inner, accent: ac, theme: th };
+      return { beat, el, inner, accent: ac, theme: th, plugin: plugin || null, annoInstance };
     });
 
     const subWrap = document.createElement('div');
@@ -655,6 +793,10 @@
     subWrap.innerHTML = '<div class="ks-sub-pill" data-role="sub-pill"></div>';
     rootEl.appendChild(subWrap);
     const subPill = subWrap.querySelector('[data-role="sub-pill"]');
+
+    const mascotBubbleEl = document.createElement('div');
+    mascotBubbleEl.className = 'ks-mascot-bubble';
+    rootEl.appendChild(mascotBubbleEl);
 
     // 同舞台挂载 PNGTuber 小人，并为 3:4 下出现小人的拍自动预留底部避让空间
     const avatarRig = (plan.avatar && plan.avatar.enabled && global.IPAvatarRig)
@@ -699,7 +841,18 @@
           : 'none';
       }
 
-      if (beat.kind === 'inline-switch') {
+      if (node.plugin) {
+        if (typeof node.plugin.update === 'function') {
+          node.plugin.update({
+            beat, el, inner: node.inner, accent, theme, skin: theme,
+            t, local, stageT, stageDelay, beatDur, transDur, spec, isPortrait, lagX, lagY,
+            helpers: {
+              escapeHtml, renderGradientText, renderTitleLines, renderBarPill, getSkinTitleFont,
+              clamp, lerp, invLerp, EASE, spring, swiftSpring, tickNumber, pressFill, impactShake,
+            },
+          });
+        }
+      } else if (beat.kind === 'inline-switch') {
         const flipAt = Number(beat.flipAt != null ? beat.flipAt : Math.min(0.95, beatDur * 0.34));
         const on = clamp(spring(Math.max(0, local - flipAt), 'snappy'), 0, 1);
         const toggle = el.querySelector('[data-role="toggle"]');
@@ -1248,6 +1401,9 @@
           fn(node.inner, stageT, beat, { t, local, stageT, beatDur, spec, theme, accent, EASE, spring, swiftSpring });
         }
       }
+      if (node.annoInstance && typeof node.annoInstance.update === 'function') {
+        node.annoInstance.update(stageT, local, beatDur);
+      }
     }
 
     function findActiveIndex(t) {
@@ -1300,9 +1456,12 @@
         updateBeatInternals(currNode, t, 0, 0, currIdx === 0);
       }
 
-      rootEl.style.background = currNode.theme.ground;
+      rootEl.style.backgroundColor = currNode.theme.ground;
+      rootEl.style.backgroundImage = (currNode.theme.groundPattern && currNode.theme.groundPattern !== 'none') ? currNode.theme.groundPattern : 'none';
+      if (currNode.theme.groundPatternSize) rootEl.style.backgroundSize = currNode.theme.groundPatternSize;
       subPill.style.background = currNode.theme.subBg;
       subPill.style.color = currNode.theme.subText;
+      subPill.style.border = currNode.theme.subBorder || 'none';
 
       const sub = subtitles.find(s => t >= s.start && t < s.end && !s.hide_sub);
       if (sub && sub.text) {
@@ -1312,7 +1471,27 @@
         subWrap.style.display = 'none';
       }
 
-      if (avatarRig) avatarRig.seek(t);
+      if (avatarRig) {
+        avatarRig.seek(t);
+        const bubbleText = currNode.beat.mascotBubble;
+        if (bubbleText && avatarRig.isVisible()) {
+          const avR = avatarRig.getDockRect();
+          const bDelay = Number(currNode.beat.mascotBubbleAt != null ? currNode.beat.mascotBubbleAt : 0.32);
+          const bp = clamp(spring(Math.max(0, local - bDelay), 'bouncy'), 0, 1);
+          mascotBubbleEl.textContent = String(bubbleText);
+          mascotBubbleEl.style.background = currNode.theme.mascotBubbleBg || currNode.accent.hex;
+          mascotBubbleEl.style.color = currNode.theme.mascotBubbleText || '#FFFFFF';
+          mascotBubbleEl.style.right = `${Math.max(18, spec.width - avR.right + 4)}px`;
+          mascotBubbleEl.style.bottom = `${Math.max(120, spec.height - avR.top + 8)}px`;
+          mascotBubbleEl.style.display = bp > 0.02 ? 'block' : 'none';
+          mascotBubbleEl.style.opacity = String(clamp(bp * 1.4, 0, 1).toFixed(3));
+          mascotBubbleEl.style.transform = `scale(${lerp(0.62, 1.0, bp).toFixed(3)})`;
+        } else {
+          mascotBubbleEl.style.display = 'none';
+        }
+      } else {
+        mascotBubbleEl.style.display = 'none';
+      }
     }
 
     function rectsOverlap(a, b, pad) {
@@ -1400,8 +1579,9 @@
         const usableH = safeBottomY - spec.safeTop;
         let minTop = Infinity;
         let maxBottom = -Infinity;
+        const pluginSel = layer.plugin && layer.plugin.inspectSelector ? `, ${layer.plugin.inspectSelector}` : '';
         const targets = layer.beat.kind === 'custom' ? Array.from(layer.inner.children) : Array.from(layer.el.querySelectorAll(
-          '.ks-hero-line, .ks-panel, .ks-metrics, .ks-steps, .ks-media-stage, .ks-compare, .ks-fan-wrap, .ks-media-caption, .ks-fullbleed-content, .ks-crop-stage, .ks-left-stage, .ks-spot-stage, .ks-ba-stage'
+          `.ks-hero-line, .ks-panel, .ks-metrics, .ks-steps, .ks-media-stage, .ks-compare, .ks-fan-wrap, .ks-media-caption, .ks-fullbleed-content, .ks-crop-stage, .ks-left-stage, .ks-spot-stage, .ks-ba-stage, .ks-pool-root${pluginSel}`
         ));
         targets.forEach(node => {
           const rect = node.getBoundingClientRect();
@@ -1423,14 +1603,16 @@
           if (rect.top < spec.safeTop - 22) warnings.push(`上越安全区(${Math.round(rect.top)}px < ${spec.safeTop}px)`);
           if (rect.bottom > spec.height - padBottom + 10) warnings.push(`下探安全底线(${Math.round(rect.bottom)}px > ${spec.height - padBottom}px)`);
         });
-        // 3:4 竖屏上下空洞检测（排除纯大字呼吸镜与满幅大图）
+        // 3:4 竖屏上下空洞检测（排除纯大字呼吸镜、满幅大图与插件显式豁免的发布会留白章）
         const exemptKinds = new Set(['inline-switch', 'media-hero', 'seal', 'custom']);
-        if (!transition && isPortrait && !exemptKinds.has(activeNode.beat.kind) && minTop < maxBottom && usableH > 0) {
+        const pluginExempt = Boolean(activeNode.plugin && activeNode.plugin.exemptEmptyCheck);
+        if (!transition && isPortrait && !exemptKinds.has(activeNode.beat.kind) && !pluginExempt && minTop < maxBottom && usableH > 0) {
           const fillRatio = (maxBottom - minTop) / usableH;
           const topGap = Math.round(minTop - spec.safeTop);
           const bottomGap = Math.round(safeBottomY - maxBottom);
-          if (fillRatio < 0.56 && (topGap > 220 || bottomGap > 220)) {
-            warnings.push(`3:4 上下空洞过大(纵向填充仅 ${Math.round(fillRatio * 100)}%, 上空 ${topGap}px / 下空 ${bottomGap}px)`);
+          const minFill = Number((global.IPVideoSkins && global.IPVideoSkins.CRAFT_TOKENS && global.IPVideoSkins.CRAFT_TOKENS.minFillRatioPortrait) || 0.62);
+          if (fillRatio < minFill && (topGap > 220 || bottomGap > 220)) {
+            warnings.push(`3:4 上下空洞过大(纵向填充仅 ${Math.round(fillRatio * 100)}% < ${Math.round(minFill * 100)}%, 上空 ${topGap}px / 下空 ${bottomGap}px)`);
           }
         }
       }
@@ -1500,6 +1682,12 @@
     pressFill,
     tickNumber,
     computeTransitionPair,
+    registerKind,
+    listRegisteredKinds,
+    renderGradientText,
+    renderTitleLines,
+    renderBarPill,
+    getSkinTitleFont,
     mountStage,
   };
 

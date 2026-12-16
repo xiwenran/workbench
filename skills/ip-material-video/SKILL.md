@@ -1,19 +1,18 @@
 ---
 name: ip-material-video
-description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯配乐视觉片双模式，按风格包切换苹果发布会风（默认主力）或手绘笔记风。唯一真相源为 keynote_stage.js（12 种无框拍型＋同舞台 PNGTuber 小人＋双层 6 种自然切页）、build_video.py（doctor 分级体检 / prep / render / remux-audio）、lint_flow.py 静态门禁与 stills_sheet.py 运行态零碰撞预检，配 144 动效库按需直插与独立盲审验收；纯图文笔记不走本流程。"
+description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯配乐视觉片双模式。采用唯一皮肤真源（assets/skins/skins.json 7 套严格 3 色皮肤）、模块化 A/B/C/D 四池 38 个双画幅积木（scripts/pools/）、独立动态标注与小人情绪层（annotations.js + avatar_rig.js）、独立 3:4 纯色封面生成器（cover_gen.py）、build_video.py（doctor / prep / render / remux-audio / cover）、lint_flow.py 静态门禁与 stills_sheet.py 运行态零碰撞预检。"
 ---
 
-# IP 视频（统一底层 ＋ 可插拔风格包）
+# IP 视频（多皮肤唯一真源 ＋ A/B/C/D 四池双画幅引擎）
 
-本 Skill 是 IP 视频的**唯一主入口**，**有旁白/原声讲解与无旁白纯配乐视觉片双模式通用**。现役唯一真相源链路为：**`build_video.py` 总控 ＋ `keynote_stage.js` 12 种无框拍型与 6 种双层自然切页 ＋ `avatar_rig.js` 同舞台小人挂件 ＋ `lint_flow.py` 静态质检 ＋ `stills_sheet.py` 运行态零碰撞预检 ＋ `render_fast.py` 极速内存管道渲染 ＋ `sfx_mixer.py` 轻柔混音**。**每次只读选中的 1 份风格包，默认直接走苹果发布会风。**
+本 Skill 是 IP 视频的**唯一主入口**，**有旁白/原声讲解与无旁白纯配乐视觉片双模式通用**。现役唯一真相源链路为：**`assets/skins/skins.json`（7 套严格 3 色皮肤双强调值） ＋ `keynote_stage.js` 舞台内核与 `scripts/pools/` 四池 38 个双画幅积木 ＋ `annotations.js` 动态矢量标注层 ＋ `avatar_rig.js` 同舞台小人挂件 ＋ `cover_gen.py` 独立 3:4 纯色封面器 ＋ `build_video.py` 总控 ＋ `lint_flow.py` / `stills_sheet.py` 双闸门 ＋ `render_fast.py` / `sfx_mixer.py`**。
 
 ## 风格包路由
 
 | 风格 | 适用场景 | 必读风格包 | 核心视觉皮肤 |
 | --- | --- | --- | --- |
-| **苹果发布会风（默认主力）** | 观点拆解、产品功能演示、工作流实操、数据横评与无旁白高定短片 | [styles/apple.md](references/styles/apple.md) | 真实高清素材 ＋ 极净黑白高反差无框排印 ＋ 12 种拍型 ＋ 6 种双层自然切页 ＋ 同舞台小人 |
-| **手绘笔记风** | 暖纸底手写批注 ＋ 真实素材讲解 | [handdraw-notebook.md](../ip-handdraw-video/references/handdraw-notebook.md) | 暖纸底手绘插画 ＋ 握笔手画圈 ＋ 暖纸清爽短字幕 |
-| **后续新风格** | 在 `references/styles/` 新建 1 份文档即可接入 | 对应新风格文件 | 定义视觉语言、指示器与字幕皮肤 |
+| **7 套多皮肤 × A/B/C/D 四池（现役主力）** | 观点拆解、避坑实测、工具实操、Bento 数据与轻赛博账本（3:4 & 16:9 双画幅） | [styles/multi-skin.md](references/styles/multi-skin.md) | 7 套严格 3 色皮肤（封面纯色无字幕无小人 vs 正片苹果同色系渐变 + 动态标注与小人联动）＋ 抖音美好体 ＋ 四池 38 积木自由混搭 |
+| **苹果经典兼容包（仅兼容老工程）** | 既有 `apple-light` / `apple-dark` 历史工程续改或极净发布会参考 | [styles/apple.md](references/styles/apple.md) | 历史兼容皮肤，新片优先从 7 套推荐皮肤池选配 |
 
 > 共用音画/OCR/小人/归档规范读 [references/production.md](references/production.md) ；144 动效选型与 CLI 抽用读 [references/motion-recipes.md](references/motion-recipes.md) 。
 
@@ -34,8 +33,9 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
 
 3. **按三级视觉素材落位 ＋ 12 种无框拍型与 144 动效轮换**
    - **① 真实一手素材（首选）**：官网图/录屏、产品页、脱敏真机界面；横图走 `crop-callout`（支持 `focusRect` 单焦区或 `focusSteps: [{at, focusRect, calloutLabel}]` 多焦区平滑接力），竖图/方图走 `media-zoom`（单拍 `> 4.5s` 自动持续微推）或 `multi-media`；需划蓝选字或圈注时用 macOS 原生 Vision OCR 提取坐标。
-   - **② 高定动态 UI 与信息结构（次选）**：在 `keynote_stage.js` 12 种无框拍型（`inline-switch` / `media-zoom` / `multi-media` / `split-compare` / `metric-tick` / `ui-press` / `flow-relay` / `media-hero` / `crop-callout` / `left-anchor` / `spotlight-list` / `before-after`）间轮换；其中 `left-anchor` / `flow-relay` / `spotlight-list` 支持为每条填镜内秒数 `at` 精准卡口播推进，单拍 `> 6.5s` 必须配多段推进；复杂交互用 `node "$(realpath .agents/skills/ip-material-video)/../../vendor/animation-effects/scripts/motion-prompt.mjs" search / get / kit` 抽用 144 动效库源码挂入 `kind: "custom"`。
-   - **③ 6 种双层自然切页 ＋ 防抢跑**：`ribbon-slide`、`iris-open`、`mask-wipe`、`morph-carry`、`camera-pan`、`zoom-through`（限 1 次）相邻禁重；镜内微动效基于切页完成 65% 后的 `stageT` 阶梯展开。
+   - **② 模块化 A/B/C/D 四池 38 积木 ＋ 动态标注层**：从 `scripts/pools/` 四池自由混搭（绝不绑定）：A 池 8 个新开头（如 `prop-pain-card` / `spotlight-focus` / `hero-stage` / `phone-float-hero`）、B 池 6 个发布会级章节重置（如 `keynote-pause` / `chapter-num-left`）、C 池 18 个正文（含 `bento-showcase` / `cyber-dashboard` / `steps-split` / `metrics-matrix` / `annotate-doc` / `pitfall-compare` 及既有 11 拍型）、D 池 6 个干脆收尾（如 `checklist-close` / `verdict-stamp`）。非苹果大众皮肤可自由叠加 `annotations`（手绘圈选/荧光笔/箭头/印章）与 `mascotBubble` 小人情绪气泡；复杂交互仍可调用 144 动效库挂入 `kind: "custom"`。
+   - **③ 独立 3:4 视频封面**：统一走 `python3 <本Skill>/scripts/build_video.py cover --spec cover.json --out ./video/cover-3x4.png`，代码级锁定「纯色大字禁渐变、零底部字幕条、零手绘小人、零眉标、两行严格上短下长」。
+   - **④ 6 种双层自然切页 ＋ 防抢跑**：`ribbon-slide`、`iris-open`、`mask-wipe`、`morph-carry`、`camera-pan`、`zoom-through`（限 1 次）相邻禁重；镜内微动效基于切页完成 65% 后的 `stageT` 阶梯展开。
 
 4. **两步总控出样 ＋ 双闸门校验 ＋ 独立盲审（先 1 后 N）**
    - **Step A · 配音词级对齐（有旁白时）**：

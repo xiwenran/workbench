@@ -10,9 +10,7 @@
   // Geometry belongs to the layout. Presets contain paint and type choices only.
   const presets = {
     apple: {fontFamily:'Video PingFang',weight:500,bodyWeight:400,sourceWeight:400,lineHeight:1.3,
-      palette:{white:'#f5f5f7',ink:'#1d1d1f',blue:'#327cf4',purple:'#7566dc',pink:'#a48bdf',grey:'#6e6e73'},paper:'#ffffff',radius:22},
-    handdraw: {fontFamily:'Video WenKai',weight:400,bodyWeight:400,sourceWeight:400,lineHeight:1.32,
-      palette:{white:'#fcfaf5',ink:'#283849',blue:'#3f708e',purple:'#ae6951',pink:'#c7926a',grey:'#74756d'},paper:'#fffefb',radius:3,sketch:true}
+      palette:{white:'#f5f5f7',ink:'#1d1d1f',blue:'#327cf4',purple:'#7566dc',pink:'#a48bdf',grey:'#6e6e73'},paper:'#ffffff',radius:22}
   };
   const sharedLayouts = ['difference','journey','input'];
   function layoutSlots(shot) {
@@ -51,7 +49,6 @@
   async function loadFonts(timeline) {
     const selected=new Set(timeline.shots.map(s=>s.stylePreset).filter(Boolean)),fonts=[...(timeline.fonts||[])];
     if(selected.has('apple'))fonts.push({family:'Video PingFang',local:'PingFangSC-Regular',weight:'400'},{family:'Video PingFang',local:'PingFangSC-Medium',weight:'500'});
-    if(selected.has('handdraw')&&!fonts.some(f=>f.family==='Video WenKai'&&String(f.weight??400)==='400'))throw Error('手绘风格缺少实际文楷字体文件');
     const proof=[];
     for(const f of fonts){
       if(!/^[\w -]+$/.test(f.family)||!/^\d{3}$/.test(String(f.weight??400)))throw Error('字体声明无效');

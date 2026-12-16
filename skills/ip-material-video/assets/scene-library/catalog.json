@@ -62,7 +62,7 @@
         "sourceSha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
         "sourceMode": "opening",
         "runtime": "runtime.js",
-        "runtimeSha256": "6d8caa795f2c90731bb6ec55d24c5aa05c4f425baf5fc0ab44603893d811cb42",
+        "runtimeSha256": "abd8ad4b33e39fa49c85a742c9afaaf7ffa15b7894c324863a903506490fa7fa",
         "entry": "IPSceneLibrary.referenceShot(\"opening\")",
         "reference": {
           "referenceId": "N01",
@@ -167,7 +167,7 @@
         "sourceSha256": "9804215b10e6f3b11aacde38b5d4b01fdc2800c54b5116f877ae8aef361c342c",
         "sourceMode": "appfan",
         "runtime": "runtime.js",
-        "runtimeSha256": "6d8caa795f2c90731bb6ec55d24c5aa05c4f425baf5fc0ab44603893d811cb42",
+        "runtimeSha256": "abd8ad4b33e39fa49c85a742c9afaaf7ffa15b7894c324863a903506490fa7fa",
         "entry": "IPSceneLibrary.referenceShot(\"appfan\")",
         "reference": {
           "referenceId": "N02",
@@ -379,8 +379,7 @@
       },
       "adaptationStatus": "requires_continuous_sample_review",
       "stylePresets": [
-        "apple",
-        "handdraw"
+        "apple"
       ],
       "styleValidation": {
         "technical": "pending",
@@ -506,8 +505,7 @@
       },
       "adaptationStatus": "requires_continuous_sample_review",
       "stylePresets": [
-        "apple",
-        "handdraw"
+        "apple"
       ],
       "styleValidation": {
         "technical": "pending",
@@ -614,8 +612,7 @@
       },
       "adaptationStatus": "requires_continuous_sample_review",
       "stylePresets": [
-        "apple",
-        "handdraw"
+        "apple"
       ],
       "styleValidation": {
         "technical": "pending",
@@ -835,10 +832,6 @@
   "stylePresets": {
     "apple": {
       "font": "PingFang SC",
-      "status": "candidate"
-    },
-    "handdraw": {
-      "font": "LXGW WenKai",
       "status": "candidate"
     }
   }

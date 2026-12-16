@@ -190,6 +190,18 @@ def run_doctor(
     else:
         notes.append(f"[核心就绪] 舞台模板: {DEFAULT_STAGE_HTML.name}")
 
+    skins_json = SKILL_DIR / "assets" / "skins" / "skins.json"
+    skins_js = SCRIPTS_DIR / "skins.js"
+    douyin_font = SKILL_DIR / "assets" / "fonts" / "DouyinSansBold.ttf"
+    if not skins_json.exists() or not skins_js.exists():
+        core_errors.append(f"缺少皮肤真源或派生脚本：{skins_json} / {skins_js}")
+    else:
+        notes.append(f"[核心就绪] 皮肤真源: {skins_json.name} + {skins_js.name}")
+    if not douyin_font.exists():
+        core_errors.append(f"缺少主力标题字体：{douyin_font}")
+    else:
+        notes.append(f"[核心就绪] 标题字体: {douyin_font.name}")
+
     av_ok, av_missing = check_avatar_ready()
     if av_ok:
         notes.append(f"[可选就绪] 同舞台小人资产: {AVATAR_ASSETS_DIR}")
@@ -673,8 +685,23 @@ def cmd_remux_audio(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_cover(args: argparse.Namespace) -> int:
+    cmd = [
+        sys.executable,
+        str(SCRIPTS_DIR / "cover_gen.py"),
+        "--spec",
+        str(Path(args.spec).expanduser().resolve()),
+        "--out",
+        str(Path(args.out).expanduser().resolve()),
+    ]
+    if args.allow_title_warn:
+        cmd.append("--allow-title-warn")
+    res = subprocess.run(cmd)
+    return res.returncode
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="IP 视频极速总控脚手架（doctor / prep / render / remux-audio）")
+    ap = argparse.ArgumentParser(description="IP 视频极速总控脚手架（doctor / prep / render / remux-audio / cover）")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_doc = sub.add_parser("doctor", help="分级依赖体检（核心必选 vs 按需可选模块）")
@@ -710,6 +737,11 @@ def main() -> int:
     p_rmx.add_argument("--events", default=None, help="SFX events.json")
     p_rmx.add_argument("--bgm", default=None, help="新配乐文件路径")
 
+    p_cov = sub.add_parser("cover", help="生成 3:4 独立视频封面（1080×1440，纯色大字、零字幕条、零小人、上短下长）")
+    p_cov.add_argument("--spec", required=True, help="封面配置 JSON 路径")
+    p_cov.add_argument("--out", required=True, help="输出 PNG 路径")
+    p_cov.add_argument("--allow-title-warn", action="store_true", help="放行两行宽度告警")
+
     args = ap.parse_args()
     if args.cmd == "doctor":
         return cmd_doctor(args)
@@ -719,6 +751,8 @@ def main() -> int:
         return cmd_render(args)
     if args.cmd == "remux-audio":
         return cmd_remux_audio(args)
+    if args.cmd == "cover":
+        return cmd_cover(args)
     return 1
 
 

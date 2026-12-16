@@ -11,10 +11,11 @@
   5. 单屏结构重心超上限（left-anchor<=3 / flow-relay<=3 / metric-tick<=2 / spotlight-list<=5）
   6. 镜头时长机械均分（缺少快慢反差）或单镜超过 10 秒死镜
   7. 单拍 > 6.5 秒却缺少多段推进的纯静态拍（crop-callout 须配 >=2 段 focusSteps；left-anchor/flow-relay/spotlight-list 须配 >=2 条口播 at 卡点；其余静态拍须拆镜至 <= 6.5 秒）
-  8. 皮肤未锁在 apple-light / apple-dark（防误跑出纸张感）
+  8. 皮肤未在已注册皮肤清单内（支持现役苹果风与大众视觉皮肤）
   9. 有字幕模式下，底部字幕与画面文案重合度 >= 60% 却未设 hide_sub: true（支持 --fix）
  10. 圆角小胶囊跨镜重复泛滥（全片最多允许 1 镜带胶囊标签）
  11. 正式全片去重后的独立本地图片数不足（默认 >= 3，纯观点片可显式加 --allow-text-heavy）
+ 12. 可选跨片开头防撞检查（传 --recent-dir 扫描最近 3 条已成片 plan.json，拦截连续重复开头或锁死前 3 镜转场）
 
 用法：
   python3 lint_flow.py --plan plan.json [--fix]
@@ -32,7 +33,33 @@ from urllib.parse import unquote
 
 from PIL import Image
 
-VALID_SKINS = {"apple-light", "apple-dark"}
+SKILL_DIR = Path(__file__).resolve().parent.parent
+SKINS_JSON_PATH = SKILL_DIR / "assets" / "skins" / "skins.json"
+
+
+def load_valid_skins() -> set[str]:
+    if SKINS_JSON_PATH.exists():
+        try:
+            raw = json.loads(SKINS_JSON_PATH.read_text(encoding="utf-8"))
+            skins = raw.get("skins") or {}
+            if skins:
+                return set(skins.keys())
+        except (OSError, ValueError):
+            pass
+    return {
+        "bright-blue",
+        "warm-cream",
+        "alert-red",
+        "soft-violet",
+        "coral-pop",
+        "mono-minimal",
+        "cyber-bento",
+        "apple-light",
+        "apple-dark",
+    }
+
+
+VALID_SKINS = load_valid_skins()
 VALID_ASPECTS = {"3:4", "16:9"}
 VALID_TRANSITIONS = {
     "ribbon-slide",
@@ -43,6 +70,7 @@ VALID_TRANSITIONS = {
     "zoom-through",
 }
 BUILTIN_KINDS = {
+    # 原有 13 个兼容拍型
     "inline-switch",
     "media-zoom",
     "multi-media",
@@ -56,7 +84,56 @@ BUILTIN_KINDS = {
     "spotlight-list",
     "before-after",
     "seal",
+    # A 池（新开头）
+    "prop-pain-card",
+    "spotlight-focus",
+    "hero-stage",
+    "phone-float-hero",
+    "big-stat-hook",
+    "watermark-opener",
+    "dual-shot-hook",
+    # B 池（新章节）
+    "keynote-pause",
+    "chapter-num-left",
+    "keyword-zoom",
+    "divider-verdict",
+    "question-flip",
+    "contrast-beat",
+    # C 池（新正文与官网镜头）
+    "bento-showcase",
+    "cyber-dashboard",
+    "steps-split",
+    "metrics-matrix",
+    "annotate-doc",
+    "cards-rail",
+    "pitfall-compare",
+    # D 池（新收尾）
+    "checklist-close",
+    "verdict-stamp",
+    "outcome-gallery",
+    "gain-summary",
+    "cheatsheet-card",
+    "minimal-signoff",
 }
+
+FORBIDDEN_CTA_PATTERNS = (
+    "评论区说说",
+    "评论区告诉我",
+    "评论区打出来",
+    "评论区聊聊",
+    "评论区留下",
+    "欢迎在评论区",
+)
+
+
+def visual_line_width(text: str) -> float:
+    w = 0.0
+    for ch in (text or "").strip():
+        if ord(ch) < 128:
+            w += 0.58 if ch.isalnum() else 0.35
+        else:
+            w += 1.0
+    return w
 
 
 def norm(text: str) -> str:
@@ -122,7 +199,7 @@ class ImageRefs(HTMLParser):
 
 def collect_media_refs(beat: dict) -> list[str]:
     refs: list[str] = []
-    for k in ("media", "src", "image", "images", "img", "poster"):
+    for k in ("media", "src", "image", "images", "img", "poster", "hero", "left", "right", "shots", "cards", "steps"):
         v = beat.get(k)
         if isinstance(v, str) and v.strip():
             refs.append(v.strip())
@@ -208,6 +285,7 @@ def main() -> int:
     ap.add_argument("--min-media", type=int, default=3, help="正式全片去重后的最少独立本地图片素材数（默认 3）")
     ap.add_argument("--is-sample", action="store_true", help="短样模式（豁免全片独立素材数下限检查）")
     ap.add_argument("--allow-text-heavy", action="store_true", help="纯观点/数据片显式放行，豁免独立本地图片数下限")
+    ap.add_argument("--recent-dir", action="append", default=[], help="可选：最近成片所在目录（可多次传入），扫描最近 3 份 plan.json 防止跨片撞开头")
     args = ap.parse_args()
 
     plan_path = Path(args.plan)
@@ -218,7 +296,7 @@ def main() -> int:
 
     skin = data.get("skin", "apple-light")
     if skin not in VALID_SKINS:
-        errors.append(f"皮肤 '{skin}' 不在极净苹果允许清单 {sorted(VALID_SKINS)} 内")
+        errors.append(f"皮肤 '{skin}' 不在已注册皮肤清单 {sorted(VALID_SKINS)} 内")
 
     aspect = data.get("aspect", "3:4")
     if aspect not in VALID_ASPECTS:
@@ -448,6 +526,83 @@ def main() -> int:
                     f"全片仅引用了 {unique_total} 张去重后的真实本地素材（低于要求 {args.min_media} 张），"
                     "请先从官网/文档/真机补齐高清素材后再渲染；若确为纯观点/纯数据拆解片，请显式加 --allow-text-heavy 放行"
                 )
+
+    # 跨片开头防撞校验（可选 --recent-dir）
+    if args.recent_dir and beats:
+        cur_resolved = plan_path.resolve()
+        cur_b0_kind = beats[0].get("kind") or "seal"
+        cur_tr3 = tuple(b.get("transition") or "none" for b in beats[:3])
+        recent_plans: list[tuple[float, Path]] = []
+        for rd in args.recent_dir:
+            rdp = Path(rd).expanduser()
+            if not rdp.exists():
+                continue
+            for p in rdp.rglob("plan*.json"):
+                if p.name.startswith(".") or p.resolve() == cur_resolved:
+                    continue
+                try:
+                    recent_plans.append((p.stat().st_mtime, p))
+                except OSError:
+                    continue
+        recent_plans.sort(key=lambda x: x[0], reverse=True)
+        seen_b0_same: list[str] = []
+        seen_tr3_same: list[str] = []
+        seen_projects: set[str] = set()
+        for _, rp in recent_plans:
+            label = rp.parent.name if rp.parent.name != "video" else rp.parent.parent.name
+            if label in seen_projects:
+                continue
+            seen_projects.add(label)
+            if len(seen_projects) > 3:
+                break
+            try:
+                rdata = json.loads(rp.read_text(encoding="utf-8"))
+                rbeats = rdata.get("beats") or []
+                if not rbeats:
+                    continue
+                rb0 = rbeats[0].get("kind") or "seal"
+                rtr3 = tuple(b.get("transition") or "none" for b in rbeats[:3])
+                if cur_b0_kind != "custom" and rb0 == cur_b0_kind:
+                    seen_b0_same.append(label)
+                if len(cur_tr3) >= 3 and rtr3 == cur_tr3:
+                    seen_tr3_same.append(label)
+            except (OSError, ValueError):
+                continue
+        if cur_b0_kind == "inline-switch" and seen_b0_same:
+            errors.append(
+                f"跨片开头撞脸：第 1 镜再次使用 'inline-switch'，与最近成片 {seen_b0_same} 重复；请改用情景道具/真机直推/电影开场等差异化 b01"
+            )
+        elif len(seen_b0_same) >= 2:
+            errors.append(
+                f"跨片开头撞脸：第 1 镜 '{cur_b0_kind}' 与最近 {len(seen_b0_same)} 条成片 {seen_b0_same} 连续撞型，请更换开头拍型"
+            )
+        elif seen_b0_same:
+            warnings.append(f"跨片开头提示：第 1 镜 '{cur_b0_kind}' 与近期成片 {seen_b0_same} 相同，建议换开场构图")
+        if len(seen_tr3_same) >= 2:
+            warnings.append(f"跨片转场趋同：前 3 镜转场 {list(cur_tr3)} 与近期 {seen_tr3_same} 完全一致，建议打散第 2/3 镜切页")
+
+    # 零眉标、两行上短下长与去 AI 互动尾句静态校验
+    for idx, b in enumerate(beats):
+        bid = b.get("id") or f"beat-{idx+1}"
+        if b.get("eyebrow"):
+            errors.append(f"[{bid}] 禁止使用眉标小字字段 eyebrow（主标题上方严禁叠眉标）")
+        if b.get("progressLabel"):
+            errors.append(f"[{bid}] 禁止使用主标题上方章节眉标字段 progressLabel（零 01 / xxx 眉标；进度请改用标题下方圆点 stepIndex/totalSteps）")
+        t_lines = b.get("titleLines") if isinstance(b.get("titleLines"), list) else (
+            str(b.get("title") or "").split("\n") if "\n" in str(b.get("title") or "") else []
+        )
+        t_lines = [str(x).strip() for x in t_lines if str(x).strip()]
+        if len(t_lines) == 2:
+            w1, w2 = visual_line_width(t_lines[0]), visual_line_width(t_lines[1])
+            if w1 >= w2 + 0.4:
+                warnings.append(
+                    f"[{bid}] 两行主标题疑似违背「上短下长」（第1行 '{t_lines[0]}' 宽 {w1:.1f} >= 第2行 '{t_lines[1]}' 宽 {w2:.1f}），请调短上行"
+                )
+        if idx == len(beats) - 1:
+            tail_text = " ".join(collect_beat_texts(b))
+            for pat in FORBIDDEN_CTA_PATTERNS:
+                if pat in tail_text:
+                    errors.append(f"[{bid}] 尾镜包含被禁用的 AI 互动套路 '{pat}'，请干脆收束")
 
     # 字幕查重（无旁白/空字幕模式自动跳过）
     subtitles = data.get("subtitles") or []

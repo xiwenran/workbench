@@ -45,7 +45,6 @@ export function validateTimeline(input) {
     if(s.stylePreset){
       check(Object.hasOwn(globalThis.IPSceneLibrary.registry.presets,s.stylePreset),'未知镜头风格：'+s.id);
       globalThis.IPSceneLibrary.layoutSlots(s);
-      if(s.stylePreset==='handdraw')check(fontKeys.has('Video WenKai:400'),'手绘风格需登记文楷字体文件');
     }
     check(id(s.id) && !ids.has(s.id), '镜头 ID 缺失或重复'); ids.add(s.id);
     check(range(s,0,t.durationFrames) && s.startFrame === end, '镜头不连续：'+s.id); end = s.endFrame;
