@@ -112,7 +112,7 @@ def main():
     args = parser.parse_args()
 
     repo = Path(__file__).resolve().parent.parent
-    dirty = run(["git", "diff", "--name-only", "--", "apps/desktop-rust", "web", "packages", "resources/product-workspace/skills"], cwd=repo).stdout.strip()
+    dirty = run(["git", "diff", "--name-only", "--", "apps/desktop-rust", "web", "packages", "resources/product-workspace/skills", "resources/agent-skills", "scripts/workbench-notes.mjs", "scripts/workbench-publish.mjs"], cwd=repo).stdout.strip()
     if dirty:
         raise RuntimeError(f"核心源码存在未提交改动，禁止替换正式版：\n{dirty}")
 
@@ -171,6 +171,25 @@ def main():
             if dst_dir.exists():
                 shutil.rmtree(dst_dir)
             shutil.copytree(src_dir, dst_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    agent_skills_src = repo / "resources/agent-skills"
+    agent_skills_dst = candidate / resources_rel / "agent-skills"
+    agent_skills_dst.mkdir(parents=True, exist_ok=True)
+    for skill_name in ("workbench-notes", "workbench-publish", "topic-radar"):
+        src_dir = agent_skills_src / skill_name
+        dst_dir = agent_skills_dst / skill_name
+        if not src_dir.is_dir():
+            raise RuntimeError(f"缺少随包 Agent 技能目录：{src_dir}")
+        if dst_dir.exists():
+            shutil.rmtree(dst_dir)
+        shutil.copytree(src_dir, dst_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    for dst_rel, src_rel in (
+        ("workbench-publish/scripts/workbench-publish.mjs", "scripts/workbench-publish.mjs"),
+        ("workbench-notes/scripts/workbench-publish.mjs", "scripts/workbench-publish.mjs"),
+        ("workbench-notes/scripts/workbench-notes.mjs", "scripts/workbench-notes.mjs"),
+    ):
+        dst_file = agent_skills_dst / dst_rel
+        dst_file.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(repo / src_rel, dst_file)
     cua_src = repo / "vendor/computer-use/0.37.0/prepared/computer-use/darwin-arm64"
     cua_dst = candidate / resources_rel / "computer-use/darwin-arm64"
     if (cua_src / "bin/cua-driver").is_file() and not (cua_dst / "bin/cua-driver").is_file():
@@ -181,7 +200,16 @@ def main():
             check=True,
         )
     (candidate / manifest_rel).write_text(
-        json.dumps({**old_manifest, "version": new_version, "sourceModified": False}, ensure_ascii=False, indent=2) + "\n"
+        json.dumps(
+            {
+                **old_manifest,
+                "version": new_version,
+                "sourceModified": False,
+                "agentSkills": ["workbench-notes", "workbench-publish", "topic-radar"],
+            },
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n"
     )
     subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", str(candidate)], check=True)
     verify_sign(candidate)
