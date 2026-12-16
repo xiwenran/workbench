@@ -10,21 +10,54 @@ import { conversationApi } from "../../lib/conversation-api.js";
 import { codexAccountApi } from "../../lib/codex-account-api.js";
 import { SocialResearchModule } from "./SocialResearchModule.js";
 
-test("运营数据按账号数据、店铺数据与动态监控三页签展示，只读看板并由底部 AI 对话触发更新", async context => {
+test("运营数据按账号数据、店铺数据与选题监控三页签展示，只读看板并由底部 AI 对话触发更新", async context => {
   const project = { id: "p", path: "/project", name: "运营数据项目", status: "available" } as BootstrapState["projects"][number];
   const productProject = { id: "prod", path: "/product", name: "商品项目", status: "available" } as BootstrapState["projects"][number];
-  context.mock.method(socialResearchApi, "accounts", async () => [
-    { id: "a1", projectId: "p", name: "木子老师", platform: "xhs" as const, url: "https://www.xiaohongshu.com/user/profile/a1", createdAt: "2026-10-01T00:00:00.000Z" }
-  ]);
-  const works = context.mock.method(socialResearchApi, "authorWorks", async (_project: string, accountId: string) => ({
-    accountId, sampleId: "sample", fetchedAt: "2026-11-16T03:00:00.000Z", partial: false,
-    source: "monitor" as const,
-    days: Array.from({ length: 14 }, (_, i) => "2026-11-" + String(i + 3).padStart(2, "0")),
-    items: [
-      { id: "own", title: "实际所选账号作品", url: "https://www.xiaohongshu.com/", publishedOn: "2026-11-15", views: 985, likes: 9, saves: 2, comments: 0 },
-      { id: "unknown", title: "浏览量待核实的作品", url: "https://www.xiaohongshu.com/", publishedOn: "2026-11-14", views: 0, likes: 50, saves: 8, comments: 4 }
-    ]
+  const radarRead = context.mock.method(socialResearchApi, "radarDashboard", async () => ({
+    available: true,
+    refreshing: false,
+    scriptAvailable: true,
+    schedule: { configured: true, label: "每日 08:30 自动" },
+    dashboard: {
+      schemaVersion: 1,
+      updatedAt: "2026-12-16 16:30",
+      platformLabels: { xiaohongshu: "小红书", douyin: "抖音", wechat: "公众号", shipinhao: "视频号" },
+      runStatus: { status: "ok", api_calls: 88, filtered_noise_count: 2, errors: [], zero_platforms: [] },
+      tracks: {
+        teacher: {
+          label: "教师资料",
+          platforms: ["xiaohongshu", "douyin", "wechat"],
+          kpi: { totalWorks: 899, monitoredAuthors: 510, recent7dWorks: 271, medianInteraction: 1, byPlatform: { xiaohongshu: 42, douyin: 321, wechat: 536 } },
+          topics: [
+            {
+              topic: "课件PPT",
+              count: 3,
+              medianInteraction: 15485,
+              platforms: ["douyin"],
+              representatives: [
+                { work_uid: "douyin:1", title: "做PPT的底层逻辑", author: "测试作者", platform: "douyin", publishedAt: "2026-12-02T19:55:58+08:00", url: "https://www.douyin.com/video/1", interaction: 131416, metrics: { likes: 70432, favorites: 19874, comments: 4108 } }
+              ]
+            }
+          ],
+          cadence: [{ date: "2026-12-15", count: 52 }, { date: "2026-12-16", count: 29 }],
+          top5: [
+            { work_uid: "wechat:1", title: "公众号样例", author: "某教研号", platform: "wechat", publishedAt: "1793267039", url: "https://mp.weixin.qq.com/s/1", interaction: 60000, metrics: { likes: 0, favorites: 0, comments: 0 } }
+          ]
+        },
+        ip: {
+          label: "个人 IP",
+          platforms: ["douyin", "wechat", "shipinhao"],
+          kpi: { totalWorks: 918, monitoredAuthors: 600, recent7dWorks: 210, medianInteraction: 12, byPlatform: { douyin: 310, wechat: 320, shipinhao: 288 } },
+          topics: [],
+          cadence: [],
+          top5: []
+        }
+      }
+    },
+    runState: { status: "ok", api_calls: 88, filtered_noise_count: 2, errors: [], zero_platforms: [] },
+    hotTopics: { total: 1, items: [{ rank: 1, title: "抖音测试热榜", hot: 1200000, url: "https://www.douyin.com/hot/1" }] }
   }));
+  const radarRefresh = context.mock.method(socialResearchApi, "refreshRadarDashboard", async () => radarRead.mock.calls[0]?.result as Awaited<ReturnType<typeof socialResearchApi.radarDashboard>>);
   context.mock.method(operationsFeedbackApi, "view", async () => ({
     accounts: [], publications: [], imports: [], collectionPlans: []
   }));
@@ -88,8 +121,8 @@ test("运营数据按账号数据、店铺数据与动态监控三页签展示�
       workspaceDirectories={[]} skillConfigurationRevision={0} onSelectProject={() => {}}
     />));
     const tabs = [...host.querySelectorAll<HTMLButtonElement>(".research-nav__items button")];
-    assert.deepEqual(tabs.map(b => b.textContent), ["账号数据", "店铺数据", "动态监控"]);
-    assert.doesNotMatch(host.textContent ?? "", /热点与选题|作品采集/);
+    assert.deepEqual(tabs.map(b => b.textContent), ["账号数据", "店铺数据", "选题监控"]);
+    assert.doesNotMatch(host.textContent ?? "", /热点与选题|作品采集|动态监控/);
 
     // 默认进入账号数据：保留看板且同时开放底部 AI 对话框
     assert.ok(host.querySelector(".ops-feedback"));
@@ -103,16 +136,18 @@ test("运营数据按账号数据、店铺数据与动态监控三页签展示�
     assert.ok(host.querySelector(".research-conversation .conversation__composer"));
     assert.match((host.querySelector(".research-conversation textarea") as HTMLTextAreaElement).placeholder, /千帆数据/);
 
-    // 动态监控（移至店铺数据之后）：紧凑单层账号列表，支持右上角「更新数据」实时刷新与底部 AI 对话
+    // 选题监控（取代原动态监控）：独立只读看板 + 立即刷新 + 底部 AI 对话
     await act(async () => tabs[2]!.click());
-    await act(async () => host.querySelector<HTMLButtonElement>(".research-monitor__account-item")!.click());
-    assert.deepEqual(works.mock.calls[0]?.arguments.slice(0, 3), ["p", "a1", false]);
-    assert.match(host.querySelector('[aria-label="近 7 天概况"]')?.textContent ?? "", /作品累计浏览量9851／2 篇可统计/);
-    const updateBtn = [...host.querySelectorAll<HTMLButtonElement>(".research-monitor button")].find(b => b.textContent === "更新数据")!;
-    assert.ok(updateBtn);
-    await act(async () => updateBtn.click());
-    assert.deepEqual(works.mock.calls[1]?.arguments.slice(0, 3), ["p", "a1", true]);
-    assert.doesNotMatch(host.textContent ?? "", /分析选题/);
+    assert.equal(radarRead.mock.calls.length, 1);
+    assert.ok(host.querySelector(".topic-radar"));
+    assert.match(host.textContent ?? "", /每日 08:30 自动/);
+    assert.match(host.textContent ?? "", /课件PPT/);
+    assert.match(host.textContent ?? "", /做PPT的底层逻辑/);
+    assert.match(host.textContent ?? "", /2026-10-29/);
+    const refreshBtn = [...host.querySelectorAll<HTMLButtonElement>(".topic-radar button")].find(b => b.textContent === "立即刷新")!;
+    assert.ok(refreshBtn);
+    await act(async () => refreshBtn.click());
+    assert.equal(radarRefresh.mock.calls.length, 1);
     assert.equal(host.querySelectorAll(".research-conversation .conversation__composer").length, 1);
   } finally { await act(async () => root.unmount()); }
 });

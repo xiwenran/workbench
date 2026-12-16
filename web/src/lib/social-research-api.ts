@@ -5,6 +5,69 @@ import type { CommentCursor, CommentPage, CommentPlatform, TopicsView } from '@c
 import type { AuthorTopic, AuthorWorksResponse } from '@core/social-research/author-works.js';
 export type { AssistantResult, AssistantResultKind };
 export type ResearchJobSummary = Omit<ResearchJob, 'items'> & { itemCount: number };
+export interface TopicRadarMetrics { views?: number; likes?: number; favorites?: number; comments?: number; shares?: number }
+export interface TopicRadarWork {
+  work_uid: string;
+  title: string;
+  author: string;
+  platform: string;
+  publishedAt?: string;
+  url?: string;
+  interaction: number;
+  metrics?: TopicRadarMetrics;
+}
+export interface TopicRadarTopicGroup {
+  topic: string;
+  count: number;
+  medianInteraction: number;
+  platforms: string[];
+  representatives: TopicRadarWork[];
+}
+export interface TopicRadarCadencePoint { date: string; count: number }
+export interface TopicRadarTrack {
+  label: string;
+  platforms: string[];
+  kpi: {
+    totalWorks: number;
+    monitoredAuthors: number;
+    recent7dWorks: number;
+    medianInteraction: number;
+    byPlatform: Record<string, number>;
+  };
+  topics: TopicRadarTopicGroup[];
+  cadence: TopicRadarCadencePoint[];
+  top5: TopicRadarWork[];
+}
+export interface TopicRadarRunStatus {
+  status?: string;
+  last_run_at?: string;
+  first_run_at?: string;
+  trigger?: string;
+  api_calls?: number;
+  zero_platforms?: string[];
+  total_stored_works?: number;
+  new_snapshots_added?: number;
+  filtered_noise_count?: number;
+  errors?: string[];
+}
+export interface TopicRadarDashboardData {
+  schemaVersion?: number;
+  updatedAt?: string;
+  platformLabels?: Record<string, string>;
+  runStatus?: TopicRadarRunStatus;
+  tracks: Record<string, TopicRadarTrack>;
+}
+export interface TopicRadarHotTopic { id?: string; rank: number; title: string; hot: number; url?: string }
+export interface TopicRadarSnapshot {
+  available: boolean;
+  refreshing: boolean;
+  dataDir?: string;
+  scriptAvailable?: boolean;
+  schedule?: { configured: boolean; label: string };
+  dashboard: TopicRadarDashboardData | null;
+  runState?: TopicRadarRunStatus | null;
+  hotTopics?: { fetchedAt?: string; total?: number; items: TopicRadarHotTopic[] } | null;
+}
 async function request<T>(url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/research/${url}`, {
     method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', signal,
@@ -33,6 +96,8 @@ export const socialResearchApi = {
   addAccount: (id: string, input: { name: string; platform: NativePlatform; url: string }) =>
     request<ResearchAccount>(`projects/${encodeURIComponent(id)}/accounts`, input),
   list: (id: string) => request<ResearchJobSummary[]>(project(id)),
+  radarDashboard: (signal?: AbortSignal) => request<TopicRadarSnapshot>('radar-dashboard', undefined, signal),
+  refreshRadarDashboard: () => request<TopicRadarSnapshot>('radar-dashboard/refresh', {}),
   get: (id: string, jobId: string) => request<ResearchJob>(`${project(id)}/${encodeURIComponent(jobId)}`),
   cancel: (id: string, jobId: string) => request<ResearchJob>(`${project(id)}/${encodeURIComponent(jobId)}/cancel`, {}),
   start: (id: string, input: ResearchInput) => request<ResearchJob>(project(id), input)

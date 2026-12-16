@@ -32,6 +32,7 @@ mod research_media;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod research_youtube;
 mod research_topics;
+mod research_radar;
 mod research_author_works;
 pub(crate) mod research_conversation;
 mod knowledge;
@@ -204,6 +205,7 @@ struct Backend {
     feedback_claim_gate: Mutex<()>,
     yixiaoer_connection_gate: Mutex<()>,
     topics_refresh: Mutex<()>,
+    radar_refresh: Mutex<()>,
     knowledge_editor: Mutex<crate::workspace::knowledge::Editor>,
     knowledge_initialization: Mutex<knowledge_initialize::Selections>,
     project_initializations: Mutex<project_initialization::Previews>,
@@ -565,6 +567,7 @@ impl Server {
             feedback_claim_gate: Mutex::new(()),
             yixiaoer_connection_gate: Mutex::new(()),
             topics_refresh: Mutex::new(()),
+            radar_refresh: Mutex::new(()),
             knowledge_editor: Mutex::new(Default::default()),
             knowledge_initialization: Mutex::new(Default::default()),
             project_initializations: Default::default(),
@@ -966,6 +969,8 @@ async fn route(
         videos::handle(backend.clone(), action, request).await
     } else if let Some(action) = research_topics::route(method, path) {
         research_topics::handle(backend.clone(), action, request.into_body()).await
+    } else if let Some(action) = research_radar::route(method, path) {
+        research_radar::handle(backend.clone(), action, request.into_body()).await
     } else if let (&Method::GET, Some(project)) = (method, crate::workspace::research::feedback::route(path)) {
         let project = project.to_owned();
         state_json(backend.clone(), move |backend| {

@@ -8,6 +8,12 @@
 
 ## 当前主线状态
 
+### [topic-radar-dashboard-20261216] 运营数据「选题监控」聚合看板与每日自动采集 ✅（源码、单测与渲染验收通过，待按需安装正式版）
+
+- **当前阶段（2026-12-16 源码合入并完成定时采集补跑）**：① 补配本机 macOS `launchd` 每日 08:30 定时任务（`com.xili.yizhuan-radar-sync.plist`，跑完即退不常驻），当日 16:30 补跑一轮 `yizhuan_radar_sync.py fetch` 全绿通过（`status: "ok"`，88 次调用，累计入库 1,867 篇、0 报错、0 空平台）；② 工作台「运营数据」保留「账号数据」「店铺数据」不动，用独立「选题监控」页签取代原「动态监控」，底部继续复用嵌入 AI 对话框；③ 同步清理设置页遗留的「运营数据（独立采集环境）」空壳入口（`45e9ab01`）。
+- **实现边界（唯一真源直读）**：Rust 新增 `apps/desktop-rust/src/backend/research_radar.rs`（`GET /api/research/radar-dashboard` 与带互斥锁的 `POST /api/research/radar-dashboard/refresh`），直接读取 `~/Documents/内容工作台/业务资料/选题监控/` 下的 `aggregated-dashboard.json`、`state/run-state.json`、`douyin-hot-topics.json` 与本机定时任务状态，异常词与空平台如实透传；React 新增 `TopicRadarDashboardPanel.tsx` 与 `topic-radar-dashboard.css`（严格走 `--t-*` 墨黑纸感令牌），支持赛道切换、平台筛选、按互动中位／作品数排序、选题代表作原地展开、近 14 天发文节奏柱图、高互动 Top 5 与折叠抖音热榜。
+- **验证与未安装说明**：Rust `cargo test research_radar` 4/4 通过，`npm run check`、前端 5 项单测与 `npm run build:web` 全绿；已用真实生产 CSS 与当日最新实数渲染 1280px 宽窗及 860px 窄窗实图目检通过。按用户指示暂不替换本机正式版桌面应用，待后续统一打包安装。
+
 ### [desktop-lightweight-rewrite-20261118] 工作台桌面与媒体轻量化重写 🚧
 
 - 2026-12-03，百度网盘旧批次续传已完成源码修改和隔离验证。正在进行的上传仍按目标互斥，已结束批次按实际文件回查。商品模块 24 项通过，原生会话专项验证两份已到账文件保留原对象编号，只补传一份缺失文件。百度网盘和千帆商品 Skill 的分工已同步到随包源文件。日用版待安装验收，综合测试的另一项会话交接断言仍待核对。
