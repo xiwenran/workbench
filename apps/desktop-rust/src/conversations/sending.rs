@@ -102,7 +102,7 @@ pub fn create(engine: &Engine, workspace: &Workspace, input: &Value, selected: O
         }
     }
     let project = business.as_ref().map(|(_, id)| id.as_str()).or(requested_project);
-    let provider = input.get("provider").map(|value| value.as_str().filter(|provider| matches!(*provider, "openai" | "deepseek"))
+    let provider = input.get("provider").map(|value| value.as_str().filter(|provider| matches!(*provider, "openai" | "deepseek" | "gemini"))
         .ok_or("AI 服务选择无效")).transpose()?;
     create_resolved(engine, &cwd, project, None, false, false, access, selected, provider)
 }
@@ -201,20 +201,43 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     let server = engine.server()?;
     // Native goal continuations can start a turn outside the workbench's mutation lock.
     // Keep them disabled until interrupt can target a turn atomically across that boundary.
-    let use_deepseek = match provider {
+    let chosen_provider: Option<(&'static str, String, String)> = match provider {
         Some("openai") => None,
         Some("deepseek") => {
             let choice = crate::backend::ai_providers::resolve_deepseek_execution(&engine.app_data, None)?;
-            Some((choice["model"].as_str().ok_or("DeepSeek 模型无效")?.to_owned(),
-                choice["effort"].as_str().ok_or("DeepSeek 思考强度无效")?.to_owned()))
+            Some((
+                "deepseek",
+                choice["model"].as_str().ok_or("DeepSeek 模型无效")?.to_owned(),
+                choice["effort"].as_str().ok_or("DeepSeek 思考强度无效")?.to_owned(),
+            ))
         }
-        _ => crate::backend::ai_providers::active_default_deepseek(&engine.app_data),
+        Some("gemini") => {
+            let choice = crate::backend::ai_providers::resolve_gemini_execution(&engine.app_data, None)?;
+            Some((
+                "gemini",
+                choice["model"].as_str().ok_or("Google Gemini 模型无效")?.to_owned(),
+                choice["effort"].as_str().ok_or("Google Gemini 思考强度无效")?.to_owned(),
+            ))
+        }
+        _ => {
+            if let Some((m, e)) = crate::backend::ai_providers::active_default_gemini(&engine.app_data) {
+                Some(("gemini", m, e))
+            } else if let Some((m, e)) = crate::backend::ai_providers::active_default_deepseek(&engine.app_data) {
+                Some(("deepseek", m, e))
+            } else {
+                None
+            }
+        }
     };
-    let mut input = if let Some((ref ds_model, ref ds_effort)) = use_deepseek {
-        let mut cfg = crate::backend::ai_providers::deepseek_thread_config(&engine.app_data)?;
-        cfg["model_reasoning_effort"] = json!(ds_effort);
+    let mut input = if let Some((provider_id, ref custom_model, ref custom_effort)) = chosen_provider {
+        let mut cfg = if provider_id == "gemini" {
+            crate::backend::ai_providers::gemini_thread_config(&engine.app_data)?
+        } else {
+            crate::backend::ai_providers::deepseek_thread_config(&engine.app_data)?
+        };
+        cfg["model_reasoning_effort"] = json!(custom_effort);
         json!({"cwd":cwd,"approvalPolicy":access.approval(),"approvalsReviewer":access.reviewer(),
-            "sandbox":"read-only","historyMode":"legacy","modelProvider":"deepseek","model":ds_model,"config":cfg})
+            "sandbox":"read-only","historyMode":"legacy","modelProvider":provider_id,"model":custom_model,"config":cfg})
     } else {
         json!({"cwd":cwd,"approvalPolicy":access.approval(),"approvalsReviewer":access.reviewer(),
             "sandbox":"read-only","historyMode":"legacy","config":{"features.goals":false}})
@@ -248,7 +271,7 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
     let created = time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(|error| error.to_string())?;
-    let provider = if use_deepseek.is_some() { "deepseek" } else { "openai" };
+    let provider = chosen_provider.as_ref().map(|(id, _, _)| *id).unwrap_or("openai");
     let mut link = json!({"threadId":id,"cwd":cwd,"provider":provider,"createdAt":created,"rustReadOnly":true,
         "rustConnection":server.connection_nonce()});
     link["rustBoundEcho"] = true.into();
@@ -681,13 +704,24 @@ fn send_turn(
             }
         }
     } else { None };
-    let is_deepseek_turn = link["provider"].as_str() == Some("deepseek")
+    let is_gemini_turn = link["provider"].as_str() == Some("gemini")
         || execution
             .as_ref()
             .and_then(|e| e["model"].as_str())
-            .is_some_and(crate::backend::ai_providers::is_deepseek_model);
+            .is_some_and(|model| crate::backend::ai_providers::is_gemini_model(&engine.app_data, model));
+    let is_deepseek_turn = !is_gemini_turn
+        && (link["provider"].as_str() == Some("deepseek")
+            || execution
+                .as_ref()
+                .and_then(|e| e["model"].as_str())
+                .is_some_and(crate::backend::ai_providers::is_deepseek_model));
     let choice = if expected.is_none() && legacy.is_none() && !continuation {
-        if is_deepseek_turn {
+        if is_gemini_turn {
+            Some(crate::backend::ai_providers::resolve_gemini_execution(
+                &engine.app_data,
+                execution.as_ref(),
+            )?)
+        } else if is_deepseek_turn {
             Some(crate::backend::ai_providers::resolve_deepseek_execution(
                 &engine.app_data,
                 execution.as_ref(),
@@ -1131,6 +1165,10 @@ fn prepare_managed(server: &AppServer, engine: &Engine, id: &str, link: &Value, 
         if link["provider"].as_str() == Some("deepseek") {
             let cfg = crate::backend::ai_providers::deepseek_thread_config(&engine.app_data)?;
             params["modelProvider"] = json!("deepseek");
+            params["config"] = cfg;
+        } else if link["provider"].as_str() == Some("gemini") {
+            let cfg = crate::backend::ai_providers::gemini_thread_config(&engine.app_data)?;
+            params["modelProvider"] = json!("gemini");
             params["config"] = cfg;
         }
         if access != Access::ReadOnly && (link["rustProductTool"] == true || research) {

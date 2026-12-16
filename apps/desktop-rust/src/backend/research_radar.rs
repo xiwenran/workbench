@@ -1,9 +1,11 @@
 use super::{error, json_response, state_json, Backend, Body};
 use http_body_util::{BodyExt, Limited};
-use hyper::{body::Incoming, Method, Response, StatusCode};
+use hyper::{body::Incoming, Method, Response, StatusCode, Uri};
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     fs,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, TryLockError},
@@ -13,18 +15,66 @@ const RADAR_REL_DIR: &str = "Documents/内容工作台/业务资料/选题监控
 const SYNC_SCRIPT_REL: &str = "teacher/tools/yizhuan_radar_sync.py";
 const LAUNCHD_PLIST_REL: &str = "Library/LaunchAgents/com.xili.yizhuan-radar-sync.plist";
 const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_WORKS_LIMIT: usize = 200;
+
+#[derive(Debug, Default, Clone)]
+pub(super) struct WorksQuery {
+    pub track: Option<String>,
+    pub topic: Option<String>,
+    pub platform: Option<String>,
+    pub q: Option<String>,
+    pub sort: String,
+    pub limit: usize,
+    pub offset: usize,
+}
 
 pub(super) enum Action {
     View,
     Refresh,
+    Works(WorksQuery),
 }
 
-pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
+pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
+    let path = uri.path();
     match (method, path) {
         (&Method::GET, "/api/research/radar-dashboard") => Some(Action::View),
         (&Method::POST, "/api/research/radar-dashboard/refresh") => Some(Action::Refresh),
+        (&Method::GET, "/api/research/radar-works") => Some(Action::Works(parse_works_query(uri))),
         _ => None,
     }
+}
+
+fn parse_works_query(uri: &Uri) -> WorksQuery {
+    let mut query = WorksQuery {
+        sort: "interaction".to_string(),
+        limit: 60,
+        ..WorksQuery::default()
+    };
+    let Ok(parsed) = url::Url::parse(&format!("http://localhost{uri}")) else {
+        return query;
+    };
+    for (k, v) in parsed.query_pairs() {
+        let val = v.trim();
+        match k.as_ref() {
+            "track" if !val.is_empty() && val != "all" => query.track = Some(val.to_string()),
+            "topic" if !val.is_empty() && val != "all" => query.topic = Some(val.to_string()),
+            "platform" if !val.is_empty() && val != "all" => query.platform = Some(val.to_string()),
+            "q" if !val.is_empty() => query.q = Some(val.to_string()),
+            "sort" if matches!(val, "interaction" | "date") => query.sort = val.to_string(),
+            "limit" => {
+                if let Ok(n) = val.parse::<usize>() {
+                    query.limit = n.clamp(1, MAX_WORKS_LIMIT);
+                }
+            }
+            "offset" => {
+                if let Ok(n) = val.parse::<usize>() {
+                    query.offset = n;
+                }
+            }
+            _ => {}
+        }
+    }
+    query
 }
 
 pub(super) async fn handle(
@@ -40,6 +90,12 @@ pub(super) async fn handle(
                 Err(TryLockError::Poisoned(_)) => return Err("选题监控刷新状态暂时不可用".into()),
             };
             read_snapshot(&backend.engine.home, refreshing).map_err(Into::into)
+        })
+        .await;
+    }
+    if let Action::Works(query) = action {
+        return state_json(backend, move |backend| {
+            read_works_page(&backend.engine.home, &query).map_err(Into::into)
         })
         .await;
     }
@@ -230,6 +286,199 @@ fn run_refresh(home: &Path) -> Result<Value, (StatusCode, String)> {
     ))
 }
 
+fn interaction_score(metrics: &Value) -> i64 {
+    let likes = metrics["likes"].as_i64().unwrap_or(0);
+    let favs = metrics["favorites"].as_i64().unwrap_or(0);
+    let comments = metrics["comments"].as_i64().unwrap_or(0);
+    let shares = metrics["shares"].as_i64().unwrap_or(0);
+    let views = metrics["views"].as_i64().unwrap_or(0);
+    let score = likes + favs * 2 + comments * 3 + shares * 2;
+    if score == 0 && views > 0 {
+        views
+    } else {
+        score
+    }
+}
+
+fn normalized_date_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() == 10 && trimmed.chars().all(|c| c.is_ascii_digit()) {
+        if let Ok(sec) = trimmed.parse::<i64>() {
+            if let Ok(dt) = time::OffsetDateTime::from_unix_timestamp(sec) {
+                return format!("{:04}-{:02}-{:02}", dt.year(), u8::from(dt.month()), dt.day());
+            }
+        }
+    }
+    trimmed.chars().take(19).collect()
+}
+
+pub(crate) fn read_works_page(home: &Path, query: &WorksQuery) -> Result<Value, String> {
+    let dir = radar_dir(home);
+    let works_path = dir.join("raw/works.jsonl");
+    let tracks_cfg = read_json_file(&dir.join("tracks.json")).ok().flatten();
+
+    let exclude_authors: Vec<String> = tracks_cfg
+        .as_ref()
+        .and_then(|v| v.pointer("/noise_filters/exclude_authors"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let exclude_title_kws: Vec<String> = tracks_cfg
+        .as_ref()
+        .and_then(|v| v.pointer("/noise_filters/exclude_title_keywords"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_lowercase()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let required_platforms: Option<Vec<String>> = query.track.as_ref().and_then(|tid| {
+        tracks_cfg
+            .as_ref()?
+            .pointer(&format!("/tracks/{tid}/required_platforms"))?
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect()
+            })
+    });
+
+    if !works_path.is_file() {
+        return Ok(json!({
+            "total": 0,
+            "offset": query.offset,
+            "limit": query.limit,
+            "hasMore": false,
+            "items": []
+        }));
+    }
+
+    let file = fs::File::open(&works_path)
+        .map_err(|err| format!("读取 {} 失败：{err}", works_path.display()))?;
+    let mut latest_by_uid: HashMap<String, Value> = HashMap::new();
+    for line in BufReader::new(file).lines() {
+        let Ok(raw) = line else { continue };
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(item) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        if let Some(uid) = item["work_uid"].as_str() {
+            latest_by_uid.insert(uid.to_string(), item);
+        }
+    }
+
+    let q_lower = query.q.as_ref().map(|s| s.to_lowercase());
+    let mut matched: Vec<(i64, String, Value)> = Vec::new();
+    for item in latest_by_uid.into_values() {
+        let author = item["author"].as_str().unwrap_or("").trim();
+        let title = item["title"].as_str().unwrap_or("").trim();
+        if !author.is_empty() && exclude_authors.iter().any(|a| author.contains(a.as_str())) {
+            continue;
+        }
+        let title_lower = title.to_lowercase();
+        if !title.is_empty() && exclude_title_kws.iter().any(|kw| title_lower.contains(kw)) {
+            continue;
+        }
+        if let Some(ref tid) = query.track {
+            let in_track = item["tracks"]
+                .as_array()
+                .is_some_and(|arr| arr.iter().any(|t| t.as_str() == Some(tid.as_str())));
+            if !in_track {
+                continue;
+            }
+        }
+        let plat = item["platform"].as_str().unwrap_or("");
+        if let Some(ref req) = required_platforms {
+            if !req.iter().any(|p| p == plat) {
+                continue;
+            }
+        }
+        if let Some(ref pfilter) = query.platform {
+            if plat != pfilter.as_str() {
+                continue;
+            }
+        }
+        let topic_key = item["keyword"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                item["tags"]
+                    .as_array()
+                    .and_then(|arr| arr.first())
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or("关注动态");
+        if let Some(ref tfilter) = query.topic {
+            let matches_tag = item["tags"]
+                .as_array()
+                .is_some_and(|arr| arr.iter().any(|t| t.as_str() == Some(tfilter.as_str())));
+            if topic_key != tfilter.as_str() && !matches_tag {
+                continue;
+            }
+        }
+        if let Some(ref ql) = q_lower {
+            if !title_lower.contains(ql)
+                && !author.to_lowercase().contains(ql)
+                && !topic_key.to_lowercase().contains(ql)
+            {
+                continue;
+            }
+        }
+        let metrics = item.get("metrics").cloned().unwrap_or_else(|| json!({}));
+        let score = interaction_score(&metrics);
+        let pub_raw = item["published_at"].as_str().unwrap_or("");
+        let date_key = normalized_date_key(pub_raw);
+        let entry = json!({
+            "work_uid": item["work_uid"],
+            "title": title,
+            "author": author,
+            "platform": plat,
+            "topic": topic_key,
+            "publishedAt": pub_raw,
+            "url": item["url"],
+            "interaction": score,
+            "metrics": metrics,
+        });
+        matched.push((score, date_key, entry));
+    }
+
+    if query.sort == "date" {
+        matched.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+    } else {
+        matched.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    }
+
+    let total = matched.len();
+    let end = (query.offset + query.limit).min(total);
+    let items: Vec<Value> = if query.offset < total {
+        matched[query.offset..end]
+            .iter()
+            .map(|(_, _, v)| v.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    Ok(json!({
+        "total": total,
+        "offset": query.offset,
+        "limit": query.limit,
+        "hasMore": end < total,
+        "items": items
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,16 +486,51 @@ mod tests {
 
     #[test]
     fn routes_match_only_radar_dashboard_endpoints() {
-        assert!(matches!(
-            route(&Method::GET, "/api/research/radar-dashboard"),
-            Some(Action::View)
-        ));
-        assert!(matches!(
-            route(&Method::POST, "/api/research/radar-dashboard/refresh"),
-            Some(Action::Refresh)
-        ));
-        assert!(route(&Method::POST, "/api/research/radar-dashboard").is_none());
-        assert!(route(&Method::GET, "/api/research/topics").is_none());
+        let u1: Uri = "/api/research/radar-dashboard".parse().unwrap();
+        let u2: Uri = "/api/research/radar-dashboard/refresh".parse().unwrap();
+        let u3: Uri = "/api/research/radar-works?track=teacher&topic=%E5%85%B3%E6%B3%A8%E5%8A%A8%E6%80%81&limit=20".parse().unwrap();
+        let u4: Uri = "/api/research/topics".parse().unwrap();
+        assert!(matches!(route(&Method::GET, &u1), Some(Action::View)));
+        assert!(matches!(route(&Method::POST, &u2), Some(Action::Refresh)));
+        assert!(matches!(route(&Method::GET, &u3), Some(Action::Works(_))));
+        assert!(route(&Method::POST, &u1).is_none());
+        assert!(route(&Method::GET, &u4).is_none());
+    }
+
+    #[test]
+    fn read_works_page_filters_noise_sorts_and_paginates() {
+        let dir = tempdir().unwrap();
+        let radar = radar_dir(dir.path());
+        fs::create_dir_all(radar.join("raw")).unwrap();
+        fs::write(
+            radar.join("tracks.json"),
+            r#"{"noise_filters":{"exclude_authors":["人民日报"],"exclude_title_keywords":["广告"]},"tracks":{"teacher":{"required_platforms":["douyin","wechat"]}}}"#,
+        )
+        .unwrap();
+        let lines = [
+            r#"{"work_uid":"d:1","platform":"douyin","tracks":["teacher"],"keyword":"关注动态","title":"高互动课件","author":"老师A","url":"https://www.douyin.com/video/1","published_at":"2026-12-10","metrics":{"likes":100,"favorites":20,"comments":10,"shares":5}}"#,
+            r#"{"work_uid":"d:2","platform":"douyin","tracks":["teacher"],"keyword":"关注动态","title":"低互动最新课件","author":"老师B","url":"https://www.douyin.com/video/2","published_at":"2026-12-15","metrics":{"likes":10,"favorites":0,"comments":0,"shares":0}}"#,
+            r#"{"work_uid":"d:3","platform":"douyin","tracks":["teacher"],"keyword":"关注动态","title":"噪声一条","author":"人民日报","url":"https://www.douyin.com/video/3","published_at":"2026-12-16","metrics":{"likes":9999}}"#,
+        ]
+        .join("\n");
+        fs::write(radar.join("raw/works.jsonl"), lines).unwrap();
+
+        let q = WorksQuery {
+            track: Some("teacher".into()),
+            topic: Some("关注动态".into()),
+            sort: "interaction".into(),
+            limit: 1,
+            offset: 0,
+            ..WorksQuery::default()
+        };
+        let page = read_works_page(dir.path(), &q).unwrap();
+        assert_eq!(page["total"], 2);
+        assert_eq!(page["hasMore"], true);
+        assert_eq!(page["items"][0]["title"], "高互动课件");
+
+        let q_date = WorksQuery { sort: "date".into(), limit: 10, ..q };
+        let by_date = read_works_page(dir.path(), &q_date).unwrap();
+        assert_eq!(by_date["items"][0]["title"], "低互动最新课件");
     }
 
     #[test]

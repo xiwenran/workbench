@@ -21,6 +21,7 @@ use tokio::sync::oneshot;
 
 mod turn_queue;
 pub(crate) mod ai_providers;
+mod gemini_bridge;
 mod lark_status;
 mod history;
 mod text_tools;
@@ -152,10 +153,14 @@ impl Engine {
         let mut connection = self.connection.lock().map_err(|_| "内置引擎连接状态无效")?;
         if connection.as_ref().is_none_or(|server| !server.connected()) {
             let ds_key = ai_providers::read_runtime_key(&self.app_data);
-            let extra_env: Vec<(&str, &str)> = match ds_key.as_deref() {
-                Some(key) => vec![("DEEPSEEK_API_KEY", key)],
-                None => Vec::new(),
-            };
+            let gemini_token = gemini_bridge::bridge_token();
+            let mut extra_env: Vec<(&str, &str)> = Vec::new();
+            if let Some(key) = ds_key.as_deref() {
+                extra_env.push(("DEEPSEEK_API_KEY", key));
+            }
+            if let Some(token) = gemini_token.as_deref() {
+                extra_env.push(("GEMINI_BRIDGE_TOKEN", token));
+            }
             *connection = Some(Arc::new(
                 self.runtime
                     .connect_with_env(&self.codex_home, &self.home, &extra_env)
@@ -522,6 +527,7 @@ impl Server {
         let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         socket.set_nonblocking(true)?;
         let port = socket.local_addr()?.port();
+        let _ = gemini_bridge::register_endpoint(port);
         let launch_code = random_token()?;
         let confirmed_requests = Arc::new(AtomicU8::new(0));
         let selected_images = crate::conversations::preview::SelectedImages::open(&engine.app_data);
@@ -843,6 +849,8 @@ async fn route(
     let credentials = &backend.credentials;
     let mut result = if !credentials.verify_origin(headers) {
         error(StatusCode::FORBIDDEN, "跨来源请求已拒绝")
+    } else if gemini_bridge::route(method, path) {
+        gemini_bridge::handle(backend.clone(), headers.clone(), request.into_body()).await
     } else if (path == "/api" || path.starts_with("/api/")) && !credentials.verify_session(headers)
     {
         error(StatusCode::UNAUTHORIZED, "工作台会话未授权")
@@ -969,7 +977,7 @@ async fn route(
         videos::handle(backend.clone(), action, request).await
     } else if let Some(action) = research_topics::route(method, path) {
         research_topics::handle(backend.clone(), action, request.into_body()).await
-    } else if let Some(action) = research_radar::route(method, path) {
+    } else if let Some(action) = research_radar::route(method, request.uri()) {
         research_radar::handle(backend.clone(), action, request.into_body()).await
     } else if let (&Method::GET, Some(project)) = (method, crate::workspace::research::feedback::route(path)) {
         let project = project.to_owned();
@@ -2576,27 +2584,38 @@ async fn account_status(backend: Arc<Backend>) -> Response<Body> {
         };
         let has_deepseek_key = ai_providers::read_runtime_key(&backend.engine.app_data).is_some();
         let default_deepseek = ai_providers::active_default_deepseek(&backend.engine.app_data);
+        let has_gemini_key = ai_providers::read_gemini_runtime_key(&backend.engine.app_data).is_some();
+        let default_gemini = ai_providers::active_default_gemini(&backend.engine.app_data);
         let mut effective_state = state;
-        if has_deepseek_key {
-            let ds_models = ai_providers::deepseek_models();
+        if has_deepseek_key || has_gemini_key {
+            let ds_models = if has_deepseek_key { ai_providers::deepseek_models() } else { json!([]) };
+            let gm_models = if has_gemini_key { ai_providers::gemini_models(&backend.engine.app_data) } else { json!([]) };
             let mut merged = Vec::new();
-            if default_deepseek.is_some() {
-                if let Some(arr) = ds_models.as_array() {
-                    merged.extend(arr.iter().cloned());
+            let push_list = |dst: &mut Vec<Value>, src: &Value| {
+                if let Some(arr) = src.as_array() {
+                    dst.extend(arr.iter().cloned());
                 }
-                if let Some(arr) = models.as_array() {
-                    merged.extend(arr.iter().cloned());
-                }
+            };
+            if default_gemini.is_some() {
+                push_list(&mut merged, &gm_models);
+                push_list(&mut merged, &models);
+                push_list(&mut merged, &ds_models);
+            } else if default_deepseek.is_some() {
+                push_list(&mut merged, &ds_models);
+                push_list(&mut merged, &models);
+                push_list(&mut merged, &gm_models);
             } else {
-                if let Some(arr) = models.as_array() {
-                    merged.extend(arr.iter().cloned());
-                }
-                if let Some(arr) = ds_models.as_array() {
-                    merged.extend(arr.iter().cloned());
-                }
+                push_list(&mut merged, &models);
+                push_list(&mut merged, &ds_models);
+                push_list(&mut merged, &gm_models);
             }
             models = Value::Array(merged);
-            if let Some((ds_model, ds_effort)) = default_deepseek {
+            if let Some((gm_model, gm_effort)) = default_gemini {
+                preference = json!({"model": gm_model, "effort": gm_effort});
+                if effective_state == "signed-out" {
+                    effective_state = "ready";
+                }
+            } else if let Some((ds_model, ds_effort)) = default_deepseek {
                 preference = json!({"model": ds_model, "effort": ds_effort});
                 if effective_state == "signed-out" {
                     effective_state = "ready";

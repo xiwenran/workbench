@@ -159,6 +159,8 @@ pub(super) async fn zhifa_status(backend: Arc<Backend>, uri: &hyper::Uri) -> Res
     let result = tokio::task::spawn_blocking(move || {
         let feishu_ok = feishu::cli_configured(&backend);
         let yixiaoer_ok = yixiaoer::cli_configured(&backend);
+        let remote_master = detect_remote_master();
+        let publisher_control = remote_master.is_none();
         let scheduler = schedule_scan::zhifa_scheduler_status(&backend, &project_id)?;
         Ok::<Value, String>(json!({
             "capabilities": {
@@ -166,9 +168,13 @@ pub(super) async fn zhifa_status(backend: Arc<Backend>, uri: &hyper::Uri) -> Res
                 "remoteAccounts": true,
                 "remoteRecords": true,
                 "import": true,
-                "publisherControl": true,
+                "publisherControl": publisher_control,
                 "musicValidation": true,
                 "schedulerPlatforms": ["xiaohongshu", "douyin"]
+            },
+            "remoteMaster": {
+                "active": remote_master.is_some(),
+                "hostLabel": remote_master
             },
             "configured": { "feishu": feishu_ok, "yixiaoer": yixiaoer_ok },
             "scheduler": scheduler,
@@ -181,6 +187,66 @@ pub(super) async fn zhifa_status(backend: Arc<Backend>, uri: &hyper::Uri) -> Res
         Ok(Err(message)) => error(StatusCode::CONFLICT, &message),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "发布状态暂不可读取"),
     }
+}
+
+pub(in crate::backend::publishing) fn detect_remote_master() -> Option<String> {
+    #[cfg(feature = "publish-server")]
+    {
+        None
+    }
+    #[cfg(not(feature = "publish-server"))]
+    {
+        let target = std::env::var("WORKBENCH_REMOTE_PUBLISH_HEALTH_URL").ok();
+        #[cfg(test)]
+        let url_str = target?;
+        #[cfg(not(test))]
+        let url_str = target.unwrap_or_else(|| "http://127.0.0.1:18769/health".to_string());
+        if url_str.trim().is_empty() || url_str.eq_ignore_ascii_case("off") {
+            return None;
+        }
+        probe_remote_master_health(&url_str)
+    }
+}
+
+#[cfg(not(feature = "publish-server"))]
+fn probe_remote_master_health(url_str: &str) -> Option<String> {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+    let parsed = url::Url::parse(url_str).ok()?;
+    let host = parsed.host_str()?;
+    if host != "127.0.0.1" && host != "localhost" {
+        return None;
+    }
+    let port = parsed.port_or_known_default()?;
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().ok()?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(300)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
+    let path = parsed.path();
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut buf = Vec::with_capacity(1024);
+    stream.take(16 * 1024).read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
+    let (head, body) = text.split_once("\r\n\r\n")?;
+    if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
+        return None;
+    }
+    let payload: Value = serde_json::from_str(body.trim()).ok()?;
+    if payload["isMasterPublisher"].as_bool() == Some(true)
+        && payload["mode"].as_str() == Some("publish-server")
+    {
+        let label = payload["hostLabel"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("cloud")
+            .to_string();
+        return Some(label);
+    }
+    None
 }
 
 pub(super) async fn handle(backend: Arc<Backend>, project_id: String) -> Response<Body> {

@@ -122,6 +122,8 @@ impl Runtime {
             "-c",
             "shell_environment_policy.set.DEEPSEEK_API_KEY=\"\"",
             "-c",
+            "shell_environment_policy.set.GEMINI_BRIDGE_TOKEN=\"\"",
+            "-c",
             "features.remote_plugin=false",
             "app-server",
             "--listen",

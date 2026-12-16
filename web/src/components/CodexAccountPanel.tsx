@@ -42,7 +42,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
       finally { locked.current = false; setPending(""); }
     }
   }
-  const [account, setAccount] = useState<"openai" | "deepseek">("openai");
+  const [account, setAccount] = useState<"openai" | "deepseek" | "gemini">("openai");
   const selected = status?.models.find((item) => item.model === model);
   const connected = !disconnected && status?.state === "ready";
   const waiting = status?.state === "logging-in";
@@ -53,10 +53,11 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
   const switching = connected && activeLogin !== loginChoiceShown;
   useEffect(() => { setLoginChoice(null); }, [status?.account?.type]);
   return <><div className="settings-account-switch" role="tablist" aria-label="选择要设置的账号">
-    {([["openai", "ChatGPT"], ["deepseek", "DeepSeek"]] as const).map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={account === id} className={account === id ? "is-active" : ""} onClick={() => { setAccount(id); if (id !== "openai") setApiKey(""); }}>{name}</button>)}
+    {([["openai", "ChatGPT"], ["deepseek", "DeepSeek"], ["gemini", "Google Gemini"]] as const).map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={account === id} className={account === id ? "is-active" : ""} onClick={() => { setAccount(id); if (id !== "openai") setApiKey(""); }}>{name}</button>)}
   </div>
   <AiProviderPanel section="default" />
   {account === "deepseek" && <AiProviderPanel section="deepseek" />}
+  {account === "gemini" && <AiProviderPanel section="gemini" />}
   {account === "openai" && <SettingsCard title="OpenAI 连接">
     <SettingsStatus tone={disconnected || status?.state === "unavailable" || status?.state === "unsupported-account" ? "warn" : connected ? "ok" : "off"}>{connected ? activeLogin === "apiKey" ? "当前使用 OpenAI API" : "当前使用 ChatGPT 账号" : disconnected ? "账户连接中断，请刷新状态。" : status ? STATE_LABEL[status.state] : "正在读取账号状态…"}</SettingsStatus>
     {status?.account?.email && <SettingsRow label="登录账号"><span className="sc-row__value">{status.account.email}{status.account.planType ? ` · ${status.account.planType}` : ""}</span></SettingsRow>}
@@ -118,7 +119,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
   <UiFeedbackCard /></>;
 }
 
-function AiProviderPanel({ section }: { section: "default" | "deepseek" }) {
+function AiProviderPanel({ section }: { section: "default" | "deepseek" | "gemini" }) {
   const [snapshot, setSnapshot] = useState<AiProvidersSnapshot | null>(null);
   const [key, setKey] = useState("");
   const [remember, setRemember] = useState(true);
@@ -127,9 +128,11 @@ function AiProviderPanel({ section }: { section: "default" | "deepseek" }) {
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const lock = useRef(false);
-  const status = snapshot?.providers.find(entry => entry.id === "deepseek");
+  const targetId = section === "gemini" ? "gemini" : "deepseek";
+  const status = snapshot?.providers.find(entry => entry.id === targetId);
   const preference = providerPreference(status);
-  useEffect(() => { setModel(preference?.model ?? ""); setEffort(preference?.effort ?? ""); }, [preference?.model, preference?.effort]);
+  useEffect(() => { setModel(preference?.model ?? ""); setEffort(preference?.effort ?? ""); }, [targetId, preference?.model, preference?.effort]);
+  useEffect(() => { setKey(""); setError(""); }, [targetId]);
   useEffect(() => {
     let active = true;
     const receive = (next: AiProvidersSnapshot) => { if (active) setSnapshot(next); };
@@ -146,24 +149,32 @@ function AiProviderPanel({ section }: { section: "default" | "deepseek" }) {
   }
   const selected = status?.models.find(entry => entry.model === model);
   const tone: SettingsTone = status?.state === "ready" ? "ok" : status?.state === "error" || status?.state === "unavailable" ? "warn" : "off";
+  const isGemini = section === "gemini";
+  const title = isGemini ? "Google Gemini" : "DeepSeek";
+  const desc = isGemini
+    ? "直连 Google AI Studio 官方 API，按官方额度或用量计费。"
+    : "按 API 用量计费，与 ChatGPT 套餐额度分开。";
+  const keyLabel = isGemini ? "Google Gemini API 密钥" : "DeepSeek API 密钥";
+  const consoleUrl = isGemini ? "https://aistudio.google.com/apikey" : "https://platform.deepseek.com/api_keys";
+  const consoleName = isGemini ? "Google AI Studio" : "DeepSeek 官方平台";
   return <>
     {section === "default" && <SettingsCard title="新聊天默认服务" label="AI 服务" description="已有会话继续使用原服务。生成图片统一使用 GPT 内置出图。">
-      <SettingsRow label="默认服务"><WorkbenchSelect label="新聊天默认服务" value={snapshot?.defaultProvider ?? "openai"} disabled={pending || !snapshot} options={[{ value: "openai", label: "ChatGPT" }, { value: "deepseek", label: "DeepSeek" }]} onChange={value => void act(() => aiProviderApi.setDefault(value as "openai" | "deepseek"))} /></SettingsRow>
+      <SettingsRow label="默认服务"><WorkbenchSelect label="新聊天默认服务" value={snapshot?.defaultProvider ?? "openai"} disabled={pending || !snapshot} options={[{ value: "openai", label: "ChatGPT" }, { value: "deepseek", label: "DeepSeek" }, { value: "gemini", label: "Google Gemini" }]} onChange={value => void act(() => aiProviderApi.setDefault(value as "openai" | "deepseek" | "gemini"))} /></SettingsRow>
     </SettingsCard>}
-    {section === "deepseek" && <SettingsCard title="DeepSeek" description="按 API 用量计费，与 ChatGPT 套餐额度分开。">
+    {(section === "deepseek" || section === "gemini") && <SettingsCard title={title} description={desc}>
       <SettingsStatus tone={tone}>{providerStateLabel(status)}</SettingsStatus>
-      <SettingsFold summary="如何获取密钥"><ol className="deepseek-setup-steps"><li>前往 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">DeepSeek 官方平台</a> 创建 API 密钥。</li><li>在下方保存密钥，再测试连接。</li><li>选择模型与思考强度，保存后新建聊天。</li></ol></SettingsFold>
-      <SettingsRow label="DeepSeek API 密钥"><input type="password" autoComplete="off" spellCheck={false} aria-label="DeepSeek API 密钥" placeholder={status?.configured ? "已保存，输入新密钥可替换" : "粘贴 API 密钥"} value={key} onChange={event => setKey(event.target.value)} /></SettingsRow>
+      <SettingsFold summary="如何获取密钥"><ol className="deepseek-setup-steps"><li>前往 <a href={consoleUrl} target="_blank" rel="noreferrer">{consoleName}</a> 创建官方 API 密钥。</li><li>在下方保存密钥，再点击「测试连接」验证并同步可用模型。</li><li>选择模型与思考强度，保存后新建聊天即可使用。</li></ol></SettingsFold>
+      <SettingsRow label={keyLabel}><input type="password" autoComplete="off" spellCheck={false} aria-label={keyLabel} placeholder={status?.configured ? "已保存，输入新密钥可替换" : "粘贴 API 密钥"} value={key} onChange={event => setKey(event.target.value)} /></SettingsRow>
       <SettingsSwitch label="在这台电脑记住密钥" checked={remember} onChange={setRemember} />
       <SettingsActions>
-        <button className="primary-button" disabled={pending || !key.trim()} onClick={() => { const submitted = key.trim(); setKey(""); void act(() => aiProviderApi.saveKey(submitted, remember)); }}>保存密钥</button>
-        <button className="ghost-button" disabled={pending || !status?.configured && !status?.errorCode} onClick={() => void act(aiProviderApi.test)}>{status?.errorCode ? '重试验证连接' : '测试连接'}</button>
-        <button className="ghost-button sc__danger" disabled={pending || !status?.configured} onClick={() => { setKey(""); void act(aiProviderApi.disconnect); }}>断开 DeepSeek</button>
+        <button className="primary-button" disabled={pending || !key.trim()} onClick={() => { const submitted = key.trim(); setKey(""); void act(() => isGemini ? aiProviderApi.saveProviderKey("gemini", submitted, remember) : aiProviderApi.saveKey(submitted, remember)); }}>保存密钥</button>
+        <button className="ghost-button" disabled={pending || !status?.configured && !status?.errorCode} onClick={() => void act(() => isGemini ? aiProviderApi.testProvider("gemini") : aiProviderApi.test())}>{status?.errorCode ? '重试验证连接' : '测试连接'}</button>
+        <button className="ghost-button sc__danger" disabled={pending || !status?.configured} onClick={() => { setKey(""); void act(() => isGemini ? aiProviderApi.disconnectProvider("gemini") : aiProviderApi.disconnect()); }}>断开 {title}</button>
       </SettingsActions>
       <hr className="sc__divider" />
-      <SettingsRow label="模型"><WorkbenchSelect label="DeepSeek 默认模型" value={model} disabled={pending || !status?.models.length} options={status?.models.map(entry => ({ value: entry.model, label: entry.displayName })) ?? []} onChange={value => { const entry = status?.models.find(item => item.model === value); setModel(value); setEffort(entry?.defaultReasoningEffort ?? entry?.supportedReasoningEfforts[0] ?? ""); }} /></SettingsRow>
-      <SettingsRow label="思考强度"><WorkbenchSelect label="DeepSeek 思考强度" value={effort} disabled={pending || !selected} options={selected?.supportedReasoningEfforts.map(value => ({ value, label: ({none:'关闭',low:'轻量',high:'深入',max:'最高'} as Record<string,string>)[value]??value })) ?? []} onChange={setEffort} /></SettingsRow>
-      <SettingsActions><button className="ghost-button" disabled={pending || !selected?.supportedReasoningEfforts.includes(effort)} onClick={() => void act(() => aiProviderApi.preference("deepseek", model, effort))}>保存 DeepSeek 模型选择</button></SettingsActions>
+      <SettingsRow label="模型"><WorkbenchSelect label={`${title} 默认模型`} value={model} disabled={pending || !status?.models.length} options={status?.models.map(entry => ({ value: entry.model, label: entry.displayName })) ?? []} onChange={value => { const entry = status?.models.find(item => item.model === value); setModel(value); setEffort(entry?.defaultReasoningEffort ?? entry?.supportedReasoningEfforts[0] ?? ""); }} /></SettingsRow>
+      <SettingsRow label="思考强度"><WorkbenchSelect label={`${title} 思考强度`} value={effort} disabled={pending || !selected} options={selected?.supportedReasoningEfforts.map(value => ({ value, label: ({none:'关闭',low:'轻量',medium:'标准',high:'深入',max:'最高'} as Record<string,string>)[value]??value })) ?? []} onChange={setEffort} /></SettingsRow>
+      <SettingsActions><button className="ghost-button" disabled={pending || !selected?.supportedReasoningEfforts.includes(effort)} onClick={() => void act(() => aiProviderApi.preference(targetId, model, effort))}>保存 {title} 模型选择</button></SettingsActions>
       {error && <p className="sc__alert" role="alert">{error}</p>}
     </SettingsCard>}
   </>;

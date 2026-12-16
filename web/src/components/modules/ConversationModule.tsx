@@ -861,7 +861,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       });
       const latestTurn = result.turns.at(-1);
       if (latestTurn && turnIsTerminal(latestTurn)) setRuntime((state) => runtimeTerminalTurn(state, latestTurn));
-      setControlsByThread(current => ({ ...current, [id]: { ...(current[id] ?? (typeof result.thread.model === "string" && typeof result.thread.reasoningEffort === "string" ? { model: result.thread.model, effort: result.thread.reasoningEffort } : {})), provider: result.thread.modelProvider === "deepseek" ? "deepseek" : "openai" } }));
+      setControlsByThread(current => ({ ...current, [id]: { ...(current[id] ?? (typeof result.thread.model === "string" && typeof result.thread.reasoningEffort === "string" ? { model: result.thread.model, effort: result.thread.reasoningEffort } : {})), provider: result.thread.modelProvider === "gemini" ? "gemini" : result.thread.modelProvider === "deepseek" ? "deepseek" : "openai" } }));
       taskTurnRef.current = currentTaskTurnId(session.ref.current.activeTurn, result.turns.at(-1)?.id ?? "");
       if (!session.ref.current.activeTurn && result.turns.some(turnIsTerminal)) freshThreadIds.current.delete(id);
       return true;

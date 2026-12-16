@@ -350,6 +350,11 @@ pub(in crate::backend) async fn handle(
             Err(reply) => return reply,
         };
         return respond("发布调度操作失败", move || {
+            if action == ScheduleAction::ZhifaStart {
+                if let Some(host) = crate::backend::publishing::detect_remote_master() {
+                    return Err(format!("当前由云端发布主机（{host}）接管，本机已停用发布操作以防重复发布（不影响上传与刷新查看）"));
+                }
+            }
             control_zhifa(&backend, request, action == ScheduleAction::ZhifaStart)
         })
         .await;
@@ -360,6 +365,9 @@ pub(in crate::backend) async fn handle(
             Err(reply) => return reply,
         };
         return respond("补发检查失败，请核对原任务", move || {
+            if let Some(host) = crate::backend::publishing::detect_remote_master() {
+                return Err(format!("当前由云端发布主机（{host}）接管，本机已停用补发操作以防重复发布（不影响上传与刷新查看）"));
+            }
             dispatch_zhifa(&backend, request)
         })
         .await;

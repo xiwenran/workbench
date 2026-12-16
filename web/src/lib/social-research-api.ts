@@ -11,10 +11,18 @@ export interface TopicRadarWork {
   title: string;
   author: string;
   platform: string;
+  topic?: string;
   publishedAt?: string;
   url?: string;
   interaction: number;
   metrics?: TopicRadarMetrics;
+}
+export interface TopicRadarWorksPage {
+  total: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+  items: TopicRadarWork[];
 }
 export interface TopicRadarTopicGroup {
   topic: string;
@@ -98,6 +106,21 @@ export const socialResearchApi = {
   list: (id: string) => request<ResearchJobSummary[]>(project(id)),
   radarDashboard: (signal?: AbortSignal) => request<TopicRadarSnapshot>('radar-dashboard', undefined, signal),
   refreshRadarDashboard: () => request<TopicRadarSnapshot>('radar-dashboard/refresh', {}),
+  radarWorks: (
+    query: { track?: string; topic?: string; platform?: string; q?: string; sort?: 'interaction' | 'date'; limit?: number; offset?: number },
+    signal?: AbortSignal,
+  ) => {
+    const params = new URLSearchParams();
+    if (query.track && query.track !== 'all') params.set('track', query.track);
+    if (query.topic && query.topic !== 'all') params.set('topic', query.topic);
+    if (query.platform && query.platform !== 'all') params.set('platform', query.platform);
+    if (query.q?.trim()) params.set('q', query.q.trim());
+    if (query.sort) params.set('sort', query.sort);
+    if (query.limit !== undefined) params.set('limit', String(query.limit));
+    if (query.offset !== undefined) params.set('offset', String(query.offset));
+    const suffix = params.toString();
+    return request<TopicRadarWorksPage>(`radar-works${suffix ? `?${suffix}` : ''}`, undefined, signal);
+  },
   get: (id: string, jobId: string) => request<ResearchJob>(`${project(id)}/${encodeURIComponent(jobId)}`),
   cancel: (id: string, jobId: string) => request<ResearchJob>(`${project(id)}/${encodeURIComponent(jobId)}/cancel`, {}),
   start: (id: string, input: ResearchInput) => request<ResearchJob>(project(id), input)

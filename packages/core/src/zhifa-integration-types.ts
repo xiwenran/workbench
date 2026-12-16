@@ -31,6 +31,7 @@ export interface ZhifaActiveJob { id?: string; recordId: string; title: string; 
 export interface ZhifaSchedulerStatus { channels?: { yixiaoer: { running: boolean; scheduledCount: number }; bitbrowser: { running: boolean; scheduledCount: number } }; running: boolean; activePlatforms: string[]; nextCheck: string | null; scheduledCount: number; scheduledTasks?: ZhifaScheduledTask[]; activeJobs?: ZhifaActiveJob[]; reviewCount?: number; recoveryRequired?: ZhifaRecoveryRequired[]; schedule: unknown; recentLogs: { level: string; message: string; time?: string; timestamp?: string }[]; currentProgress: { active?: boolean; stage?: string; title?: string; detail?: string; recordId?: string; platform?: string; account?: string; updatedAt?: string | null } | null }
 export interface ZhifaIntegrationStatus {
   capabilities: { sourceScan: true; remoteAccounts: true; remoteRecords: true; import: true; publisherControl: boolean; musicValidation: true; schedulerPlatforms: ZhifaPlatform[] };
+  remoteMaster?: { active: boolean; hostLabel?: string | null };
   configured: { feishu: boolean; yixiaoer: boolean };
   scheduler: ZhifaSchedulerStatus;
   imports: ZhifaImportJob[];

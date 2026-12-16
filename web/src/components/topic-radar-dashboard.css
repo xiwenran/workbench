@@ -1,7 +1,7 @@
 .topic-radar {
   display: grid;
   gap: 18px;
-  padding: 4px 0 20px;
+  padding: 4px 0 164px;
 }
 
 .topic-radar__toolbar {
@@ -304,6 +304,11 @@
 .topic-radar__drilldown-head {
   font-size: 12.5px;
   color: var(--t-text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .topic-radar__drilldown-head strong {
@@ -364,10 +369,83 @@
 .topic-radar__work-sub {
   font-size: 11.5px;
   color: var(--t-text-secondary);
-  margin-top: 2px;
+  margin-top: 3px;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.topic-radar__topic-pill {
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--t-gray-6);
+  color: var(--t-text-secondary);
+}
+
+.topic-radar__work-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.topic-radar__link-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--t-accent-text);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.topic-radar__link-btn:hover {
+  color: var(--t-accent-hover);
+}
+
+.topic-radar-modal {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  width: min(880px, 84vw);
+  max-height: 76vh;
+}
+
+.topic-radar-modal__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
+}
+
+.topic-radar-modal__search {
+  flex: 1 1 200px;
+  min-width: 180px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--t-line-subtle);
+  background: var(--t-bg-raised);
+  color: var(--t-text-primary);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.topic-radar-modal__list {
+  overflow-y: auto;
+  min-height: 220px;
+  padding-right: 4px;
+}
+
+.topic-radar-modal__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--t-line-hairline);
 }
 
 .topic-radar__work-score {

@@ -177,6 +177,38 @@ test("选题监控看板支持赛道切换、平台筛选、排序切换、代�
     assert.match(host.textContent ?? "", /918/);
     assert.match(host.textContent ?? "", /视频号/);
     assert.match(host.textContent ?? "", /豆包一键生成交互课件/);
+    // 点击「查看全部 9 篇」弹出全量作品明细窗并可通过外部浏览器打开链接
+    const { workbenchApi } = await import("../lib/workbench-api.js");
+    const opened: string[] = [];
+    context.mock.method(workbenchApi, "openExternal", async (url: string) => { opened.push(url); });
+    const worksMock = context.mock.method(socialResearchApi, "radarWorks", async () => ({
+      total: 9,
+      offset: 0,
+      limit: 60,
+      hasMore: false,
+      items: [
+        {
+          work_uid: "shipinhao:1",
+          title: "豆包一键生成交互课件",
+          author: "IP作者",
+          platform: "shipinhao",
+          topic: "豆包做PPT",
+          publishedAt: "2026-12-10",
+          url: "https://channels.weixin.qq.com/1",
+          interaction: 10570,
+          metrics: { likes: 6000, favorites: 3000, comments: 1570 },
+        },
+      ],
+    }));
+    const openAllBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("查看全部 9 篇"))!;
+    assert.ok(openAllBtn);
+    await act(async () => openAllBtn.click());
+    assert.equal(worksMock.mock.calls.length, 1);
+    const dialog = document.querySelector('[role="dialog"]')!;
+    assert.ok(dialog);
+    const openBrowserBtn = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "浏览器打开")!;
+    await act(async () => openBrowserBtn.click());
+    assert.deepEqual(opened, ["https://channels.weixin.qq.com/1"]);
   } finally {
     await act(async () => root.unmount());
     hook.deregister();

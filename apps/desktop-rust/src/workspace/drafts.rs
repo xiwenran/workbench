@@ -117,7 +117,7 @@ pub fn draft_input(input: Value) -> Result<(String, Value), &'static str> {
             return Err("会话选择包含未知字段");
         }
         if fields.get("provider").is_some_and(|value| {
-            !matches!(value.as_str(), Some("openai" | "deepseek"))
+            !matches!(value.as_str(), Some("openai" | "deepseek" | "gemini"))
         }) {
             return Err("草稿中的 AI 服务无效。");
         }

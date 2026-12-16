@@ -4,8 +4,11 @@ import {
   type TopicRadarSnapshot,
   type TopicRadarWork,
 } from '../lib/social-research-api.js';
+import { workbenchApi } from '../lib/workbench-api.js';
+import { WorkbenchModal } from './WorkbenchModal.js';
 
 type TopicSortKey = 'median' | 'count';
+type WorksSortKey = 'interaction' | 'date';
 
 const integer = (value: number) => Number(value || 0).toLocaleString('zh-CN');
 const compact = (value: number) =>
@@ -25,19 +28,36 @@ function formatPublishedDate(raw?: string): string {
   return value.slice(0, 10);
 }
 
+function openExternalUrl(url: string) {
+  void workbenchApi.openExternal(url).catch(() => {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  });
+}
+
 function WorkRow({
   work,
   platformLabel,
+  showTopic = false,
 }: {
   work: TopicRadarWork;
   platformLabel: (id: string) => string;
+  showTopic?: boolean;
 }) {
+  const [copied, setCopied] = useState(false);
   const metrics = work.metrics ?? {};
   const likes = metrics.likes ?? 0;
   const favorites = metrics.favorites ?? 0;
   const comments = metrics.comments ?? 0;
   const hasBreakdown = likes + favorites + comments > 0;
   const dateText = formatPublishedDate(work.publishedAt);
+
+  function handleCopy() {
+    if (!work.url) return;
+    void navigator.clipboard?.writeText(work.url).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    }).catch(() => {});
+  }
 
   return (
     <div className="topic-radar__work">
@@ -50,6 +70,10 @@ function WorkRow({
             target="_blank"
             rel="noreferrer"
             title={work.title}
+            onClick={event => {
+              event.preventDefault();
+              openExternalUrl(work.url!);
+            }}
           >
             {work.title}
           </a>
@@ -60,12 +84,31 @@ function WorkRow({
         )}
         <div className="topic-radar__work-sub">
           <span>{work.author || '未知作者'}</span>
+          {showTopic && work.topic && <span className="topic-radar__topic-pill">{work.topic}</span>}
           {dateText && <span>{dateText}</span>}
           <span>
             {hasBreakdown
               ? `赞 ${compact(likes)} · 藏 ${compact(favorites)} · 评 ${compact(comments)}`
               : `阅读 / 综合热度 ${compact(work.interaction)}`}
           </span>
+          {work.url && (
+            <span className="topic-radar__work-links">
+              <button
+                type="button"
+                className="topic-radar__link-btn"
+                onClick={() => openExternalUrl(work.url!)}
+              >
+                浏览器打开
+              </button>
+              <button
+                type="button"
+                className="topic-radar__link-btn"
+                onClick={handleCopy}
+              >
+                {copied ? '已复制' : '复制链接'}
+              </button>
+            </span>
+          )}
         </div>
       </div>
       <div className="topic-radar__work-score">
@@ -73,6 +116,190 @@ function WorkRow({
         <span>总互动</span>
       </div>
     </div>
+  );
+}
+
+function TopicRadarWorksModal({
+  trackId,
+  trackLabel,
+  initialTopic,
+  initialPlatform,
+  platforms,
+  platformLabel,
+  onClose,
+}: {
+  trackId: string;
+  trackLabel: string;
+  initialTopic: string | null;
+  initialPlatform: string;
+  platforms: string[];
+  platformLabel: (id: string) => string;
+  onClose: () => void;
+}) {
+  const [topic, setTopic] = useState<string | null>(initialTopic);
+  const [platform, setPlatform] = useState(initialPlatform);
+  const [sortBy, setSortBy] = useState<WorksSortKey>('interaction');
+  const [keyword, setKeyword] = useState('');
+  const [items, setItems] = useState<TopicRadarWork[]>([]);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    void socialResearchApi
+      .radarWorks(
+        {
+          track: trackId,
+          topic: topic ?? undefined,
+          platform,
+          q: keyword,
+          sort: sortBy,
+          limit: 60,
+          offset: 0,
+        },
+        controller.signal,
+      )
+      .then(page => {
+        if (controller.signal.aborted) return;
+        setItems(page.items);
+        setTotal(page.total);
+        setHasMore(page.hasMore);
+        setLoading(false);
+      })
+      .catch(cause => {
+        if (controller.signal.aborted) return;
+        setError(cause instanceof Error ? cause.message : '读取作品明细失败');
+        setLoading(false);
+      });
+    return () => controller.abort();
+  }, [trackId, topic, platform, sortBy, keyword]);
+
+  async function loadMore() {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await socialResearchApi.radarWorks({
+        track: trackId,
+        topic: topic ?? undefined,
+        platform,
+        q: keyword,
+        sort: sortBy,
+        limit: 60,
+        offset: items.length,
+      });
+      setItems(current => {
+        const seen = new Set(current.map(item => item.work_uid));
+        return [...current, ...page.items.filter(item => !seen.has(item.work_uid))];
+      });
+      setTotal(page.total);
+      setHasMore(page.hasMore);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '加载更多作品失败');
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  const title = topic ? `${trackLabel} · ${topic}（${integer(total)} 篇）` : `${trackLabel} · 全部作品（${integer(total)} 篇）`;
+
+  return (
+    <WorkbenchModal label={title} onClose={onClose}>
+      <div className="topic-radar-modal">
+        <div className="topic-radar-modal__bar">
+          <input
+            type="search"
+            className="topic-radar-modal__search"
+            data-modal-initial-focus
+            value={keyword}
+            onChange={event => setKeyword(event.target.value)}
+            placeholder="搜索标题、作者或关键词…"
+            aria-label="搜索作品"
+          />
+          <div className="topic-radar__chips" role="group" aria-label="弹窗平台筛选">
+            {['all', ...platforms].map(item => (
+              <button
+                key={item}
+                type="button"
+                className={`topic-radar__chip${platform === item ? ' is-active' : ''}`}
+                aria-pressed={platform === item}
+                onClick={() => setPlatform(item)}
+              >
+                {item === 'all' ? '全部平台' : platformLabel(item)}
+              </button>
+            ))}
+          </div>
+          <div className="topic-radar__seg" role="group" aria-label="弹窗排序">
+            <button
+              type="button"
+              className={sortBy === 'interaction' ? 'is-active' : ''}
+              aria-pressed={sortBy === 'interaction'}
+              onClick={() => setSortBy('interaction')}
+            >
+              按总互动
+            </button>
+            <button
+              type="button"
+              className={sortBy === 'date' ? 'is-active' : ''}
+              aria-pressed={sortBy === 'date'}
+              onClick={() => setSortBy('date')}
+            >
+              按最新时间
+            </button>
+          </div>
+          {topic && (
+            <button
+              type="button"
+              className="ghost-button"
+              onClick={() => setTopic(null)}
+            >
+              看本赛道全部
+            </button>
+          )}
+        </div>
+
+        {error && <p className="topic-radar__error" role="alert">{error}</p>}
+
+        <div className="topic-radar-modal__list">
+          {loading ? (
+            <div className="topic-radar__panel-meta">正在读取全量作品…</div>
+          ) : items.length ? (
+            <div className="topic-radar__works">
+              {items.map(work => (
+                <WorkRow
+                  key={work.work_uid}
+                  work={work}
+                  platformLabel={platformLabel}
+                  showTopic={!topic}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="topic-radar__panel-meta">当前筛选条件下没有匹配的作品。</div>
+          )}
+        </div>
+
+        <div className="topic-radar-modal__foot">
+          <span className="topic-radar__panel-meta">
+            已显示 {integer(items.length)} / {integer(total)} 篇 · 点击标题或「浏览器打开」直达原文
+          </span>
+          {hasMore && (
+            <button
+              type="button"
+              className="ghost-button"
+              disabled={loadingMore}
+              onClick={() => void loadMore()}
+            >
+              {loadingMore ? '加载中…' : `加载更多（剩余 ${integer(total - items.length)} 篇）`}
+            </button>
+          )}
+        </div>
+      </div>
+    </WorkbenchModal>
   );
 }
 
@@ -86,6 +313,7 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
   const [sortBy, setSortBy] = useState<TopicSortKey>('median');
   const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
   const [errorsExpanded, setErrorsExpanded] = useState(false);
+  const [modalScope, setModalScope] = useState<{ topic: string | null } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -299,6 +527,14 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
 
           <button
             type="button"
+            className="ghost-button"
+            onClick={() => setModalScope({ topic: null })}
+          >
+            查看全部作品
+          </button>
+
+          <button
+            type="button"
             className="primary-button"
             disabled={refreshing || snapshot?.scriptAvailable === false}
             onClick={() => void handleRefresh()}
@@ -351,7 +587,7 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
         <div className="topic-radar__panel-head">
           <h3>热门选题分组</h3>
           <div className="topic-radar__panel-right">
-            <span className="topic-radar__panel-meta">点击任意分组查看代表作</span>
+            <span className="topic-radar__panel-meta">点击任意分组查看代表作或展开全量</span>
             <div className="topic-radar__seg" role="group" aria-label="选题排序">
               <button
                 type="button"
@@ -411,7 +647,16 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
         {currentTopicGroup && drilldownWorks.length > 0 && (
           <div className="topic-radar__drilldown">
             <div className="topic-radar__drilldown-head">
-              当前选题 <strong>{currentTopicGroup.topic}</strong> 代表作（共 {integer(currentTopicGroup.count)} 篇，互动中位 {integer(currentTopicGroup.medianInteraction)}）
+              <span>
+                当前选题 <strong>{currentTopicGroup.topic}</strong> 代表作（共 {integer(currentTopicGroup.count)} 篇，互动中位 {integer(currentTopicGroup.medianInteraction)}）
+              </span>
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={() => setModalScope({ topic: currentTopicGroup.topic })}
+              >
+                查看全部 {integer(currentTopicGroup.count)} 篇
+              </button>
             </div>
             <div className="topic-radar__works">
               {drilldownWorks.map(work => (
@@ -457,7 +702,7 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
         <div className="topic-radar__panel">
           <div className="topic-radar__panel-head">
             <h3>高互动代表作 Top 5</h3>
-            <span className="topic-radar__panel-meta">互动 = 赞 + 藏 + 评 + 转</span>
+            <span className="topic-radar__panel-meta">互动 = 赞 + 藏×2 + 评×3 + 转×2</span>
           </div>
           {top5.length ? (
             <div className="topic-radar__works">
@@ -482,7 +727,16 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
               <div key={item.id ?? `${item.rank}-${item.title}`} className="topic-radar__hot-item">
                 <span className="topic-radar__hot-rank">{item.rank}</span>
                 {item.url ? (
-                  <a href={item.url} target="_blank" rel="noreferrer" title={item.title}>
+                  <a
+                    href={item.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={item.title}
+                    onClick={event => {
+                      event.preventDefault();
+                      openExternalUrl(item.url!);
+                    }}
+                  >
                     {item.title}
                   </a>
                 ) : (
@@ -493,6 +747,18 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
             ))}
           </div>
         </details>
+      )}
+
+      {modalScope && (
+        <TopicRadarWorksModal
+          trackId={trackId}
+          trackLabel={activeTrack.label}
+          initialTopic={modalScope.topic}
+          initialPlatform={platform}
+          platforms={trackPlatforms}
+          platformLabel={platformLabel}
+          onClose={() => setModalScope(null)}
+        />
       )}
     </div>
   );

@@ -312,31 +312,43 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
       {activeProgress?.detail && <span className="zf-task-banner__detail">{activeProgress.detail}</span>}
     </div>
   ) : null;
+  const remoteMasterActive = Boolean(status?.remoteMaster?.active);
+  const remoteMasterLabel = status?.remoteMaster?.hostLabel || "云服务器";
   const renderSingleBar = (onOpenAccountSettings: () => void) => (
     <header className="zf-topbar" aria-label="发布状态与操作">
       <div className="zf-topbar__left">
-        <span className="zf-topbar__state" data-running={yixiaoerRunning === undefined ? undefined : String(yixiaoerRunning)}>
+        <span className="zf-topbar__state" data-running={remoteMasterActive ? "true" : yixiaoerRunning === undefined ? undefined : String(yixiaoerRunning)}>
           <i className="zf-topbar__dot" aria-hidden="true" />
-          {status ? (isRunning ? "自动发布运行中" : "自动发布已暂停") : "正在读取状态…"}
+          {status
+            ? remoteMasterActive
+              ? `由云端主机发布（${remoteMasterLabel}）· 本机仅查看`
+              : isRunning ? "自动发布运行中" : "自动发布已暂停"
+            : "正在读取状态…"}
         </span>
         <span className="zf-topbar__pill">待发布 <b>{scheduledCount ?? "—"}</b> 条</span>
-        {status?.scheduler.nextCheck && (
+        {!remoteMasterActive && status?.scheduler.nextCheck && (
           <span className="zf-topbar__meta">下次检查 {shortTimeLabel(status.scheduler.nextCheck)}</span>
         )}
-        <button type="button" className="zf-topbar__window" onClick={onOpenSettings} title="点击修改自动发布时段">
-          {windowSummary ? `时段 ${windowSummary}` : "设置自动发布时段"}
-        </button>
+        {!remoteMasterActive && (
+          <button type="button" className="zf-topbar__window" onClick={onOpenSettings} title="点击修改自动发布时段">
+            {windowSummary ? `时段 ${windowSummary}` : "设置自动发布时段"}
+          </button>
+        )}
       </div>
       <div className="zf-topbar__actions">
         <button type="button" disabled={busy || !projectId} onClick={() => void action(async () => { await refreshStatus(); if (tab === "publish" && status?.configured.feishu) await loadRecords(); })}>刷新</button>
-        <button type="button" disabled={busy || toggleBlocked} onClick={() => requestScheduler(!isRunning)}>
-          {isRunning ? "暂停发布" : "开启发布"}
-        </button>
-        <button type="button" className="zf-primary" disabled={busy || !configured} onClick={() => requestPublish()}>立即补发</button>
+        {!remoteMasterActive && (
+          <>
+            <button type="button" disabled={busy || toggleBlocked} onClick={() => requestScheduler(!isRunning)}>
+              {isRunning ? "暂停发布" : "开启发布"}
+            </button>
+            <button type="button" className="zf-primary" disabled={busy || !configured} onClick={() => requestPublish()}>立即补发</button>
+          </>
+        )}
         <button type="button" onClick={onOpenAccountSettings}>发布账号</button>
         <button type="button" onClick={onOpenSettings}>发布设置</button>
       </div>
-      {missingSetup && (
+      {missingSetup && !remoteMasterActive && (
         <div className="zf-topbar__setup">
           <span>还没有连接{missingSetup}，连接后即可开启定时自动发布。</span>
           <button type="button" onClick={onOpenAccountSettings}>去连接</button>

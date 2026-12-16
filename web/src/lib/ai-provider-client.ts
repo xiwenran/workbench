@@ -8,23 +8,46 @@ let pollTimer: number | undefined;
 
 function normalizeSnapshot(raw: unknown): AiProvidersSnapshot {
   const obj = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const defaultProvider: AiProviderId = obj.defaultProvider === "deepseek" ? "deepseek" : "openai";
+  const defaultProvider: AiProviderId =
+    obj.defaultProvider === "deepseek"
+      ? "deepseek"
+      : obj.defaultProvider === "gemini"
+        ? "gemini"
+        : "openai";
   const rawProviders = obj.providers;
   if (Array.isArray(rawProviders)) {
     return { defaultProvider, providers: rawProviders as AiProviderStatus[] };
   }
   const map = (rawProviders && typeof rawProviders === "object" ? rawProviders : {}) as Record<string, Record<string, unknown>>;
   const openai = map.openai ?? {};
-  const deepseek = map.deepseek ?? {};
-  const dsHasKey = Boolean(deepseek.hasKey ?? deepseek.configured);
-  const dsStateRaw = typeof deepseek.state === "string" ? deepseek.state : "unconfigured";
-  const dsState: AiProviderStatus["state"] =
-    dsStateRaw === "ready" || dsStateRaw === "error" || dsStateRaw === "logging-in" || dsStateRaw === "unavailable"
-      ? dsStateRaw
-      : dsHasKey ? "ready" : "unconfigured";
-  const dsPref = deepseek.preference && typeof deepseek.preference === "object"
-    ? deepseek.preference as { model?: string; effort?: string }
-    : null;
+  const normalizeCustom = (
+    id: "deepseek" | "gemini",
+    label: "DeepSeek" | "Google Gemini",
+    region: "domestic" | "international",
+    entry: Record<string, unknown>,
+  ): AiProviderStatus => {
+    const hasKey = Boolean(entry.hasKey ?? entry.configured);
+    const stateRaw = typeof entry.state === "string" ? entry.state : "unconfigured";
+    const state: AiProviderStatus["state"] =
+      stateRaw === "ready" || stateRaw === "error" || stateRaw === "logging-in" || stateRaw === "unavailable"
+        ? stateRaw
+        : hasKey ? "ready" : "unconfigured";
+    const pref = entry.preference && typeof entry.preference === "object"
+      ? entry.preference as { model?: string; effort?: string }
+      : null;
+    return {
+      id,
+      label,
+      state,
+      configured: hasKey,
+      models: Array.isArray(entry.models) ? (entry.models as AiProviderStatus["models"]) : [],
+      preference: pref?.model ? { provider: id, model: String(pref.model), effort: String(pref.effort ?? "high") } : null,
+      quota: { state: "unsupported" },
+      capabilities: { imageGeneration: false, realtime: false, webSearch: false },
+      region,
+      ...(typeof entry.error === "string" && entry.error ? { error: entry.error } : {})
+    };
+  };
   const providers: AiProviderStatus[] = [
     {
       id: "openai",
@@ -39,18 +62,8 @@ function normalizeSnapshot(raw: unknown): AiProvidersSnapshot {
       capabilities: { imageGeneration: true, realtime: true, webSearch: true },
       region: "international"
     },
-    {
-      id: "deepseek",
-      label: "DeepSeek",
-      state: dsState,
-      configured: dsHasKey,
-      models: Array.isArray(deepseek.models) ? (deepseek.models as AiProviderStatus["models"]) : [],
-      preference: dsPref?.model ? { provider: "deepseek", model: String(dsPref.model), effort: String(dsPref.effort ?? "none") } : null,
-      quota: { state: "unsupported" },
-      capabilities: { imageGeneration: false, realtime: false, webSearch: false },
-      region: "domestic",
-      ...(typeof deepseek.error === "string" && deepseek.error ? { error: deepseek.error } : {})
-    }
+    normalizeCustom("deepseek", "DeepSeek", "domestic", map.deepseek ?? {}),
+    normalizeCustom("gemini", "Google Gemini", "international", map.gemini ?? {}),
   ];
   return { defaultProvider, providers };
 }
@@ -80,6 +93,12 @@ export const aiProviderApi = {
   saveKey: (apiKey: string, remember = true) => request("PUT", "/deepseek/key", { apiKey, remember }),
   disconnect: () => request("POST", "/deepseek/disconnect"),
   test: () => request("POST", "/deepseek/test"),
+  saveProviderKey: (provider: "deepseek" | "gemini", apiKey: string, remember = true) =>
+    request("PUT", `/${provider}/key`, { apiKey, remember }),
+  disconnectProvider: (provider: "deepseek" | "gemini") =>
+    request("POST", `/${provider}/disconnect`),
+  testProvider: (provider: "deepseek" | "gemini") =>
+    request("POST", `/${provider}/test`),
   preference: (provider: AiProviderId, model: string, effort: string) => request("PUT", `/${provider}/preference`, { model, effort }),
   subscribe(onStatus: (snapshot: AiProvidersSnapshot) => void, onError: () => void) {
     const subscriber = { onStatus, onError }; subscribers.add(subscriber);
