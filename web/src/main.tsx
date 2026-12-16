@@ -8,6 +8,7 @@ import "./design-tokens.css";
 import "./ui-apple.css";
 import "./ui-controls.css";
 import "./components/modules/knowledge-reader.css";
+import "./components/agent-guide-settings.css";
 import "./motion.css";
 import "./theme-paper-teal.css";
 import { installMotion } from "./lib/motion.js";

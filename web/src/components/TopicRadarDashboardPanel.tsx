@@ -51,7 +51,8 @@ function WorkRow({
   const hasBreakdown = likes + favorites + comments > 0;
   const dateText = formatPublishedDate(work.publishedAt);
 
-  function handleCopy() {
+  function handleCopy(event: React.MouseEvent) {
+    event.stopPropagation();
     if (!work.url) return;
     void navigator.clipboard?.writeText(work.url).then(() => {
       setCopied(true);
@@ -60,7 +61,12 @@ function WorkRow({
   }
 
   return (
-    <div className="topic-radar__work">
+    <div
+      className={`topic-radar__work${work.url ? ' is-clickable' : ''}`}
+      onClick={() => {
+        if (work.url) openExternalUrl(work.url);
+      }}
+    >
       <span className="topic-radar__plat-tag">{platformLabel(work.platform)}</span>
       <div className="topic-radar__work-main">
         {work.url ? (
@@ -72,6 +78,7 @@ function WorkRow({
             title={work.title}
             onClick={event => {
               event.preventDefault();
+              event.stopPropagation();
               openExternalUrl(work.url!);
             }}
           >
@@ -83,7 +90,7 @@ function WorkRow({
           </span>
         )}
         <div className="topic-radar__work-sub">
-          <span>{work.author || '未知作者'}</span>
+          <span className="topic-radar__work-author">{work.author || '未知作者'}</span>
           {showTopic && work.topic && <span className="topic-radar__topic-pill">{work.topic}</span>}
           {dateText && <span>{dateText}</span>}
           <span>
@@ -91,29 +98,34 @@ function WorkRow({
               ? `赞 ${compact(likes)} · 藏 ${compact(favorites)} · 评 ${compact(comments)}`
               : `阅读 / 综合热度 ${compact(work.interaction)}`}
           </span>
-          {work.url && (
-            <span className="topic-radar__work-links">
-              <button
-                type="button"
-                className="topic-radar__link-btn"
-                onClick={() => openExternalUrl(work.url!)}
-              >
-                浏览器打开
-              </button>
-              <button
-                type="button"
-                className="topic-radar__link-btn"
-                onClick={handleCopy}
-              >
-                {copied ? '已复制' : '复制链接'}
-              </button>
-            </span>
-          )}
         </div>
       </div>
-      <div className="topic-radar__work-score">
-        <strong>{compact(work.interaction)}</strong>
-        <span>总互动</span>
+      <div className="topic-radar__work-right">
+        {work.url && (
+          <div className="topic-radar__work-ops">
+            <button
+              type="button"
+              className="topic-radar__mini-btn"
+              onClick={event => {
+                event.stopPropagation();
+                openExternalUrl(work.url!);
+              }}
+            >
+              浏览器打开
+            </button>
+            <button
+              type="button"
+              className="topic-radar__mini-btn"
+              onClick={handleCopy}
+            >
+              {copied ? '已复制' : '复制链接'}
+            </button>
+          </div>
+        )}
+        <div className="topic-radar__work-score">
+          <strong>{compact(work.interaction)}</strong>
+          <span>总互动</span>
+        </div>
       </div>
     </div>
   );
@@ -254,7 +266,7 @@ function TopicRadarWorksModal({
           {topic && (
             <button
               type="button"
-              className="ghost-button"
+              className="topic-radar__btn topic-radar__btn--sm"
               onClick={() => setTopic(null)}
             >
               看本赛道全部
@@ -290,7 +302,7 @@ function TopicRadarWorksModal({
           {hasMore && (
             <button
               type="button"
-              className="ghost-button"
+              className="topic-radar__btn"
               disabled={loadingMore}
               onClick={() => void loadMore()}
             >
@@ -416,7 +428,7 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
           <div>
             <button
               type="button"
-              className="primary-button"
+              className="topic-radar__btn topic-radar__btn--primary"
               disabled={refreshing || snapshot?.scriptAvailable === false}
               onClick={() => void handleRefresh()}
             >
@@ -483,6 +495,8 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
             ))}
           </div>
 
+          <span className="topic-radar__divider" aria-hidden="true" />
+
           <div className="topic-radar__chips" role="group" aria-label="平台筛选">
             {['all', ...trackPlatforms].map(item => (
               <button
@@ -527,7 +541,7 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
 
           <button
             type="button"
-            className="ghost-button"
+            className="topic-radar__btn"
             onClick={() => setModalScope({ topic: null })}
           >
             查看全部作品
@@ -535,7 +549,7 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
 
           <button
             type="button"
-            className="primary-button"
+            className="topic-radar__btn topic-radar__btn--primary"
             disabled={refreshing || snapshot?.scriptAvailable === false}
             onClick={() => void handleRefresh()}
           >
@@ -652,7 +666,7 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
               </span>
               <button
                 type="button"
-                className="ghost-button"
+                className="topic-radar__btn topic-radar__btn--sm"
                 onClick={() => setModalScope({ topic: currentTopicGroup.topic })}
               >
                 查看全部 {integer(currentTopicGroup.count)} 篇

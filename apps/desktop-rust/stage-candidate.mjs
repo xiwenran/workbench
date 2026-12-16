@@ -43,6 +43,7 @@ const sourceCommit = execFileSync('git', ['rev-parse', '--short=8', 'HEAD'], { c
 const sourceModified = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal', '--',
   'apps/desktop-rust', 'web/src', 'web/index.html', 'web/vite.config.ts', 'vendor/codex/manifest.json', 'web/public/branding',
   'resources/product-workspace/skills',
+  'resources/agent-skills', 'scripts/workbench-notes.mjs', 'scripts/workbench-publish.mjs',
   'resources/mobile-douyin', 'apps/wechat-share',
   'packages/core/src/vendor/wechat', 'scripts/prepare-browser-automation-runtime.mjs',
   'packages/core/src/browser-automation-service.ts', 'packages/core/src/browser-automation-runtime.ts',
@@ -217,6 +218,16 @@ try {
     await copySkillTree(srcSkill, path.join(productSkillsRoot, skill));
   }
   candidate.productSkills = ['xiaohongshu-product-upload', 'xiaohongshu-shop-ops', 'baidu-netdisk'];
+  const agentSkillsRoot = path.join(resources, 'agent-skills');
+  for (const skill of ['workbench-notes', 'workbench-publish', 'topic-radar']) {
+    const srcSkill = path.join(root, 'resources/agent-skills', skill);
+    if (await realpath(srcSkill) !== srcSkill) throw new Error(`随包 Agent 技能路径无效：${skill}`);
+    await copySkillTree(srcSkill, path.join(agentSkillsRoot, skill));
+  }
+  await copy(path.join(root, 'scripts/workbench-publish.mjs'), path.join(agentSkillsRoot, 'workbench-publish/scripts/workbench-publish.mjs'));
+  await copy(path.join(root, 'scripts/workbench-publish.mjs'), path.join(agentSkillsRoot, 'workbench-notes/scripts/workbench-publish.mjs'));
+  await copy(path.join(root, 'scripts/workbench-notes.mjs'), path.join(agentSkillsRoot, 'workbench-notes/scripts/workbench-notes.mjs'));
+  candidate.agentSkills = ['workbench-notes', 'workbench-publish', 'topic-radar'];
   for (const name of Object.keys(files)) {
     const relative = `vendor/codex/${target}/${name}`;
     await copy(await bundledFile(relative), path.join(resources, relative));

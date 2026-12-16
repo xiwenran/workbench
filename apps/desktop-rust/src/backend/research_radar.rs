@@ -12,7 +12,8 @@ use std::{
 };
 
 const RADAR_REL_DIR: &str = "Documents/内容工作台/业务资料/选题监控";
-const SYNC_SCRIPT_REL: &str = "teacher/tools/yizhuan_radar_sync.py";
+const BUNDLED_SYNC_SCRIPT_REL: &str = "agent-skills/topic-radar/scripts/yizhuan_radar_sync.py";
+const LEGACY_SYNC_SCRIPT_REL: &str = "teacher/tools/yizhuan_radar_sync.py";
 const LAUNCHD_PLIST_REL: &str = "Library/LaunchAgents/com.xili.yizhuan-radar-sync.plist";
 const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_WORKS_LIMIT: usize = 200;
@@ -89,13 +90,16 @@ pub(super) async fn handle(
                 Err(TryLockError::WouldBlock) => true,
                 Err(TryLockError::Poisoned(_)) => return Err("选题监控刷新状态暂时不可用".into()),
             };
-            read_snapshot(&backend.engine.home, refreshing).map_err(Into::into)
+            let resources = backend.engine.runtime.resources();
+            let dir = resolve_radar_dir(&backend.workspace, &backend.engine.home);
+            read_snapshot_at(&dir, Some(resources), &backend.engine.home, refreshing).map_err(Into::into)
         })
         .await;
     }
     if let Action::Works(query) = action {
         return state_json(backend, move |backend| {
-            read_works_page(&backend.engine.home, &query).map_err(Into::into)
+            let dir = resolve_radar_dir(&backend.workspace, &backend.engine.home);
+            read_works_page_at(&dir, &query).map_err(Into::into)
         })
         .await;
     }
@@ -119,7 +123,9 @@ pub(super) async fn handle(
             .radar_refresh
             .try_lock()
             .map_err(|_| (StatusCode::CONFLICT, "选题监控正在刷新，请稍候查看".to_string()))?;
-        run_refresh(&backend.engine.home)
+        let resources = backend.engine.runtime.resources().to_path_buf();
+        let dir = resolve_radar_dir(&backend.workspace, &backend.engine.home);
+        run_refresh(&dir, Some(&resources), &backend.engine.home)
     })
     .await
     {
@@ -133,8 +139,35 @@ fn radar_dir(home: &Path) -> PathBuf {
     home.join(RADAR_REL_DIR)
 }
 
+pub(super) fn resolve_radar_dir(workspace: &crate::workspace::Workspace, home: &Path) -> PathBuf {
+    let default_dir = radar_dir(home);
+    if let Ok(settings) = workspace.public_settings_view() {
+        if let Some(root) = settings.get("projectRoot").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            let candidate = PathBuf::from(root).join("业务资料/选题监控");
+            if candidate.join("aggregated-dashboard.json").is_file()
+                || candidate.join("tracks.json").is_file()
+                || !default_dir.exists()
+            {
+                return candidate;
+            }
+        }
+    }
+    default_dir
+}
+
+#[cfg(test)]
 fn sync_script_path(home: &Path) -> PathBuf {
-    home.join(SYNC_SCRIPT_REL)
+    resolve_sync_script(None, home)
+}
+
+pub(super) fn resolve_sync_script(resources: Option<&Path>, home: &Path) -> PathBuf {
+    if let Some(res) = resources {
+        let bundled = res.join(BUNDLED_SYNC_SCRIPT_REL);
+        if bundled.is_file() {
+            return bundled;
+        }
+    }
+    home.join(LEGACY_SYNC_SCRIPT_REL)
 }
 
 fn schedule_info(home: &Path) -> Value {
@@ -175,12 +208,16 @@ fn read_json_file(path: &Path) -> Result<Option<Value>, String> {
     Ok(Some(parsed))
 }
 
+#[cfg(test)]
 pub(crate) fn read_snapshot(home: &Path, refreshing: bool) -> Result<Value, String> {
-    let dir = radar_dir(home);
+    read_snapshot_at(&radar_dir(home), None, home, refreshing)
+}
+
+fn read_snapshot_at(dir: &Path, resources: Option<&Path>, home: &Path, refreshing: bool) -> Result<Value, String> {
     let dashboard_path = dir.join("aggregated-dashboard.json");
     let run_state_path = dir.join("state/run-state.json");
     let hot_topics_path = dir.join("douyin-hot-topics.json");
-    let script_available = sync_script_path(home).is_file();
+    let script_available = resolve_sync_script(resources, home).is_file();
     let schedule = schedule_info(home);
 
     let dashboard = read_json_file(&dashboard_path)?;
@@ -227,8 +264,8 @@ fn build_exec_path(home: &Path) -> String {
     parts.join(":")
 }
 
-fn run_refresh(home: &Path) -> Result<Value, (StatusCode, String)> {
-    let script = sync_script_path(home);
+fn run_refresh(dir: &Path, resources: Option<&Path>, home: &Path) -> Result<Value, (StatusCode, String)> {
+    let script = resolve_sync_script(resources, home);
     if !script.is_file() {
         return Err((
             StatusCode::PRECONDITION_FAILED,
@@ -236,14 +273,15 @@ fn run_refresh(home: &Path) -> Result<Value, (StatusCode, String)> {
         ));
     }
 
-    let before_run_at = read_json_file(&radar_dir(home).join("state/run-state.json"))
+    let before_run_at = read_json_file(&dir.join("state/run-state.json"))
         .ok()
         .flatten()
         .and_then(|v| v.get("last_run_at").and_then(Value::as_str).map(str::to_owned));
 
     let output = Command::new(resolve_python())
         .arg(&script)
-        .args(["fetch", "--trigger", "user_initiated"])
+        .args(["fetch", "--trigger", "user_initiated", "--data-dir"])
+        .arg(dir)
         .env("HOME", home)
         .env("PATH", build_exec_path(home))
         .env("PYTHONUTF8", "1")
@@ -255,7 +293,7 @@ fn run_refresh(home: &Path) -> Result<Value, (StatusCode, String)> {
             )
         })?;
 
-    let snapshot = read_snapshot(home, false)
+    let snapshot = read_snapshot_at(dir, resources, home, false)
         .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err))?;
 
     if output.status.success() {
@@ -312,8 +350,12 @@ fn normalized_date_key(raw: &str) -> String {
     trimmed.chars().take(19).collect()
 }
 
+#[cfg(test)]
 pub(crate) fn read_works_page(home: &Path, query: &WorksQuery) -> Result<Value, String> {
-    let dir = radar_dir(home);
+    read_works_page_at(&radar_dir(home), query)
+}
+
+fn read_works_page_at(dir: &Path, query: &WorksQuery) -> Result<Value, String> {
     let works_path = dir.join("raw/works.jsonl");
     let tracks_cfg = read_json_file(&dir.join("tracks.json")).ok().flatten();
 

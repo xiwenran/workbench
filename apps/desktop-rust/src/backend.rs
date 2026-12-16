@@ -20,6 +20,7 @@ use subtle::ConstantTimeEq;
 use tokio::sync::oneshot;
 
 mod turn_queue;
+pub(crate) mod agent_guide;
 pub(crate) mod ai_providers;
 mod gemini_bridge;
 mod lark_status;
@@ -977,6 +978,8 @@ async fn route(
         videos::handle(backend.clone(), action, request).await
     } else if let Some(action) = research_topics::route(method, path) {
         research_topics::handle(backend.clone(), action, request.into_body()).await
+    } else if let Some(action) = agent_guide::route(method, request.uri()) {
+        agent_guide::handle(backend.clone(), action, request.into_body()).await
     } else if let Some(action) = research_radar::route(method, request.uri()) {
         research_radar::handle(backend.clone(), action, request.into_body()).await
     } else if let (&Method::GET, Some(project)) = (method, crate::workspace::research::feedback::route(path)) {

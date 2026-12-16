@@ -24,12 +24,13 @@ import { conversationApi } from "../../lib/conversation-api.js";
 import { SettingsNavIcon } from "../SettingsNavIcon.js";
 import { ComputerUseSettings } from "../ComputerUseSettings.js";
 import { BrowserAutomationSettings } from "../BrowserAutomationSettings.js";
+import { AgentGuideSettings } from "../AgentGuideSettings.js";
 import { SettingsCard, SettingsSwitch } from "../SettingsKit.js";
 import { ZhifaBackupPanel } from "../ZhifaBackupPanel.js";
 import type { PublishingConversationProps } from '../PublishingConversation.js';
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "sidebar" | "workspace" | "ai" | "presets" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "publishing" | "products" | "computer" | "browser" | "about";
+type SettingsNavSection = "project" | "sidebar" | "workspace" | "ai" | "presets" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "publishing" | "products" | "computer" | "browser" | "agent" | "about";
 
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "ai", name: "账号与额度", desc: "模型、额度与外观" },
@@ -43,6 +44,7 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "rongjing", name: "合成与排期", desc: "合成默认值、模板与扫描间隔" },
   { id: "computer", name: "电脑操作", desc: "允许 AI 操作本机应用" },
   { id: "browser", name: "浏览器操作", desc: "连接 Chrome 中选定的网页" },
+  { id: "agent", name: "Agent 接入", desc: "6 项技能指引、MCP 与分享包" },
   { id: "about", name: "关于工作台", desc: "名称、保存位置与版本" },
 ];
 
@@ -257,6 +259,8 @@ section === "project" ? (
             <ComputerUseSettings />
           ) : section === "browser" ? (
             <BrowserAutomationSettings />
+          ) : section === "agent" ? (
+            <AgentGuideSettings />
           ) : section === "github" ? (
             <GitHubRepositoryPanel />
           ) : section === "lark" ? (
@@ -395,7 +399,7 @@ section === "project" ? (
               aria-current={active ? "page" : undefined}
               onClick={() => handleNavSelect(item.id)}
             >
-              <SettingsNavIcon kind={(item.id === 'publishing' ? 'zhifa' : item.id) as Exclude<SettingsNavSection, "github" | "lark" | "publishing">} />
+              <SettingsNavIcon kind={(item.id === 'publishing' ? 'zhifa' : item.id === 'agent' ? 'skills' : item.id) as Exclude<SettingsNavSection, "github" | "lark" | "publishing" | "agent">} />
               <span className="studio-settings-nav__text">
                 <span className="studio-settings-nav__name">{item.name}</span>
                 <span className="studio-settings-nav__desc">{desc}</span>
