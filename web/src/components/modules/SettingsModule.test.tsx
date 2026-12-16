@@ -115,6 +115,8 @@ test('发布账号设置隐藏比特入口，打开设置不请求既有比特�
     await act(async () => root.render(<SettingsModule {...props} />));
     assert.deepEqual([...document.querySelectorAll('[aria-label="发布账号设置"] [role="tab"]')].map(item => item.textContent),
       ['蚁小二账号', '连接设置', '商品店铺', '商品资料']);
+    const navNames = [...document.querySelectorAll('.studio-settings-nav__name')].map(item => item.textContent);
+    assert.ok(!navNames.includes('运营数据'));
     assert.deepEqual(reads, []);
     assert.deepEqual(writes, []);
   } finally {

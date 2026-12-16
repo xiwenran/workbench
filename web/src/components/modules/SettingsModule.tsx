@@ -22,7 +22,6 @@ import { ZhifaSettings } from "../ZhifaSettings.js";
 import { XiaohongshuProductSettings } from "../XiaohongshuProductSettings.js";
 import { conversationApi } from "../../lib/conversation-api.js";
 import { SettingsNavIcon } from "../SettingsNavIcon.js";
-import { ResearchEnvironmentSettings } from "../ResearchEnvironmentSettings.js";
 import { ComputerUseSettings } from "../ComputerUseSettings.js";
 import { BrowserAutomationSettings } from "../BrowserAutomationSettings.js";
 import { SettingsCard, SettingsSwitch } from "../SettingsKit.js";
@@ -30,7 +29,7 @@ import { ZhifaBackupPanel } from "../ZhifaBackupPanel.js";
 import type { PublishingConversationProps } from '../PublishingConversation.js';
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "sidebar" | "workspace" | "ai" | "presets" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "publishing" | "products" | "research" | "computer" | "browser" | "about";
+type SettingsNavSection = "project" | "sidebar" | "workspace" | "ai" | "presets" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "publishing" | "products" | "computer" | "browser" | "about";
 
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "ai", name: "账号与额度", desc: "模型、额度与外观" },
@@ -42,7 +41,6 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "connections", name: "外部连接", desc: "GitHub、飞书、网盘、蚁小二" },
   { id: "wechat", name: "微信", desc: "绑定与会话" },
   { id: "rongjing", name: "合成与排期", desc: "合成默认值、模板与扫描间隔" },
-  { id: "research", name: "运营数据", desc: "数据来源与读取范围" },
   { id: "computer", name: "电脑操作", desc: "允许 AI 操作本机应用" },
   { id: "browser", name: "浏览器操作", desc: "连接 Chrome 中选定的网页" },
   { id: "about", name: "关于工作台", desc: "名称、保存位置与版本" },
@@ -218,8 +216,6 @@ section === "project" ? (
               />)}
               {sidebar.error && <p className="sc__alert" role="alert">{sidebar.error}</p>}
             </SettingsCard>
-          ) : section === "research" ? (
-            <ResearchEnvironmentSettings />
           ) : section === "publishing" ? (
             <div className="settings-page-stack">
               <div className="studio-settings-tabs" role="tablist" aria-label="发布账号设置">{[["accounts", "蚁小二账号"], ["connection", "连接设置"], ["shop", "商品店铺"], ["feishu", "商品资料"]].map(([value, label]) => <button type="button" role="tab" key={value} aria-selected={publishingTab === value} className={publishingTab === value ? "is-active" : ""} onClick={() => setPublishingTab(value!)}>{label}</button>)}</div>
