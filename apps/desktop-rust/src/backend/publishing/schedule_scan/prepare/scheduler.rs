@@ -351,9 +351,7 @@ pub(in crate::backend) async fn handle(
         };
         return respond("发布调度操作失败", move || {
             if action == ScheduleAction::ZhifaStart {
-                if let Some(host) = crate::backend::publishing::detect_remote_master() {
-                    return Err(format!("当前由云端发布主机（{host}）接管，本机已停用发布操作以防重复发布（不影响上传与刷新查看）"));
-                }
+                crate::backend::publishing::require_master_publisher_host()?;
             }
             control_zhifa(&backend, request, action == ScheduleAction::ZhifaStart)
         })
@@ -365,9 +363,7 @@ pub(in crate::backend) async fn handle(
             Err(reply) => return reply,
         };
         return respond("补发检查失败，请核对原任务", move || {
-            if let Some(host) = crate::backend::publishing::detect_remote_master() {
-                return Err(format!("当前由云端发布主机（{host}）接管，本机已停用补发操作以防重复发布（不影响上传与刷新查看）"));
-            }
+            crate::backend::publishing::require_master_publisher_host()?;
             dispatch_zhifa(&backend, request)
         })
         .await;
@@ -387,6 +383,9 @@ pub(in crate::backend) async fn handle(
         ScheduleAction::Start | ScheduleAction::Stop | ScheduleAction::Dispatch
     ) {
         return respond("发布调度操作失败", move || {
+            if matches!(action, ScheduleAction::Start | ScheduleAction::Dispatch) {
+                crate::backend::publishing::require_master_publisher_host()?;
+            }
             control_scheduler(&backend, action)
         })
         .await;
@@ -792,6 +791,10 @@ fn control_scheduler(backend: &Backend, action: ScheduleAction) -> Result<Value,
 }
 
 fn tick(backend: &Backend, consecutive_followups: &mut u8) -> Result<bool, String> {
+    if crate::backend::publishing::require_master_publisher_host().is_err() {
+        *consecutive_followups = 0;
+        return Ok(false);
+    }
     let app_data = &backend.engine.app_data;
     let (dir, queue) = read_queue(app_data)?;
     let now = now_ms();

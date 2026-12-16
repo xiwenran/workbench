@@ -3,6 +3,9 @@ use crate::backend::publishing::feishu::read_settings_root;
 use crate::workspace::PublishingSchedule;
 
 pub(super) fn active(backend: &Backend) -> Result<bool, String> {
+    if crate::backend::publishing::require_master_publisher_host().is_err() {
+        return Ok(false);
+    }
     Ok(configured(backend)?.is_master_publisher)
 }
 

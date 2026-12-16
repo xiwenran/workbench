@@ -835,20 +835,29 @@ impl AiProviderState {
         } else {
             "curl"
         };
-        let output = Command::new(curl_bin)
+        let mut child = Command::new(curl_bin)
             .args([
                 "-sS",
                 "--max-time",
                 "15",
+                "-K",
+                "-",
                 "-w",
                 "\n%{http_code}",
-                "-H",
-                &format!("x-goog-api-key: {key}"),
                 "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100",
             ])
-            .stdin(Stdio::null())
-            .output()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .map_err(|e| format!("无法发起 Google Gemini 连接测试：{e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let escaped = key.replace('\\', "\\\\").replace('"', "\\\"");
+            let _ = writeln!(stdin, "header = \"x-goog-api-key: {escaped}\"");
+        }
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("无法读取 Google Gemini 连接测试响应：{e}"))?;
         let text = String::from_utf8_lossy(&output.stdout);
         let (body_part, code) = match text.rsplit_once('\n') {
             Some((b, c)) => (b, c.trim().parse::<u16>().unwrap_or(0)),

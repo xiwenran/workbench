@@ -353,9 +353,12 @@ pub(crate) fn translate_request(req: &Value) -> (String, Value, HashMap<String, 
         gen_cfg.insert("maxOutputTokens".into(), json!(max_tokens));
     }
     if let Some(effort) = req["reasoning"]["effort"].as_str() {
+        let is_gemini_4 = model.starts_with("gemini-4");
         match effort {
             "none" => {
-                gen_cfg.insert("thinkingConfig".into(), json!({ "thinkingBudget": 0 }));
+                if !is_gemini_4 {
+                    gen_cfg.insert("thinkingConfig".into(), json!({ "thinkingBudget": 0 }));
+                }
             }
             "minimal" | "low" => {
                 gen_cfg.insert(
@@ -734,18 +737,31 @@ fn execute_responses_request(
     } else {
         "curl"
     };
+    let mut cfg_file = tempfile::Builder::new()
+        .prefix("gemini-curl-")
+        .tempfile()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("创建临时请求配置失败：{e}")))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(cfg_file.path(), std::fs::Permissions::from_mode(0o600));
+    }
+    let escaped_key = api_key.replace('\\', "\\\\").replace('"', "\\\"");
+    writeln!(cfg_file, "header = \"x-goog-api-key: {escaped_key}\"")
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("写入临时请求配置失败：{e}")))?;
+    let _ = cfg_file.flush();
     let mut child = Command::new(curl_bin)
         .args([
             "-sS",
             "-N",
             "--max-time",
             "300",
+            "-K",
+            &cfg_file.path().display().to_string(),
             "-X",
             "POST",
             "-H",
             "Content-Type: application/json",
-            "-H",
-            &format!("x-goog-api-key: {api_key}"),
             "--data-binary",
             "@-",
             &url,
@@ -836,6 +852,15 @@ mod tests {
         assert_eq!(params["properties"]["path"]["type"], "string");
         assert_eq!(body["contents"][1]["parts"][0]["functionCall"]["name"], "read_file");
         assert_eq!(body["contents"][2]["parts"][0]["functionResponse"]["name"], "read_file");
+
+        // Gemini 4 在 effort=none 时不发送 thinkingBudget: 0，避免官方接口 400
+        let g4_none = json!({
+            "model": "gemini-4-hydrogen",
+            "reasoning": { "effort": "none" },
+            "input": "你好"
+        });
+        let (_, g4_body, _) = translate_request(&g4_none);
+        assert!(g4_body.pointer("/generationConfig/thinkingConfig").is_none());
     }
 
     #[test]

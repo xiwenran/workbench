@@ -312,16 +312,19 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
       {activeProgress?.detail && <span className="zf-task-banner__detail">{activeProgress.detail}</span>}
     </div>
   ) : null;
-  const remoteMasterActive = Boolean(status?.remoteMaster?.active);
+  const remoteMasterActive = Boolean(status?.remoteMaster?.active || status?.capabilities.publisherControl === false);
+  const remoteMasterReachable = status?.remoteMaster?.reachable ?? Boolean(status?.remoteMaster?.hostLabel);
   const remoteMasterLabel = status?.remoteMaster?.hostLabel || "云服务器";
   const renderSingleBar = (onOpenAccountSettings: () => void) => (
     <header className="zf-topbar" aria-label="发布状态与操作">
       <div className="zf-topbar__left">
-        <span className="zf-topbar__state" data-running={remoteMasterActive ? "true" : yixiaoerRunning === undefined ? undefined : String(yixiaoerRunning)}>
+        <span className="zf-topbar__state" data-running={remoteMasterActive ? String(remoteMasterReachable) : yixiaoerRunning === undefined ? undefined : String(yixiaoerRunning)}>
           <i className="zf-topbar__dot" aria-hidden="true" />
           {status
             ? remoteMasterActive
-              ? `由云端主机发布（${remoteMasterLabel}）· 本机仅查看`
+              ? remoteMasterReachable
+                ? `由云端主机发布（${remoteMasterLabel}）· 本机已停用发布`
+                : "本机非发布主机（云端暂未连通）· 已停用发布"
               : isRunning ? "自动发布运行中" : "自动发布已暂停"
             : "正在读取状态…"}
         </span>

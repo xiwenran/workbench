@@ -159,8 +159,8 @@ pub(super) async fn zhifa_status(backend: Arc<Backend>, uri: &hyper::Uri) -> Res
     let result = tokio::task::spawn_blocking(move || {
         let feishu_ok = feishu::cli_configured(&backend);
         let yixiaoer_ok = yixiaoer::cli_configured(&backend);
-        let remote_master = detect_remote_master();
-        let publisher_control = remote_master.is_none();
+        let remote_master = remote_master_status();
+        let publisher_control = !remote_master.blocked;
         let scheduler = schedule_scan::zhifa_scheduler_status(&backend, &project_id)?;
         Ok::<Value, String>(json!({
             "capabilities": {
@@ -173,8 +173,9 @@ pub(super) async fn zhifa_status(backend: Arc<Backend>, uri: &hyper::Uri) -> Res
                 "schedulerPlatforms": ["xiaohongshu", "douyin"]
             },
             "remoteMaster": {
-                "active": remote_master.is_some(),
-                "hostLabel": remote_master
+                "active": remote_master.blocked,
+                "reachable": remote_master.reachable,
+                "hostLabel": remote_master.host_label
             },
             "configured": { "feishu": feishu_ok, "yixiaoer": yixiaoer_ok },
             "scheduler": scheduler,
@@ -189,27 +190,129 @@ pub(super) async fn zhifa_status(backend: Arc<Backend>, uri: &hyper::Uri) -> Res
     }
 }
 
-pub(in crate::backend::publishing) fn detect_remote_master() -> Option<String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::backend::publishing) struct RemoteMasterStatus {
+    pub blocked: bool,
+    pub reachable: bool,
+    pub host_label: Option<String>,
+}
+
+#[cfg(not(feature = "publish-server"))]
+static REMOTE_PROBE_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<Option<(std::time::Instant, String, Option<String>)>>,
+> = std::sync::OnceLock::new();
+
+pub(in crate::backend::publishing) fn remote_master_status() -> RemoteMasterStatus {
     #[cfg(feature = "publish-server")]
     {
-        None
+        RemoteMasterStatus {
+            blocked: false,
+            reachable: false,
+            host_label: None,
+        }
     }
     #[cfg(not(feature = "publish-server"))]
     {
-        let target = std::env::var("WORKBENCH_REMOTE_PUBLISH_HEALTH_URL").ok();
+        let allow_local = std::env::var("WORKBENCH_ALLOW_LOCAL_PUBLISH")
+            .ok()
+            .as_deref()
+            == Some("1");
+        let custom_url = std::env::var("WORKBENCH_REMOTE_PUBLISH_HEALTH_URL").ok();
+        let force_non_master = std::env::var("WORKBENCH_FORCE_NON_MASTER")
+            .ok()
+            .as_deref()
+            == Some("1");
         #[cfg(test)]
-        let url_str = target?;
-        #[cfg(not(test))]
-        let url_str = target.unwrap_or_else(|| "http://127.0.0.1:18769/health".to_string());
-        if url_str.trim().is_empty() || url_str.eq_ignore_ascii_case("off") {
-            return None;
+        if custom_url.is_none() && !force_non_master {
+            return RemoteMasterStatus {
+                blocked: false,
+                reachable: false,
+                host_label: None,
+            };
         }
-        probe_remote_master_health(&url_str)
+        remote_master_status_for(allow_local, custom_url.as_deref(), 2000, 7000)
     }
 }
 
 #[cfg(not(feature = "publish-server"))]
-fn probe_remote_master_health(url_str: &str) -> Option<String> {
+fn remote_master_status_for(
+    allow_local: bool,
+    custom_url: Option<&str>,
+    connect_ms: u64,
+    read_ms: u64,
+) -> RemoteMasterStatus {
+    if allow_local {
+        return RemoteMasterStatus {
+            blocked: false,
+            reachable: false,
+            host_label: None,
+        };
+    }
+    let url_str = custom_url
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("http://127.0.0.1:18769/health");
+    let host_label = if url_str.eq_ignore_ascii_case("off") {
+        None
+    } else {
+        cached_probe_remote_master(url_str, connect_ms, read_ms)
+    };
+    let reachable = host_label.is_some();
+    // 非发布主机（桌面端）采用 fail-closed：无论云端隧道探测成功、超时还是未连通，一律停用本机发布写操作。
+    RemoteMasterStatus {
+        blocked: true,
+        reachable,
+        host_label,
+    }
+}
+
+pub(in crate::backend::publishing) fn require_master_publisher_host() -> Result<(), String> {
+    gate_from_status(&remote_master_status())
+}
+
+fn gate_from_status(status: &RemoteMasterStatus) -> Result<(), String> {
+    if !status.blocked {
+        return Ok(());
+    }
+    if let Some(ref host) = status.host_label {
+        Err(format!(
+            "当前由云端发布主机（{host}）接管，本机非发布主机已停用发布操作（不影响上传与刷新查看）"
+        ))
+    } else {
+        Err(
+            "当前设备非发布主机（云端发布主机暂未连通或探测超时），为防止重复发布已停用本机发布操作（不影响上传与刷新查看）"
+                .into(),
+        )
+    }
+}
+
+#[cfg(not(feature = "publish-server"))]
+fn cached_probe_remote_master(url_str: &str, connect_ms: u64, read_ms: u64) -> Option<String> {
+    use std::time::{Duration, Instant};
+    #[cfg(not(test))]
+    {
+        let cache = REMOTE_PROBE_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+        if let Ok(guard) = cache.lock() {
+            if let Some((at, cached_url, cached_label)) = guard.as_ref() {
+                if cached_url == url_str && at.elapsed() < Duration::from_secs(20) {
+                    return cached_label.clone();
+                }
+            }
+        }
+        let probed = probe_remote_master_health(url_str, connect_ms, read_ms);
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some((Instant::now(), url_str.to_string(), probed.clone()));
+        }
+        probed
+    }
+    #[cfg(test)]
+    {
+        let _ = (&REMOTE_PROBE_CACHE, Duration::from_secs(0), Instant::now());
+        probe_remote_master_health(url_str, connect_ms, read_ms)
+    }
+}
+
+#[cfg(not(feature = "publish-server"))]
+fn probe_remote_master_health(url_str: &str, connect_ms: u64, read_ms: u64) -> Option<String> {
     use std::io::{Read, Write};
     use std::net::{SocketAddr, TcpStream};
     use std::time::Duration;
@@ -220,9 +323,9 @@ fn probe_remote_master_health(url_str: &str) -> Option<String> {
     }
     let port = parsed.port_or_known_default()?;
     let addr: SocketAddr = format!("127.0.0.1:{port}").parse().ok()?;
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(300)).ok()?;
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(connect_ms)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(read_ms)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(connect_ms)));
     let path = parsed.path();
     let req = format!(
         "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
@@ -644,4 +747,55 @@ fn publishing_overview_reads_legacy_records_without_modifying_them() {
     let rendered = view.to_string();
     assert!(!rendered.contains("hidden-example-value"));
     assert!(!rendered.contains("private-local-image"));
+}
+
+#[cfg(all(test, not(feature = "publish-server")))]
+#[test]
+fn non_master_desktop_gate_stays_closed_when_tunnel_ok_or_timed_out() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+    use std::time::Duration;
+
+    // 场景 1：云端健康隧道正常返回 cloud-oracle + isMasterPublisher=true
+    let ok_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let ok_port = ok_listener.local_addr().unwrap().port();
+    let ok_handle = thread::spawn(move || {
+        if let Ok((mut stream, _)) = ok_listener.accept() {
+            let mut req = [0u8; 512];
+            let _ = stream.read(&mut req);
+            let body = r#"{"hostLabel":"cloud-oracle","isMasterPublisher":true,"mode":"publish-server","ok":true}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+    let ok_url = format!("http://127.0.0.1:{ok_port}/health");
+    let ok_status = remote_master_status_for(false, Some(&ok_url), 500, 1000);
+    assert_eq!(ok_status.blocked, true);
+    assert_eq!(ok_status.reachable, true);
+    assert_eq!(ok_status.host_label.as_deref(), Some("cloud-oracle"));
+    let ok_err = gate_from_status(&ok_status).unwrap_err();
+    assert!(ok_err.contains("cloud-oracle"));
+    let _ = ok_handle.join();
+
+    // 场景 2：隧道故意超时不返回正文 —— 必须 fail-closed 继续拒绝发布写操作
+    let slow_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let slow_port = slow_listener.local_addr().unwrap().port();
+    let slow_handle = thread::spawn(move || {
+        if let Ok((_stream, _)) = slow_listener.accept() {
+            thread::sleep(Duration::from_millis(350));
+        }
+    });
+    let slow_url = format!("http://127.0.0.1:{slow_port}/health");
+    let timeout_status = remote_master_status_for(false, Some(&slow_url), 200, 100);
+    assert_eq!(timeout_status.blocked, true);
+    assert_eq!(timeout_status.reachable, false);
+    assert!(timeout_status.host_label.is_none());
+    let timeout_err = gate_from_status(&timeout_status).unwrap_err();
+    assert!(timeout_err.contains("非发布主机"));
+    let _ = slow_handle.join();
 }
