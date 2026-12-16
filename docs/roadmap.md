@@ -8,11 +8,11 @@
 
 ## 当前主线状态
 
-### [topic-radar-dashboard-20261216] 运营数据「选题监控」聚合看板、发布主机防撞车与 Google Gemini 官方 API 接入 🚧
+### [topic-radar-dashboard-20261216] 运营数据「选题监控」聚合看板、发布主机防撞车与 Google Gemini 官方 API 接入 ✅（已正式安装 `v1.1.0 (85d611c0)`）
 
-- **当前阶段（2026-12-17 二期三大体验升级）**：① **发布排期云端接管防重发**：桌面端自动探测本机隧道 `127.0.0.1:18769/health`（`cloud-oracle`, `isMasterPublisher: true`），检测到云端主发布机在线时，保留刷新查看与全部上传建档流程，前后端双层拦截本机「开启发布 / 立即补发」防止与云服务器撞车；② **选题监控全量弹窗与外链打开**：Rust 新增 `GET /api/research/radar-works` 直读 `raw/works.jsonl` 全部去噪作品（支持赛道、选题词、平台、关键词搜索、按互动／时间排序与分页），前端新增「查看全部作品／查看全部 N 篇」全量弹窗，所有作品显式调用 `workbenchApi.openExternal` 唤起系统默认浏览器并附一键复制链接，看板底部加足留白避开悬浮 AI 输入框；③ **Google AI Studio 官方 Gemini API 接入**：新增本机受鉴权 Responses ↔ Gemini 原生 `streamGenerateContent` 协议桥（`gemini_bridge.rs`）与 `ai_providers.rs` 对称管理，设置页「账号与额度」新增 `Google Gemini` 卡片（保存密钥、测试连接并动态同步官方 `generateContent` 模型、思考强度、设为默认服务）与聊天模型选择器完整切换。
+- **当前阶段（2026-12-17 二期三大体验升级已正式安装生效）**：① **发布排期云端接管防重发**：桌面端自动探测本机隧道 `127.0.0.1:18769/health`（`cloud-oracle`, `isMasterPublisher: true`），检测到云端主发布机在线时，保留刷新查看与全部上传建档流程，前后端双层拦截本机「开启发布 / 立即补发」防止与云服务器撞车；② **选题监控全量弹窗与外链打开**：Rust 新增 `GET /api/research/radar-works` 直读 `raw/works.jsonl` 全部去噪作品（支持赛道、选题词、平台、关键词搜索、按互动／时间排序与分页），前端新增「查看全部作品／查看全部 N 篇」全量弹窗，所有作品显式调用 `workbenchApi.openExternal` 唤起系统默认浏览器并附一键复制链接，看板底部加足留白避开悬浮 AI 输入框；③ **Google AI Studio 官方 Gemini API 接入**：新增本机受鉴权 Responses ↔ Gemini 原生 `streamGenerateContent` 协议桥（`gemini_bridge.rs`）与 `ai_providers.rs` 对称管理，设置页「账号与额度」新增 `Google Gemini` 卡片（保存密钥、测试连接并动态同步官方 `generateContent` 模型、思考强度、设为默认服务）与聊天模型选择器完整切换。
 - **一期基线（2026-12-16 已落袋）**：补配本机 `launchd` 每日 08:30 自动采集（`com.xili.yizhuan-radar-sync.plist`），补跑全绿（1,867 篇、0 报错）；清理设置页遗留空壳入口（`45e9ab01`）；以独立「选题监控」取代原「动态监控」（`56b0e90c`）。
-- **验证与安装**：Rust `research_radar` / `gemini_bridge` / `ai_providers` 12/12 与 `publishing::` 回归通过；前端类型检查、单测与 `npm run build:web` 全绿；待合并主干并更新 Mac 正式版。
+- **验证与正式安装回执**：Rust `research_radar` / `gemini_bridge` / `ai_providers` 12/12 与 `publishing::` 114/114 全绿，前端类型检查、单测与 `npm run build:web` 全绿；从纯净主线 `85d611c0` 隔离构建并经 `install-mac-desktop.py --expect-previous 56b0e90c` 原位安装至 `/Applications/工作台.app`（`v1.1.0 (85d611c0)`，PID `81861`，端口 `64401`）：`codesign --verify --deep --strict` 通过、`/health` 返回 `200`、未授权 `/api/research/radar-works` 与 `/internal/gemini/v1/responses` 均返回 `401`、`renderer/index.html` 与 `web/dist` SHA-256 一致、183 条排期前后一致；临时工作树与本轮 `target/`（8.5 GiB）已清理回收。
 
 ### [desktop-lightweight-rewrite-20261118] 工作台桌面与媒体轻量化重写 🚧
 
