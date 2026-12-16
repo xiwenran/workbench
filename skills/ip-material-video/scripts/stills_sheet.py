@@ -209,7 +209,13 @@ def main() -> int:
     ap.add_argument("--include-transitions", action="store_true", help="额外抽取切页中间过渡帧（排查切页穿帮时启用）")
     args = ap.parse_args()
 
-    plan = json.loads(Path(args.plan).read_text(encoding="utf-8"))
+    plan_path = Path(args.plan)
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    if any(b.get("kind") == "custom" and b.get("snippet") and not b.get("html") for b in (plan.get("beats") or [])):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from build_video import hydrate_custom_snippets  # type: ignore
+
+        plan = hydrate_custom_snippets(plan, plan_dir=plan_path.parent)
     if args.times:
         times = [float(x.strip()) for x in args.times.split(",") if x.strip()]
     else:

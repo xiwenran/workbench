@@ -17,10 +17,13 @@ ip-material-video 极速总控脚手架（build_video.py）
 """
 import argparse
 import copy
+import html as html_lib
 import json
 import os
+import random
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import wave
@@ -30,6 +33,7 @@ from urllib.parse import unquote
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = SKILL_DIR / "scripts"
+CUSTOM_SNIPPETS_DIR = SKILL_DIR / "templates" / "custom-snippets"
 DEFAULT_STAGE_HTML = SKILL_DIR / "templates" / "keynote-stage.html"
 DEFAULT_SOFT_BGM = SKILL_DIR / "assets" / "narrative-reference" / "audio" / "music.wav"
 AVATAR_ASSETS_DIR = SKILL_DIR / "assets" / "avatar"
@@ -72,7 +76,7 @@ def fmt_srt_time(sec: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
-def write_srt(subtitles: list[dict], out_srt: Path, max_dur: float | None = None) -> int:
+def write_srt(subtitles: list[dict], out_srt: Path, max_dur: float | None = None, offset_sec: float = 0.0) -> int:
     rows = []
     idx = 1
     for sub in subtitles:
@@ -87,7 +91,7 @@ def write_srt(subtitles: list[dict], out_srt: Path, max_dur: float | None = None
             ed = min(ed, max_dur)
         if ed <= st:
             continue
-        rows.append(f"{idx}\n{fmt_srt_time(st)} --> {fmt_srt_time(ed)}\n{text}\n")
+        rows.append(f"{idx}\n{fmt_srt_time(st + offset_sec)} --> {fmt_srt_time(ed + offset_sec)}\n{text}\n")
         idx += 1
     atomic_write_text(out_srt, "\n".join(rows))
     return idx - 1
@@ -311,8 +315,11 @@ def resolve_avatar_enabled(mode: str, brief_arg: str | None, plan: dict) -> tupl
 def build_default_avatar_segments(beats: list[dict], duration: float) -> list[dict]:
     """默认 55%–65% 陪伴出场策略：开头亮身份、痛点转折思考、核心方法指点、收官出场；满屏精细展示拍自动暂隐。"""
     hide_kinds = {"crop-callout", "media-zoom", "multi-media", "media-hero"}
-    think_kinds = {"before-after", "split-compare", "inline-switch"}
-    point_kinds = {"left-anchor", "spotlight-list", "flow-relay", "metric-tick", "ui-press"}
+    think_kinds = {"before-after", "split-compare", "inline-switch", "code-debug-card"}
+    point_kinds = {
+        "left-anchor", "spotlight-list", "flow-relay", "metric-tick", "ui-press",
+        "social-proof-counter", "terminal-command", "notebook-shield", "phone-switches", "curve-thermostat",
+    }
     segs: list[dict] = []
     n = len(beats)
     for idx, b in enumerate(beats):
@@ -358,9 +365,52 @@ def _resolve_uri(raw: str, base_dir: Path) -> str:
     return p.as_uri()
 
 
-def normalize_plan_media_uris(plan: dict, plan_dir: Path) -> dict:
-    """将剧本中相对路径素材统一转为 file:// 绝对 URI，保证任意位置舞台 HTML 都能 100% 加载。"""
+def _fill_snippet_placeholders(template_html: str, props: dict) -> str:
+    def _repl(m: re.Match[str]) -> str:
+        key = m.group(1).strip()
+        val = props.get(key, "")
+        return html_lib.escape(str(val if val is not None else ""))
+
+    return re.sub(r"\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}", _repl, template_html)
+
+
+def hydrate_custom_snippets(plan: dict, plan_dir: Path | None = None) -> dict:
+    """将 kind='custom' 且声明 snippet 的镜头从 templates/custom-snippets/*.json 水合为可渲染的 html/css/snippetScript。"""
     cloned = copy.deepcopy(plan)
+    for b in cloned.get("beats") or []:
+        if b.get("kind") != "custom":
+            continue
+        snip_ref = b.get("snippet")
+        if not snip_ref or not isinstance(snip_ref, str):
+            continue
+        cand = Path(snip_ref)
+        if not cand.suffix:
+            cand = CUSTOM_SNIPPETS_DIR / f"{snip_ref}.json"
+        elif not cand.is_absolute():
+            if (CUSTOM_SNIPPETS_DIR / cand).exists():
+                cand = CUSTOM_SNIPPETS_DIR / cand
+            elif plan_dir is not None:
+                cand = (plan_dir / cand).resolve()
+        if not cand.exists():
+            raise FileNotFoundError(f"未找到引用的 custom snippet 片段：{snip_ref}（查找路径：{cand}）")
+        snip = json.loads(cand.read_text(encoding="utf-8"))
+        merged_props = copy.deepcopy(snip.get("defaultProps") or {})
+        if isinstance(b.get("props"), dict):
+            merged_props.update(b["props"])
+        if not b.get("layoutTag") and snip.get("layoutTag"):
+            b["layoutTag"] = snip["layoutTag"]
+        if not b.get("html") and snip.get("html"):
+            b["html"] = _fill_snippet_placeholders(str(snip["html"]), merged_props)
+        if not b.get("css") and snip.get("css"):
+            b["css"] = str(snip["css"])
+        if not b.get("snippetScript") and snip.get("updateScript"):
+            b["snippetScript"] = str(snip["updateScript"])
+    return cloned
+
+
+def normalize_plan_media_uris(plan: dict, plan_dir: Path) -> dict:
+    """将剧本中相对路径素材统一转为 file:// 绝对 URI，并水合 custom-snippets 隐喻道具。"""
+    cloned = hydrate_custom_snippets(plan, plan_dir=plan_dir)
     for b in cloned.get("beats") or []:
         for k in ("image", "media", "src", "img", "poster"):
             if isinstance(b.get(k), str) and b[k].strip():
@@ -370,6 +420,12 @@ def normalize_plan_media_uris(plan: dict, plan_dir: Path) -> dict:
                 _resolve_uri(x.strip(), plan_dir) if isinstance(x, str) else x
                 for x in b["images"]
             ]
+        if isinstance(b.get("hero"), dict) and isinstance(b["hero"].get("image"), str) and b["hero"]["image"].strip():
+            b["hero"]["image"] = _resolve_uri(b["hero"]["image"].strip(), plan_dir)
+        if isinstance(b.get("shots"), list):
+            for sh in b["shots"]:
+                if isinstance(sh, dict) and isinstance(sh.get("image"), str) and sh["image"].strip():
+                    sh["image"] = _resolve_uri(sh["image"].strip(), plan_dir)
         if isinstance(b.get("html"), str) and b["html"]:
             def _repl(m: re.Match[str]) -> str:
                 prefix, url, quote = m.group(1), m.group(2), m.group(3)
@@ -463,7 +519,322 @@ def derive_sfx_events(plan: dict, duration: float) -> dict:
             tick_t = st + 0.45
             if tick_t < duration:
                 evs.append({"t": round(tick_t, 2), "sfx": "data_tick", "tier": "t1"})
+        elif kind == "social-proof-counter":
+            tick_t = st + 0.42
+            if tick_t < duration:
+                evs.append({"t": round(tick_t, 2), "sfx": "data_tick", "tier": "t1"})
+        elif kind in ("terminal-command", "code-debug-card"):
+            for k_i in range(3):
+                kt = st + 0.36 + k_i * 0.22
+                if kt < duration:
+                    evs.append({"t": round(kt, 2), "sfx": "key_tap", "tier": "t1"})
+        elif kind == "phone-switches":
+            sw_t = st + 0.56
+            if sw_t < duration:
+                evs.append({"t": round(sw_t, 2), "sfx": "switch_toggle", "tier": "t2"})
+            nt_t = st + 1.32
+            if nt_t < duration:
+                evs.append({"t": round(nt_t, 2), "sfx": "toast_ding", "tier": "t2"})
+        elif kind == "curve-thermostat":
+            gl_t = st + 0.48
+            if gl_t < duration:
+                evs.append({"t": round(gl_t, 2), "sfx": "slider_glide", "tier": "t2"})
+        elif kind == "notebook-shield":
+            sh_t = st + 1.18
+            if sh_t < duration:
+                evs.append({"t": round(sh_t, 2), "sfx": "ui_pop", "tier": "t1"})
     return {"duration": duration, "events": evs}
+
+
+def resolve_montage_config(args: argparse.Namespace, plan: dict) -> dict | None:
+    """可选开场高能快剪蒙太奇开关（默认关闭；仅显式 --montage 或 plan.montage.enabled=true 时开启）。"""
+    if getattr(args, "no_montage", False):
+        return None
+    raw_cfg = plan.get("montage")
+    plan_enabled = isinstance(raw_cfg, dict) and bool(raw_cfg.get("enabled"))
+    cli_enabled = bool(getattr(args, "montage", False))
+    if not (cli_enabled or plan_enabled):
+        return None
+    cfg = copy.deepcopy(raw_cfg) if isinstance(raw_cfg, dict) else {}
+    cfg["enabled"] = True
+    if getattr(args, "montage_sec", None) is not None:
+        cfg["targetSec"] = float(args.montage_sec)
+    return cfg
+
+
+def select_montage_slices(plan: dict, main_dur: float, cfg: dict) -> list[dict]:
+    """从正片高能镜段抽取 5–8 个 0.8–1.1s 切片，总时长默认约 6–8s。"""
+    explicit = cfg.get("slices")
+    if isinstance(explicit, list) and explicit:
+        out = []
+        for idx, item in enumerate(explicit):
+            if not isinstance(item, dict):
+                continue
+            st = max(0.0, min(float(item.get("start", 0.0)), max(0.0, main_dur - 0.5)))
+            du = max(0.4, min(float(item.get("dur", 0.95)), main_dur - st))
+            if du >= 0.4:
+                out.append({"beatId": item.get("beatId") or f"slice-{idx+1}", "start": round(st, 3), "dur": round(du, 3)})
+        return out
+
+    beats = [
+        b for b in (plan.get("beats") or [])
+        if float(b.get("start", 0.0)) < main_dur - 0.8
+    ]
+    target_sec = max(4.0, min(9.0, float(cfg.get("targetSec", 6.0))))
+    clip_dur = max(0.8, min(1.1, float(cfg.get("clipDur", 0.98))))
+    desired = int(cfg.get("clips") or max(5, min(8, round(target_sec / clip_dur))))
+    desired = max(5, min(8, desired))
+
+    candidates: list[dict] = []
+    for b in beats:
+        s = float(b.get("start", 0.0))
+        e = min(main_dur, float(b.get("end", s)))
+        dur = e - s
+        if dur < 1.05:
+            continue
+        eff_clip = min(clip_dur, max(0.8, dur - 0.32))
+        trans_pad = float(b.get("transitionDur", 0.50)) * 0.85 if s > 0 else 0.35
+        pick_s = min(e - eff_clip - 0.08, s + max(trans_pad + 0.25, dur * 0.38))
+        pick_s = max(s + 0.15, pick_s)
+        candidates.append({"beatId": b.get("id") or "beat", "start": round(pick_s, 3), "dur": round(eff_clip, 3)})
+
+    if not candidates:
+        step = max(0.9, main_dur / desired)
+        for i in range(desired):
+            st = min(max(0.0, main_dur - clip_dur), i * step)
+            candidates.append({"beatId": f"auto-{i+1}", "start": round(st, 3), "dur": round(min(clip_dur, main_dur - st), 3)})
+        return candidates
+
+    if len(candidates) > desired:
+        idxs = [round(i * (len(candidates) - 1) / (desired - 1)) for i in range(desired)]
+        chosen = [candidates[i] for i in idxs]
+    else:
+        chosen = list(candidates)
+        # 若正片拍数少于期望片数，从较长镜头补抽尾段高潮，保证 5-8 段节奏饱满
+        for b in sorted(beats, key=lambda x: float(x.get("end", 0)) - float(x.get("start", 0)), reverse=True):
+            if len(chosen) >= desired:
+                break
+            s = float(b.get("start", 0.0))
+            e = min(main_dur, float(b.get("end", s)))
+            if e - s < clip_dur * 2.1:
+                continue
+            pick_s = max(s + 0.2, e - clip_dur - 0.15)
+            chosen.append({"beatId": f"{b.get('id') or 'beat'}-b", "start": round(pick_s, 3), "dur": round(clip_dur, 3)})
+        chosen.sort(key=lambda x: x["start"])
+    return chosen[:8]
+
+
+def _has_audio_stream(ffmpeg: str, media_path: Path) -> bool:
+    ffprobe = shutil.which("ffprobe") or str(Path(ffmpeg).with_name("ffprobe"))
+    if Path(ffprobe).exists():
+        res = subprocess.run(
+            [ffprobe, "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(media_path)],
+            capture_output=True,
+            text=True,
+        )
+        return bool(res.stdout.strip())
+    res = subprocess.run([ffmpeg, "-i", str(media_path)], capture_output=True, text=True)
+    return "Audio:" in res.stderr
+
+
+def build_montage_audio(slices: list[dict], out_wav: Path, ffmpeg: str, bgm_path: Path | None = None) -> float:
+    """生成踩鼓点开场快剪伴音（每刀切点落 sub_impact 鼓点 + whoosh_crisp 推进气流）。"""
+    sys.path.insert(0, str(SCRIPTS_DIR))
+    from sfx_mixer import SR, synth  # type: ignore
+
+    total_dur = sum(float(s["dur"]) for s in slices)
+    n_samples = max(1, int(round(total_dur * SR)))
+    buf = [0.0] * n_samples
+    rng = random.Random(20261216)
+
+    def mix_at(t_sec: float, samples: list[float]) -> None:
+        i0 = int(round(t_sec * SR))
+        for k, v in enumerate(samples):
+            idx = i0 + k
+            if 0 <= idx < n_samples:
+                buf[idx] += v
+
+    cursor = 0.0
+    for idx, sl in enumerate(slices):
+        dur = float(sl["dur"])
+        # 每刀落点踩低频鼓点
+        mix_at(cursor, synth("sub_impact", rng, 0.22 if idx == 0 else 0.17))
+        if idx > 0:
+            mix_at(max(0.0, cursor - 0.09), synth("whoosh_crisp", rng, 0.12))
+        # 半拍轻脆节拍点
+        if dur >= 0.7:
+            mix_at(cursor + dur * 0.5, synth("data_tick", rng, 0.075))
+        cursor += dur
+    # 末尾切入正片前的深气流转场
+    mix_at(max(0.0, total_dur - 0.22), synth("whoosh_deep", rng, 0.15))
+
+    raw_sfx = out_wav.with_suffix(".sfx.wav")
+    with wave.open(str(raw_sfx), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(SR)
+        frames = bytearray()
+        for v in buf:
+            clamped = max(-0.96, min(0.96, v))
+            s16 = int(round(clamped * 32767))
+            frames.extend(struct.pack("<hh", s16, s16))
+        wf.writeframes(bytes(frames))
+
+    if bgm_path and bgm_path.exists():
+        fade_out = max(0.0, total_dur - 0.35)
+        subprocess.run(
+            [
+                ffmpeg, "-y", "-loglevel", "error",
+                "-i", str(raw_sfx),
+                "-stream_loop", "-1", "-i", str(bgm_path),
+                "-filter_complex",
+                f"[1:a]atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,volume=0.22,afade=t=in:st=0:d=0.18,afade=t=out:st={fade_out:.3f}:d=0.35[bg];"
+                f"[0:a][bg]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[out]",
+                "-map", "[out]", "-ar", str(SR), "-ac", "2", str(out_wav),
+            ],
+            check=True,
+        )
+        raw_sfx.unlink(missing_ok=True)
+    else:
+        os.replace(raw_sfx, out_wav)
+    return total_dur
+
+
+def prepend_opening_montage(
+    *,
+    ffmpeg: str,
+    stage_html: Path,
+    main_mp4: Path,
+    plan: dict,
+    main_dur: float,
+    montage_cfg: dict,
+    out_dir: Path,
+    tag: str,
+    draft: bool,
+    bgm_path: Path | None = None,
+) -> tuple[float, list[dict]]:
+    """把高能快剪蒙太奇拼装并插在正片开头，返回 (montage_dur, slices)。有字幕时默认无字幕直出预告切片。"""
+    slices = select_montage_slices(plan, main_dur, montage_cfg)
+    if not slices:
+        return 0.0, []
+
+    fps = 24 if draft else 30
+    has_visible_subs = any(
+        isinstance(s, dict) and s.get("text") and not s.get("hide_sub")
+        for s in (plan.get("subtitles") or [])
+    )
+    hide_subs = bool(montage_cfg.get("hideSubtitles", True)) and has_visible_subs
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        mont_v = tmp / "montage_video.mp4"
+        mont_a = tmp / "montage_audio.wav"
+        mont_dur = build_montage_audio(slices, mont_a, ffmpeg, bgm_path=bgm_path)
+
+        if hide_subs:
+            mont_plan = copy.deepcopy(plan)
+            mont_plan["hideSubtitleBar"] = True
+            mont_plan_path = tmp / "montage-plan.json"
+            slices_path = tmp / "montage-slices.json"
+            atomic_write_text(mont_plan_path, json.dumps(mont_plan, ensure_ascii=False))
+            atomic_write_text(slices_path, json.dumps(slices, ensure_ascii=False))
+            mont_render_cmd = [
+                sys.executable,
+                str(SCRIPTS_DIR / "render_fast.py"),
+                str(stage_html),
+                "--plan",
+                str(mont_plan_path),
+                "--slices-json",
+                str(slices_path),
+                "--out",
+                str(mont_v),
+                "--workers",
+                "1",
+            ]
+            if draft:
+                mont_render_cmd.append("--draft")
+            subprocess.run(mont_render_cmd, check=True)
+        else:
+            v_parts = []
+            v_labels = []
+            for idx, sl in enumerate(slices):
+                v_parts.append(
+                    f"[0:v]trim=start={sl['start']:.3f}:duration={sl['dur']:.3f},setpts=PTS-STARTPTS[mv{idx}]"
+                )
+                v_labels.append(f"[mv{idx}]")
+            v_filter = ";".join(v_parts) + f";{''.join(v_labels)}concat=n={len(slices)}:v=1:a=0[vout]"
+            subprocess.run(
+                [
+                    ffmpeg, "-y", "-loglevel", "error",
+                    "-i", str(main_mp4),
+                    "-filter_complex", v_filter,
+                    "-map", "[vout]",
+                    "-r", str(fps), "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    str(mont_v),
+                ],
+                check=True,
+            )
+
+        main_has_audio = _has_audio_stream(ffmpeg, main_mp4)
+        merged_tmp = main_mp4.with_name(f".{main_mp4.stem}.montage.mp4")
+        if main_has_audio:
+            subprocess.run(
+                [
+                    ffmpeg, "-y", "-loglevel", "error",
+                    "-i", str(mont_v),
+                    "-i", str(mont_a),
+                    "-i", str(main_mp4),
+                    "-filter_complex",
+                    "[0:v]setsar=1[v0];[2:v]setsar=1[v1];"
+                    "[1:a]aresample=48000,aformat=channel_layouts=stereo[a0];"
+                    "[2:a]aresample=48000,aformat=channel_layouts=stereo[a1];"
+                    "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]",
+                    "-map", "[v]", "-map", "[a]",
+                    "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+                    str(merged_tmp),
+                ],
+                check=True,
+            )
+        else:
+            subprocess.run(
+                [
+                    ffmpeg, "-y", "-loglevel", "error",
+                    "-i", str(mont_v),
+                    "-i", str(mont_a),
+                    "-i", str(main_mp4),
+                    "-f", "lavfi", "-t", f"{main_dur:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
+                    "-filter_complex",
+                    "[0:v]setsar=1[v0];[2:v]setsar=1[v1];"
+                    "[1:a]aresample=48000,aformat=channel_layouts=stereo[a0];"
+                    "[3:a]aresample=48000,aformat=channel_layouts=stereo[a1];"
+                    "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]",
+                    "-map", "[v]", "-map", "[a]",
+                    "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+                    str(merged_tmp),
+                ],
+                check=True,
+            )
+        os.replace(merged_tmp, main_mp4)
+
+    meta_out = out_dir / f"montage-meta-{tag}.json"
+    atomic_write_text(
+        meta_out,
+        json.dumps(
+            {
+                "enabled": True,
+                "hideSubtitles": hide_subs,
+                "montageDuration": round(mont_dur, 3),
+                "clips": len(slices),
+                "slices": slices,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+    )
+    print(f"⚡ 已拼装开场高能快剪蒙太奇：{len(slices)} 刀 / {mont_dur:.2f}s（回执：{meta_out.name}）")
+    return mont_dur, slices
 
 
 def cmd_render(args: argparse.Namespace) -> int:
@@ -628,11 +999,29 @@ def cmd_render(args: argparse.Namespace) -> int:
         render_cmd.extend(["--audio", str(mix_audio)])
     subprocess.run(render_cmd, check=True)
 
-    # 5. 自动导出 SRT 字幕
+    # 4.5 可选开场高能快剪蒙太奇（默认关闭；仅 --montage 或 plan.montage.enabled=true 时启用）
+    montage_offset = 0.0
+    montage_cfg = resolve_montage_config(args, plan)
+    if montage_cfg:
+        mont_bgm = Path(args.bgm).expanduser().resolve() if args.bgm else (DEFAULT_SOFT_BGM if DEFAULT_SOFT_BGM.exists() else None)
+        montage_offset, _ = prepend_opening_montage(
+            ffmpeg=ffmpeg,
+            stage_html=stage_html,
+            main_mp4=mp4_out,
+            plan=runtime_plan,
+            main_dur=target_dur,
+            montage_cfg=montage_cfg,
+            out_dir=out_dir,
+            tag=tag,
+            draft=bool(args.draft),
+            bgm_path=mont_bgm,
+        )
+
+    # 5. 自动导出 SRT 字幕（开启开场快剪时自动顺延时间戳）
     subs = plan.get("subtitles") or []
     if subs:
         srt_out = out_dir / ("subtitles.srt" if not args.sample else f"subtitles-{tag}.srt")
-        cnt = write_srt(subs, srt_out, max_dur=target_dur)
+        cnt = write_srt(subs, srt_out, max_dur=target_dur, offset_sec=montage_offset)
         print(f"✅ 字幕已导出：{srt_out}（{cnt} 条）")
 
     print(f"🎬 本轮构建完成：{mp4_out}\n   联系表：{sheet_paths}")
@@ -729,6 +1118,9 @@ def main() -> int:
     p_ren.add_argument("--allow-text-heavy", action="store_true", help="纯观点/数据片放行，豁免全片独立本地素材数下限")
     p_ren.add_argument("--include-transitions", action="store_true", help="联系表额外包含切页过渡中间帧")
     p_ren.add_argument("--allow-inspect-warn", action="store_true", help="运行态联系表有告警时仍继续渲染")
+    p_ren.add_argument("--montage", action="store_true", help="可选：开启开场 6–8 秒高能快剪蒙太奇预告（默认关闭）")
+    p_ren.add_argument("--no-montage", action="store_true", help="强制关闭开场快剪蒙太奇（即使 plan.json 已声明开启）")
+    p_ren.add_argument("--montage-sec", type=float, default=None, help="可选：开场快剪蒙太奇目标总时长（秒，默认 6.0）")
 
     p_rmx = sub.add_parser("remux-audio", help="1 秒无损换音轨（-c:v copy 零重渲画面）")
     p_rmx.add_argument("--video", required=True, help="已有成片 MP4")

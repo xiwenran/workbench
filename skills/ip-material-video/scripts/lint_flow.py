@@ -114,7 +114,16 @@ BUILTIN_KINDS = {
     "gain-summary",
     "cheatsheet-card",
     "minimal-signoff",
+    # E 池（拟物微交互）
+    "social-proof-counter",
+    "terminal-command",
+    "code-debug-card",
+    "notebook-shield",
+    "phone-switches",
+    "curve-thermostat",
 }
+VALID_SUBTITLE_STYLES = {"classic", "soft"}
+VALID_CARD_ELEVATIONS = {"default", "paper"}
 
 FORBIDDEN_CTA_PATTERNS = (
     "评论区说说",
@@ -157,14 +166,23 @@ def overlap_ratio(sub: str, texts: list[str]) -> float:
 
 
 def collect_beat_texts(beat: dict) -> list[str]:
-    fields = ["title", "prefix", "beforeWord", "afterWord", "subline", "desc", "resultLeft", "lead", "kicker", "calloutLabel"]
+    fields = [
+        "title", "prefix", "beforeWord", "afterWord", "subline", "desc",
+        "resultLeft", "lead", "kicker", "calloutLabel",
+        "footerText", "takeaway", "sheetTitle", "command", "actionText",
+    ]
     out = [str(beat[f]) for f in fields if beat.get(f)]
-    for side in ("left", "right", "before", "after"):
+    if isinstance(beat.get("titleLines"), list):
+        out.extend(str(x) for x in beat["titleLines"] if x)
+    for side in ("left", "right", "before", "after", "post", "fix", "notification", "control", "shield", "props"):
         block = beat.get(side)
         if isinstance(block, dict):
-            for k in ("title", "desc", "label", "quote", "text", "result"):
+            for k in ("title", "desc", "label", "quote", "text", "result", "body", "errorTitle", "errorDesc", "realTitle", "verdict"):
                 if block.get(k):
                     out.append(str(block[k]))
+    for sw in beat.get("switches") or []:
+        if isinstance(sw, dict) and sw.get("label"):
+            out.append(str(sw["label"]))
     for step in beat.get("steps") or []:
         if isinstance(step, dict) and step.get("title"):
             out.append(str(step["title"]))
@@ -302,6 +320,14 @@ def main() -> int:
     if aspect not in VALID_ASPECTS:
         errors.append(f"画幅 '{aspect}' 无效，仅支持 {sorted(VALID_ASPECTS)}")
 
+    sub_style = data.get("subtitleStyle")
+    if sub_style is not None and sub_style not in VALID_SUBTITLE_STYLES:
+        errors.append(f"顶层 subtitleStyle '{sub_style}' 无效，仅支持 {sorted(VALID_SUBTITLE_STYLES)}")
+
+    card_elev = data.get("cardElevation")
+    if card_elev is not None and card_elev not in VALID_CARD_ELEVATIONS:
+        errors.append(f"顶层 cardElevation '{card_elev}' 无效，仅支持 {sorted(VALID_CARD_ELEVATIONS)}")
+
     beats = data.get("beats") or []
     kind_counter: Counter[str] = Counter()
     unique_bitmap_media: set[str] = set()
@@ -423,14 +449,14 @@ def main() -> int:
                     if kind != "custom":
                         errors.append(f"[{bid}] 与上一拍连续重复使用同一内置拍型 '{kind}'，请轮换构图骨架（如改用 crop-callout / left-anchor / before-after / spotlight-list）")
                     else:
-                        curr_tag = b.get("layoutTag")
+                        curr_tag = b.get("layoutTag") or b.get("snippet")
                         if curr_tag and prev_custom_tag and curr_tag == prev_custom_tag:
                             errors.append(f"[{bid}] 与上一拍连续 custom 声明了相同的 layoutTag='{curr_tag}'，请切换版式结构")
                         elif not curr_tag:
                             warnings.append(f"[{bid}] 连续 custom 拍建议填写不同的 layoutTag 以便校验版式多样性")
 
             prev_kind = kind
-            prev_custom_tag = b.get("layoutTag") if kind == "custom" else None
+            prev_custom_tag = (b.get("layoutTag") or b.get("snippet")) if kind == "custom" else None
 
             # 单屏结构重心 <=3 原则校验
             if kind == "flow-relay" and len(b.get("steps") or []) > 3:
@@ -441,6 +467,14 @@ def main() -> int:
                 errors.append(f"[{bid}] metric-tick 同屏指标超过 2 组，请拆镜保留大数字冲击力")
             if kind == "spotlight-list" and len(b.get("items") or []) > 5:
                 errors.append(f"[{bid}] spotlight-list 条目超过 5 条，手机竖屏阅读压力过大，请拆页")
+            if kind == "phone-switches" and len(b.get("switches") or []) > 3:
+                errors.append(f"[{bid}] phone-switches 开关超过 3 组（违反 3 原则），请精简至 3 组以内")
+            if kind == "code-debug-card" and len(b.get("lines") or []) > 6:
+                errors.append(f"[{bid}] code-debug-card 代码超过 6 行，竖屏字号会过密，请精简至 6 行以内")
+            if b.get("cardElevation") is not None and b.get("cardElevation") not in VALID_CARD_ELEVATIONS:
+                errors.append(f"[{bid}] cardElevation '{b.get('cardElevation')}' 无效，仅支持 {sorted(VALID_CARD_ELEVATIONS)}")
+            if b.get("subtitleStyle") is not None and b.get("subtitleStyle") not in VALID_SUBTITLE_STYLES:
+                errors.append(f"[{bid}] subtitleStyle '{b.get('subtitleStyle')}' 无效，仅支持 {sorted(VALID_SUBTITLE_STYLES)}")
 
         if len(durations) >= 3:
             ratio = max(durations) / max(0.01, min(durations))

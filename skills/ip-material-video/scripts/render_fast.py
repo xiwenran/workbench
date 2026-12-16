@@ -131,6 +131,7 @@ async def _render_segment_async(cfg: dict) -> dict:
     view_w, view_h = cfg["view_size"]
     out_w, out_h = cfg["out_size"]
     duration = cfg["duration"]
+    frame_times = cfg.get("frame_times")
     fps = cfg["fps"]
     shutter_deg = cfg["shutter_deg"]
     samples = cfg["samples"]
@@ -197,9 +198,9 @@ async def _render_segment_async(cfg: dict) -> dict:
             has_motion_api = await page.evaluate("() => typeof window.__motion === 'function'")
 
             for fidx in range(start_f, end_f):
-                t_center = min(duration, fidx / fps)
+                t_center = float(frame_times[fidx]) if frame_times is not None else min(duration, fidx / fps)
                 need_blur = False
-                if half_shutter > 0 and samples > 1:
+                if half_shutter > 0 and samples > 1 and frame_times is None:
                     t_a = max(0.0, t_center - half_shutter)
                     t_b = min(duration, t_center + half_shutter)
                     if has_motion_api:
@@ -287,6 +288,7 @@ def main() -> int:
     ap.add_argument("--lossless-capture", action="store_true", help="强制使用无损 PNG 抓帧（较慢，默认用高质量 JPEG 96 直喂 yuv420p）")
     ap.add_argument("--workers", type=int, default=2, help="并发浏览器进程数（默认 2，兼顾速度与 macOS 合成器稳定性）")
     ap.add_argument("--audio", default=None, help="可选配音/混音 WAV 路径")
+    ap.add_argument("--slices-json", default=None, help="可选切片时间表 JSON 路径（用于无字幕高能快剪直出）")
     args = ap.parse_args()
 
     plan_json = None
@@ -305,7 +307,20 @@ def main() -> int:
     workers = args.workers or max(1, min(4, (os.cpu_count() or 4) - 2))
     ffmpeg = find_ffmpeg()
 
-    total_frames = max(1, int(math.ceil(duration * fps)))
+    frame_times: list[float] | None = None
+    if args.slices_json:
+        raw_slices = json.loads(Path(args.slices_json).read_text(encoding="utf-8"))
+        frame_times = []
+        for sl in raw_slices:
+            st = float(sl.get("start", 0.0))
+            du = max(0.0, float(sl.get("dur", 0.0)))
+            n_f = max(1, int(round(du * fps)))
+            for k in range(n_f):
+                frame_times.append(round(min(duration, st + k / fps), 5))
+        total_frames = max(1, len(frame_times))
+        duration = round(total_frames / fps, 3)
+    else:
+        total_frames = max(1, int(math.ceil(duration * fps)))
     worker_count = max(1, min(workers, total_frames))
     html_uri = Path(args.html).resolve().as_uri()
     t0 = time.time()
@@ -334,6 +349,7 @@ def main() -> int:
                     "view_size": view_size,
                     "out_size": out_size,
                     "duration": duration,
+                    "frame_times": frame_times,
                     "fps": fps,
                     "shutter_deg": shutter,
                     "samples": args.samples,

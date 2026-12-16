@@ -35,3 +35,18 @@
 - **B 池 · 章节重置（6）**：`keynote-pause`（发布会单句大字 + 进度点）、`chapter-num-left`（大序号左置）、`keyword-zoom`（关键词渐变放大）、`divider-verdict`（色条分界翻转）、`question-flip`（反问翻出答案）、`contrast-beat`（明暗反差切章）。
 - **C 池 · 正文拆解（18）**：`bento-showcase`（Bento 便当宫格）、`cyber-dashboard`（轻赛博仪表盘）、`steps-split`（官网左选右切）、`metrics-matrix`（官网数据矩阵）、`annotate-doc`（文档批注拆解）、`cards-rail`（横向重点卡推进）、`pitfall-compare`（踩坑 vs 实操 + 收益卡），以及向下兼容的 11 个原内置正文拍型（`crop-callout` / `media-zoom` / `multi-media` / `split-compare` / `metric-tick` / `ui-press` / `flow-relay` / `media-hero` / `left-anchor` / `spotlight-list` / `before-after`）。
 - **D 池 · 收尾定音（6）**：`checklist-close`（清单 + 落点条）、`verdict-stamp`（金句数字盖章）、`outcome-gallery`（成品总览 Bento）、`gain-summary`（收益终局对照）、`cheatsheet-card`（一页速查卡）、`minimal-signoff`（极净落版）。
+- **E 池 · 拟物微交互加法插件（6，`scripts/pools/pool_e_interactive.js`）**：全部严格继承 7 套皮肤 3 色与抖音美好体 / 苹果同色系渐变字，支持 3:4 & 16:9 双画幅与小人自动避让：
+  - `social-proof-counter`（A 池风格 · 热帖实证 + 滚数 + 图标微弹）
+  - `terminal-command`（C 池 · `zsh` 逐字敲命令 + 真实回显）
+  - `code-debug-card`（C 池 · 代码逐行打字 + 直条高亮报错行 + 修正结论）
+  - `notebook-shield`（C/D 池 · 翻页手写清单 + 勾选绘制 + 可选磨砂护盾）
+  - `phone-switches`（C 池 · 时间快进 + 开关拨动 + 锁屏通知）
+  - `curve-thermostat`（C/D 池 · 温控旋钮拨动 + SVG 动态折线联动）
+
+## 五、可选质感开关、SVG 隐喻道具与开场快剪（全部默认关、不改现役默认风格）
+
+- **可选纸艺柔影（`cardElevation: "paper"`）**：可在顶层 `plan.json` 或单拍声明，赋予卡片轻纸艺多层柔影与微边；未声明时完全保持现有 7 套皮肤（含 `warm-cream`）默认样式不变。
+- **可选轻字幕（`subtitleStyle: "classic" | "soft"`）**：默认 `"classic"` 沿用原高反差字幕胶囊；显式设 `"soft"` 时切换为适配当前明/暗皮肤的轻灰半透明毛玻璃胶囊。
+- **`morph-carry` 上推让位**：`transitionOpts: { "pushUp": true }`（或指定 `yieldY` 像素）可让旧拍温和上推退场、新拍自下托起接力；不传参数时保持原原地变形效果。
+- **3 个皮肤自适应 SVG 隐喻道具（`templates/custom-snippets/`）**：`kind: "custom"` 配 `"snippet": "snippet-retro-crash"`（复古弹窗第 3 天报错）/ `"snippet-badge-peel"`（工牌撕便利贴）/ `"snippet-stack-compare"`（单页 vs 堆叠高塔），通过 `--sk-*` 自动跟随 7 套皮肤 3 色。
+- **可选开场高能快剪蒙太奇（`build_video.py render --montage`，默认关）**：从正片高能镜段抽取 5–8 个 `0.8–1.1s` 切片踩鼓点拼装 6–8s 预告插在开头，并自动顺延导出 `.srt` 时间戳。
