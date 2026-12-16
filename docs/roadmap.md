@@ -8,11 +8,11 @@
 
 ## 当前主线状态
 
-### [topic-radar-dashboard-20261216] 运营数据「选题监控」聚合看板与每日自动采集 ✅（源码、单测与渲染验收通过，待按需安装正式版）
+### [topic-radar-dashboard-20261216] 运营数据「选题监控」聚合看板与每日自动采集 ✅（已正式安装 `v1.1.0 (56b0e90c)`）
 
-- **当前阶段（2026-12-16 源码合入并完成定时采集补跑）**：① 补配本机 macOS `launchd` 每日 08:30 定时任务（`com.xili.yizhuan-radar-sync.plist`，跑完即退不常驻），当日 16:30 补跑一轮 `yizhuan_radar_sync.py fetch` 全绿通过（`status: "ok"`，88 次调用，累计入库 1,867 篇、0 报错、0 空平台）；② 工作台「运营数据」保留「账号数据」「店铺数据」不动，用独立「选题监控」页签取代原「动态监控」，底部继续复用嵌入 AI 对话框；③ 同步清理设置页遗留的「运营数据（独立采集环境）」空壳入口（`45e9ab01`）。
+- **当前阶段（2026-12-16 源码合入、定时采集补跑并完成 Mac 正式版原位安装）**：① 补配本机 macOS `launchd` 每日 08:30 定时任务（`com.xili.yizhuan-radar-sync.plist`，跑完即退不常驻），当日 16:30 补跑一轮 `yizhuan_radar_sync.py fetch` 全绿通过（`status: "ok"`，88 次调用，累计入库 1,867 篇、0 报错、0 空平台）；② 工作台「运营数据」保留「账号数据」「店铺数据」不动，用独立「选题监控」页签取代原「动态监控」，底部继续复用嵌入 AI 对话框；③ 同步清理设置页遗留的「运营数据（独立采集环境）」空壳入口（`45e9ab01`）。
 - **实现边界（唯一真源直读）**：Rust 新增 `apps/desktop-rust/src/backend/research_radar.rs`（`GET /api/research/radar-dashboard` 与带互斥锁的 `POST /api/research/radar-dashboard/refresh`），直接读取 `~/Documents/内容工作台/业务资料/选题监控/` 下的 `aggregated-dashboard.json`、`state/run-state.json`、`douyin-hot-topics.json` 与本机定时任务状态，异常词与空平台如实透传；React 新增 `TopicRadarDashboardPanel.tsx` 与 `topic-radar-dashboard.css`（严格走 `--t-*` 墨黑纸感令牌），支持赛道切换、平台筛选、按互动中位／作品数排序、选题代表作原地展开、近 14 天发文节奏柱图、高互动 Top 5 与折叠抖音热榜。
-- **验证与未安装说明**：Rust `cargo test research_radar` 4/4 通过，`npm run check`、前端 5 项单测与 `npm run build:web` 全绿；已用真实生产 CSS 与当日最新实数渲染 1280px 宽窗及 860px 窄窗实图目检通过。按用户指示暂不替换本机正式版桌面应用，待后续统一打包安装。
+- **验证与正式安装回执**：Rust `cargo test research_radar` 4/4 通过，`npm run check`、前端 5 项单测与 `npm run build:web` 全绿，1280px 宽窗及 860px 窄窗实图目检通过。2026-12-17 经 `scripts/install-mac-desktop.py --expect-previous d58338a3` 原位安装至 `/Applications/工作台.app`（`v1.1.0 (56b0e90c)`，PID `29279`，端口 `59890`）：`codesign --verify --deep --strict` 通过、`/health` 返回 `200`、未授权 `/api/research/radar-dashboard` 返回 `401`、包内 `renderer/index.html` 与 `web/dist` SHA-256 一致、183 条既有排期 ID 与时间 SHA-256 前后完全一致；安装临时层与本轮 `target/release` 已清理回收。
 
 ### [desktop-lightweight-rewrite-20261118] 工作台桌面与媒体轻量化重写 🚧
 
