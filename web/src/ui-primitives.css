@@ -456,6 +456,238 @@
   padding-top: 0;
 }
 
+/* AI 对话中栏：所有分组标题、项目名、会话条与空状态严格统一左基线（12px 容器内边距 + 8px 文字内边距 = 20px），折叠角标右置 */
+html:root .app-shell-v2 .conversation__nav.conversation__nav--sample,
+html:root .conversation__nav.conversation__nav--sample {
+  padding: 12px;
+  box-sizing: border-box;
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__search,
+html:root .conversation__nav.conversation__nav--sample .conversation__new-chat {
+  width: 100%;
+  margin-inline: 0;
+  box-sizing: border-box;
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__search {
+  margin-top: 0;
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__new-chat {
+  margin-top: 8px;
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-heading {
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+  margin: 16px 0 4px;
+  padding: 0 8px;
+  font-size: var(--t-font-12);
+  font-weight: var(--t-weight-semibold);
+  line-height: 20px;
+  color: var(--t-text-tertiary);
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-heading:has(+ .conversation__nav-project) {
+  display: none;
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-project + .conversation__nav-project {
+  margin-top: 10px;
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-project-head {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  margin: 6px 0 2px;
+  border-radius: var(--t-radius-sm);
+  transition: background-color var(--t-dur-press, 110ms) ease;
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-project-head:hover {
+  background: var(--t-bg-hover);
+}
+
+html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle,
+html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle.is-current,
+html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle.is-current:hover {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 30px;
+  min-height: 30px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--t-radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--t-text-secondary);
+  font-size: var(--t-font-12);
+  font-weight: var(--t-weight-semibold);
+  text-align: left;
+}
+
+html:root .conversation__nav.conversation__nav--sample [class].conversation__nav-project-toggle:hover:not(:disabled) {
+  background: transparent;
+  color: var(--t-text-primary);
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__project-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--t-font-12);
+  font-weight: var(--t-weight-semibold);
+  color: var(--t-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-project-toggle.is-current .conversation__project-name {
+  color: var(--t-text-primary);
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__chevron {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  font-size: 0;
+  color: var(--t-text-tertiary);
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__chevron::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 160ms ease;
+}
+
+html:root .conversation__nav.conversation__nav--sample [aria-expanded="true"] > .conversation__chevron::before {
+  transform: rotate(45deg);
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-project-options {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--t-radius-xs);
+  background: transparent;
+  color: var(--t-text-secondary);
+  font-size: var(--t-font-14);
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-project-head:is(:hover, :focus-within) .conversation__nav-project-options {
+  opacity: 1;
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-project-options:hover {
+  background: var(--t-bg-hover);
+  color: var(--t-text-primary);
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-project-threads {
+  margin: 0;
+  padding-left: 0;
+  border-left: 0;
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
+  margin: 1px 0;
+  border: 0;
+  border-radius: var(--t-radius-sm);
+  background: transparent;
+  box-shadow: none;
+  transition: background-color var(--t-dur-press, 110ms) ease;
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread:hover {
+  background: var(--t-bg-hover);
+  box-shadow: none;
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread:has(.is-active),
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread:has(.is-active):hover {
+  background: var(--t-accent-tint-strong);
+  box-shadow: none;
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread-main,
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread-main:is(:hover, .is-active) {
+  padding: 0 8px;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--t-font-13);
+  line-height: 34px;
+  color: var(--t-text-body);
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__nav-thread-main.is-active {
+  color: var(--t-text-primary);
+  font-weight: var(--t-weight-semibold);
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__load-state {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: var(--t-font-12);
+  line-height: 1.5;
+  color: var(--t-text-tertiary);
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__load-state--error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  color: var(--t-danger);
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__more {
+  display: block;
+  width: 100%;
+  margin: 4px 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--t-radius-sm);
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  font-size: var(--t-font-12);
+  color: var(--t-text-tertiary);
+}
+
+html:root .conversation__nav.conversation__nav--sample .conversation__more:hover {
+  background: var(--t-bg-hover);
+  color: var(--t-text-primary);
+}
+
 :root .app-shell-v2 .conversation:not(.conversation--embedded) .conversation__header,
 :root .app-shell-v2 .native-workflow__conversation .conversation__header {
   position: relative;
