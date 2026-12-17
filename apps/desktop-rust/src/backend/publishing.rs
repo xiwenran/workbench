@@ -32,6 +32,7 @@ pub(super) mod backup;
 #[cfg(feature = "desktop")]
 pub(super) use backup::{handle as handle_zhifa_backup, route as zhifa_backup_route, ZhifaBackupPreviews};
 mod local;
+mod media_order;
 #[cfg(feature = "desktop")]
 mod sources;
 #[cfg(feature = "desktop")]

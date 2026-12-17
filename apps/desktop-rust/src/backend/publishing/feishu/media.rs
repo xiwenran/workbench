@@ -2,7 +2,7 @@ use super::{
     connection, fetch_raw_selected, record, tenant_token, transport, valid_id, valid_text, Backend,
     Platform, Profile, ScanSource, FEISHU,
 };
-use crate::backend::publishing::local::attachment_order;
+use super::super::media_order::attachment_order;
 use serde_json::Value;
 use std::{collections::HashMap, fs::File, io::Seek};
 use url::Url;
@@ -374,5 +374,80 @@ fn publishing_materials_narrows_base_permission_and_preserves_original_attachmen
         let mut wrong = fields.clone();
         wrong["素材"][0]["url"] = json!(url(host, table));
         assert!(parse_assets(&wrong, "tbl-1", "rec-1").is_err());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn publishing_feishu_parse_assets_keeps_cover_ahead_of_numbered_pages_and_respects_boundaries() {
+    use serde_json::json;
+
+    let make_fields = |names: &[&str]| {
+        let items = names
+            .iter()
+            .enumerate()
+            .map(|(idx, name)| {
+                json!({
+                    "name": name,
+                    "file_token": format!("tok-{idx}"),
+                    "size": 100 + idx as u64,
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({ "素材": items })
+    };
+
+    // 真实线上事故复现：飞书素材首位为 <12hex>_00-cover.jpg，后接 01.jpg~14.jpg
+    let a4 = [
+        "3cebb7826e8a_00-cover.jpg",
+        "3d52db6003fb_01.jpg",
+        "a841298726c3_02.jpg",
+        "b76543210fed_10.jpg",
+        "e034226c5ae8_14.jpg",
+    ];
+    let parsed = parse_assets(&make_fields(&a4), "tbl-1", "rec-a4").unwrap();
+    let names: Vec<_> = parsed.iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(names, a4);
+
+    // 即使在飞书字段中顺序被打乱，封面仍排首位
+    let shuffled = [a4[2], a4[4], a4[0], a4[1], a4[3]];
+    let parsed_shuffled = parse_assets(&make_fields(&shuffled), "tbl-1", "rec-a4-shuffled").unwrap();
+    let names_shuffled: Vec<_> = parsed_shuffled.iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(names_shuffled, a4);
+
+    // 覆盖常见封面变体
+    for cover in [
+        "aaaaaaaaaaaa_0.jpg",
+        "aaaaaaaaaaaa_00.jpg",
+        "aaaaaaaaaaaa_0-cover.png",
+        "aaaaaaaaaaaa_00_cover.jpg",
+        "aaaaaaaaaaaa_00-封面.jpg",
+        "aaaaaaaaaaaa_cover.jpg",
+        "aaaaaaaaaaaa_封面.jpg",
+    ] {
+        let input = [
+            "bbbbbbbbbbbb_02.jpg",
+            cover,
+            "cccccccccccc_01.jpg",
+        ];
+        let assets = parse_assets(&make_fields(&input), "tbl-1", "rec-cover").unwrap();
+        let ordered: Vec<_> = assets.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(
+            ordered,
+            [cover, "cccccccccccc_01.jpg", "bbbbbbbbbbbb_02.jpg"],
+            "feishu parse_assets failed for {cover}"
+        );
+    }
+
+    // 守住日期前缀、非 0 编号前缀与视频边界
+    for boundary in ["20260422-cover.png", "1_cover.png", "00-cover.mp4"] {
+        let input = [boundary, "02.jpg", "01.jpg"];
+        let assets = parse_assets(&make_fields(&input), "tbl-1", "rec-boundary").unwrap();
+        let ordered: Vec<_> = assets.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(
+            ordered,
+            ["01.jpg", "02.jpg", boundary],
+            "boundary file should not preempt 01.jpg: {boundary}"
+        );
     }
 }

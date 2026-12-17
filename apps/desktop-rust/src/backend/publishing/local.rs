@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     io::{ErrorKind, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
 };
 use time::{macros::format_description, OffsetDateTime};
@@ -531,7 +531,7 @@ pub(super) fn dir_identity(dir: &Dir) -> Result<Identity, String> {
 }
 
 fn sort_images(images: &mut [DraftImage]) {
-    let order = attachment_order(
+    let order = super::media_order::attachment_order(
         &images
             .iter()
             .map(|image| image.name.as_str())
@@ -543,84 +543,6 @@ fn sort_images(images: &mut [DraftImage]) {
         .map(|(rank, &index)| (images[index].image_index, rank))
         .collect::<std::collections::HashMap<_, _>>();
     images.sort_by_key(|image| ranks[&image.image_index]);
-}
-
-pub(super) fn attachment_order(names: &[&str]) -> Vec<usize> {
-    let names = names
-        .iter()
-        .map(|&name| {
-            let name = name
-                .get(..13)
-                .filter(|prefix| {
-                    prefix.ends_with('_')
-                        && prefix[..12]
-                            .bytes()
-                            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-                })
-                .and_then(|_| name.get(13..))
-                .filter(|name| !name.is_empty())
-                .unwrap_or(name);
-            name.trim().replace('（', "(").replace('）', ")")
-        })
-        .collect::<Vec<_>>();
-    let uniform: Option<Vec<_>> = (names.len() > 1)
-        .then(|| {
-            names
-                .iter()
-                .map(|name| uniform_image_key(name))
-                .collect::<Option<Vec<_>>>()
-        })
-        .flatten()
-        .filter(|keys| keys.windows(2).all(|pair| pair[0].0 == pair[1].0));
-    let mut order = (0..names.len()).collect::<Vec<_>>();
-    order.sort_by_key(|&index| {
-        uniform
-            .as_ref()
-            .map(|values| (values[index].1, -1))
-            .or_else(|| numeric_image_key(&names[index]))
-            .map_or((true, 0, 0), |(major, minor)| (false, major, minor))
-    });
-    order
-}
-
-fn uniform_image_key(name: &str) -> Option<(String, u64)> {
-    let end = name.bytes().rposition(|byte| byte.is_ascii_digit())? + 1;
-    let start = name.as_bytes()[..end]
-        .iter()
-        .rposition(|byte| !byte.is_ascii_digit())
-        .map_or(0, |i| i + 1);
-    Some((
-        format!("{}\0{}", &name[..start], name[end..].to_lowercase()),
-        name[start..end].parse().ok()?,
-    ))
-}
-
-pub(super) fn numeric_image_key(name: &str) -> Option<(u64, i64)> {
-    let stem = Path::new(name).file_stem()?.to_str()?;
-    if let Some(number) = stem
-        .strip_prefix('(')
-        .and_then(|stem| stem.strip_suffix(')'))
-    {
-        return Some((number.trim().parse().ok()?, -1));
-    }
-    let leading = stem
-        .bytes()
-        .take_while(|byte| byte.is_ascii_digit())
-        .count();
-    let main = stem[..leading].parse().ok()?;
-    let tail = &stem[leading..];
-    let sub = if tail.is_empty() {
-        -1
-    } else if let Some(number) = tail.strip_prefix(['.', '-', '_']) {
-        number.parse().ok()?
-    } else {
-        tail.trim_start()
-            .strip_prefix('(')?
-            .strip_suffix(')')?
-            .parse()
-            .ok()?
-    };
-    Some((main, sub))
 }
 
 #[cfg(all(test, feature = "desktop"))]
@@ -736,4 +658,40 @@ fn local_drafts_and_plans_reopen_with_original_rules() {
         .execute(Operation::PlanSave, input)
         .unwrap_err()
         .contains("不属于原作品"));
+}
+
+#[cfg(test)]
+#[test]
+fn local_draft_sort_images_prioritizes_cover_variants_and_keeps_boundaries() {
+    let make = |names: &[&str]| {
+        names
+            .iter()
+            .enumerate()
+            .map(|(idx, name)| DraftImage {
+                artifact_id: "art-1".into(),
+                image_index: idx,
+                path: format!("/tmp/{name}").into(),
+                name: (*name).into(),
+                sha256: None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let mut a4 = make(&["02.jpg", "10.jpg", "00-cover.jpg", "01.jpg"]);
+    sort_images(&mut a4);
+    let ordered: Vec<_> = a4.iter().map(|img| img.name.as_str()).collect();
+    assert_eq!(ordered, ["00-cover.jpg", "01.jpg", "02.jpg", "10.jpg"]);
+
+    let mut named = make(&["02.jpg", "封面.jpg", "01.jpg"]);
+    sort_images(&mut named);
+    let ordered_named: Vec<_> = named.iter().map(|img| img.name.as_str()).collect();
+    assert_eq!(ordered_named, ["封面.jpg", "01.jpg", "02.jpg"]);
+
+    let mut boundary = make(&["20260422-cover.png", "1_cover.png", "02.jpg", "01.jpg"]);
+    sort_images(&mut boundary);
+    let ordered_boundary: Vec<_> = boundary.iter().map(|img| img.name.as_str()).collect();
+    assert_eq!(
+        ordered_boundary,
+        ["01.jpg", "02.jpg", "20260422-cover.png", "1_cover.png"]
+    );
 }

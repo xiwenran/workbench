@@ -1,4 +1,7 @@
-use super::super::collation::Collator;
+use super::super::{
+    collation::Collator,
+    media_order::{attachment_order, cover_rank, media_type as shared_media_type, numeric_image_key},
+};
 use crate::file_identity::{identify, Identity};
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
@@ -320,24 +323,7 @@ impl Group {
 }
 
 pub(super) fn media_type(name: &str) -> Option<&'static str> {
-    Some(
-        match Path::new(name)
-            .extension()?
-            .to_str()?
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "jpg" | "jpeg" => "image/jpeg",
-            "png" => "image/png",
-            "webp" => "image/webp",
-            "gif" => "image/gif",
-            "mp4" => "video/mp4",
-            "mov" => "video/quicktime",
-            "avi" => "video/x-msvideo",
-            "mkv" => "video/x-matroska",
-            _ => return None,
-        },
-    )
+    shared_media_type(name)
 }
 
 fn read_directory(
@@ -407,9 +393,9 @@ fn rank(name: &str) -> Option<(u64, i64)> {
             !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
         })
     {
-        return super::super::local::numeric_image_key(&format!("{name}.media"));
+        return numeric_image_key(&format!("{name}.media"));
     }
-    super::super::local::numeric_image_key(&name)
+    numeric_image_key(&name)
 }
 
 fn entry_order(left: &str, right: &str, collator: &Collator) -> Result<Ordering, String> {
@@ -425,47 +411,19 @@ fn cover(media: &ScanMedia) -> Option<u8> {
     cover_rank(&media.name)
 }
 
-fn cover_rank(name: &str) -> Option<u8> {
-    if !media_type(name).is_some_and(|kind| kind.starts_with("image/")) {
-        return None;
-    }
-    let stem = Path::new(name)
-        .file_stem()?
-        .to_str()?
-        .trim()
-        .to_lowercase()
-        .replace('（', "(")
-        .replace('）', ")");
-    if !stem.is_empty() && stem.bytes().all(|byte| byte == b'0') {
-        return Some(0);
-    }
-    if stem == "cover"
-        || stem.ends_with("-cover")
-        || stem.ends_with("_cover")
-        || stem.starts_with("cover-")
-        || stem.starts_with("cover_")
-    {
-        return Some(1);
-    }
-    if stem == "封面"
-        || stem.starts_with("封面")
-        || stem.ends_with("-封面")
-        || stem.ends_with("_封面")
-    {
-        return Some(2);
-    }
-    if rank(name).is_some_and(|(major, minor)| major == 0 && minor >= 0) {
-        return Some(3);
-    }
-    None
-}
-
 fn note(folder: &Directory, key: String, nested: bool, covers: &[&ScanMedia]) -> Note {
-    let (mut images, videos): (Vec<_>, Vec<_>) = folder
+    let (images, videos): (Vec<_>, Vec<_>) = folder
         .collect(nested)
         .into_iter()
         .partition(ScanMedia::image);
-    images.sort_by_key(|image| cover(image).unwrap_or(u8::MAX));
+    let names = images
+        .iter()
+        .map(|image| image.name.as_str())
+        .collect::<Vec<_>>();
+    let mut images = attachment_order(&names)
+        .into_iter()
+        .map(|index| images[index].clone())
+        .collect::<Vec<_>>();
     if let Some(shared) = covers
         .first()
         .filter(|_| images.iter().all(|image| cover(image).is_none()))
@@ -709,9 +667,38 @@ fn publishing_source_scan_prioritizes_common_cover_variants_in_flat_and_grouped_
         .collect();
     assert_eq!(ordered, ["00-cover.jpg", "01.jpg", "03.jpg", "09.jpg"]);
 
-    // 正文数字文件名不应误判为封面
+    // 正文数字文件名、日期前缀、非 0 编号前缀与视频文件不应误判为封面
     assert_eq!(cover_rank("01.jpg"), None);
     assert_eq!(cover_rank("10.jpg"), None);
     assert_eq!(cover_rank("01-正文.jpg"), None);
+    assert_eq!(cover_rank("20260422-cover.png"), None);
+    assert_eq!(cover_rank("1_cover.png"), None);
     assert_eq!(cover_rank("00-cover.mp4"), None);
+
+    // 端到端一致性校验：本地扫描顺序与模拟飞书 12 位 hex 前缀后的下载排序完全一致
+    let fixture = tempfile::tempdir().unwrap();
+    let note_dir = fixture.path().join("A4图文");
+    std::fs::create_dir(&note_dir).unwrap();
+    for name in ["14.jpg", "02.jpg", "01.jpg", "00-cover.jpg", "10.jpg"] {
+        std::fs::write(note_dir.join(name), b"img").unwrap();
+    }
+    let root = Dir::open_ambient_dir(fixture.path(), cap_std::ambient_authority()).unwrap();
+    let groups = scan(&root, "批次", &mut 200).unwrap();
+    let scanned: Vec<_> = groups[0].notes[0]
+        .images
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    let feishu_prefixed: Vec<String> = scanned
+        .iter()
+        .enumerate()
+        .map(|(i, name)| format!("{i:012x}_{name}"))
+        .collect();
+    let feishu_refs: Vec<&str> = feishu_prefixed.iter().map(String::as_str).collect();
+    let downloaded: Vec<_> = attachment_order(&feishu_refs)
+        .into_iter()
+        .map(|index| scanned[index])
+        .collect();
+    assert_eq!(scanned, ["00-cover.jpg", "01.jpg", "02.jpg", "10.jpg", "14.jpg"]);
+    assert_eq!(downloaded, scanned);
 }
