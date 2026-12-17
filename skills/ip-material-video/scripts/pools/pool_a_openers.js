@@ -93,30 +93,21 @@
       }
     },
     update(ctx) {
-      const { el, stageT, helpers } = ctx;
-      const { clamp, lerp, spring, invLerp, EASE } = helpers;
-      const ttl = el.querySelector('[data-role="p-title"]');
+      const { beat, el, stageT, helpers } = ctx;
+      const { invLerp, EASE, applyEnterMotion, computeItemDt } = helpers;
       const card = el.querySelector('[data-role="prop-card"]');
       const circ = el.querySelector('[data-role="prop-circle"]');
       const act = el.querySelector('[data-role="prop-action"]');
-      if (ttl) {
-        const p = clamp(spring(stageT, 'snappy'), 0, 1);
-        ttl.style.opacity = String(p.toFixed(3));
-        ttl.style.transform = `translate3d(0, ${lerp(28, 0, p).toFixed(1)}px, 0)`;
-      }
       if (card) {
-        const p = clamp(spring(Math.max(0, stageT - 0.14), 'bouncy'), 0, 1);
-        card.style.opacity = String(clamp(p * 1.4, 0, 1).toFixed(3));
-        card.style.transform = `translate3d(0, ${lerp(42, 0, p).toFixed(1)}px, 0) scale(${lerp(0.95, 1.0, p).toFixed(3)})`;
+        const dt = computeItemDt(beat.prop, 0.14);
+        applyEnterMotion(card, dt, beat.enterAnim || 'spring-pop', { preset: 'bouncy', distance: 44 });
       }
       if (circ) {
         const u = EASE.cubicOut(invLerp(0.45, 0.95, stageT));
         circ.setAttribute('stroke-dashoffset', String((720 * (1 - u)).toFixed(1)));
       }
       if (act) {
-        const p = clamp(spring(Math.max(0, stageT - 0.65), 'bouncy'), 0, 1);
-        act.style.opacity = String(clamp(p * 1.5, 0, 1).toFixed(3));
-        act.style.transform = `translate3d(0, ${lerp(26, 0, p).toFixed(1)}px, 0)`;
+        applyEnterMotion(act, stageT - 0.56, 'stamp-slam', { fromScale: 1.36, fromRot: -2.8 });
       }
     },
   });
@@ -193,25 +184,22 @@
       }
     },
     update(ctx) {
-      const { el, stageT, helpers } = ctx;
-      const { clamp, lerp, spring, invLerp, EASE } = helpers;
+      const { beat, el, stageT, helpers } = ctx;
+      const { clamp, lerp, spring, invLerp, EASE, applyEnterMotion, computeItemDt } = helpers;
       const win = el.querySelector('[data-role="sp-win"]');
       const stamp = el.querySelector('[data-role="sp-stamp"]');
       const bar = el.querySelector('[data-role="sp-bar"]');
       const circ = el.querySelector('[data-role="sp-circle"]');
       if (win) {
-        const p = clamp(spring(stageT, 'snappy'), 0, 1);
-        win.style.transform = `scale(${lerp(0.94, 1.0, p).toFixed(4)})`;
-        win.style.opacity = String(clamp(p * 1.4, 0, 1).toFixed(3));
+        applyEnterMotion(win, stageT, beat.enterAnim || 'mask-unveil', { dir: 'down', distance: 20 });
       }
       if (circ) {
         const u = EASE.cubicOut(invLerp(0.32, 0.82, stageT));
         circ.setAttribute('stroke-dashoffset', String((900 * (1 - u)).toFixed(1)));
       }
       if (stamp) {
-        const p = spring(Math.max(0, stageT - 0.36), 'bouncy');
-        stamp.style.opacity = String(clamp((stageT - 0.34) / 0.1, 0, 1).toFixed(3));
-        stamp.style.transform = `rotate(4deg) scale(${lerp(1.65, 1.0, clamp(p, 0, 1.15)).toFixed(3)})`;
+        const dt = computeItemDt(beat.stampTrigger || beat, 0.36);
+        applyEnterMotion(stamp, dt, 'stamp-slam', { fromScale: 1.56, fromRot: -4.5 });
       }
       const lens = el.querySelector('[data-role="sp-lens"]');
       if (lens) {
@@ -230,9 +218,8 @@
         lens.style.transform = `scale(${lerp(0.65, 1.0, pL).toFixed(3)})`;
       }
       if (bar) {
-        const p = clamp(spring(Math.max(0, stageT - 0.56), 'snappy'), 0, 1);
-        bar.style.opacity = String(p.toFixed(3));
-        bar.style.transform = `translate3d(0, ${lerp(28, 0, p).toFixed(1)}px, 0)`;
+        const barDt = computeItemDt(beat.focusCard, 0.50);
+        applyEnterMotion(bar, barDt, 'mask-unveil', { dir: 'left', distance: 22 });
       }
     },
   });
@@ -247,7 +234,7 @@
       const mHtml = metrics.length ? `
         <div data-role="hs-metrics" style="margin-top:${isPortrait ? 30 : 42}px; display:flex; gap:${isPortrait ? 48 : 56}px;">
           ${metrics.map((m, i) => `
-            <div>
+            <div data-role="hs-m-${i}">
               <div style="font-family:${tf}; font-size:${isPortrait ? 58 : 56}px; font-weight:700; line-height:1.05; color:${skin.ink};">
                 ${i === 0 ? renderGradientText(m.value || '', m.value || '', skin, accent) : escapeHtml(m.value || '')}
               </div>
@@ -267,7 +254,7 @@
               <div style="font-family:${tf}; font-size:78px; font-weight:700; color:${skin.ink}; text-align:left;">
                 ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
               </div>
-              ${beat.subline ? `<div style="margin-top:30px; font-size:28px; font-weight:300; line-height:1.55; color:${skin.inkSub};">${escapeHtml(beat.subline)}</div>` : ''}
+              ${beat.subline ? `<div data-role="hs-sub" style="margin-top:30px; font-size:28px; font-weight:300; line-height:1.55; color:${skin.inkSub};">${escapeHtml(beat.subline)}</div>` : ''}
             </div>
             ${screenHtml}
             ${mHtml}
@@ -279,7 +266,7 @@
               <div style="font-family:${tf}; font-size:74px; font-weight:700; color:${skin.ink}; text-align:left;">
                 ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
               </div>
-              ${beat.subline ? `<div style="margin-top:38px; font-size:28px; font-weight:400; line-height:1.75; color:${skin.inkSub};">${escapeHtml(beat.subline)}</div>` : ''}
+              ${beat.subline ? `<div data-role="hs-sub" style="margin-top:38px; font-size:28px; font-weight:400; line-height:1.75; color:${skin.inkSub};">${escapeHtml(beat.subline)}</div>` : ''}
               ${mHtml}
             </div>
             ${screenHtml}
@@ -287,25 +274,24 @@
       }
     },
     update(ctx) {
-      const { el, stageT, helpers } = ctx;
-      const { clamp, lerp, spring } = helpers;
-      const txt = el.querySelector('[data-role="hs-text"]');
+      const { beat, el, stageT, helpers } = ctx;
+      const { applyEnterMotion, computeItemDt } = helpers;
+      const sub = el.querySelector('[data-role="hs-sub"]');
       const scr = el.querySelector('[data-role="hs-screen"]');
-      const met = el.querySelector('[data-role="hs-metrics"]');
-      if (txt) {
-        const p = clamp(spring(stageT, 'snappy'), 0, 1);
-        txt.style.opacity = String(p.toFixed(3));
-        txt.style.transform = `translate3d(0, ${lerp(24, 0, p).toFixed(1)}px, 0)`;
+      const metrics = Array.isArray(beat.metrics) ? beat.metrics.slice(0, 2) : [];
+      if (sub) {
+        applyEnterMotion(sub, stageT - 0.12, 'spring-pop', { preset: 'snappy', distance: 18, fromScale: 0.98 });
       }
       if (scr) {
-        const p = clamp(spring(Math.max(0, stageT - 0.14), 'settle'), 0, 1);
-        scr.style.opacity = String(p.toFixed(3));
-        scr.style.transform = `translate3d(0, ${lerp(36, 0, p).toFixed(1)}px, 0) scale(${lerp(0.95, 1.0, p).toFixed(4)})`;
+        const scrDt = computeItemDt(beat.screenTrigger || null, 0.14);
+        applyEnterMotion(scr, scrDt, beat.enterAnim || 'mask-unveil', { dir: 'down', distance: 22 });
       }
-      if (met) {
-        const p = clamp(spring(Math.max(0, stageT - 0.34), 'snappy'), 0, 1);
-        met.style.opacity = String(p.toFixed(3));
-      }
+      metrics.forEach((m, i) => {
+        const mEl = el.querySelector(`[data-role="hs-m-${i}"]`);
+        if (!mEl) return;
+        const dt = computeItemDt(m, 0.30 + i * 0.14);
+        applyEnterMotion(mEl, dt, (m && m.enterAnim) || 'spring-pop', { preset: 'pop', distance: 30, fromScale: 0.88 });
+      });
     },
   });
 
@@ -421,21 +407,21 @@
         </div>`;
     },
     update(ctx) {
-      const { el, stageT, helpers } = ctx;
-      const { clamp, lerp, spring, invLerp, animateNumericText } = helpers;
+      const { beat, el, stageT, helpers } = ctx;
+      const { invLerp, animateNumericText, applyEnterMotion, computeItemDt } = helpers;
       const panel = el.querySelector('[data-role="bs-panel"]');
       if (panel) {
-        const p = clamp(spring(Math.max(0, stageT - 0.12), 'snappy'), 0, 1);
-        panel.style.opacity = String(p.toFixed(3));
-        panel.style.transform = `translate3d(0, ${lerp(36, 0, p).toFixed(1)}px, 0)`;
+        applyEnterMotion(panel, stageT - 0.12, beat.enterAnim || 'spring-pop', { preset: 'bouncy', distance: 40, fromScale: 0.92 });
       }
+      const metrics = Array.isArray(beat.metrics) ? beat.metrics.slice(0, 2) : [];
       if (typeof animateNumericText === 'function') {
         [0, 1].forEach(i => {
           const mv = el.querySelector(`[data-role="bs-mval-${i}"]`);
           if (!mv) return;
+          const dt = computeItemDt(metrics[i], 0.16 + i * 0.14);
           const raw = mv.dataset.raw || '';
           const targetEl = mv.querySelector('span') || mv;
-          const u = invLerp(0.16 + i * 0.14, 1.15 + i * 0.14, stageT);
+          const u = invLerp(0, 0.72, dt);
           targetEl.textContent = animateNumericText(raw, u);
         });
       }
@@ -556,7 +542,7 @@
           </div>
           ${metrics.length ? `<div data-role="sw-metrics" style="width:100%; display:grid; grid-template-columns:repeat(${metrics.length}, 1fr); gap:24px; padding-top:8px; border-top:1px solid ${darkStage ? 'rgba(255,255,255,0.14)' : skin.surfaceSoft};">
             ${metrics.map((m, i) => `
-              <div>
+              <div data-role="sw-mitem-${i}">
                 <div data-role="sw-mval-${i}" data-raw="${escapeHtml(m.value || '')}" style="font-family:${tf}; font-size:${isPortrait ? 72 : 68}px; font-weight:700; line-height:1.05;">
                   ${i === 0 ? renderGradientText(m.value || '', m.value || '', skin, accent) : `<span style="color:${inkCol};">${escapeHtml(m.value || '')}</span>`}
                 </div>
@@ -566,13 +552,11 @@
         </div>`;
     },
     update(ctx) {
-      const { el, stageT, local, helpers } = ctx;
-      const { clamp, lerp, spring, invLerp, animateNumericText } = helpers;
-      const ttl = el.querySelector('[data-role="sw-title"]');
-      if (ttl) {
-        const p = clamp(spring(stageT, 'snappy'), 0, 1);
-        ttl.style.opacity = String(p.toFixed(3));
-        ttl.style.transform = `translate3d(0, ${lerp(36, 0, p).toFixed(1)}px, 0)`;
+      const { beat, el, stageT, local, helpers } = ctx;
+      const { clamp, spring, invLerp, animateNumericText, applyEnterMotion, computeItemDt } = helpers;
+      const sub = el.querySelector('[data-role="sw-sub"]');
+      if (sub) {
+        applyEnterMotion(sub, stageT - 0.14, 'spring-pop', { preset: 'snappy', distance: 18, fromScale: 0.98 });
       }
       el.querySelectorAll('[data-role^="sw-bar-"]').forEach((bar, i) => {
         const base = Number(bar.dataset.base || 80);
@@ -582,14 +566,20 @@
         bar.style.height = `${h.toFixed(1)}px`;
         bar.style.opacity = String((0.42 + 0.54 * wave).toFixed(3));
       });
-      if (typeof animateNumericText === 'function') {
-        [0, 1].forEach(i => {
+      const metrics = Array.isArray(beat.metrics) ? beat.metrics.slice(0, 2) : [];
+      [0, 1].forEach(i => {
+        const dt = computeItemDt(metrics[i], 0.22 + i * 0.14);
+        const mItem = el.querySelector(`[data-role="sw-mitem-${i}"]`);
+        if (mItem) {
+          applyEnterMotion(mItem, dt, (metrics[i] && metrics[i].enterAnim) || 'spring-pop', { preset: 'pop', distance: 30, fromScale: 0.88 });
+        }
+        if (typeof animateNumericText === 'function') {
           const mv = el.querySelector(`[data-role="sw-mval-${i}"]`);
           if (!mv) return;
           const sp = mv.querySelector('span') || mv;
-          sp.textContent = animateNumericText(mv.dataset.raw || '', invLerp(0.18 + i * 0.14, 1.12 + i * 0.14, stageT));
-        });
-      }
+          sp.textContent = animateNumericText(mv.dataset.raw || '', invLerp(0, 0.72, dt));
+        }
+      });
     },
   });
 })(typeof window !== 'undefined' ? window : globalThis);

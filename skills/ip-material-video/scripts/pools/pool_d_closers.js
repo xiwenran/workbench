@@ -213,18 +213,20 @@
           <div data-role="ms-title" style="font-family:${tf}; font-size:${isPortrait ? 90 : 96}px; color:${skin.ink};">
             ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
           </div>
-          <div style="width:86px; height:6px; border-radius:99px; background:${accent.hex}; margin:42px 0;"></div>
+          <div data-role="ms-bar" style="width:86px; height:6px; border-radius:99px; background:${accent.hex}; margin:42px 0;"></div>
           ${beat.signoff ? `<div data-role="ms-sub" style="font-size:32px; font-weight:500; color:${skin.inkSub};">${escapeHtml(beat.signoff)}</div>` : ''}
         </div>`;
     },
     update(ctx) {
       const { el, stageT, helpers } = ctx;
-      const { clamp, lerp, spring } = helpers;
-      const t = el.querySelector('[data-role="ms-title"]');
-      if (t) {
-        const p = clamp(spring(stageT, 'settle'), 0, 1);
-        t.style.opacity = String(p.toFixed(3));
-        t.style.transform = `scale(${lerp(0.94, 1.0, p).toFixed(4)})`;
+      const { applyEnterMotion } = helpers;
+      const bar = el.querySelector('[data-role="ms-bar"]');
+      const sub = el.querySelector('[data-role="ms-sub"]');
+      if (bar) {
+        applyEnterMotion(bar, stageT - 0.14, 'stroke-grow', { origin: 'center center' });
+      }
+      if (sub) {
+        applyEnterMotion(sub, stageT - 0.28, 'spring-pop', { preset: 'snappy', distance: 18, fromScale: 0.96 });
       }
     },
   });

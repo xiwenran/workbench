@@ -30,6 +30,7 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
      2. **账号线与同舞台小人策略**：传入 `--brief ../brief.md --avatar auto` 时，**「个人 IP / 西里Talk」默认自动开启同舞台小人**（约 55%–65% 陪伴出场，满屏精细演示拍暂隐），**「商业变现线」默认关闭**保持账号隔离；
      3. **选用基准样板锚点**：从 `templates/presets/` 选 1 份最贴题的真样板 JSON（`preset-pitfall-compare.json` / `preset-tool-demo.json` / `preset-opinion-ip.json`）起步，拒绝空手脑补；
      4. **本片绝对禁区**：3:4 竖屏严禁把 16:9 横图缩成 `media-zoom + contain` 居中邮票，必须改用 `crop-callout` 局部聚焦裁切或 `cover` 满宽展示。
+   - **双轨分镜前置对齐**：写分镜前先按 [references/production.md](references/production.md) §3.5 区分「页眉提炼轨（默认极速落稳）」与「口播同步轨（强绑 `lineTriggers`）」，并为镜内关键零件标注 `triggerWord` 传 `--words` 编排。
 
 3. **按三级视觉素材落位 ＋ 12 种无框拍型与 144 动效轮换**
    - **① 真实一手素材（首选）**：官网图/录屏、产品页、脱敏真机界面；横图走 `crop-callout`（支持 `focusRect` 单焦区或 `focusSteps: [{at, focusRect, calloutLabel}]` 多焦区平滑接力），竖图/方图走 `media-zoom`（单拍 `> 4.5s` 自动持续微推）或 `multi-media`；需划蓝选字或圈注时用 macOS 原生 Vision OCR 提取坐标。

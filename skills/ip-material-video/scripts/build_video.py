@@ -913,6 +913,233 @@ def prepend_opening_montage(
     return mont_dur, slices
 
 
+def _normalize_match_text(text: str) -> str:
+    """去除空白与常见标点并转小写，供跨 token 词级卡点确定性匹配。"""
+    import re
+    return re.sub(r"[\s，。！？：；、,.!?:;\"'“”‘’（）()\[\]【】《》—…\-]+", "", str(text or "")).lower()
+
+
+def load_word_tokens(words_path: Path) -> list[dict]:
+    """统一解析 MiniMax 扁平词表与 mlx_whisper 嵌套词表为 [{text, start, end}]。"""
+    raw = json.loads(words_path.read_text(encoding="utf-8"))
+    tokens: list[dict] = []
+
+    def _push(item: dict) -> None:
+        txt = item.get("text") if item.get("text") is not None else item.get("word")
+        st = item.get("start")
+        ed = item.get("end")
+        if txt is None or st is None:
+            return
+        tokens.append({
+            "text": str(txt),
+            "start": float(st),
+            "end": float(ed if ed is not None else st),
+        })
+
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict):
+                _push(item)
+    elif isinstance(raw, dict):
+        if isinstance(raw.get("segments"), list):
+            for seg in raw["segments"]:
+                if not isinstance(seg, dict):
+                    continue
+                seg_words = seg.get("words")
+                if isinstance(seg_words, list) and seg_words:
+                    for w in seg_words:
+                        if isinstance(w, dict):
+                            _push(w)
+                elif seg.get("text") is not None and seg.get("start") is not None:
+                    _push(seg)
+        elif isinstance(raw.get("words"), list):
+            for w in raw["words"]:
+                if isinstance(w, dict):
+                    _push(w)
+        else:
+            raise ValueError(f"无法识别的 words.json 格式（既非数组，也无 segments/words 键）：{words_path}")
+    else:
+        raise ValueError(f"无法识别的 words.json 顶层类型：{type(raw).__name__}")
+
+    if not tokens:
+        raise ValueError(f"words.json 未解析出任何词级时间戳：{words_path}")
+    return tokens
+
+
+def plan_has_trigger_words(plan: dict) -> bool:
+    found = False
+
+    def _walk(obj: object) -> None:
+        nonlocal found
+        if found:
+            return
+        if isinstance(obj, dict):
+            if obj.get("triggerWord") or obj.get("lineTriggers"):
+                found = True
+                return
+            for v in obj.values():
+                _walk(v)
+        elif isinstance(obj, list):
+            for x in obj:
+                _walk(x)
+
+    _walk(plan.get("beats") or [])
+    return found
+
+
+def resolve_beat_title_lines(beat: dict) -> list[str]:
+    """与 keynote_stage.js:renderTitleLines 完全同口径的标题行解析（含无换行单行 title）。"""
+    tl = beat.get("titleLines")
+    if isinstance(tl, list):
+        return [str(x).strip() for x in tl if str(x or "").strip()]
+    raw_title = str(beat.get("title") or "")
+    return [x.strip() for x in raw_title.split("\n") if x.strip()]
+
+
+def resolve_words_path(
+    words_arg: str | None,
+    out_dir: Path,
+    plan_path: Path,
+    voice_path: Path | None,
+    has_triggers: bool,
+) -> Path | None:
+    if words_arg:
+        p = Path(words_arg).expanduser().resolve()
+        if not p.is_file():
+            raise FileNotFoundError(f"显式传入的 --words 文件不存在：{p}")
+        return p
+    if not has_triggers:
+        return None
+    candidates: list[Path] = [
+        out_dir / "words.json",
+        plan_path.parent / "words.json",
+    ]
+    if voice_path is not None:
+        candidates.append(voice_path.parent / "words.json")
+    for cand in candidates:
+        if cand.is_file():
+            return cand.resolve()
+    searched = " / ".join(str(c) for c in candidates)
+    raise FileNotFoundError(
+        f"剧本声明了 triggerWord，但未找到 words.json（已依次查找：{searched}）。请显式传入 --words <words.json 路径>"
+    )
+
+
+def compile_trigger_words(plan: dict, word_tokens: list[dict]) -> tuple[dict, int]:
+    """将拍内任意 triggerWord 与拍级 lineTriggers 确定性编译为 _resolvedLocalAt / _resolvedLineWindows，缺词即停报错。"""
+    compiled = copy.deepcopy(plan)
+    errors: list[str] = []
+    transition_notes: list[str] = []
+    resolved_count = 0
+    heavy_mask_transitions = {"iris-open", "zoom-through"}
+
+    for beat in compiled.get("beats") or []:
+        if not isinstance(beat, dict):
+            continue
+        bid = str(beat.get("id") or "unknown")
+        b_start = float(beat.get("start") or 0.0)
+        b_end = float(beat.get("end") or b_start)
+        b_trans = str(beat.get("transition") or "")
+        win_tokens = [
+            tok for tok in word_tokens
+            if tok["end"] >= b_start - 0.15 and tok["start"] <= b_end + 0.05
+        ]
+        # 拼成连续规范化字符表，并记录每个字符对应的原始 token.start / token.end
+        norm_chars: list[str] = []
+        char_starts: list[float] = []
+        char_ends: list[float] = []
+        for tok in win_tokens:
+            nt = _normalize_match_text(tok["text"])
+            for ch in nt:
+                norm_chars.append(ch)
+                char_starts.append(tok["start"])
+                char_ends.append(tok["end"])
+        joined = "".join(norm_chars)
+        preview = "".join(t["text"] for t in win_tokens)
+
+        # 1. 编译拍级同步轨 lineTriggers → _resolvedLineWindows（保留每行真实起止秒数）
+        line_triggers = beat.get("lineTriggers")
+        if line_triggers is not None:
+            t_lines = resolve_beat_title_lines(beat)
+            if not isinstance(line_triggers, list) or len(line_triggers) != len(t_lines):
+                errors.append(
+                    f"[{bid}] lineTriggers 长度({len(line_triggers) if isinstance(line_triggers, list) else '非列表'})"
+                    f"与标题行数({len(t_lines)})不一致"
+                )
+            else:
+                windows: list[dict] = []
+                search_from = 0
+                for li, raw_lt in enumerate(line_triggers):
+                    needle = _normalize_match_text(str(raw_lt or ""))
+                    if not needle:
+                        errors.append(f"[{bid}] lineTriggers[{li}] 为空或仅含标点：{raw_lt!r}")
+                        continue
+                    pos = joined.find(needle, search_from)
+                    if pos == -1:
+                        pos = joined.find(needle)
+                    if pos == -1:
+                        errors.append(
+                            f"[{bid}] lineTriggers[{li}]='{raw_lt}' 在窗口 [{b_start:.2f}s, {b_end:.2f}s] 未命中；"
+                            f"本拍实录词串='{preview}'"
+                        )
+                        continue
+                    end_pos = min(len(char_ends) - 1, pos + len(needle) - 1)
+                    st_local = round(max(0.0, char_starts[pos] - b_start - 0.06), 4)
+                    ed_local = round(max(st_local + 0.16, char_ends[end_pos] - b_start), 4)
+                    windows.append({"startLocal": st_local, "endLocal": ed_local, "word": str(raw_lt)})
+                    search_from = end_pos + 1
+                    resolved_count += 1
+                    if st_local < 0.15 and b_trans in heavy_mask_transitions:
+                        transition_notes.append(
+                            f"[{bid}] lineTriggers[{li}]='{raw_lt}' 在开拍 {st_local:.2f}s 触发，当前切页为强遮罩 '{b_trans}'，建议改用 ribbon-slide / camera-pan / mask-wipe"
+                        )
+                if len(windows) == len(line_triggers):
+                    beat["_resolvedLineWindows"] = windows
+
+        # 2. 递归编译任意子对象与 beat.highlightTrigger 的 triggerWord（默认提前 0.06s ≈ 2 帧）
+        def _walk(obj: object, path_hint: str) -> None:
+            nonlocal resolved_count
+            if isinstance(obj, dict):
+                tw = obj.get("triggerWord")
+                if tw:
+                    needle = _normalize_match_text(str(tw))
+                    if not needle:
+                        errors.append(f"[{bid}] {path_hint}.triggerWord 为空或仅含标点：{tw!r}")
+                    else:
+                        pos = joined.find(needle)
+                        if pos == -1:
+                            errors.append(
+                                f"[{bid}] {path_hint}.triggerWord='{tw}' 在窗口 [{b_start:.2f}s, {b_end:.2f}s] 未命中；"
+                                f"本拍实录词串='{preview}'"
+                            )
+                        else:
+                            offset = float(obj.get("triggerOffset") if obj.get("triggerOffset") is not None else -0.06)
+                            local_at = round(max(0.0, char_starts[pos] - b_start + offset), 4)
+                            obj["_resolvedLocalAt"] = local_at
+                            obj["_resolvedWord"] = str(tw)
+                            resolved_count += 1
+                            if local_at < 0.15 and b_trans in heavy_mask_transitions:
+                                transition_notes.append(
+                                    f"[{bid}] {path_hint}.triggerWord='{tw}' 在开拍 {local_at:.2f}s 触发，当前切页为强遮罩 '{b_trans}'，建议改用 ribbon-slide / camera-pan / mask-wipe"
+                                )
+                for k, v in obj.items():
+                    if k.startswith("_") or k == "lineTriggers":
+                        continue
+                    _walk(v, f"{path_hint}.{k}")
+            elif isinstance(obj, list):
+                for idx, item in enumerate(obj):
+                    _walk(item, f"{path_hint}[{idx}]")
+
+        _walk(beat, "beat")
+
+    if errors:
+        detail = "\n  - ".join(errors)
+        raise ValueError(f"词级卡点 triggerWord / lineTriggers 编译失败（严格失败即停，禁止静默兜底）：\n  - {detail}")
+    for note in transition_notes:
+        print(f"💡 切页提示：{note}")
+    return compiled, resolved_count
+
+
 def cmd_render(args: argparse.Namespace) -> int:
     plan_path = Path(args.plan).expanduser().resolve()
     out_dir = Path(args.out_dir).expanduser().resolve()
@@ -939,8 +1166,24 @@ def cmd_render(args: argparse.Namespace) -> int:
     if not run_doctor(require_avatar=avatar_enabled, require_whisper=False):
         return 1
 
-    # 1. 构建运行时舞台剧本（注入同舞台小人配置与音频包络，不写脏原 plan.json）
+    # 1. 构建运行时舞台剧本（注入同舞台小人配置、词级卡点与音频包络，不写脏原 plan.json）
     runtime_plan = normalize_plan_media_uris(plan, plan_path.parent)
+    has_triggers = plan_has_trigger_words(runtime_plan)
+    try:
+        words_file = resolve_words_path(
+            getattr(args, "words", None),
+            out_dir,
+            plan_path,
+            voice_path,
+            has_triggers=has_triggers,
+        )
+        if words_file is not None and has_triggers:
+            tokens = load_word_tokens(words_file)
+            runtime_plan, hit_n = compile_trigger_words(runtime_plan, tokens)
+            print(f"🎯 词级卡点编译完成：{hit_n} 处 triggerWord 已精准锁定（词表：{words_file}）")
+    except Exception as exc:
+        print(f"❌ {exc}", file=sys.stderr)
+        return 1
     if avatar_enabled:
         sys.path.insert(0, str(SCRIPTS_DIR))
         from avatar_overlay import extract_voice_envelope  # type: ignore
@@ -973,9 +1216,11 @@ def cmd_render(args: argparse.Namespace) -> int:
     runtime_plan_path = out_dir / f".stage-plan-{tag}.json"
     atomic_write_text(runtime_plan_path, json.dumps(runtime_plan, ensure_ascii=False))
 
-    # 1.5 0 Token 剧本静态质检（对 runtime_plan 校验，同步反映实际小人覆盖率与素材）
+    # 1.5 0 Token 剧本静态质检（对 runtime_plan 校验，同步反映实际小人覆盖率、旁白态与素材）
     if not args.skip_lint:
         lint_cmd = [sys.executable, str(SCRIPTS_DIR / "lint_flow.py"), "--plan", str(runtime_plan_path)]
+        if voice_path is not None:
+            lint_cmd.append("--has-audio")
         if args.sample:
             lint_cmd.append("--is-sample")
         if args.allow_text_heavy:
@@ -1210,6 +1455,7 @@ def main() -> int:
     p_ren.add_argument("--out-dir", required=True, help="输出目录")
     p_ren.add_argument("--stage", default=None, help="可选自定义舞台 HTML（默认用 templates/keynote-stage.html）")
     p_ren.add_argument("--audio", default=None, help="可选人声 WAV/MP3 路径（不传则为无旁白模式）")
+    p_ren.add_argument("--words", default=None, help="可选词级时间轴 words.json 路径（支持 MiniMax 扁平数组与 mlx_whisper 嵌套格式，用于编译 triggerWord 卡点）")
     p_ren.add_argument("--bgm", default=None, help="可选自定义配乐路径（有旁白默认锁柔和苹果纯乐）")
     p_ren.add_argument("--brief", default=None, help="可选选题母本 brief.md 路径（配合 --avatar auto 按账号线自动开关小人）")
     p_ren.add_argument("--avatar", choices=("auto", "on", "off"), default="auto", help="同舞台小人策略：auto（按 --brief 或 plan.json）/ on / off")

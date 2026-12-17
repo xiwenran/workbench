@@ -111,20 +111,19 @@
       }
     },
     update(ctx) {
-      const { el, stageT, helpers } = ctx;
-      const { clamp, lerp, spring } = helpers;
+      const { beat, el, helpers } = ctx;
+      const { applyEnterMotion, computeItemDt } = helpers;
       const hero = el.querySelector('[data-role="bs-hero"]');
       if (hero) {
-        const p = clamp(spring(stageT, 'snappy'), 0, 1);
-        hero.style.opacity = String(p.toFixed(3));
-        hero.style.transform = `translate3d(0, ${lerp(32, 0, p).toFixed(1)}px, 0)`;
+        const hDt = computeItemDt(beat.hero, 0.08);
+        applyEnterMotion(hero, hDt, beat.enterAnim || 'mask-unveil', { dir: 'down', distance: 22 });
       }
+      const cards = Array.isArray(beat.cards) ? beat.cards.slice(0, 2) : [];
       [0, 1].forEach(i => {
         const c = el.querySelector(`[data-role="bs-card-${i}"]`);
         if (!c) return;
-        const p = clamp(spring(Math.max(0, stageT - (0.18 + i * 0.14)), 'bouncy'), 0, 1);
-        c.style.opacity = String(clamp(p * 1.4, 0, 1).toFixed(3));
-        c.style.transform = `translate3d(0, ${lerp(34, 0, p).toFixed(1)}px, 0)`;
+        const cDt = computeItemDt(cards[i], 0.20 + i * 0.14);
+        applyEnterMotion(c, cDt, (cards[i] && cards[i].enterAnim) || 'spring-pop', { preset: 'pop', distance: 38, fromScale: 0.88 });
       });
     },
   });
@@ -328,24 +327,30 @@
         </div>`;
     },
     update(ctx) {
-      const { el, stageT, helpers } = ctx;
-      const { clamp, lerp, spring, invLerp, animateNumericText } = helpers;
+      const { beat, el, helpers } = ctx;
+      const { invLerp, animateNumericText, applyEnterMotion, computeItemDt } = helpers;
+      const cards = Array.isArray(beat.cards) ? beat.cards.slice(0, 2) : [];
+      const items = [beat.hero || {}, cards[0] || {}, cards[1] || {}];
       ['mm-hero', 'mm-c-0', 'mm-c-1'].forEach((role, i) => {
         const n = el.querySelector(`[data-role="${role}"]`);
         if (!n) return;
-        const p = clamp(spring(Math.max(0, stageT - i * 0.14), 'snappy'), 0, 1);
-        n.style.opacity = String(p.toFixed(3));
-        n.style.transform = `translate3d(0, ${lerp(30, 0, p).toFixed(1)}px, 0)`;
+        const dt = computeItemDt(items[i], i * 0.14);
+        const mode = (items[i] && items[i].enterAnim) || (i === 0 ? (beat.enterAnim || 'mask-unveil') : 'spring-pop');
+        applyEnterMotion(n, dt, mode, i === 0
+          ? { dir: 'down', distance: 22 }
+          : { preset: 'pop', distance: 36, fromScale: 0.88 });
       });
       if (typeof animateNumericText === 'function') {
         const hv = el.querySelector('[data-role="mm-hero-val"]');
         if (hv) {
           const sp = hv.querySelector('span') || hv;
-          sp.textContent = animateNumericText(hv.dataset.raw || '', invLerp(0.10, 1.10, stageT));
+          const hDt = computeItemDt(beat.hero, 0.10);
+          sp.textContent = animateNumericText(hv.dataset.raw || '', invLerp(0, 0.72, hDt));
         }
         [0, 1].forEach(i => {
           const cv = el.querySelector(`[data-role="mm-cval-${i}"]`);
-          if (cv) cv.textContent = animateNumericText(cv.dataset.raw || '', invLerp(0.26 + i * 0.14, 1.18 + i * 0.14, stageT));
+          const cDt = computeItemDt(cards[i], 0.24 + i * 0.14);
+          if (cv) cv.textContent = animateNumericText(cv.dataset.raw || '', invLerp(0, 0.72, cDt));
         });
       }
     },
@@ -393,19 +398,21 @@
         </div>`;
     },
     update(ctx) {
-      const { el, stageT, helpers } = ctx;
-      const { clamp, lerp, spring, invLerp, EASE } = helpers;
+      const { beat, el, stageT, helpers } = ctx;
+      const { clamp, lerp, spring, invLerp, EASE, applyEnterMotion } = helpers;
+      const card = el.querySelector('[data-role="ad-card"]');
       const circ = el.querySelector('[data-role="ad-circle"]');
       const stamp = el.querySelector('[data-role="ad-stamp"]');
       const callout = el.querySelector('[data-role="ad-callout"]');
+      if (card) {
+        applyEnterMotion(card, stageT - 0.10, beat.enterAnim || 'mask-unveil', { dir: 'down', distance: 22 });
+      }
       if (circ) {
         const u = EASE.cubicOut(invLerp(0.32, 0.80, stageT));
         circ.setAttribute('stroke-dashoffset', String((360 * (1 - u)).toFixed(1)));
       }
       if (stamp) {
-        const p = spring(Math.max(0, stageT - 0.55), 'bouncy');
-        stamp.style.opacity = String(clamp((stageT - 0.52) / 0.1, 0, 1).toFixed(3));
-        stamp.style.transform = `rotate(-5deg) scale(${lerp(1.65, 1.0, clamp(p, 0, 1.15)).toFixed(3)})`;
+        applyEnterMotion(stamp, stageT - 0.52, 'stamp-slam', { fromScale: 1.62, fromRot: -5 });
       }
       if (callout) {
         const p = clamp(spring(Math.max(0, stageT - 0.78), 'snappy'), 0, 1);

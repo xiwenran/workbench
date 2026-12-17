@@ -75,6 +75,9 @@ def load_valid_gradient_presets() -> set[str]:
 VALID_SKINS = load_valid_skins()
 VALID_GRADIENT_PRESETS = load_valid_gradient_presets()
 VALID_ASPECTS = {"3:4", "16:9"}
+VALID_TITLE_ANIMS = {"mask-rise", "chunk-pop", "type-cursor", "highlight-sweep", "slam-scale", "none"}
+SYNC_REQUIRED_TITLE_ANIMS = {"chunk-pop", "type-cursor", "slam-scale"}
+VALID_ENTER_ANIMS = {"spring-pop", "mask-unveil", "stamp-slam", "stroke-grow"}
 VALID_TRANSITIONS = {
     "ribbon-slide",
     "iris-open",
@@ -310,6 +313,32 @@ def probe_media_dimensions(path: Path) -> tuple[str, float, float]:
         return "corrupt", 0, 0
 
 
+def resolve_title_lines(beat: dict) -> list[str]:
+    """与 keynote_stage.js:renderTitleLines 完全同口径的标题行提取（兼容无换行单行 title）。"""
+    tl = beat.get("titleLines")
+    if isinstance(tl, list):
+        return [str(x).strip() for x in tl if str(x or "").strip()]
+    raw_title = str(beat.get("title") or "")
+    return [x.strip() for x in raw_title.split("\n") if x.strip()]
+
+
+def _norm_sync_text(text: str) -> str:
+    return re.sub(r"[\s，。！？：；、,.!?:;\"'“”‘’（）()\[\]【】《》—…\-]+", "", str(text or "")).lower()
+
+
+def _is_line_synced_with_trigger(title_line: str, trigger_text: str) -> bool:
+    """核对同步轨标题行与 lineTrigger 存在真实同文关联（包含关系或字符重合度 >= 50%）。"""
+    nt = _norm_sync_text(title_line)
+    nw = _norm_sync_text(trigger_text)
+    if not nt or not nw:
+        return False
+    if nw in nt or nt in nw:
+        return True
+    shorter, longer = (nw, nt) if len(nw) <= len(nt) else (nt, nw)
+    hits = sum(1 for ch in shorter if ch in longer)
+    return (hits / max(1, len(shorter))) >= 0.50
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="高定动效剧本 JSON 渲染前 0 Token 静态自动预检")
     ap.add_argument("--plan", required=True, help="剧本 JSON 路径")
@@ -320,6 +349,7 @@ def main() -> int:
     ap.add_argument("--min-media", type=int, default=3, help="正式全片去重后的最少独立本地图片素材数（默认 3）")
     ap.add_argument("--is-sample", action="store_true", help="短样模式（豁免全片独立素材数下限检查）")
     ap.add_argument("--allow-text-heavy", action="store_true", help="纯观点/数据片显式放行，豁免独立本地图片数下限")
+    ap.add_argument("--has-audio", action="store_true", help="显式声明本片含旁白音频（防止配音前空 subtitles 绕过双轨门禁）")
     ap.add_argument("--recent-dir", action="append", default=[], help="可选：最近成片所在目录（可多次传入），扫描最近 3 份 plan.json 防止跨片撞开头")
     args = ap.parse_args()
 
@@ -531,6 +561,10 @@ def main() -> int:
                 errors.append(f"[{bid}] subtitleStyle '{b.get('subtitleStyle')}' 无效，仅支持 {sorted(VALID_SUBTITLE_STYLES)}")
             if b.get("gradientPreset") is not None and b.get("gradientPreset") not in VALID_GRADIENT_PRESETS:
                 errors.append(f"[{bid}] gradientPreset '{b.get('gradientPreset')}' 无效，仅支持 {sorted(VALID_GRADIENT_PRESETS)}")
+            if b.get("titleAnim") is not None and b.get("titleAnim") not in VALID_TITLE_ANIMS:
+                errors.append(f"[{bid}] titleAnim '{b.get('titleAnim')}' 无效，仅支持 {sorted(VALID_TITLE_ANIMS)}")
+            if b.get("enterAnim") is not None and b.get("enterAnim") not in VALID_ENTER_ANIMS:
+                errors.append(f"[{bid}] enterAnim '{b.get('enterAnim')}' 无效，仅支持 {sorted(VALID_ENTER_ANIMS)}")
 
         if len(durations) >= 3:
             ratio = max(durations) / max(0.01, min(durations))
@@ -683,23 +717,47 @@ def main() -> int:
         if len(seen_tr3_same) >= 2:
             warnings.append(f"跨片转场趋同：前 3 镜转场 {list(cur_tr3)} 与近期 {seen_tr3_same} 完全一致，建议打散第 2/3 镜切页")
 
-    # 零眉标、两行上短下长与去 AI 互动尾句静态校验
+    has_audio_mode = bool(
+        getattr(args, "has_audio", False)
+        or data.get("audio")
+        or data.get("narration")
+        or data.get("subtitles")
+        or ((data.get("avatar") or {}).get("env"))
+    )
+
+    # 零眉标、两行上短下长、同步轨双校验与去 AI 互动尾句静态校验
     for idx, b in enumerate(beats):
         bid = b.get("id") or f"beat-{idx+1}"
         if b.get("eyebrow"):
             errors.append(f"[{bid}] 禁止使用眉标小字字段 eyebrow（主标题上方严禁叠眉标）")
         if b.get("progressLabel"):
             errors.append(f"[{bid}] 禁止使用主标题上方章节眉标字段 progressLabel（零 01 / xxx 眉标；进度请改用标题下方圆点 stepIndex/totalSteps）")
-        t_lines = b.get("titleLines") if isinstance(b.get("titleLines"), list) else (
-            str(b.get("title") or "").split("\n") if "\n" in str(b.get("title") or "") else []
-        )
-        t_lines = [str(x).strip() for x in t_lines if str(x).strip()]
+        t_lines = resolve_title_lines(b)
         if len(t_lines) == 2:
             w1, w2 = visual_line_width(t_lines[0]), visual_line_width(t_lines[1])
             if w1 >= w2 + 0.4:
                 warnings.append(
                     f"[{bid}] 两行主标题疑似违背「上短下长」（第1行 '{t_lines[0]}' 宽 {w1:.1f} >= 第2行 '{t_lines[1]}' 宽 {w2:.1f}），请调短上行"
                 )
+        t_anim = b.get("titleAnim")
+        if t_anim in SYNC_REQUIRED_TITLE_ANIMS and has_audio_mode and not b.get("allowUnsyncedTitle"):
+            lt = b.get("lineTriggers")
+            if not t_lines:
+                errors.append(f"[{bid}] 使用强时间流字效 titleAnim='{t_anim}' 但该拍无标题文本")
+            elif not isinstance(lt, list) or len(lt) != len(t_lines):
+                errors.append(
+                    f"[{bid}] 有旁白模式下 titleAnim='{t_anim}' 必须声明与标题行数({len(t_lines)})等长的 lineTriggers"
+                    f"（提炼型页眉请用默认 mask-rise，无旁白纯配乐片可设 allowUnsyncedTitle: true）"
+                )
+            else:
+                for li, (line_txt, trig_txt) in enumerate(zip(t_lines, lt)):
+                    if not isinstance(trig_txt, str) or not trig_txt.strip():
+                        errors.append(f"[{bid}] lineTriggers[{li}] 必须为非空字符串")
+                    elif not _is_line_synced_with_trigger(line_txt, trig_txt):
+                        errors.append(
+                            f"[{bid}] 同步轨标题与口播不同文：第 {li+1} 行 '{line_txt}' 与 lineTriggers[{li}]='{trig_txt}'"
+                            f" 无包含关系且重合度不足 50%（提炼型页眉请改用 mask-rise + highlightTrigger）"
+                        )
         if idx == len(beats) - 1:
             tail_text = " ".join(collect_beat_texts(b))
             for pat in FORBIDDEN_CTA_PATTERNS:

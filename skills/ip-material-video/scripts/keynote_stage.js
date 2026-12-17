@@ -362,6 +362,10 @@
   }
 
   function renderTitleLines(titleOrLines, highlight, skinObj, accentObj) {
+    const mc = global && global.IPMotionChoreography;
+    if (mc && typeof mc.renderChoreographedTitle === 'function') {
+      return mc.renderChoreographedTitle(titleOrLines, highlight, skinObj, accentObj, renderGradientText);
+    }
     const lines = Array.isArray(titleOrLines)
       ? titleOrLines.filter(Boolean)
       : String(titleOrLines || '').split('\n').filter(Boolean);
@@ -451,6 +455,7 @@
         .ks-inner { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; z-index: 4; }
         .ks-title-line { line-height: 1.24; }
         .ks-grad-text { display: inline-block; background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        ${(global && global.IPMotionChoreography && global.IPMotionChoreography.CSS_RULES) || ''}
         .ks-bar-pill { display: inline-block; width: 6px; border-radius: 999px; flex-shrink: 0; }
         .ks-pool-root { width: 100%; position: relative; }
         .ks-bento-card { border-radius: 34px; position: relative; overflow: hidden; }
@@ -964,16 +969,31 @@
           : 'none';
       }
 
+      const mc = global && global.IPMotionChoreography;
+      const stageHelpers = {
+        escapeHtml, renderGradientText, renderTitleLines, renderBarPill, getSkinTitleFont,
+        resolveCardElevation, getCardStyle, animateNumericText,
+        clamp, lerp, invLerp, EASE, spring, swiftSpring, tickNumber, pressFill, impactShake,
+        springPos: (dt, preset) => (mc ? mc.springPos(dt, preset, { swiftSpring }) : spring(dt, preset)),
+        springAlpha: (dt, preset) => (mc ? mc.springAlpha(dt, preset, { swiftSpring }) : clamp(spring(dt, preset), 0, 1)),
+        applyEnterMotion: (targetEl, dt, kind, opts) => {
+          if (mc && typeof mc.applyEnterMotion === 'function') {
+            mc.applyEnterMotion(targetEl, dt, kind, Object.assign({ helpers: { swiftSpring, impactShake } }, opts || {}));
+          }
+        },
+        computeItemDt: (item, defaultStageAt) => (
+          mc && typeof mc.computeItemDt === 'function'
+            ? mc.computeItemDt(item, local, stageT, defaultStageAt)
+            : Number((stageT - Number(defaultStageAt || 0)).toFixed(4))
+        ),
+      };
+
       if (node.plugin) {
         if (typeof node.plugin.update === 'function') {
           node.plugin.update({
             beat, el, inner: node.inner, accent, theme, skin: theme,
             t, local, stageT, stageDelay, beatDur, transDur, spec, isPortrait, lagX, lagY,
-            helpers: {
-              escapeHtml, renderGradientText, renderTitleLines, renderBarPill, getSkinTitleFont,
-              resolveCardElevation, getCardStyle,
-              clamp, lerp, invLerp, EASE, spring, swiftSpring, tickNumber, pressFill, impactShake,
-            },
+            helpers: stageHelpers,
           });
         }
       } else if (beat.kind === 'inline-switch') {
@@ -1525,13 +1545,12 @@
           fn(node.inner, stageT, beat, {
             t, local, stageT, beatDur, spec, isPortrait, theme, skin: theme, accent, plan,
             EASE, spring, swiftSpring, clamp, lerp, invLerp, tickNumber,
-            helpers: {
-              escapeHtml, renderGradientText, renderTitleLines, renderBarPill, getSkinTitleFont,
-              resolveCardElevation, getCardStyle, animateNumericText,
-              clamp, lerp, invLerp, EASE, spring, swiftSpring, tickNumber, pressFill, impactShake,
-            },
+            helpers: stageHelpers,
           });
         }
+      }
+      if (mc && typeof mc.updateBeatTitle === 'function') {
+        mc.updateBeatTitle(el, { beat, local, stageT, stageDelay, beatDur, accent, helpers: stageHelpers });
       }
       if (node.annoInstance && typeof node.annoInstance.update === 'function') {
         node.annoInstance.update(stageT, local, beatDur);

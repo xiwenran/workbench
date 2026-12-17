@@ -1,5 +1,7 @@
 /**
- * ip-material-video 独立物理弹簧与局部一镜到底（Carry）动效库
+ * ip-material-video 独立物理弹簧与局部一镜到底（Carry）动效库（独立备用库）
+ * 注意：本文件未挂载至 templates/keynote-stage.html 加载链；
+ * 现役舞台唯一弹簧真源为 keynote_stage.js 内的 swiftSpring，动效编排唯一真源为 motion_choreography.js，禁止另建第三套弹簧。
  * 原创独立实现（MIT / 自有商用安全），原生支持 3:4（1080x1440）与 16:9（1920x1080）双画幅。
  *
  * 浏览器用法：<script src="spring_motion.js"></script> → window.IPMotion

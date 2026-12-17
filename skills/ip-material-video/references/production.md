@@ -37,6 +37,18 @@
   2. **运行态闸门 `stills_sheet.py`（`window.__inspect`）**：2 秒导出每页 ≤9 帧的分页联系表，实测 DOM 渲染边界并签发「采样帧数 / 内容块数 / 小人帧数 / 0 越界 / 0 压字幕 / 0 压小人」正向回执。
 - **独立盲审（打破自己查自己）**：联系表通过机检后，将「选题目标 ＋ `sheet-*.png` ＋ 6 项硬伤清单」交给干净只读子代理（或独立审查会话）冷眼复核，不喂创作过程的辩护理由。
 
+## 3.5 双轨分镜与音画同步编排铁律（唯一真源）
+
+规划 `plan.json` 前必须先读真实 `words.json`（含 MiniMax 扁平词表与 `mlx_whisper` 嵌套词表），严禁脱离口播把旧式 PPT 静态总结页硬贴逐字蹦字：
+
+1. **严格划分标题双轨（门禁硬拦）**
+   - **轨道 1 · 页眉提炼轨（标题 ≠ 嘴里原话，默认 `mask-rise`）**：标题在 `≤0.24s` 内干脆落稳当视觉页眉，无词表时不对高亮词自动微弹；仅当声明 `beat.highlightTrigger` 时，在嘴里念到该关键词的真实帧对 `.ks-t-hi` 触发一次扫色与轻弹。
+   - **轨道 2 · 口播同步轨（标题 = 嘴里原话，`chunk-pop` / `type-cursor` / `slam-scale`）**：有旁白模式下**必须声明与标题行数等长且同文的 `lineTriggers`**（无旁白纯配乐片方可显式 `allowUnsyncedTitle: true`），由 `build_video.py --words` 编译为 `_resolvedLineWindows`，使打字速度与逐行起演严格咬死真实语速。
+2. **镜内零件按词序拆件（绕开切页滞后）**
+   - 卡片、指标、红章、列表项挂 `triggerWord`（默认 `triggerOffset: -0.06` 抢先约 2 帧），由 `computeItemDt` 直接走 `local` 轴绕开 `stageDelay` 拖慢，并在 `0.26s` 内纯 2D 利落成型；未挂 `triggerWord` 的默认元素仍走 `stageT` 保留切页 65% 防抢跑。
+3. **晚触发落稳抽帧与切页防遮**
+   - `stills_sheet.py` 自动按 `max(62%, max_trigger + 0.32s)` 抽取核心落稳帧，确保晚触发元素 100% 进碰撞门禁；若首词触发在开拍 `local < 0.15s`，切页优先避开强遮罩 `iris-open` / `zoom-through`。
+
 ## 4. 音画同步、BGM 退让与三级响度 SFX
 
 - **离线词级对齐**：统一走 `build_video.py prep --audio narration.mp3 --out-dir ./video`（优先复用本机 `mlx-whisper` 缓存生成 `words.json` 与精简 `sentences.txt`）。

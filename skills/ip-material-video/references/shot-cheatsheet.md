@@ -86,8 +86,18 @@
 
 ---
 
-## 四、三重门禁速查（命中即停，严禁静默降级）
+## 四、文字动力学、2D 入场与词级卡点（规范见 `production.md` §3.5）
 
-1. **静态门禁**：`lint_flow.py`（未知 `kind` 硬报错、普通静态拍 ≤3.8s、停顿拍 ≤2.5s、跨片防连撞 `bright-blue`、字幕查重）。
-2. **运行态门禁**：`stills_sheet.py`（含 `.ks-anno-layer`、`mascotBubble`、五池最小字号 17px、3:4 小人真实底边线、0 碰撞）。
+- **轨道 1 · 页眉提炼轨**（默认 `titleAnim: "mask-rise"`，≤0.24s 极速落稳、无词表不自嗨微弹）：可选 `highlightTrigger: { triggerWord, triggerOffset }` 在真实口播帧对 `.ks-t-hi` 扫色轻弹；`titleAnim: "none"` 豁免
+- **轨道 2 · 口播同步轨**（`chunk-pop`｜`type-cursor`｜`slam-scale`）：有旁白拍**强制配等长同文 `lineTriggers: [...]`**（按 `words.json` 真实语速走 `local` 轴，缺或不同文门禁硬阻断；仅无旁白可设 `allowUnsyncedTitle: true`）
+- **纯 2D 元素入场**（拍级或子项 `enterAnim`，严禁 3D 倾斜，唯一默认耗时 `0.26s`）：`spring-pop`｜`mask-unveil`（卡片默认自顶向下）｜`stamp-slam`（2D 盖章砸落）｜`stroke-grow`（默认 `0.28s`）
+- **词级口播卡点**（子项 `triggerWord` + 默认 `triggerOffset: -0.06` 抢先 2 帧走 `local` 轴绕开 `stageDelay`）：`build_video.py render --words <words.json>`（兼容 MiniMax 扁平数组与 mlx_whisper 嵌套格式，缺文件或缺词失败即停）
+- **4 连帧起演核验**：`stills_sheet.py ... --motion-probe b01a,b01b`（或 `all`）；默认核心帧自动适配晚触发落稳时刻
+
+---
+
+## 五、三重门禁速查（命中即停，严禁静默降级）
+
+1. **静态门禁**：`lint_flow.py`（未知 `kind` 与非法 `titleAnim`/`enterAnim` 硬报错、普通静态拍 ≤3.8s、停顿拍 ≤2.5s、跨片防连撞 `bright-blue`、字幕查重）。
+2. **运行态门禁**：`stills_sheet.py`（含 `.ks-anno-layer`、`mascotBubble`、五池最小字号 17px、3:4 小人真实底边线、0 碰撞，支持 `--motion-probe`）。
 3. **死停门禁**：`build_video.py render` 自动执行 `ffmpeg freezedetect`（草稿 `n=0.002:d=1.8`，精渲 `n=0.001:d=1.8`），检出死停自动返回非零阻断。

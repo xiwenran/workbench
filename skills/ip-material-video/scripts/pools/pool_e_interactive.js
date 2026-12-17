@@ -211,18 +211,10 @@
             { icon: 'star', label: '收藏', value: 860, from: 150, suffix: '+', active: false },
             { icon: 'eye', label: '围观', value: 4.8, from: 1.1, decimals: 1, suffix: 'w', active: false },
           ];
-      const title = el.querySelector('[data-role="sp-title"]');
       const card = el.querySelector('[data-role="sp-card"]');
       const foot = el.querySelector('[data-role="sp-foot"]');
-      if (title) {
-        const p = clamp(spring(stageT, 'snappy'), 0, 1);
-        title.style.opacity = String(p.toFixed(3));
-        title.style.transform = `translate3d(0, ${lerp(24, 0, p).toFixed(1)}px, 0)`;
-      }
       if (card) {
-        const p = clamp(spring(Math.max(0, stageT - 0.10), 'settle'), 0, 1);
-        card.style.opacity = String(clamp(p * 1.4, 0, 1).toFixed(3));
-        card.style.transform = `translate3d(0, ${lerp(36, 0, p).toFixed(1)}px, 0) scale(${lerp(0.96, 1.0, p).toFixed(4)})`;
+        helpers.applyEnterMotion(card, stageT - 0.10, beat.enterAnim || 'mask-unveil', { dir: 'down', distance: 22 });
       }
       counters.forEach((c, i) => {
         const startAt = 0.24 + i * 0.14;

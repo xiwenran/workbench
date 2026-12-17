@@ -32,18 +32,14 @@
     },
     update(ctx) {
       const { el, stageT, helpers } = ctx;
-      const { clamp, lerp, spring } = helpers;
-      const ttl = el.querySelector('[data-role="kp-title"]');
+      const { applyEnterMotion } = helpers;
       const sub = el.querySelector('[data-role="kp-sub"]');
-      if (ttl) {
-        const p = clamp(spring(stageT, 'settle'), 0, 1);
-        ttl.style.opacity = String(p.toFixed(3));
-        ttl.style.transform = `scale(${lerp(0.92, 1.0, p).toFixed(4)})`;
-      }
+      const dots = el.querySelector('[data-role="kp-dots"]');
       if (sub) {
-        const p = clamp(spring(Math.max(0, stageT - 0.22), 'snappy'), 0, 1);
-        sub.style.opacity = String(p.toFixed(3));
-        sub.style.transform = `translate3d(0, ${lerp(20, 0, p).toFixed(1)}px, 0)`;
+        applyEnterMotion(sub, stageT - 0.22, 'spring-pop', { preset: 'snappy', distance: 22, fromScale: 0.96 });
+      }
+      if (dots) {
+        applyEnterMotion(dots, stageT - 0.30, 'spring-pop', { preset: 'pop', distance: 16, fromScale: 0.86 });
       }
     },
   });
@@ -205,11 +201,10 @@
     },
     update(ctx) {
       const { el, stageT, helpers } = ctx;
-      const { clamp, lerp, spring } = helpers;
-      const t = el.querySelector('[data-role="cb-title"]');
-      if (t) {
-        const p = clamp(spring(stageT, 'snappy'), 0, 1);
-        t.style.transform = `scale(${lerp(1.08, 1.0, p).toFixed(4)})`;
+      const { applyEnterMotion } = helpers;
+      const sub = el.querySelector('[data-role="cb-sub"]');
+      if (sub) {
+        applyEnterMotion(sub, stageT - 0.22, 'spring-pop', { preset: 'snappy', distance: 20, fromScale: 0.96 });
       }
     },
   });
@@ -254,15 +249,18 @@
         </div>`;
     },
     update(ctx) {
-      const { el, stageT, helpers } = ctx;
-      const { clamp, lerp, spring } = helpers;
+      const { beat, el, helpers } = ctx;
+      const { applyEnterMotion, computeItemDt } = helpers;
+      const bands = Array.isArray(beat.bands) ? beat.bands.slice(0, 3) : [];
       [0, 1, 2].forEach(i => {
         const band = el.querySelector(`[data-role="bc-band-${i}"]`);
         if (!band) return;
-        const p = clamp(spring(Math.max(0, stageT - i * 0.16), 'snappy'), 0, 1);
-        const dir = i % 2 === 0 ? -46 : 46;
-        band.style.opacity = String(clamp(p * 1.4, 0, 1).toFixed(3));
-        band.style.transform = `translate3d(${lerp(dir, 0, p).toFixed(1)}px, 0, 0)`;
+        const b = bands[i] || {};
+        const dt = computeItemDt(b, i * 0.14);
+        applyEnterMotion(band, dt, b.enterAnim || beat.enterAnim || 'mask-unveil', {
+          dir: i % 2 === 0 ? 'left' : 'right',
+          distance: 30,
+        });
       });
     },
   });

@@ -38,7 +38,29 @@ def pick_default_times(
         n = count or 9
         return [round(duration * i / max(1, n - 1), 2) for i in range(n)]
 
-    # 默认每拍只抽核心落稳帧，避免切页中间帧遮挡画面；排查切页穿帮时可加 --include-transitions
+    # 默认每拍只抽核心落稳帧，自动适配晚触发词级元素（确保所有 _resolvedLocalAt / _resolvedLineWindows 落稳后验碰撞）
+    def _max_resolved_local(beat_obj: dict) -> float:
+        max_loc = -1.0
+        wins = beat_obj.get("_resolvedLineWindows")
+        if isinstance(wins, list):
+            for w in wins:
+                if isinstance(w, dict) and w.get("endLocal") is not None:
+                    max_loc = max(max_loc, float(w["endLocal"]))
+
+        def _walk(obj: object) -> None:
+            nonlocal max_loc
+            if isinstance(obj, dict):
+                if obj.get("_resolvedLocalAt") is not None:
+                    max_loc = max(max_loc, float(obj["_resolvedLocalAt"]))
+                for v in obj.values():
+                    _walk(v)
+            elif isinstance(obj, list):
+                for item in obj:
+                    _walk(item)
+
+        _walk(beat_obj)
+        return max_loc
+
     chosen: list[float] = []
     for idx, b in enumerate(beats):
         s, e = float(b["start"]), float(b["end"])
@@ -47,7 +69,14 @@ def pick_default_times(
         eff_e = min(e, duration)
         if include_transitions and idx > 0:
             chosen.append(round(s + min(0.18, (eff_e - s) * 0.12), 2))
-        chosen.append(round(s + (eff_e - s) * 0.62, 2))
+        base_settle = s + (eff_e - s) * 0.62
+        max_loc = _max_resolved_local(b)
+        if max_loc >= 0.0:
+            settle_t = min(eff_e - 0.12, max(base_settle, s + max_loc + 0.32))
+            settle_t = max(s + 0.05, settle_t)
+        else:
+            settle_t = base_settle
+        chosen.append(round(settle_t, 2))
     chosen = sorted(set(t for t in chosen if 0.0 <= t <= duration))
     if not count or len(chosen) <= count:
         return chosen
@@ -196,6 +225,39 @@ async def capture_sheet(
     }
 
 
+def pick_motion_probe_times(plan: dict, probe_spec: str, max_dur: float | None = None) -> list[float]:
+    """为指定拍生成 4 连帧起演核验序列（stageT=0.12s / 0.32s / 0.60s + 62% 落稳帧）。"""
+    beats = plan.get("beats") or []
+    duration = float(plan.get("duration") or (beats[-1]["end"] if beats else 10.0))
+    if max_dur is not None:
+        duration = min(duration, max_dur)
+
+    wanted = [x.strip() for x in probe_spec.split(",") if x.strip()]
+    selected = []
+    if len(wanted) == 1 and wanted[0].lower() == "all":
+        selected = [b for b in beats if float(b.get("start", 0)) < duration][:6]
+    else:
+        wanted_set = set(wanted)
+        selected = [b for b in beats if str(b.get("id") or "") in wanted_set]
+        missing = [bid for bid in wanted if not any(str(b.get("id") or "") == bid for b in selected)]
+        if missing:
+            raise ValueError(f"--motion-probe 指定的拍 ID 不存在：{', '.join(missing)}")
+
+    times: list[float] = []
+    for idx, b in enumerate(selected):
+        s = float(b["start"])
+        e = min(float(b["end"]), duration)
+        dur = max(0.2, e - s)
+        trans_dur = float(b.get("transitionDur") or 0.50)
+        is_first = (beats and b is beats[0]) or s <= 0.01
+        stage_delay = 0.08 if is_first else trans_dur * 0.65
+        for rel in (0.12, 0.32, 0.60):
+            t_val = min(e - 0.04, s + stage_delay + rel)
+            times.append(round(max(s, t_val), 2))
+        times.append(round(s + dur * 0.62, 2))
+    return sorted(set(t for t in times if 0.0 <= t <= duration))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="1 秒联系表预检 + 自动出画/字号/小人碰撞运行态自检")
     ap.add_argument("html", help="舞台 HTML 路径")
@@ -207,6 +269,7 @@ def main() -> int:
     ap.add_argument("--per-page", type=int, default=9, help="每页联系表最多帧数（默认 9）")
     ap.add_argument("--cols", type=int, default=3, help="联系表列数（默认 3）")
     ap.add_argument("--include-transitions", action="store_true", help="额外抽取切页中间过渡帧（排查切页穿帮时启用）")
+    ap.add_argument("--motion-probe", default=None, help="动效起演 4 连帧核验：传拍 ID 逗号列表或 all（自动设 4 列展示）")
     args = ap.parse_args()
 
     plan_path = Path(args.plan)
@@ -216,12 +279,20 @@ def main() -> int:
         from build_video import hydrate_custom_snippets  # type: ignore
 
         plan = hydrate_custom_snippets(plan, plan_dir=plan_path.parent)
-    if args.times:
+    if args.motion_probe:
+        times = pick_motion_probe_times(plan, args.motion_probe, max_dur=args.max_dur)
+        cols = 4
+        per_page = max(args.per_page, 12)
+    elif args.times:
         times = [float(x.strip()) for x in args.times.split(",") if x.strip()]
+        cols = args.cols
+        per_page = args.per_page
     else:
         times = pick_default_times(plan, count=args.count, include_transitions=args.include_transitions, max_dur=args.max_dur)
+        cols = args.cols
+        per_page = args.per_page
 
-    res = asyncio.run(capture_sheet(Path(args.html), plan, times, Path(args.out), args.cols, per_page=args.per_page, max_dur=args.max_dur))
+    res = asyncio.run(capture_sheet(Path(args.html), plan, times, Path(args.out), cols, per_page=per_page, max_dur=args.max_dur))
     pages_str = " / ".join(res["pages"])
     print(f"联系表已生成：{pages_str}（共 {res['frames']} 帧 / {len(res['pages'])} 页，耗时 {res['elapsed_sec']}s）")
     if res["warnings"]:
