@@ -652,6 +652,7 @@ def main() -> int:
                 )
 
     # 跨片开头与皮肤防撞校验（可选 --recent-dir）
+    recent_scanned_count: int | None = None
     if args.recent_dir and beats:
         cur_resolved = plan_path.resolve()
         cur_dir_resolved = plan_path.parent.resolve()
@@ -675,6 +676,7 @@ def main() -> int:
         seen_tr3_same: list[str] = []
         seen_skin_same: list[str] = []
         seen_projects: set[str] = set()
+        recent_loaded = 0
         for _, rp in recent_plans:
             label = rp.parent.name if rp.parent.name != "video" else rp.parent.parent.name
             if label in seen_projects:
@@ -687,6 +689,7 @@ def main() -> int:
                 rbeats = rdata.get("beats") or []
                 if not rbeats:
                     continue
+                recent_loaded += 1
                 rb0 = rbeats[0].get("kind") or "seal"
                 rtr3 = tuple(b.get("transition") or "none" for b in rbeats[:3])
                 rskin = str(rdata.get("skin") or "").strip()
@@ -698,6 +701,7 @@ def main() -> int:
                     seen_skin_same.append(label)
             except (OSError, ValueError):
                 continue
+        recent_scanned_count = recent_loaded
         if cur_skin == "bright-blue" and seen_skin_same:
             errors.append(
                 f"跨片皮肤连撞蓝色：最近成片 {seen_skin_same} 已使用 'bright-blue'，禁止继续无脑选默认蓝，请更换其他皮肤或搭配多色苹果渐变"
@@ -783,6 +787,29 @@ def main() -> int:
                     f"字幕 #{si+1} '{sub.get('text')}' 与画面 [{owner.get('id')}] 重合度 {ratio:.0%} >= 60%，应设 hide_sub: true（可加 --fix 自动修）"
                 )
 
+    # 音效派生与共用硬门禁（与 build_video 混音前共用同一 validate_sfx_events）
+    sfx_receipt_str = "音效：未派生"
+    if beats:
+        scripts_dir = str(Path(__file__).resolve().parent)
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from build_video import derive_sfx_events  # type: ignore
+        from sfx_mixer import validate_sfx_events  # type: ignore
+
+        plan_dur = float(data.get("duration") or (beats[-1].get("end") or 15.0))
+        derived_sfx = derive_sfx_events(data, plan_dur)
+        sfx_errs, sfx_warns = validate_sfx_events(
+            derived_sfx,
+            plan=data,
+            base_dir=plan_path.parent,
+            require_custom_files=True,
+        )
+        errors.extend(sfx_errs)
+        warnings.extend(sfx_warns)
+        prof_id = (derived_sfx.get("sfxProfile") or {}).get("id") or "default"
+        ev_cnt = len(derived_sfx.get("events") or [])
+        sfx_receipt_str = f"音效：{prof_id}({ev_cnt}条)"
+
     if fixed > 0:
         plan_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"已自动为 {fixed} 条高重合字幕补充 hide_sub: true")
@@ -806,10 +833,11 @@ def main() -> int:
         av_str = "关闭"
     mode_str = f"有字幕({len(subtitles)}条)" if subtitles else "无旁白纯视觉"
     distinct_kinds = len(kind_counter)
+    recent_str = f"｜跨片已扫 {recent_scanned_count} 份" if recent_scanned_count is not None else ""
     print(
         f"✅ 静态质检通过｜扫描 {len(beats)} 拍｜独立拍型 {distinct_kinds} 种｜"
         f"去重素材 {len(unique_bitmap_media) + len(unique_svg_media)} 张（位图 {len(unique_bitmap_media)} / SVG {len(unique_svg_media)}）｜"
-        f"小人：{av_str}｜{mode_str}｜0 静检违规"
+        f"小人：{av_str}｜{mode_str}｜{sfx_receipt_str}{recent_str}｜0 静检违规"
     )
     return 0
 

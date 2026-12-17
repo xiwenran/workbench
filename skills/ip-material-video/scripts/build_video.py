@@ -9,7 +9,7 @@ ip-material-video 极速总控脚手架（build_video.py）
   2. prep：一键转 48kHz WAV + mlx-whisper 离线词级对齐 + 输出精简句表 sentences.txt
      python3 build_video.py prep --audio narration.mp3 --out-dir ./video
 
-  3. render：一键串联「按需体检 -> lint_flow 静态质检 -> 账号线小人同舞台注入 -> stills_sheet 运行态联系表与零碰撞检测 -> 柔和 BGM 混音 -> render_fast 极速渲染 -> 导出 SRT」
+  3. render：一键串联「按需体检 -> lint_flow 静态质检 -> 账号线小人同舞台注入 -> stills_sheet 运行态联系表与零碰撞检测 -> 皮肤派生 SFX 混音（默认无 BGM） -> render_fast 极速渲染 -> 导出 SRT」
      python3 build_video.py render --plan plan.json --out-dir ./video --audio narration.wav [--brief ../brief.md] [--avatar auto|on|off] [--sample 28] [--draft]
 
   4. remux-audio：1 秒无损换轨（-c:v copy 零重渲画面）
@@ -35,7 +35,6 @@ SKILL_DIR = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = SKILL_DIR / "scripts"
 CUSTOM_SNIPPETS_DIR = SKILL_DIR / "templates" / "custom-snippets"
 DEFAULT_STAGE_HTML = SKILL_DIR / "templates" / "keynote-stage.html"
-DEFAULT_SOFT_BGM = SKILL_DIR / "assets" / "narrative-reference" / "audio" / "music.wav"
 AVATAR_ASSETS_DIR = SKILL_DIR / "assets" / "avatar"
 AVATAR_ANCHORS_JSON = AVATAR_ASSETS_DIR / "anchors.json"
 AVATAR_RIG_JS = SCRIPTS_DIR / "avatar_rig.js"
@@ -501,94 +500,118 @@ def cmd_prep(args: argparse.Namespace) -> int:
 
 
 def derive_sfx_events(plan: dict, duration: float) -> dict:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+    from sfx_mixer import compute_deterministic_seed, get_skin_sfx_profile, variant_for_beat  # type: ignore
+
+    skin_id = str(plan.get("skin") or "").strip() or None
+    profile = get_skin_sfx_profile(skin_id)
+    seed = int(plan.get("sfxSeed")) if plan.get("sfxSeed") is not None else compute_deterministic_seed(plan)
+
     if isinstance(plan.get("events"), list) and plan["events"]:
         evs = [e for e in plan["events"] if float(e.get("t", 0)) < duration]
-        return {"duration": duration, "events": evs}
+        return {
+            "duration": duration,
+            "skin": skin_id or profile.get("skin", "default"),
+            "sfxProfile": profile,
+            "seed": seed,
+            "events": evs,
+        }
 
     evs: list[dict] = []
     beats = plan.get("beats") or []
+
+    def add_ev(t_val: float, sfx_name: str, tier: str, bid: str) -> None:
+        if 0.0 <= t_val < duration:
+            evs.append(
+                {
+                    "t": round(t_val, 2),
+                    "sfx": sfx_name,
+                    "tier": tier,
+                    "beat_id": bid,
+                    "variant": variant_for_beat(bid, sfx_name, len(evs)),
+                }
+            )
+
     for idx, b in enumerate(beats):
+        if not isinstance(b, dict):
+            continue
+        bid = str(b.get("id") or f"b{idx + 1:02d}")
         st = float(b.get("start", 0))
         if st >= duration:
             continue
         if idx > 0:
             tr = b.get("transition") or b.get("carry") or "ribbon-slide"
             sfx = "whoosh_deep" if tr in ("zoom-through", "iris-open") else "whoosh_crisp"
-            evs.append({"t": round(st, 2), "sfx": sfx, "tier": "t3"})
-        kind = b.get("kind")
-        if kind == "inline-switch":
-            flip_t = st + float(b.get("flipAt", 0.85))
-            if flip_t < duration:
-                evs.append({"t": round(flip_t, 2), "sfx": "switch_toggle", "tier": "t2"})
-        elif kind == "ui-press":
-            click_t = st + float(b.get("clickAt", 0.95)) + 0.30
-            if click_t < duration:
-                evs.append({"t": round(click_t, 2), "sfx": "toast_ding", "tier": "t2"})
-        elif kind in ("split-compare", "before-after"):
-            shimmer_t = st + 1.15
-            if shimmer_t < duration:
-                evs.append({"t": round(shimmer_t, 2), "sfx": "shimmer_sweep", "tier": "t1"})
-        elif kind == "metric-tick":
-            tick_t = st + 0.45
-            if tick_t < duration:
-                evs.append({"t": round(tick_t, 2), "sfx": "data_tick", "tier": "t1"})
-        elif kind == "social-proof-counter":
-            tick_t = st + 0.42
-            if tick_t < duration:
-                evs.append({"t": round(tick_t, 2), "sfx": "data_tick", "tier": "t1"})
-        elif kind in ("terminal-command", "code-debug-card"):
-            for k_i in range(3):
-                kt = st + 0.36 + k_i * 0.22
-                if kt < duration:
-                    evs.append({"t": round(kt, 2), "sfx": "key_tap", "tier": "t1"})
-        elif kind == "phone-switches":
-            sw_t = st + 0.56
-            if sw_t < duration:
-                evs.append({"t": round(sw_t, 2), "sfx": "switch_toggle", "tier": "t2"})
-            nt_t = st + 1.32
-            if nt_t < duration:
-                evs.append({"t": round(nt_t, 2), "sfx": "toast_ding", "tier": "t2"})
-        elif kind == "curve-thermostat":
-            gl_t = st + 0.48
-            if gl_t < duration:
-                evs.append({"t": round(gl_t, 2), "sfx": "slider_glide", "tier": "t2"})
-        elif kind == "notebook-shield":
-            sh_t = st + 1.18
-            if sh_t < duration:
-                evs.append({"t": round(sh_t, 2), "sfx": "ui_pop", "tier": "t1"})
-        elif kind in ("big-stat-hook", "metrics-matrix", "cyber-dashboard", "soundwave-opener"):
-            tick_t = st + 0.42
-            if tick_t < duration:
-                evs.append({"t": round(tick_t, 2), "sfx": "data_tick", "tier": "t1"})
-        elif kind in ("prop-pain-card", "spotlight-focus", "pitfall-compare", "verdict-stamp", "band-contrast"):
-            pop_t = st + 0.62
-            if pop_t < duration:
-                evs.append({"t": round(pop_t, 2), "sfx": "ui_pop", "tier": "t1"})
-        elif kind in ("bento-showcase", "checklist-close", "cheatsheet-card", "gain-summary", "outcome-gallery"):
-            pop_t = st + 0.48
-            if pop_t < duration:
-                evs.append({"t": round(pop_t, 2), "sfx": "ui_pop", "tier": "t1"})
-        elif kind == "custom" and b.get("snippet"):
-            sn = str(b.get("snippet"))
-            if sn == "snippet-retro-crash":
-                t1 = st + 0.72
-                if t1 < duration:
-                    evs.append({"t": round(t1, 2), "sfx": "toast_ding", "tier": "t2"})
-            elif sn == "snippet-badge-peel":
-                t1 = st + 0.65
-                if t1 < duration:
-                    evs.append({"t": round(t1, 2), "sfx": "shimmer_sweep", "tier": "t1"})
-            else:
-                t1 = st + 0.55
-                if t1 < duration:
-                    evs.append({"t": round(t1, 2), "sfx": "ui_pop", "tier": "t1"})
+            add_ev(st, sfx, "t3", bid)
+
+        # 单拍显式覆盖（支持直接写 "sfx": "custom:xxx" 或任意合法内置动作，无需重写整张 events 表）
+        explicit_sfx = b.get("sfx")
+        if explicit_sfx:
+            at_rel = float(b.get("sfxAt", 0.45))
+            tier_ov = str(b.get("sfxTier") or "t2")
+            add_ev(st + at_rel, str(explicit_sfx), tier_ov, bid)
+        else:
+            kind = b.get("kind")
+            if kind == "inline-switch":
+                add_ev(st + float(b.get("flipAt", 0.85)), "switch_toggle", "t2", bid)
+            elif kind == "ui-press":
+                add_ev(st + float(b.get("clickAt", 0.95)) + 0.30, "toast_ding", "t2", bid)
+            elif kind in ("split-compare", "before-after"):
+                add_ev(st + 1.15, "shimmer_sweep", "t1", bid)
+            elif kind == "metric-tick":
+                add_ev(st + 0.45, "data_tick", "t1", bid)
+            elif kind == "social-proof-counter":
+                add_ev(st + 0.42, "data_tick", "t1", bid)
+            elif kind in ("terminal-command", "code-debug-card"):
+                for k_i in range(3):
+                    add_ev(st + 0.36 + k_i * 0.22, "key_tap", "t1", bid)
+            elif kind == "phone-switches":
+                add_ev(st + 0.56, "switch_toggle", "t2", bid)
+                add_ev(st + 1.32, "toast_ding", "t2", bid)
+            elif kind == "curve-thermostat":
+                add_ev(st + 0.48, "slider_glide", "t2", bid)
+            elif kind == "notebook-shield":
+                add_ev(st + 1.18, "ui_pop", "t1", bid)
+            elif kind in ("big-stat-hook", "metrics-matrix", "cyber-dashboard", "soundwave-opener"):
+                add_ev(st + 0.42, "data_tick", "t1", bid)
+            elif kind == "verdict-stamp":
+                add_ev(st + 0.62, "stamp_thud", "t3", bid)
+            elif kind == "pitfall-compare":
+                add_ev(st + 0.62, "error_buzz", "t2", bid)
+            elif kind in ("prop-pain-card", "spotlight-focus", "band-contrast"):
+                add_ev(st + 0.62, "ui_pop", "t1", bid)
+            elif kind in ("bento-showcase", "checklist-close", "cheatsheet-card", "gain-summary", "outcome-gallery"):
+                add_ev(st + 0.48, "ui_pop", "t1", bid)
+            elif kind == "custom" and b.get("snippet"):
+                sn = str(b.get("snippet"))
+                if sn == "snippet-retro-crash":
+                    add_ev(st + 0.72, "error_buzz", "t2", bid)
+                elif sn == "snippet-badge-peel":
+                    add_ev(st + 0.65, "peel_zip", "t2", bid)
+                else:
+                    add_ev(st + 0.55, "ui_pop", "t1", bid)
+
         for anno in (b.get("annotations") or []):
-            if isinstance(anno, dict) and anno.get("type") in ("stamp", "callout", "circle"):
-                at_s = st + float(anno.get("at", 0.5))
-                if at_s < duration:
-                    sfx_a = "toast_ding" if anno.get("type") == "stamp" else "ui_pop"
-                    evs.append({"t": round(at_s, 2), "sfx": sfx_a, "tier": "t1"})
-    return {"duration": duration, "events": evs}
+            if not isinstance(anno, dict):
+                continue
+            atype = str(anno.get("type") or "")
+            at_s = st + float(anno.get("at", 0.5))
+            if anno.get("sfx"):
+                add_ev(at_s, str(anno["sfx"]), str(anno.get("sfxTier") or "t2"), bid)
+            elif atype == "stamp":
+                add_ev(at_s, "stamp_thud", "t3", bid)
+            elif atype in ("highlight", "arrow", "circle"):
+                add_ev(at_s, "marker_stroke", "t1", bid)
+            elif atype == "callout":
+                add_ev(at_s, "ui_pop", "t1", bid)
+
+    return {
+        "duration": duration,
+        "skin": skin_id or profile.get("skin", "default"),
+        "sfxProfile": profile,
+        "seed": seed,
+        "events": evs,
+    }
 
 
 def run_freeze_gate(ffmpeg: str, mp4_path: Path, draft: bool, max_freeze_sec: float = 1.8) -> tuple[bool, list[dict]]:
@@ -713,8 +736,14 @@ def _has_audio_stream(ffmpeg: str, media_path: Path) -> bool:
     return "Audio:" in res.stderr
 
 
-def build_montage_audio(slices: list[dict], out_wav: Path, ffmpeg: str, bgm_path: Path | None = None) -> float:
-    """生成踩鼓点开场快剪伴音（每刀切点落 sub_impact 鼓点 + whoosh_crisp 推进气流）。"""
+def build_montage_audio(
+    slices: list[dict],
+    out_wav: Path,
+    ffmpeg: str,
+    bgm_path: Path | None = None,
+    profile: dict | None = None,
+) -> float:
+    """生成踩鼓点开场快剪伴音（每刀切点落 sub_impact 鼓点 + whoosh_crisp 推进气流，吃当前皮肤音色，不私自兜底未核许可 BGM）。"""
     sys.path.insert(0, str(SCRIPTS_DIR))
     from sfx_mixer import SR, synth  # type: ignore
 
@@ -734,15 +763,15 @@ def build_montage_audio(slices: list[dict], out_wav: Path, ffmpeg: str, bgm_path
     for idx, sl in enumerate(slices):
         dur = float(sl["dur"])
         # 每刀落点踩低频鼓点
-        mix_at(cursor, synth("sub_impact", rng, 0.22 if idx == 0 else 0.17))
+        mix_at(cursor, synth("sub_impact", rng, 0.22 if idx == 0 else 0.17, profile=profile, variant=idx % 3))
         if idx > 0:
-            mix_at(max(0.0, cursor - 0.09), synth("whoosh_crisp", rng, 0.12))
+            mix_at(max(0.0, cursor - 0.09), synth("whoosh_crisp", rng, 0.12, profile=profile, variant=idx % 3))
         # 半拍轻脆节拍点
         if dur >= 0.7:
-            mix_at(cursor + dur * 0.5, synth("data_tick", rng, 0.075))
+            mix_at(cursor + dur * 0.5, synth("data_tick", rng, 0.075, profile=profile, variant=idx % 3))
         cursor += dur
     # 末尾切入正片前的深气流转场
-    mix_at(max(0.0, total_dur - 0.22), synth("whoosh_deep", rng, 0.15))
+    mix_at(max(0.0, total_dur - 0.22), synth("whoosh_deep", rng, 0.15, profile=profile))
 
     raw_sfx = out_wav.with_suffix(".sfx.wav")
     with wave.open(str(raw_sfx), "wb") as wf:
@@ -805,7 +834,11 @@ def prepend_opening_montage(
         tmp = Path(tmpdir)
         mont_v = tmp / "montage_video.mp4"
         mont_a = tmp / "montage_audio.wav"
-        mont_dur = build_montage_audio(slices, mont_a, ffmpeg, bgm_path=bgm_path)
+        sys.path.insert(0, str(SCRIPTS_DIR))
+        from sfx_mixer import get_skin_sfx_profile  # type: ignore
+
+        mont_profile = get_skin_sfx_profile(str(plan.get("skin") or "").strip() or None)
+        mont_dur = build_montage_audio(slices, mont_a, ffmpeg, bgm_path=bgm_path, profile=mont_profile)
 
         if hide_subs:
             mont_plan = copy.deepcopy(plan)
@@ -1402,12 +1435,29 @@ def cmd_render(args: argparse.Namespace) -> int:
         print(f"✅ 仅预检模式完成，联系表：{sheet_paths}")
         return 0
 
-    # 3. 音频混音
+    # 3. 音频混音（默认纯配音＋皮肤派生音效；仅显式传 --bgm 才加第三轨；无旁白未传 --bgm 硬阻断）
     mix_audio: Path | None = None
     ffmpeg = find_ffmpeg()
     assert ffmpeg is not None
     if voice_path is not None:
         events_data = derive_sfx_events(plan, target_dur)
+        sys.path.insert(0, str(SCRIPTS_DIR))
+        from sfx_mixer import validate_sfx_events  # type: ignore
+
+        sfx_errs, sfx_warns = validate_sfx_events(
+            events_data,
+            plan=plan,
+            base_dir=out_dir,
+            require_custom_files=True,
+        )
+        for sw in sfx_warns:
+            print(f"⚠ {sw}")
+        if sfx_errs:
+            print("❌ 混音前音效校验未通过（--skip-lint 不可绕过）：", file=sys.stderr)
+            for se in sfx_errs:
+                print(f"  - {se}", file=sys.stderr)
+            return 1
+
         events_json = out_dir / f"sfx-events-{tag}.json"
         atomic_write_text(events_json, json.dumps(events_data, ensure_ascii=False, indent=2))
         mix_audio = out_dir / f"mix-{tag}.wav"
@@ -1421,14 +1471,18 @@ def cmd_render(args: argparse.Namespace) -> int:
             "--out",
             str(mix_audio),
         ]
-        # 未显式传 --bgm 时留给 sfx_mixer.py 按规范先扫描 融景/music 曲库再回退 music.wav
         if args.bgm:
             bgm_path = Path(args.bgm).expanduser().resolve()
-            if bgm_path.exists():
-                mixer_cmd.extend(["--bgm", str(bgm_path)])
+            if not bgm_path.is_file():
+                print(f"❌ 指定的 --bgm 文件不存在：{bgm_path}", file=sys.stderr)
+                return 1
+            mixer_cmd.extend(["--bgm", str(bgm_path)])
         subprocess.run(mixer_cmd, check=True)
     elif args.bgm:
         bgm_src = Path(args.bgm).expanduser().resolve()
+        if not bgm_src.is_file():
+            print(f"❌ 指定的 --bgm 文件不存在：{bgm_src}", file=sys.stderr)
+            return 1
         mix_audio = out_dir / f"bgm-{tag}.wav"
         fade_out_st = max(0.0, target_dur - 1.2)
         subprocess.run(
@@ -1441,6 +1495,12 @@ def cmd_render(args: argparse.Namespace) -> int:
             ],
             check=True,
         )
+    else:
+        print(
+            "❌ 无旁白模式未指定 --bgm：已停用未核许可默认垫乐，请显式传入 --bgm <曲目路径>（或传入 --audio 配音进入纯配音+音效模式）",
+            file=sys.stderr,
+        )
+        return 1
 
     # 4. 极速内存管道一次渲染（已原生含同舞台小人，零二次重编）
     mp4_out = out_dir / f"{tag}.mp4"
@@ -1463,11 +1523,11 @@ def cmd_render(args: argparse.Namespace) -> int:
         render_cmd.extend(["--audio", str(mix_audio)])
     subprocess.run(render_cmd, check=True)
 
-    # 4.5 可选开场高能快剪蒙太奇（默认关闭；仅 --montage 或 plan.montage.enabled=true 时启用）
+    # 4.5 可选开场高能快剪蒙太奇（默认关闭；仅 --montage 或 plan.montage.enabled=true 时启用；与主轨同口径不私自兜底 music.wav）
     montage_offset = 0.0
     montage_cfg = resolve_montage_config(args, plan)
     if montage_cfg:
-        mont_bgm = Path(args.bgm).expanduser().resolve() if args.bgm else (DEFAULT_SOFT_BGM if DEFAULT_SOFT_BGM.exists() else None)
+        mont_bgm = Path(args.bgm).expanduser().resolve() if args.bgm else None
         montage_offset, _ = prepend_opening_montage(
             ffmpeg=ffmpeg,
             stage_html=stage_html,
@@ -1520,6 +1580,9 @@ def cmd_remux_audio(args: argparse.Namespace) -> int:
 
     audio_track: Path
     if args.voice and args.events:
+        if args.replace_full_track:
+            print("❌ --replace-full-track 不能与 --voice/--events 同时使用", file=sys.stderr)
+            return 1
         audio_track = out_mp4.with_suffix(".remux.wav")
         cmd = [
             sys.executable,
@@ -1532,12 +1595,31 @@ def cmd_remux_audio(args: argparse.Namespace) -> int:
             str(audio_track),
         ]
         if args.bgm:
-            cmd.extend(["--bgm", str(Path(args.bgm).expanduser().resolve())])
+            bgm_p = Path(args.bgm).expanduser().resolve()
+            if not bgm_p.is_file():
+                print(f"❌ 指定的 --bgm 文件不存在：{bgm_p}", file=sys.stderr)
+                return 1
+            cmd.extend(["--bgm", str(bgm_p)])
         subprocess.run(cmd, check=True)
-    elif args.bgm:
+    elif args.replace_full_track and args.bgm:
         audio_track = Path(args.bgm).expanduser().resolve()
+        if not audio_track.is_file():
+            print(f"❌ 指定的 --bgm 文件不存在：{audio_track}", file=sys.stderr)
+            return 1
+    elif args.bgm:
+        print(
+            "❌ 拒绝只传 --bgm 执行 remux-audio（这会整轨替换并抹掉原有配音与音效！）。\n"
+            "   - 给配音片补加/更换 BGM 床：请同时传 --voice <人声.wav> --events <sfx-events.json> --bgm <曲目>\n"
+            "   - 无旁白纯音乐片整轨替换：请显式加 --replace-full-track",
+            file=sys.stderr,
+        )
+        return 1
     else:
-        print("❌ remux-audio 需要传入 --bgm，或同时传入 --voice 与 --events 重新混音", file=sys.stderr)
+        print(
+            "❌ remux-audio 需要同时传入 --voice 与 --events 重混（可选叠加 --bgm），"
+            "或显式传入 --replace-full-track --bgm <整轨音频>",
+            file=sys.stderr,
+        )
         return 1
 
     subprocess.run(
@@ -1589,7 +1671,7 @@ def main() -> int:
     p_ren.add_argument("--stage", default=None, help="可选自定义舞台 HTML（默认用 templates/keynote-stage.html）")
     p_ren.add_argument("--audio", default=None, help="可选人声 WAV/MP3 路径（不传则为无旁白模式）")
     p_ren.add_argument("--words", default=None, help="可选词级时间轴 words.json 路径（支持 MiniMax 扁平数组与 mlx_whisper 嵌套格式，用于编译 triggerWord 卡点）")
-    p_ren.add_argument("--bgm", default=None, help="可选自定义配乐路径（有旁白默认锁柔和苹果纯乐）")
+    p_ren.add_argument("--bgm", default=None, help="可选自定义配乐路径（有旁白默认纯配音+音效无 BGM，显式传入才混配乐；无旁白模式必传）")
     p_ren.add_argument("--brief", default=None, help="可选选题母本 brief.md 路径（配合 --avatar auto 按账号线自动开关小人）")
     p_ren.add_argument("--avatar", choices=("auto", "on", "off"), default="auto", help="同舞台小人策略：auto（按 --brief 或 plan.json）/ on / off")
     p_ren.add_argument("--sample", type=float, default=None, help="仅渲染前 N 秒短样（如 28），批准后去掉此参数直接出全片")
@@ -1608,12 +1690,13 @@ def main() -> int:
     p_ren.add_argument("--no-montage", action="store_true", help="强制关闭开场快剪蒙太奇（即使 plan.json 已声明开启）")
     p_ren.add_argument("--montage-sec", type=float, default=None, help="可选：开场快剪蒙太奇目标总时长（秒，默认 6.0）")
 
-    p_rmx = sub.add_parser("remux-audio", help="1 秒无损换音轨（-c:v copy 零重渲画面）")
+    p_rmx = sub.add_parser("remux-audio", help="1 秒无损换音轨（-c:v copy 零重渲画面；补 BGM 须传 --voice+--events，整轨替换须显式 --replace-full-track）")
     p_rmx.add_argument("--video", required=True, help="已有成片 MP4")
     p_rmx.add_argument("--out", required=True, help="换轨后输出 MP4")
-    p_rmx.add_argument("--voice", default=None, help="人声 WAV（与 --events 配合重混音）")
+    p_rmx.add_argument("--voice", default=None, help="人声 WAV（与 --events 配合重混音，可选叠加 --bgm 补床）")
     p_rmx.add_argument("--events", default=None, help="SFX events.json")
     p_rmx.add_argument("--bgm", default=None, help="新配乐文件路径")
+    p_rmx.add_argument("--replace-full-track", action="store_true", help="显式确认整轨替换原音频（仅用于无旁白纯配乐片，不保留原人声）")
 
     p_cov = sub.add_parser("cover", help="生成 3:4 独立视频封面（1080×1440，纯色大字、零字幕条、零小人、上短下长）")
     p_cov.add_argument("--spec", required=True, help="封面配置 JSON 路径")

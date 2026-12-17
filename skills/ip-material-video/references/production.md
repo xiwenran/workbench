@@ -49,11 +49,11 @@
 3. **晚触发落稳抽帧与切页防遮**
    - `stills_sheet.py` 自动按 `max(62%, max_trigger + 0.32s)` 抽取核心落稳帧，确保晚触发元素 100% 进碰撞门禁；若首词触发在开拍 `local < 0.15s`，切页优先避开强遮罩 `iris-open` / `zoom-through`。
 
-## 4. 音画同步、BGM 退让与三级响度 SFX
+## 4. 音画同步、皮肤派生 SFX 与按需 BGM
 
 - **离线词级对齐**：统一走 `build_video.py prep --audio narration.mp3 --out-dir ./video`（优先复用本机 `mlx-whisper` 缓存生成 `words.json` 与精简 `sentences.txt`）。
-- **固定混音脚本（禁止手编 SFX 振幅）**：统一调用 `scripts/sfx_mixer.py`（锁定 10 类拟真 SFX ＋ ±6% 音高微变化 ＋ 三级轻柔响度 `t1: -24dB / t2: -20dB / t3: -19dB` ＋ FFmpeg `sidechaincompress` 随人声自动退让 `-17dB ~ -19dB`）。
-- **默认柔和配乐**：有旁白模式优先读取 `~/Library/Application Support/融景/music` 中用户曲目；目录为空时默认使用 `assets/narrative-reference/audio/music.wav`；换配乐用 `build_video.py remux-audio` 1 秒无损换轨。
+- **皮肤派生音色 ＋ 现场安全生成（禁止手编 SFX 振幅）**：统一调用 `scripts/sfx_mixer.py`（从唯一真源 `assets/skins/skins.json` 的 `sfxProfile` 自动派生 7 套差异化材质音色 ＋ 14 类语义动作 ＋ 拍点 3 变体 ＋ 三级克制响度 `t1 / t2 / t3`）；遇到特殊镜头需定制拟音时，用 `scripts/sfx_forge.py`（命名底模＋3 个安全钳位旋钮）现场生成到 `./video/custom_sfx/<名>.wav` 并在拍内显式引用 `custom:<名>`，缺件由 `validate_sfx_events()` 硬拦截（`--skip-lint` 不可绕过）。
+- **默认纯配音 ＋ 音效（停用未核许可兜底 BGM）**：有旁白模式默认不垫 BGM，仅当显式传入 `--bgm <曲目>` 时启用第三轨与 FFmpeg `sidechaincompress` 自动退让；无旁白纯视觉模式必须显式传入 `--bgm`；事后给成片补加/更换 BGM 走 `build_video.py remux-audio --video ... --voice ... --events ... --bgm ...` 1 秒无损换轨（禁止只传 `--bgm` 抹掉人声）。
 
 ## 5. 按素材分流渲染、先 1 后 N 与交付归档
 

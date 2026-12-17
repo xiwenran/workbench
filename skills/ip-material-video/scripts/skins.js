@@ -139,7 +139,16 @@
       "annotationsDefault": true,
       "mascotBubbleBg": "#165DFF",
       "mascotBubbleText": "#FFFFFF",
-      "propDarkSurface": "#161C29"
+      "propDarkSurface": "#161C29",
+      "sfxProfile": {
+        "id": "glass-clean",
+        "label": "清透玻璃",
+        "timbre": "glass",
+        "pitchMul": 1.04,
+        "brightness": 0.72,
+        "noiseMix": 0.22,
+        "decayMul": 0.95
+      }
     },
     "warm-cream": {
       "id": "warm-cream",
@@ -169,7 +178,16 @@
       "annotationsDefault": true,
       "mascotBubbleBg": "#D9531E",
       "mascotBubbleText": "#FFFFFF",
-      "propDarkSurface": "#231C18"
+      "propDarkSurface": "#231C18",
+      "sfxProfile": {
+        "id": "warm-paper",
+        "label": "暖纸实体",
+        "timbre": "warm",
+        "pitchMul": 0.9,
+        "brightness": 0.42,
+        "noiseMix": 0.34,
+        "decayMul": 1.08
+      }
     },
     "alert-red": {
       "id": "alert-red",
@@ -199,7 +217,16 @@
       "annotationsDefault": true,
       "mascotBubbleBg": "#E11D48",
       "mascotBubbleText": "#FFFFFF",
-      "propDarkSurface": "#1B1D23"
+      "propDarkSurface": "#1B1D23",
+      "sfxProfile": {
+        "id": "crisp-snap",
+        "label": "锐利机械",
+        "timbre": "crisp",
+        "pitchMul": 1.06,
+        "brightness": 0.8,
+        "noiseMix": 0.32,
+        "decayMul": 0.82
+      }
     },
     "soft-violet": {
       "id": "soft-violet",
@@ -229,7 +256,16 @@
       "annotationsDefault": true,
       "mascotBubbleBg": "#6D28D9",
       "mascotBubbleText": "#FFFFFF",
-      "propDarkSurface": "#1C1829"
+      "propDarkSurface": "#1C1829",
+      "sfxProfile": {
+        "id": "velvet-lo",
+        "label": "丝绒电钢",
+        "timbre": "velvet",
+        "pitchMul": 0.94,
+        "brightness": 0.52,
+        "noiseMix": 0.18,
+        "decayMul": 1.18
+      }
     },
     "coral-pop": {
       "id": "coral-pop",
@@ -259,7 +295,16 @@
       "annotationsDefault": true,
       "mascotBubbleBg": "#E84C3D",
       "mascotBubbleText": "#FFFFFF",
-      "propDarkSurface": "#231D1B"
+      "propDarkSurface": "#231D1B",
+      "sfxProfile": {
+        "id": "pop-bounce",
+        "label": "轻快弹跳",
+        "timbre": "pop",
+        "pitchMul": 1.12,
+        "brightness": 0.76,
+        "noiseMix": 0.2,
+        "decayMul": 0.9
+      }
     },
     "mono-minimal": {
       "id": "mono-minimal",
@@ -289,7 +334,16 @@
       "annotationsDefault": false,
       "mascotBubbleBg": "#1D1D1F",
       "mascotBubbleText": "#FFFFFF",
-      "propDarkSurface": "#1D1D1F"
+      "propDarkSurface": "#1D1D1F",
+      "sfxProfile": {
+        "id": "wood-minimal",
+        "label": "极简木质",
+        "timbre": "wood",
+        "pitchMul": 0.96,
+        "brightness": 0.48,
+        "noiseMix": 0.16,
+        "decayMul": 0.88
+      }
     },
     "cyber-bento": {
       "id": "cyber-bento",
@@ -320,7 +374,16 @@
       "annotationsDefault": true,
       "mascotBubbleBg": "#0F766E",
       "mascotBubbleText": "#F0FDFA",
-      "propDarkSurface": "#11161D"
+      "propDarkSurface": "#11161D",
+      "sfxProfile": {
+        "id": "cyber-fm",
+        "label": "赛博合成",
+        "timbre": "cyber",
+        "pitchMul": 1.0,
+        "brightness": 0.84,
+        "noiseMix": 0.28,
+        "decayMul": 0.92
+      }
     }
   }
 };
