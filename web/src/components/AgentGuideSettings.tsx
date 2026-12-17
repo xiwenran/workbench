@@ -59,29 +59,11 @@ export interface AgentGuideSnapshot {
   masterPrompt: string;
 }
 
-export interface AgentBundleExportReceipt {
-  ok: boolean;
-  fileName: string;
-  path: string;
-  skillCount: number;
-  fileCount: number;
-  sizeBytes: number;
-  sanitized: boolean;
-}
-
 export const agentGuideApi = {
   snapshot: () => requestJson<AgentGuideSnapshot>("GET", "/api/agent-guide/snapshot"),
-  exportBundle: () => requestJson<AgentBundleExportReceipt>("POST", "/api/agent-guide/export-bundle", {}),
-  reveal: (input: { kind: "skill" | "bundle"; skillId?: string; bundleName?: string }) =>
+  reveal: (input: { kind: "skill"; skillId: string }) =>
     requestJson<{ ok: boolean; path: string }>("POST", "/api/agent-guide/reveal", input),
 };
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${bytes} B`;
-}
 
 export function AgentGuideSettings({
   client = agentGuideApi,
@@ -92,8 +74,6 @@ export function AgentGuideSettings({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [copiedKey, setCopiedKey] = useState("");
-  const [exporting, setExporting] = useState(false);
-  const [exportReceipt, setExportReceipt] = useState<AgentBundleExportReceipt | null>(null);
   const [viewingSkill, setViewingSkill] = useState<AgentSkillEntry | null>(null);
 
   async function loadSnapshot() {
@@ -125,24 +105,10 @@ export function AgentGuideSettings({
     });
   }
 
-  async function handleExportBundle() {
-    if (exporting) return;
-    setExporting(true);
+  async function handleReveal(skillId: string) {
     setError("");
     try {
-      const receipt = await client.exportBundle();
-      setExportReceipt(receipt);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "导出脱敏分享包失败");
-    } finally {
-      setExporting(false);
-    }
-  }
-
-  async function handleReveal(input: { kind: "skill" | "bundle"; skillId?: string; bundleName?: string }) {
-    setError("");
-    try {
-      await client.reveal(input);
+      await client.reveal({ kind: "skill", skillId });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "无法在系统文件管理器中打开");
     }
@@ -150,7 +116,7 @@ export function AgentGuideSettings({
 
   if (loading && !snapshot) {
     return (
-      <SettingsCard title="外部 Agent 接入" description="正在检测工作台随包技能与运行环境…">
+      <SettingsCard title="接入外部 AI 工具" description="正在检查内置能力与运行环境…">
         <p className="agent-guide__muted">读取中…</p>
       </SettingsCard>
     );
@@ -164,19 +130,25 @@ export function AgentGuideSettings({
         </p>
       )}
 
-      <SettingsCard title="外部 Agent 接入与分享">
-        <SettingsStatus
-          tone={
-            snapshot && snapshot.readyCount === snapshot.totalCount
-              ? "ok"
-              : snapshot
-                ? "warn"
-                : "off"
-          }
-        >
-          {snapshot ? `${snapshot.readyCount}/${snapshot.totalCount} 项已就绪` : "未检测"}
-          {snapshot?.platformNote ? ` · ${snapshot.platformNote}` : ""}
-        </SettingsStatus>
+      <SettingsCard title="接入外部 AI 工具">
+        <div className="agent-guide__status-row">
+          <SettingsStatus
+            tone={
+              snapshot && snapshot.readyCount === snapshot.totalCount
+                ? "ok"
+                : snapshot
+                  ? "warn"
+                  : "off"
+            }
+          >
+            {snapshot ? `${snapshot.readyCount}/${snapshot.totalCount} 项能力已就绪` : "未检测"}
+            {snapshot?.platformNote ? ` · ${snapshot.platformNote}` : ""}
+          </SettingsStatus>
+        </div>
+
+        <p className="agent-guide__tip">
+          工作台已内置全部 6 项业务能力。点击「复制接入指引」发送给外部 AI 工具，即可自动完成路径识别与能力接入；如需单独接入百度网盘，可直接复制下方服务配置。
+        </p>
 
         <div className="agent-guide__hero-actions">
           <button
@@ -185,7 +157,7 @@ export function AgentGuideSettings({
             disabled={!snapshot}
             onClick={() => snapshot && copyText("master", snapshot.masterPrompt)}
           >
-            {copiedKey === "master" ? "已复制完整接入提示词" : "复制完整接入提示词"}
+            {copiedKey === "master" ? "已复制接入指引" : "复制接入指引"}
           </button>
           <button
             type="button"
@@ -193,15 +165,7 @@ export function AgentGuideSettings({
             disabled={!snapshot}
             onClick={() => snapshot && copyText("mcp", snapshot.mcpConfigJson)}
           >
-            {copiedKey === "mcp" ? "已复制网盘 MCP 配置" : "复制网盘 MCP 配置"}
-          </button>
-          <button
-            type="button"
-            className="agent-guide__btn"
-            disabled={!snapshot || exporting}
-            onClick={() => void handleExportBundle()}
-          >
-            {exporting ? "正在脱敏打包…" : "导出脱敏分享包"}
+            {copiedKey === "mcp" ? "已复制网盘配置" : "复制网盘配置"}
           </button>
           <button
             type="button"
@@ -209,39 +173,19 @@ export function AgentGuideSettings({
             disabled={loading}
             onClick={() => void loadSnapshot()}
           >
-            {loading ? "检测中…" : "重新体检"}
+            {loading ? "检查中…" : "重新检查"}
           </button>
         </div>
 
-        <p className="agent-guide__tip">
-          推荐用法：点击「复制完整接入提示词」粘贴发给对方或你自己的 Agent，提示词已自动填入当前电脑的应用路径、随包 Node 与百度网盘 MCP 配置；如需发给同事，点「导出脱敏分享包」配合工作台安装包一起发送。
-        </p>
-
-        {exportReceipt && (
-          <div className="agent-guide__receipt" role="status">
-            <div className="agent-guide__receipt-main">
-              <strong>已导出脱敏分享包：{exportReceipt.fileName}</strong>
-              <span>
-                含 {exportReceipt.skillCount} 项技能、{exportReceipt.fileCount} 个文件（{formatBytes(exportReceipt.sizeBytes)}），已通过个人路径与密钥脱敏检查。
-              </span>
-            </div>
-            <button
-              type="button"
-              className="agent-guide__btn agent-guide__btn--sm"
-              onClick={() => void handleReveal({ kind: "bundle", bundleName: exportReceipt.fileName })}
-            >
-              在访达中显示
-            </button>
-          </div>
-        )}
-
         {snapshot && snapshot.doctor.length > 0 && (
-          <div className="agent-guide__doctor" aria-label="运行环境体检">
+          <div className="agent-guide__doctor" aria-label="运行环境检查">
             {snapshot.doctor.map(item => (
               <div key={item.id} className="agent-guide__doctor-item" title={item.detail}>
                 <i className={`agent-guide__dot ${item.ok ? "agent-guide__dot--ok" : "agent-guide__dot--muted"}`} />
                 <span className="agent-guide__doctor-label">{item.label}</span>
-                <span className="agent-guide__doctor-state">{item.ok ? "正常" : "待配置"}</span>
+                <span className={`agent-guide__doctor-state${item.ok ? " is-ok" : ""}`}>
+                  {item.ok ? "正常" : "待配置"}
+                </span>
               </div>
             ))}
           </div>
@@ -249,17 +193,17 @@ export function AgentGuideSettings({
       </SettingsCard>
 
       {snapshot && (
-        <SettingsCard title="百度网盘官方 MCP 配置">
+        <SettingsCard title="百度网盘服务配置">
           <div className="agent-guide__card-bar">
             <span className="agent-guide__muted">
-              复用工作台已登录的百度网盘授权，复制到 Claude Code / Codex / Cursor 的 MCP 配置文件即可启用。
+              复用工作台已授权的百度网盘账号，无需重复填写密钥；添加到外部 AI 工具的服务配置中即可启用。
             </span>
             <button
               type="button"
               className="agent-guide__btn agent-guide__btn--sm"
               onClick={() => copyText("mcp-card", snapshot.mcpConfigJson)}
             >
-              {copiedKey === "mcp-card" ? "已复制" : "复制 JSON"}
+              {copiedKey === "mcp-card" ? "已复制" : "复制配置"}
             </button>
           </div>
           <pre className="agent-guide__code">{snapshot.mcpConfigJson}</pre>
@@ -267,9 +211,9 @@ export function AgentGuideSettings({
       )}
 
       {snapshot && (
-        <SettingsCard title={`内置业务技能清单（${snapshot.skills.length} 项）`}>
+        <SettingsCard title={`内置业务能力（${snapshot.skills.length} 项）`}>
           <p className="agent-guide__sub-lead">
-            所有技能均随正式版工作台打包内置，支持按单项复制接入指引、查看完整说明文档或在访达定位源文件。
+            所有能力均随正式版工作台打包内置，支持按单项复制接入指引、查看说明或在文件管理器中打开目录。
           </p>
           <div className="agent-guide__skills">
             {snapshot.skills.map(skill => (
@@ -278,9 +222,8 @@ export function AgentGuideSettings({
                   <div className="agent-guide__skill-title">
                     <span className="agent-guide__cat">{skill.category}</span>
                     <strong>{skill.name}</strong>
-                    <code className="agent-guide__id">{skill.id}</code>
                   </div>
-                  <span className="agent-guide__skill-status">
+                  <span className={`agent-guide__skill-status${skill.ready ? " is-ready" : ""}`}>
                     <i className={`agent-guide__dot ${skill.ready ? "agent-guide__dot--ok" : "agent-guide__dot--warn"}`} />
                     {skill.readyLabel}
                   </span>
@@ -304,15 +247,15 @@ export function AgentGuideSettings({
                   </button>
                   <button
                     type="button"
-                    className="agent-guide__btn agent-guide__btn--sm"
+                    className="agent-guide__btn agent-guide__btn--sm agent-guide__btn--ghost"
                     onClick={() => setViewingSkill(skill)}
                   >
                     查看说明
                   </button>
                   <button
                     type="button"
-                    className="agent-guide__btn agent-guide__btn--sm"
-                    onClick={() => void handleReveal({ kind: "skill", skillId: skill.id })}
+                    className="agent-guide__btn agent-guide__btn--sm agent-guide__btn--ghost"
+                    onClick={() => void handleReveal(skill.id)}
                   >
                     打开目录
                   </button>
@@ -325,14 +268,13 @@ export function AgentGuideSettings({
 
       {viewingSkill && (
         <WorkbenchModal
-          open
-          title={`${viewingSkill.name}（${viewingSkill.id}）`}
+          label={viewingSkill.name}
           onClose={() => setViewingSkill(null)}
         >
           <div className="agent-guide__modal">
             <div className="agent-guide__modal-block">
               <div className="agent-guide__modal-head">
-                <strong>10 秒只读验通命令</strong>
+                <strong>快速校验命令</strong>
                 <button
                   type="button"
                   className="agent-guide__btn agent-guide__btn--sm"
@@ -345,7 +287,7 @@ export function AgentGuideSettings({
             </div>
             <div className="agent-guide__modal-block">
               <div className="agent-guide__modal-head">
-                <strong>SKILL.md 原文</strong>
+                <strong>能力说明文档</strong>
                 <button
                   type="button"
                   className="agent-guide__btn agent-guide__btn--sm"
@@ -355,7 +297,7 @@ export function AgentGuideSettings({
                 </button>
               </div>
               <pre className="agent-guide__doc">
-                {viewingSkill.markdown || "当前环境尚未打包该技能文档。"}
+                {viewingSkill.markdown || "当前环境尚未包含该能力说明文档。"}
               </pre>
             </div>
           </div>

@@ -44,7 +44,7 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "rongjing", name: "合成与排期", desc: "合成默认值、模板与扫描间隔" },
   { id: "computer", name: "电脑操作", desc: "允许 AI 操作本机应用" },
   { id: "browser", name: "浏览器操作", desc: "连接 Chrome 中选定的网页" },
-  { id: "agent", name: "Agent 接入", desc: "6 项技能指引、MCP 与分享包" },
+  { id: "agent", name: "Agent 接入", desc: "外部 AI 指引与内置能力" },
   { id: "about", name: "关于工作台", desc: "名称、保存位置与版本" },
 ];
 

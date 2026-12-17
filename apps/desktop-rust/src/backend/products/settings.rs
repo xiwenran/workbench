@@ -252,7 +252,7 @@ pub(super) fn qianfan_binding(app: &Path) -> Result<[String; 3], String> {
     ])
 }
 
-pub(super) fn netdisk_profile(app: &Path) -> Result<netdisk::Profile, String> {
+pub(in crate::backend) fn netdisk_profile(app: &Path) -> Result<netdisk::Profile, String> {
     let (config, vault) = read_current(app)?;
     let [token, upload, feishu] = read_secrets(vault.as_ref().map(Option::as_ref));
     let url = config["mcp"]["url"]

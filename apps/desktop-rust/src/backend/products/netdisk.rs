@@ -15,13 +15,13 @@ const FILES: &str = "file_list";
 pub(super) const SHARE: &str = "file_sharelink_set";
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct Profile {
+pub(in crate::backend) struct Profile {
     pub(super) url: String,
     pub(super) secrets: [Option<String>; 3],
 }
 
 impl Profile {
-    pub(super) fn token(&self) -> Result<&str, String> {
+    pub(in crate::backend) fn token(&self) -> Result<&str, String> {
         if self.url != format!("{ORIGIN}/sse") {
             return Err("请先保存百度网盘官方资料连接地址".into());
         }

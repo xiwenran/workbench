@@ -6,7 +6,7 @@ import { AgentGuideSettings, type AgentGuideSnapshot } from "./AgentGuideSetting
 
 const SAMPLE_SNAPSHOT: AgentGuideSnapshot = {
   platform: "macos",
-  platformNote: "当前为 macOS 环境，全部 6 项小红书业务技能均已内置随包。",
+  platformNote: "当前为 macOS 环境，全部 6 项业务能力均已内置",
   readyCount: 5,
   totalCount: 6,
   paths: {
@@ -19,8 +19,9 @@ const SAMPLE_SNAPSHOT: AgentGuideSnapshot = {
   },
   mcpConfigJson: '{\n  "mcpServers": {\n    "workbench_baidu_netdisk": {}\n  }\n}',
   doctor: [
-    { id: "workbench-socket", label: "工作台受控本机通道", ok: true, detail: "ok" },
-    { id: "yizhuan-cli", label: "易撰 CLI（选题采集）", ok: false, detail: "missing" },
+    { id: "workbench-socket", label: "工作台运行状态", ok: true, detail: "工作台正在运行" },
+    { id: "baidu-netdisk", label: "百度网盘授权", ok: true, detail: "已完成授权" },
+    { id: "yizhuan-cli", label: "选题采集工具", ok: false, detail: "未检测到采集工具" },
   ],
   skills: [
     {
@@ -28,36 +29,36 @@ const SAMPLE_SNAPSHOT: AgentGuideSnapshot = {
       name: "千帆商品上传",
       category: "商品与店铺",
       summary: "创建草稿与批量上传规格。",
-      platformSupport: "macOS / Windows",
+      platformSupport: "支持 macOS / Windows",
       ready: true,
       readyLabel: "已就绪",
       missingHints: [],
       skillDir: "/Applications/工作台.app/Contents/Resources/product-workspace/skills/xiaohongshu-product-upload",
       skillFile: "/Applications/工作台.app/Contents/Resources/product-workspace/skills/xiaohongshu-product-upload/SKILL.md",
       verifyCommand: "python3 upload.py doctor",
-      agentPrompt: "接入千帆商品上传提示词",
+      agentPrompt: "接入千帆商品上传指引",
       markdown: "# 千帆商品上传\n通用流程",
     },
     {
       id: "topic-radar",
-      name: "选题监控数据同步与检索",
+      name: "选题监控",
       category: "运营数据",
       summary: "多赛道采集与本地检索。",
-      platformSupport: "macOS / Linux",
+      platformSupport: "支持 macOS / Linux",
       ready: false,
-      readyLabel: "待补齐前置条件",
-      missingHints: ["未检测到 yizhuan"],
+      readyLabel: "待配置",
+      missingHints: ["未检测到选题采集工具"],
       skillDir: "/Applications/工作台.app/Contents/Resources/agent-skills/topic-radar",
       skillFile: "/Applications/工作台.app/Contents/Resources/agent-skills/topic-radar/SKILL.md",
       verifyCommand: "python3 yizhuan_radar_sync.py doctor",
-      agentPrompt: "接入选题监控提示词",
+      agentPrompt: "接入选题监控指引",
       markdown: "# 选题监控\n通用流程",
     },
   ],
-  masterPrompt: "完整 6 项技能接入提示词",
+  masterPrompt: "完整 6 项能力接入指引",
 };
 
-test("AgentGuideSettings 渲染体检、复制接入提示词、导出脱敏分享包与弹窗查看 SKILL.md", async () => {
+test("AgentGuideSettings 渲染体检、复制接入指引、查看说明与打开目录，且不再包含导出分享包入口", async () => {
   const { window } = parseHTML("<!doctype html><html><body><div id='root'></div></body></html>");
   const copied: string[] = [];
   Object.assign(globalThis, {
@@ -74,23 +75,10 @@ test("AgentGuideSettings 渲染体检、复制接入提示词、导出脱敏分�
   });
 
   const { createRoot } = await import("react-dom/client");
-  let exported = 0;
   const revealed: unknown[] = [];
   const client = {
     snapshot: async () => SAMPLE_SNAPSHOT,
-    exportBundle: async () => {
-      exported += 1;
-      return {
-        ok: true,
-        fileName: "工作台-Agent技能分享包-20261217-034500.zip",
-        path: "/tmp/工作台-Agent技能分享包-20261217-034500.zip",
-        skillCount: 6,
-        fileCount: 18,
-        sizeBytes: 42_000,
-        sanitized: true,
-      };
-    },
-    reveal: async (input: { kind: "skill" | "bundle"; skillId?: string; bundleName?: string }) => {
+    reveal: async (input: { kind: "skill"; skillId: string }) => {
       revealed.push(input);
       return { ok: true, path: "/tmp/opened" };
     },
@@ -102,24 +90,25 @@ test("AgentGuideSettings 渲染体检、复制接入提示词、导出脱敏分�
     root.render(React.createElement(AgentGuideSettings, { client }));
   });
 
-  assert.match(host.textContent ?? "", /5\/6 项已就绪/);
-  assert.match(host.textContent ?? "", /千帆商品上传/);
-  assert.match(host.textContent ?? "", /选题监控数据同步与检索/);
+  const text = host.textContent ?? "";
+  assert.match(text, /5\/6 项能力已就绪/);
+  assert.match(text, /百度网盘授权/);
+  assert.match(text, /千帆商品上传/);
+  assert.match(text, /选题监控/);
+  assert.doesNotMatch(text, /导出脱敏分享包|脱敏|Claude Code|Codex|Cursor/);
 
   const buttons = [...host.querySelectorAll("button")];
-  const copyMaster = buttons.find(b => b.textContent?.includes("复制完整接入提示词"))!;
+  const copyMaster = buttons.find(b => b.textContent?.trim() === "复制接入指引")!;
   await act(async () => { copyMaster.click(); });
-  assert.equal(copied[0], "完整 6 项技能接入提示词");
-
-  const exportBtn = buttons.find(b => b.textContent?.includes("导出脱敏分享包"))!;
-  await act(async () => { exportBtn.click(); });
-  assert.equal(exported, 1);
-  assert.match(host.textContent ?? "", /工作台-Agent技能分享包-20261217-034500\.zip/);
+  assert.equal(copied[0], "完整 6 项能力接入指引");
 
   const viewBtn = [...host.querySelectorAll("button")].find(b => b.textContent === "查看说明")!;
   await act(async () => { viewBtn.click(); });
-  assert.match(window.document.body.textContent ?? "", /10 秒只读验通命令/);
-  assert.match(window.document.body.textContent ?? "", /# 千帆商品上传/);
+  const dialog = window.document.querySelector('[role="dialog"]')!;
+  assert.ok(dialog);
+  assert.match(dialog.textContent ?? "", /千帆商品上传/);
+  assert.match(dialog.textContent ?? "", /快速校验命令/);
+  assert.match(dialog.textContent ?? "", /# 千帆商品上传/);
 
   const openDirBtn = [...host.querySelectorAll("button")].find(b => b.textContent === "打开目录")!;
   await act(async () => { openDirBtn.click(); });

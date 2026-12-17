@@ -38,10 +38,12 @@ function WorkRow({
   work,
   platformLabel,
   showTopic = false,
+  rank,
 }: {
   work: TopicRadarWork;
   platformLabel: (id: string) => string;
   showTopic?: boolean;
+  rank?: number;
 }) {
   const [copied, setCopied] = useState(false);
   const metrics = work.metrics ?? {};
@@ -62,33 +64,40 @@ function WorkRow({
 
   return (
     <div
-      className={`topic-radar__work${work.url ? ' is-clickable' : ''}`}
+      className={`topic-radar__work${work.url ? ' is-clickable' : ''}${rank ? ' has-rank' : ''}`}
       onClick={() => {
         if (work.url) openExternalUrl(work.url);
       }}
     >
-      <span className="topic-radar__plat-tag">{platformLabel(work.platform)}</span>
+      {rank !== undefined && (
+        <span className={`topic-radar__rank${rank <= 3 ? ' is-top' : ''}`}>
+          {rank}
+        </span>
+      )}
       <div className="topic-radar__work-main">
-        {work.url ? (
-          <a
-            className="topic-radar__work-title"
-            href={work.url}
-            target="_blank"
-            rel="noreferrer"
-            title={work.title}
-            onClick={event => {
-              event.preventDefault();
-              event.stopPropagation();
-              openExternalUrl(work.url!);
-            }}
-          >
-            {work.title}
-          </a>
-        ) : (
-          <span className="topic-radar__work-title" title={work.title}>
-            {work.title}
-          </span>
-        )}
+        <div className="topic-radar__work-head">
+          <span className="topic-radar__plat-tag">{platformLabel(work.platform)}</span>
+          {work.url ? (
+            <a
+              className="topic-radar__work-title"
+              href={work.url}
+              target="_blank"
+              rel="noreferrer"
+              title={work.title}
+              onClick={event => {
+                event.preventDefault();
+                event.stopPropagation();
+                openExternalUrl(work.url!);
+              }}
+            >
+              {work.title}
+            </a>
+          ) : (
+            <span className="topic-radar__work-title" title={work.title}>
+              {work.title}
+            </span>
+          )}
+        </div>
         <div className="topic-radar__work-sub">
           <span className="topic-radar__work-author">{work.author || '未知作者'}</span>
           {showTopic && work.topic && <span className="topic-radar__topic-pill">{work.topic}</span>}
@@ -278,7 +287,7 @@ function TopicRadarWorksModal({
 
         <div className="topic-radar-modal__list">
           {loading ? (
-            <div className="topic-radar__panel-meta">正在读取全量作品…</div>
+            <div className="topic-radar__empty-inline">正在读取全量作品…</div>
           ) : items.length ? (
             <div className="topic-radar__works">
               {items.map(work => (
@@ -291,7 +300,7 @@ function TopicRadarWorksModal({
               ))}
             </div>
           ) : (
-            <div className="topic-radar__panel-meta">当前筛选条件下没有匹配的作品。</div>
+            <div className="topic-radar__empty-inline">当前筛选条件下没有匹配的作品。</div>
           )}
         </div>
 
@@ -409,31 +418,35 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
 
   if (loading) {
     return (
-      <div className="topic-radar">
-        <div className="topic-radar__empty">正在读取选题监控数据…</div>
+      <div className="topic-radar-page">
+        <div className="topic-radar">
+          <div className="topic-radar__empty">正在读取选题监控数据…</div>
+        </div>
       </div>
     );
   }
 
   if (!dashboard || !activeTrack) {
     return (
-      <div className="topic-radar">
-        {error && <p className="topic-radar__error" role="alert">{error}</p>}
-        <div className="topic-radar__empty">
-          <strong>暂无选题监控聚合数据</strong>
-          <span>
-            未检测到本地看板文件（{snapshot?.dataDir ?? '选题监控/aggregated-dashboard.json'}）。
-            {snapshot?.scriptAvailable ? '可点击下方按钮立即拉取一轮双赛道数据。' : '请先确认易撰同步脚本已就位。'}
-          </span>
-          <div>
-            <button
-              type="button"
-              className="topic-radar__btn topic-radar__btn--primary"
-              disabled={refreshing || snapshot?.scriptAvailable === false}
-              onClick={() => void handleRefresh()}
-            >
-              {refreshing ? '正在采集…' : '立即采集'}
-            </button>
+      <div className="topic-radar-page">
+        <div className="topic-radar">
+          {error && <p className="topic-radar__error" role="alert">{error}</p>}
+          <div className="topic-radar__empty">
+            <strong>暂无选题监控数据</strong>
+            <span>
+              未检测到本地看板文件（{snapshot?.dataDir ?? '选题监控/aggregated-dashboard.json'}）。
+              {snapshot?.scriptAvailable ? '可点击下方按钮立即拉取一轮双赛道数据。' : '请先确认选题采集工具已就绪。'}
+            </span>
+            <div className="topic-radar__empty-actions">
+              <button
+                type="button"
+                className="topic-radar__btn topic-radar__btn--primary"
+                disabled={refreshing || snapshot?.scriptAvailable === false}
+                onClick={() => void handleRefresh()}
+              >
+                {refreshing ? '正在采集…' : '立即采集'}
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -443,7 +456,8 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
   const runState = snapshot?.runState ?? dashboard.runStatus ?? {};
   const runErrors = runState.errors ?? [];
   const zeroPlatforms = runState.zero_platforms ?? [];
-  const hasIssue = runState.status !== 'ok' || runErrors.length > 0 || zeroPlatforms.length > 0;
+  const issueCount = runErrors.length + zeroPlatforms.length;
+  const hasIssue = runState.status !== 'ok' || issueCount > 0;
   const scheduleText = snapshot?.schedule?.label ?? '未配置定时采集';
   const updatedText = dashboard.updatedAt || formatPublishedDate(runState.last_run_at) || '未知时间';
 
@@ -459,11 +473,12 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
   const currentTopicGroup = sortedTopics.find(item => item.topic === selectedTopic) ?? null;
   const drilldownWorks = (currentTopicGroup?.representatives ?? [])
     .filter(work => platform === 'all' || work.platform === platform)
-    .slice(0, 4);
+    .slice(0, 5);
 
   const cadence = activeTrack.cadence ?? [];
   const cadenceMax = Math.max(1, ...cadence.map(item => item.count));
   const cadenceTotal = cadence.reduce((sum, item) => sum + item.count, 0);
+  const cadenceAvg = cadence.length ? Math.round(cadenceTotal / cadence.length) : 0;
 
   const top5 = (activeTrack.top5 ?? []).filter(
     work => platform === 'all' || work.platform === platform,
@@ -471,309 +486,348 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
   const hotItems = snapshot?.hotTopics?.items ?? [];
 
   return (
-    <div className="topic-radar">
-      {error && <p className="topic-radar__error" role="alert">{error}</p>}
+    <div className="topic-radar-page">
+      <div className="topic-radar">
+        {error && <p className="topic-radar__error" role="alert">{error}</p>}
 
-      <div className="topic-radar__toolbar">
-        <div className="topic-radar__controls">
-          <div className="topic-radar__seg" role="tablist" aria-label="赛道切换">
-            {trackEntries.map(([id, track]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={id === trackId}
-                className={id === trackId ? 'is-active' : ''}
-                onClick={() => {
-                  setTrackId(id);
-                  setPlatform('all');
-                  setSelectedTopic(null);
-                }}
-              >
-                {track.label}
-              </button>
-            ))}
-          </div>
-
-          <span className="topic-radar__divider" aria-hidden="true" />
-
-          <div className="topic-radar__chips" role="group" aria-label="平台筛选">
-            {['all', ...trackPlatforms].map(item => (
-              <button
-                key={item}
-                type="button"
-                className={`topic-radar__chip${platform === item ? ' is-active' : ''}`}
-                aria-pressed={platform === item}
-                onClick={() => setPlatform(item)}
-              >
-                {item === 'all' ? '全部平台' : platformLabel(item)}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="topic-radar__actions">
-          <button
-            type="button"
-            className={`topic-radar__status${hasIssue ? ' is-clickable' : ''}`}
-            aria-expanded={hasIssue ? errorsExpanded : undefined}
-            onClick={() => {
-              if (hasIssue) setErrorsExpanded(open => !open);
-            }}
-          >
-            <i
-              className={`topic-radar__dot ${
-                refreshing
-                  ? 'topic-radar__dot--busy'
-                  : hasIssue
-                    ? 'topic-radar__dot--warn'
-                    : 'topic-radar__dot--ok'
-              }`}
-            />
-            <span>
-              {refreshing
-                ? '正在更新双赛道数据…'
-                : hasIssue
-                  ? `上次更新 ${updatedText} · 含 ${runErrors.length + zeroPlatforms.length} 项异常 · ${scheduleText}`
-                  : `上次更新 ${updatedText} · 健康 · ${scheduleText}`}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            className="topic-radar__btn"
-            onClick={() => setModalScope({ topic: null })}
-          >
-            查看全部作品
-          </button>
-
-          <button
-            type="button"
-            className="topic-radar__btn topic-radar__btn--primary"
-            disabled={refreshing || snapshot?.scriptAvailable === false}
-            onClick={() => void handleRefresh()}
-          >
-            {refreshing ? '采集中…' : '立即刷新'}
-          </button>
-        </div>
-      </div>
-
-      {hasIssue && errorsExpanded && (
-        <div className="topic-radar__alert" role="status">
-          <strong>最近一轮抓数存在异常（已保留其余平台正常落盘结果）：</strong>
-          <ul>
-            {zeroPlatforms.map(item => (
-              <li key={`zero:${item}`}>空返回平台：{item}</li>
-            ))}
-            {runErrors.map((item, idx) => (
-              <li key={`err:${idx}`}>{item}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      <section className="topic-radar__kpis" aria-label="选题概览指标">
-        <div className="topic-radar__kpi">
-          <span className="topic-radar__kpi-label">累计入库作品</span>
-          <strong className="topic-radar__kpi-value">{integer(kpi.totalWorks)}</strong>
-          <span className="topic-radar__kpi-sub">{platformSummary || '暂无平台分布'}</span>
-        </div>
-        <div className="topic-radar__kpi">
-          <span className="topic-radar__kpi-label">覆盖作者数</span>
-          <strong className="topic-radar__kpi-value">{integer(kpi.monitoredAuthors)}</strong>
-          <span className="topic-radar__kpi-sub">已去噪有效样本</span>
-        </div>
-        <div className="topic-radar__kpi">
-          <span className="topic-radar__kpi-label">近 7 天新增</span>
-          <strong className="topic-radar__kpi-value">{integer(kpi.recent7dWorks)}</strong>
-          <span className="topic-radar__kpi-sub">本轮调用 {integer(runState.api_calls ?? 0)} 次</span>
-        </div>
-        <div className="topic-radar__kpi">
-          <span className="topic-radar__kpi-label">互动中位数</span>
-          <strong className="topic-radar__kpi-value">{integer(kpi.medianInteraction)}</strong>
-          <span className="topic-radar__kpi-sub">
-            本轮过滤噪音 {integer(runState.filtered_noise_count ?? 0)} 篇
-          </span>
-        </div>
-      </section>
-
-      <section className="topic-radar__panel">
-        <div className="topic-radar__panel-head">
-          <h3>热门选题分组</h3>
-          <div className="topic-radar__panel-right">
-            <span className="topic-radar__panel-meta">点击任意分组查看代表作或展开全量</span>
-            <div className="topic-radar__seg" role="group" aria-label="选题排序">
-              <button
-                type="button"
-                className={sortBy === 'median' ? 'is-active' : ''}
-                aria-pressed={sortBy === 'median'}
-                onClick={() => setSortBy('median')}
-              >
-                按互动中位
-              </button>
-              <button
-                type="button"
-                className={sortBy === 'count' ? 'is-active' : ''}
-                aria-pressed={sortBy === 'count'}
-                onClick={() => setSortBy('count')}
-              >
-                按作品数
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {sortedTopics.length ? (
-          <ul className="topic-radar__bars">
-            {sortedTopics.map(item => {
-              const metric = sortBy === 'median' ? item.medianInteraction : item.count;
-              const width = Math.max(4, Math.round((metric / maxTopicMetric) * 100));
-              const active = item.topic === selectedTopic;
-              return (
-                <li key={item.topic} className="topic-radar__bar-item">
+        <header className="topic-radar__header">
+          <div className="topic-radar__header-top">
+            <div className="topic-radar__header-left">
+              <div className="topic-radar__seg topic-radar__seg--tracks" role="tablist" aria-label="赛道切换">
+                {trackEntries.map(([id, track]) => (
                   <button
+                    key={id}
                     type="button"
-                    className="topic-radar__bar-btn"
-                    aria-pressed={active}
-                    onClick={() => setSelectedTopic(item.topic)}
-                  >
-                    <span className="topic-radar__bar-title">
-                      <span>{item.topic}</span>
-                      <span className="topic-radar__bar-plats">
-                        {(item.platforms ?? []).map(platformLabel).join('/')}
-                      </span>
-                    </span>
-                    <span className="topic-radar__bar-meta">
-                      {integer(item.count)} 篇 · 中位 <strong>{compact(item.medianInteraction)}</strong>
-                    </span>
-                    <span className="topic-radar__bar-track" aria-hidden="true">
-                      <i style={{ width: `${width}%` }} />
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <div className="topic-radar__panel-meta">当前平台筛选下暂无选题分组。</div>
-        )}
-
-        {currentTopicGroup && drilldownWorks.length > 0 && (
-          <div className="topic-radar__drilldown">
-            <div className="topic-radar__drilldown-head">
-              <span>
-                当前选题 <strong>{currentTopicGroup.topic}</strong> 代表作（共 {integer(currentTopicGroup.count)} 篇，互动中位 {integer(currentTopicGroup.medianInteraction)}）
-              </span>
-              <button
-                type="button"
-                className="topic-radar__btn topic-radar__btn--sm"
-                onClick={() => setModalScope({ topic: currentTopicGroup.topic })}
-              >
-                查看全部 {integer(currentTopicGroup.count)} 篇
-              </button>
-            </div>
-            <div className="topic-radar__works">
-              {drilldownWorks.map(work => (
-                <WorkRow key={work.work_uid} work={work} platformLabel={platformLabel} />
-              ))}
-            </div>
-          </div>
-        )}
-      </section>
-
-      <section className="topic-radar__two-col">
-        <div className="topic-radar__panel">
-          <div className="topic-radar__panel-head">
-            <h3>近 14 天发文节奏</h3>
-            <span className="topic-radar__panel-meta">14 天共 {integer(cadenceTotal)} 篇</span>
-          </div>
-          {cadence.length ? (
-            <div className="topic-radar__cadence" aria-label="近14天发文节奏">
-              {cadence.map((point, index) => {
-                const height = point.count > 0 ? Math.max(4, Math.round((point.count / cadenceMax) * 100)) : 0;
-                return (
-                  <div
-                    key={point.date}
-                    className="topic-radar__col"
-                    title={`${point.date}：${point.count} 篇`}
-                  >
-                    <span className="topic-radar__col-num">{point.count || ''}</span>
-                    <span className="topic-radar__col-track">
-                      <i style={{ height: `${height}%` }} />
-                    </span>
-                    <span className="topic-radar__col-date">
-                      {index % 2 === 0 ? point.date.slice(5) : ''}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="topic-radar__panel-meta">暂无近 14 天发文统计。</div>
-          )}
-        </div>
-
-        <div className="topic-radar__panel">
-          <div className="topic-radar__panel-head">
-            <h3>高互动代表作 Top 5</h3>
-            <span className="topic-radar__panel-meta">互动 = 赞 + 藏×2 + 评×3 + 转×2</span>
-          </div>
-          {top5.length ? (
-            <div className="topic-radar__works">
-              {top5.map(work => (
-                <WorkRow key={work.work_uid} work={work} platformLabel={platformLabel} />
-              ))}
-            </div>
-          ) : (
-            <div className="topic-radar__panel-meta">当前筛选平台暂无 Top 5 代表作。</div>
-          )}
-        </div>
-      </section>
-
-      {hotItems.length > 0 && (
-        <details className="topic-radar__hot">
-          <summary>
-            <span>抖音当日热榜速览（{hotItems.length} 条 · 随本轮采集附带）</span>
-            <span className="topic-radar__panel-meta">展开 / 收起</span>
-          </summary>
-          <div className="topic-radar__hot-grid">
-            {hotItems.slice(0, 14).map(item => (
-              <div key={item.id ?? `${item.rank}-${item.title}`} className="topic-radar__hot-item">
-                <span className="topic-radar__hot-rank">{item.rank}</span>
-                {item.url ? (
-                  <a
-                    href={item.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    title={item.title}
-                    onClick={event => {
-                      event.preventDefault();
-                      openExternalUrl(item.url!);
+                    role="tab"
+                    aria-selected={id === trackId}
+                    className={id === trackId ? 'is-active' : ''}
+                    onClick={() => {
+                      setTrackId(id);
+                      setPlatform('all');
+                      setSelectedTopic(null);
                     }}
                   >
-                    {item.title}
-                  </a>
-                ) : (
-                  <span title={item.title}>{item.title}</span>
-                )}
-                <span className="topic-radar__hot-val">{compact(item.hot)}</span>
+                    {track.label}
+                  </button>
+                ))}
               </div>
-            ))}
-          </div>
-        </details>
-      )}
 
-      {modalScope && (
-        <TopicRadarWorksModal
-          trackId={trackId}
-          trackLabel={activeTrack.label}
-          initialTopic={modalScope.topic}
-          initialPlatform={platform}
-          platforms={trackPlatforms}
-          platformLabel={platformLabel}
-          onClose={() => setModalScope(null)}
-        />
-      )}
+              <button
+                type="button"
+                className={`topic-radar__status${hasIssue ? ' is-clickable is-warn' : ''}`}
+                aria-expanded={hasIssue ? errorsExpanded : undefined}
+                onClick={() => {
+                  if (hasIssue) setErrorsExpanded(open => !open);
+                }}
+              >
+                <i
+                  className={`topic-radar__dot ${
+                    refreshing
+                      ? 'topic-radar__dot--busy'
+                      : hasIssue
+                        ? 'topic-radar__dot--warn'
+                        : 'topic-radar__dot--ok'
+                  }`}
+                />
+                <span>
+                  {refreshing
+                    ? '正在更新双赛道数据…'
+                    : hasIssue
+                      ? `更新于 ${updatedText} · 含 ${issueCount} 项异常`
+                      : `更新于 ${updatedText} · 正常`}
+                </span>
+                {hasIssue && !refreshing && (
+                  <span className="topic-radar__status-toggle">{errorsExpanded ? '收起' : '详情'}</span>
+                )}
+              </button>
+            </div>
+
+            <div className="topic-radar__actions">
+              <button
+                type="button"
+                className="topic-radar__btn"
+                onClick={() => setModalScope({ topic: null })}
+              >
+                查看全部作品
+              </button>
+              <button
+                type="button"
+                className="topic-radar__btn topic-radar__btn--primary"
+                disabled={refreshing || snapshot?.scriptAvailable === false}
+                onClick={() => void handleRefresh()}
+              >
+                {refreshing ? '采集中…' : '立即刷新'}
+              </button>
+            </div>
+          </div>
+
+          <div className="topic-radar__header-sub">
+            <div className="topic-radar__chips" role="group" aria-label="平台筛选">
+              {['all', ...trackPlatforms].map(item => (
+                <button
+                  key={item}
+                  type="button"
+                  className={`topic-radar__chip${platform === item ? ' is-active' : ''}`}
+                  aria-pressed={platform === item}
+                  onClick={() => setPlatform(item)}
+                >
+                  {item === 'all' ? '全部平台' : platformLabel(item)}
+                </button>
+              ))}
+            </div>
+            <span className="topic-radar__schedule">{scheduleText}</span>
+          </div>
+        </header>
+
+        {hasIssue && errorsExpanded && (
+          <div className="topic-radar__alert" role="status">
+            <strong>最近一轮采集存在异常（已保留其余平台正常数据）：</strong>
+            <ul>
+              {zeroPlatforms.map(item => (
+                <li key={`zero:${item}`}>空返回平台：{item}</li>
+              ))}
+              {runErrors.map((item, idx) => (
+                <li key={`err:${idx}`}>{item}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <section className="topic-radar__kpis" aria-label="选题概览指标">
+          <div className="topic-radar__kpi">
+            <span className="topic-radar__kpi-label">累计入库作品</span>
+            <strong className="topic-radar__kpi-value">{integer(kpi.totalWorks)}</strong>
+            <span className="topic-radar__kpi-sub" title={platformSummary}>
+              {platformSummary || '暂无平台分布'}
+            </span>
+          </div>
+          <div className="topic-radar__kpi">
+            <span className="topic-radar__kpi-label">覆盖作者数</span>
+            <strong className="topic-radar__kpi-value">{integer(kpi.monitoredAuthors)}</strong>
+            <span className="topic-radar__kpi-sub">已去噪有效样本</span>
+          </div>
+          <div className="topic-radar__kpi">
+            <span className="topic-radar__kpi-label">近 7 天新增</span>
+            <strong className="topic-radar__kpi-value">{integer(kpi.recent7dWorks)}</strong>
+            <span className="topic-radar__kpi-sub">本轮采集 {integer(runState.api_calls ?? 0)} 次</span>
+          </div>
+          <div className="topic-radar__kpi">
+            <span className="topic-radar__kpi-label">互动中位数</span>
+            <strong className="topic-radar__kpi-value">{integer(kpi.medianInteraction)}</strong>
+            <span className="topic-radar__kpi-sub">
+              过滤噪音 {integer(runState.filtered_noise_count ?? 0)} 篇
+            </span>
+          </div>
+        </section>
+
+        <section className="topic-radar__master-detail" aria-label="热门选题与代表作">
+          <div className="topic-radar__topics-pane">
+            <div className="topic-radar__pane-head">
+              <div className="topic-radar__pane-title">
+                <h3>热门选题分组</h3>
+                <span className="topic-radar__panel-meta">点击分组查看代表作</span>
+              </div>
+              <div className="topic-radar__seg" role="group" aria-label="选题排序">
+                <button
+                  type="button"
+                  className={sortBy === 'median' ? 'is-active' : ''}
+                  aria-pressed={sortBy === 'median'}
+                  onClick={() => setSortBy('median')}
+                >
+                  按互动中位
+                </button>
+                <button
+                  type="button"
+                  className={sortBy === 'count' ? 'is-active' : ''}
+                  aria-pressed={sortBy === 'count'}
+                  onClick={() => setSortBy('count')}
+                >
+                  按作品数
+                </button>
+              </div>
+            </div>
+
+            {sortedTopics.length ? (
+              <ul className="topic-radar__bars">
+                {sortedTopics.map((item, idx) => {
+                  const metric = sortBy === 'median' ? item.medianInteraction : item.count;
+                  const width = Math.max(4, Math.round((metric / maxTopicMetric) * 100));
+                  const active = item.topic === selectedTopic;
+                  return (
+                    <li key={item.topic} className="topic-radar__bar-item">
+                      <button
+                        type="button"
+                        className="topic-radar__bar-btn"
+                        aria-pressed={active}
+                        onClick={() => setSelectedTopic(item.topic)}
+                      >
+                        <span className="topic-radar__bar-title">
+                          <span className="topic-radar__bar-index">{String(idx + 1).padStart(2, '0')}</span>
+                          <span className="topic-radar__bar-name">{item.topic}</span>
+                          <span className="topic-radar__bar-plats">
+                            {(item.platforms ?? []).map(platformLabel).join('/')}
+                          </span>
+                        </span>
+                        <span className="topic-radar__bar-meta">
+                          {integer(item.count)} 篇 · 中位 <strong>{compact(item.medianInteraction)}</strong>
+                        </span>
+                        <span className="topic-radar__bar-track" aria-hidden="true">
+                          <i style={{ width: `${width}%` }} />
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <div className="topic-radar__empty-inline">当前平台筛选下暂无选题分组。</div>
+            )}
+          </div>
+
+          <div className="topic-radar__detail-pane">
+            {currentTopicGroup ? (
+              <>
+                <div className="topic-radar__drilldown-head">
+                  <div className="topic-radar__drilldown-title">
+                    <h3>{currentTopicGroup.topic}</h3>
+                    <span className="topic-radar__panel-meta">
+                      共 {integer(currentTopicGroup.count)} 篇 · 互动中位 {integer(currentTopicGroup.medianInteraction)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="topic-radar__btn topic-radar__btn--sm"
+                    onClick={() => setModalScope({ topic: currentTopicGroup.topic })}
+                  >
+                    查看全部 {integer(currentTopicGroup.count)} 篇
+                  </button>
+                </div>
+
+                {drilldownWorks.length > 0 ? (
+                  <div className="topic-radar__works">
+                    {drilldownWorks.map(work => (
+                      <WorkRow key={work.work_uid} work={work} platformLabel={platformLabel} />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="topic-radar__empty-inline">当前平台筛选下该选题暂无代表作。</div>
+                )}
+              </>
+            ) : (
+              <div className="topic-radar__empty-inline">选择左侧任意选题分组，在此查看高互动代表作。</div>
+            )}
+          </div>
+        </section>
+
+        <section className="topic-radar__two-col">
+          <div className="topic-radar__panel">
+            <div className="topic-radar__panel-head">
+              <h3>近 14 天发文节奏</h3>
+              <span className="topic-radar__panel-meta">
+                共 {integer(cadenceTotal)} 篇{cadence.length ? ` · 日均 ${integer(cadenceAvg)} 篇` : ''}
+              </span>
+            </div>
+            {cadence.length ? (
+              <div className="topic-radar__cadence" aria-label="近14天发文节奏">
+                {cadence.map((point, index) => {
+                  const height = point.count > 0 ? Math.max(4, Math.round((point.count / cadenceMax) * 100)) : 0;
+                  const isHighlight = point.count === cadenceMax || index >= cadence.length - 2;
+                  return (
+                    <div
+                      key={point.date}
+                      className={`topic-radar__col${isHighlight ? ' is-highlight' : ''}`}
+                      title={`${point.date}：${point.count} 篇`}
+                    >
+                      <span className="topic-radar__col-num">{point.count || ''}</span>
+                      <span className="topic-radar__col-track">
+                        <i style={{ height: `${height}%` }} />
+                      </span>
+                      <span className="topic-radar__col-date">
+                        {(index % 2 === 0 && index < cadence.length - 2) || index === cadence.length - 1
+                          ? point.date.slice(5)
+                          : ''}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="topic-radar__empty-inline">暂无近 14 天发文统计。</div>
+            )}
+          </div>
+
+          <div className="topic-radar__panel">
+            <div className="topic-radar__panel-head">
+              <h3>高互动代表作 Top 5</h3>
+              <span className="topic-radar__panel-meta">互动 = 赞 + 藏×2 + 评×3 + 转×2</span>
+            </div>
+            {top5.length ? (
+              <div className="topic-radar__works">
+                {top5.map((work, idx) => (
+                  <WorkRow
+                    key={work.work_uid}
+                    work={work}
+                    platformLabel={platformLabel}
+                    rank={idx + 1}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="topic-radar__empty-inline">当前筛选平台暂无 Top 5 代表作。</div>
+            )}
+          </div>
+        </section>
+
+        {hotItems.length > 0 && (
+          <details className="topic-radar__hot">
+            <summary>
+              <span className="topic-radar__hot-title">
+                抖音当日热榜速览
+                <small>{hotItems.length} 条 · 随本轮采集附带</small>
+              </span>
+              <span className="topic-radar__hot-caret">展开 / 收起</span>
+            </summary>
+            <div className="topic-radar__hot-grid">
+              {hotItems.slice(0, 14).map(item => (
+                <div key={item.id ?? `${item.rank}-${item.title}`} className="topic-radar__hot-item">
+                  <span className={`topic-radar__hot-rank${item.rank <= 3 ? ' is-top' : ''}`}>
+                    {String(item.rank).padStart(2, '0')}
+                  </span>
+                  {item.url ? (
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      title={item.title}
+                      onClick={event => {
+                        event.preventDefault();
+                        openExternalUrl(item.url!);
+                      }}
+                    >
+                      {item.title}
+                    </a>
+                  ) : (
+                    <span className="topic-radar__hot-text" title={item.title}>{item.title}</span>
+                  )}
+                  <span className="topic-radar__hot-val">{compact(item.hot)}</span>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+
+        {modalScope && (
+          <TopicRadarWorksModal
+            trackId={trackId}
+            trackLabel={activeTrack.label}
+            initialTopic={modalScope.topic}
+            initialPlatform={platform}
+            platforms={trackPlatforms}
+            platformLabel={platformLabel}
+            onClose={() => setModalScope(null)}
+          />
+        )}
+      </div>
     </div>
   );
 }
