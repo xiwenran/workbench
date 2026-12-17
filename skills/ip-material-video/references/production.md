@@ -7,6 +7,7 @@
 ## 1. 原声、时间轴与项目目录
 
 - 有旁白/旁白讲解时，**默认直接使用西里本人克隆音色（MiniMax `speech-2.8-turbo`）**，无需每次询问原声还是克隆（全账号线与全题材通用，含商业变现线、教师类内容等；仅当用户主动提出录原声或新增/切换其他音色时才改），锁定实测时间轴、不改写定稿、不伪造秒数；无旁白纯配乐视觉片直接按音乐与视觉节奏编排，不强塞字幕。
+- **双档音色与语速预设（唯一真源 `assets/voice-presets.json`）**：`narration.mjs` 与 `sfx_mixer.py` 共同读取同一预设表——**长视频 `16:9` 默认用 `--profile longform`（B 档，舒缓稳重暖声）**，**短视频 `3:4` 默认用 `--profile short`（C 档，利落微降调暖声）**；同稿切换档位 100% 复用 `1.0x` 缓存不重复扣费，支持口播稿大段间插 `<#0.4#>` / `<#0.3#>` 呼吸停顿标签。`build_video.py render / remux-audio` 默认 `--voice-profile auto` 按画幅自动匹配对应暖声润色，亦支持显式传 `longform` / `short` / `legacy`。
 - 需要 AI 配音时，必须整篇或按大段连贯生成，**严禁拆成几十句孤立调 TTS API 硬拼接**；收费配音先报费用并获明确批准。
 - 每个新选题建独立目录，先填 [templates/production-brief.md](../templates/production-brief.md) 的「视觉母题与四锚点开工卡」，再克隆 `templates/presets/` 中的对应真样板 JSON 起步。
 
@@ -52,7 +53,7 @@
 ## 4. 音画同步、BGM 退让与三级响度 SFX
 
 - **离线词级对齐**：统一走 `build_video.py prep --audio narration.mp3 --out-dir ./video`（优先复用本机 `mlx-whisper` 缓存生成 `words.json` 与精简 `sentences.txt`）。
-- **固定混音脚本（禁止手编 SFX 振幅）**：统一调用 `scripts/sfx_mixer.py`（锁定 10 类拟真 SFX ＋ ±6% 音高微变化 ＋ 三级轻柔响度 `t1: -24dB / t2: -20dB / t3: -19dB` ＋ FFmpeg `sidechaincompress` 随人声自动退让 `-17dB ~ -19dB`）。
+- **固定混音脚本（禁止手编 SFX 振幅）**：统一调用 `scripts/sfx_mixer.py`（自动按 `--voice-profile` 载入唯一真源 `assets/voice-presets.json` 的播客暖声 EQ 与柔和压缩 ＋ 10 类拟真 SFX ＋ ±6% 音高微变化 ＋ 三级轻柔响度 `t1: -24dB / t2: -20dB / t3: -19dB` ＋ FFmpeg `sidechaincompress` 随人声自动退让 `-17dB ~ -19dB`）。
 - **默认柔和配乐**：有旁白模式优先读取 `~/Library/Application Support/融景/music` 中用户曲目；目录为空时默认使用 `assets/narrative-reference/audio/music.wav`；换配乐用 `build_video.py remux-audio` 1 秒无损换轨。
 
 ## 5. 按素材分流渲染、先 1 后 N 与交付归档

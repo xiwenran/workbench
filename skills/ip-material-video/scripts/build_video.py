@@ -36,6 +36,7 @@ SCRIPTS_DIR = SKILL_DIR / "scripts"
 CUSTOM_SNIPPETS_DIR = SKILL_DIR / "templates" / "custom-snippets"
 DEFAULT_STAGE_HTML = SKILL_DIR / "templates" / "keynote-stage.html"
 DEFAULT_SOFT_BGM = SKILL_DIR / "assets" / "narrative-reference" / "audio" / "music.wav"
+VOICE_PRESETS_JSON = SKILL_DIR / "assets" / "voice-presets.json"
 AVATAR_ASSETS_DIR = SKILL_DIR / "assets" / "avatar"
 AVATAR_ANCHORS_JSON = AVATAR_ASSETS_DIR / "anchors.json"
 AVATAR_RIG_JS = SCRIPTS_DIR / "avatar_rig.js"
@@ -66,6 +67,63 @@ def find_ffmpeg() -> str | None:
         return found
     hb = Path("/opt/homebrew/bin/ffmpeg")
     return str(hb) if hb.exists() else None
+
+
+def find_ffprobe() -> str | None:
+    ff = find_ffmpeg()
+    if ff:
+        cand = Path(ff).with_name("ffprobe")
+        if cand.exists():
+            return str(cand)
+    found = shutil.which("ffprobe")
+    if found:
+        return found
+    hb = Path("/opt/homebrew/bin/ffprobe")
+    return str(hb) if hb.exists() else None
+
+
+def resolve_voice_profile(
+    explicit: str | None,
+    plan: dict | None = None,
+    video_path: Path | None = None,
+) -> tuple[str, str]:
+    presets = json.loads(VOICE_PRESETS_JSON.read_text(encoding="utf-8"))
+    profiles = presets.get("profiles") or {}
+    if explicit and explicit != "auto":
+        if explicit not in profiles:
+            raise ValueError(f"未知音色润色档位：{explicit}（合法值：{sorted(profiles.keys())}）")
+        return explicit, f"{explicit}（显式指定：{profiles[explicit].get('label', explicit)}）"
+    if plan:
+        plan_prof = plan.get("voiceProfile")
+        if isinstance(plan_prof, str) and plan_prof in profiles:
+            return plan_prof, f"{plan_prof}（来自 plan.voiceProfile：{profiles[plan_prof].get('label', plan_prof)}）"
+        aspect = str(plan.get("aspect") or "").strip().lower()
+        if aspect in ("16:9", "landscape", "horizontal"):
+            return "longform", f"longform（自动识别 16:9 横屏长视频：{profiles['longform'].get('label')}）"
+        if aspect in ("3:4", "9:16", "portrait", "vertical"):
+            return "short", f"short（自动识别 {aspect} 竖屏短视频：{profiles['short'].get('label')}）"
+        w, h = plan.get("width"), plan.get("height")
+        if isinstance(w, (int, float)) and isinstance(h, (int, float)) and w > 0 and h > 0:
+            chosen = "longform" if w > h else "short"
+            return chosen, f"{chosen}（按画幅 {int(w)}×{int(h)} 自动匹配：{profiles[chosen].get('label')}）"
+    if video_path and video_path.exists():
+        ffprobe = find_ffprobe()
+        if ffprobe:
+            res = subprocess.run(
+                [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", str(video_path)],
+                capture_output=True, text=True, check=False,
+            )
+            if res.returncode == 0:
+                try:
+                    st = (json.loads(res.stdout).get("streams") or [{}])[0]
+                    w, h = int(st.get("width") or 0), int(st.get("height") or 0)
+                    if w > 0 and h > 0:
+                        chosen = "longform" if w > h else "short"
+                        return chosen, f"{chosen}（按成片分辨率 {w}×{h} 自动匹配：{profiles[chosen].get('label')}）"
+                except Exception:
+                    pass
+    default_prof = presets.get("defaultProfile", "longform")
+    return default_prof, f"{default_prof}（默认回退：{profiles[default_prof].get('label', default_prof)}）"
 
 
 def fmt_srt_time(sec: float) -> str:
@@ -1407,6 +1465,8 @@ def cmd_render(args: argparse.Namespace) -> int:
     ffmpeg = find_ffmpeg()
     assert ffmpeg is not None
     if voice_path is not None:
+        voice_profile, voice_reason = resolve_voice_profile(getattr(args, "voice_profile", "auto"), plan=plan)
+        print(f"🎙️ 音色润色档位：{voice_reason}")
         events_data = derive_sfx_events(plan, target_dur)
         events_json = out_dir / f"sfx-events-{tag}.json"
         atomic_write_text(events_json, json.dumps(events_data, ensure_ascii=False, indent=2))
@@ -1418,6 +1478,8 @@ def cmd_render(args: argparse.Namespace) -> int:
             str(events_json),
             "--voice",
             str(voice_path),
+            "--voice-profile",
+            voice_profile,
             "--out",
             str(mix_audio),
         ]
@@ -1520,6 +1582,8 @@ def cmd_remux_audio(args: argparse.Namespace) -> int:
 
     audio_track: Path
     if args.voice and args.events:
+        voice_profile, voice_reason = resolve_voice_profile(getattr(args, "voice_profile", "auto"), video_path=video_in)
+        print(f"🎙️ 音色润色档位：{voice_reason}")
         audio_track = out_mp4.with_suffix(".remux.wav")
         cmd = [
             sys.executable,
@@ -1528,6 +1592,8 @@ def cmd_remux_audio(args: argparse.Namespace) -> int:
             str(Path(args.events).expanduser().resolve()),
             "--voice",
             str(Path(args.voice).expanduser().resolve()),
+            "--voice-profile",
+            voice_profile,
             "--out",
             str(audio_track),
         ]
@@ -1590,6 +1656,7 @@ def main() -> int:
     p_ren.add_argument("--audio", default=None, help="可选人声 WAV/MP3 路径（不传则为无旁白模式）")
     p_ren.add_argument("--words", default=None, help="可选词级时间轴 words.json 路径（支持 MiniMax 扁平数组与 mlx_whisper 嵌套格式，用于编译 triggerWord 卡点）")
     p_ren.add_argument("--bgm", default=None, help="可选自定义配乐路径（有旁白默认锁柔和苹果纯乐）")
+    p_ren.add_argument("--voice-profile", choices=("auto", "longform", "short", "legacy"), default="auto", help="人声润色档位：auto（16:9 选 longform B 档，3:4 选 short C 档）/ longform / short / legacy")
     p_ren.add_argument("--brief", default=None, help="可选选题母本 brief.md 路径（配合 --avatar auto 按账号线自动开关小人）")
     p_ren.add_argument("--avatar", choices=("auto", "on", "off"), default="auto", help="同舞台小人策略：auto（按 --brief 或 plan.json）/ on / off")
     p_ren.add_argument("--sample", type=float, default=None, help="仅渲染前 N 秒短样（如 28），批准后去掉此参数直接出全片")
@@ -1614,6 +1681,7 @@ def main() -> int:
     p_rmx.add_argument("--voice", default=None, help="人声 WAV（与 --events 配合重混音）")
     p_rmx.add_argument("--events", default=None, help="SFX events.json")
     p_rmx.add_argument("--bgm", default=None, help="新配乐文件路径")
+    p_rmx.add_argument("--voice-profile", choices=("auto", "longform", "short", "legacy"), default="auto", help="人声润色档位：auto（按成片横竖分辨率自动匹配）/ longform / short / legacy")
 
     p_cov = sub.add_parser("cover", help="生成 3:4 独立视频封面（1080×1440，纯色大字、零字幕条、零小人、上短下长）")
     p_cov.add_argument("--spec", required=True, help="封面配置 JSON 路径")
