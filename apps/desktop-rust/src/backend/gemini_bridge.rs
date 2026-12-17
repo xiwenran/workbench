@@ -360,7 +360,14 @@ pub(crate) fn translate_request(req: &Value) -> (String, Value, HashMap<String, 
                     gen_cfg.insert("thinkingConfig".into(), json!({ "thinkingBudget": 0 }));
                 }
             }
-            "minimal" | "low" => {
+            "minimal" => {
+                let level = if is_gemini_4 { "LOW" } else { "MINIMAL" };
+                gen_cfg.insert(
+                    "thinkingConfig".into(),
+                    json!({ "thinkingLevel": level, "includeThoughts": true }),
+                );
+            }
+            "low" => {
                 gen_cfg.insert(
                     "thinkingConfig".into(),
                     json!({ "thinkingLevel": "LOW", "includeThoughts": true }),
@@ -372,10 +379,17 @@ pub(crate) fn translate_request(req: &Value) -> (String, Value, HashMap<String, 
                     json!({ "thinkingLevel": "MEDIUM", "includeThoughts": true }),
                 );
             }
-            "high" | "xhigh" | "max" => {
+            "high" => {
                 gen_cfg.insert(
                     "thinkingConfig".into(),
                     json!({ "thinkingLevel": "HIGH", "includeThoughts": true }),
+                );
+            }
+            "xhigh" | "max" => {
+                let level = if is_gemini_4 { "XHIGH" } else { "HIGH" };
+                gen_cfg.insert(
+                    "thinkingConfig".into(),
+                    json!({ "thinkingLevel": level, "includeThoughts": true }),
                 );
             }
             _ => {}
@@ -852,6 +866,23 @@ mod tests {
         assert_eq!(params["properties"]["path"]["type"], "string");
         assert_eq!(body["contents"][1]["parts"][0]["functionCall"]["name"], "read_file");
         assert_eq!(body["contents"][2]["parts"][0]["functionResponse"]["name"], "read_file");
+
+        // Gemini 4 在 effort=xhigh 时透传官方 XHIGH，非 Gemini 4 兜底为 HIGH
+        let g4_xhigh = json!({
+            "model": "gemini-4-neon",
+            "reasoning": { "effort": "xhigh" },
+            "input": "你好"
+        });
+        let (_, g4_xhigh_body, _) = translate_request(&g4_xhigh);
+        assert_eq!(g4_xhigh_body["generationConfig"]["thinkingConfig"]["thinkingLevel"], "XHIGH");
+
+        let g3_xhigh = json!({
+            "model": "gemini-3.8-flash",
+            "reasoning": { "effort": "xhigh" },
+            "input": "你好"
+        });
+        let (_, g3_xhigh_body, _) = translate_request(&g3_xhigh);
+        assert_eq!(g3_xhigh_body["generationConfig"]["thinkingConfig"]["thinkingLevel"], "HIGH");
 
         // Gemini 4 在 effort=none 时不发送 thinkingBudget: 0，避免官方接口 400
         let g4_none = json!({

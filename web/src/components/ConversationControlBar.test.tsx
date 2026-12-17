@@ -37,8 +37,9 @@ test('账号连接后的模型使用实时目录，不被服务启动空快照�
     await act(async()=>document.querySelector<HTMLButtonElement>('[data-value="deepseek:deepseek-flash"]')!.click());
     assert.equal(controls.provider,'deepseek');assert.equal(controls.model,'deepseek-flash');assert.equal(controls.effort,'high');
     await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="会话模型"]')!.click());
-    await act(async()=>[...document.querySelectorAll<HTMLButtonElement>('.conversation__efforts button')].find(button=>button.textContent==='最高')!.click());
+    await act(async()=>[...document.querySelectorAll<HTMLButtonElement>('.conversation__efforts button')].find(button=>button.textContent==='Max')!.click());
     assert.equal(controls.effort,'max');assert.equal(document.querySelector('.workbench-choice'),null);
+    assert.match(host.textContent!,/DeepSeek Flash · Max/);
     providerLocked=true;await act(async()=>render());
     await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="会话模型"]')!.click());
     assert.equal(document.querySelector<HTMLButtonElement>('[data-value="openai:live-model"]')!.disabled,true);

@@ -147,3 +147,19 @@ export function providerStateLabel(status?: AiProviderStatus) {
   if (status.state === "unavailable") return status.error || "服务暂不可用";
   return status.configured ? "已保存，尚未验证连接" : "尚未配置";
 }
+
+const REASONING_EFFORT_LABELS: Record<string, string> = {
+  none: "None",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "XHigh",
+  max: "Max",
+  ultra: "Ultra",
+};
+
+export function reasoningEffortLabel(effort?: string | null): string {
+  if (!effort) return "";
+  return REASONING_EFFORT_LABELS[effort] ?? effort;
+}

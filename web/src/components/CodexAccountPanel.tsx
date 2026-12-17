@@ -6,7 +6,7 @@ import { workbenchApi } from "../lib/workbench-api.js";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
 import { rateLimitPeriodLabel } from "../lib/codex-rate-limit-format.js";
 import { isTauriRuntime } from "../lib/tauri-bridge.js";
-import { aiProviderApi, providerPreference, providerStateLabel } from "../lib/ai-provider-client.js";
+import { aiProviderApi, providerPreference, providerStateLabel, reasoningEffortLabel } from "../lib/ai-provider-client.js";
 import type { AiProvidersSnapshot } from "@core/ai-provider-types.js";
 import { SettingsActions, SettingsCard, SettingsFold, SettingsRow, SettingsStatus, SettingsSwitch, type SettingsTone } from "./SettingsKit.js";
 
@@ -110,7 +110,7 @@ export function CodexAccountPanel({ status, disconnected, refresh }: {
   <SettingsCard title="默认值">
   {account === "openai" && connected && <>
       <SettingsRow label="模型"><WorkbenchSelect label="默认模型" value={selected ? model : ""} disabled={Boolean(pending)} onChange={(value) => { setModel(value); setEffort(status.models.find(item => item.model === value)?.defaultReasoningEffort ?? ""); }} options={[{ value: "", label: "请选择模型" }, ...status.models.map(item => ({ value: item.model, label: item.displayName }))]} /></SettingsRow>
-      <SettingsRow label="思考强度"><WorkbenchSelect label="默认思考强度" value={selected?.supportedReasoningEfforts.includes(effort) ? effort : ""} disabled={Boolean(pending) || !selected} onChange={setEffort} options={[{ value: "", label: "请选择强度" }, ...(selected?.supportedReasoningEfforts ?? []).map(value => ({ value, label: ({ none: "无", minimal: "最少", low: "低", medium: "中", high: "高", xhigh: "更高" } as Record<string, string>)[value] ?? value }))]} /></SettingsRow>
+      <SettingsRow label="思考强度"><WorkbenchSelect label="默认思考强度" value={selected?.supportedReasoningEfforts.includes(effort) ? effort : ""} disabled={Boolean(pending) || !selected} onChange={setEffort} options={[{ value: "", label: "请选择强度" }, ...(selected?.supportedReasoningEfforts ?? []).map(value => ({ value, label: reasoningEffortLabel(value) }))]} /></SettingsRow>
       {!validPreference(status) && <p className="sc__alert" role="alert">当前没有有效模型选择，请选择模型和支持的思考强度。</p>}
       <SettingsActions><button className="ghost-button" disabled={Boolean(pending) || !validPreference(status, { model, effort })} onClick={() => void act("保存模型", () => codexAccountApi.preferences({ model, effort }))}>保存模型选择</button></SettingsActions>
   </>}
@@ -173,7 +173,7 @@ function AiProviderPanel({ section }: { section: "default" | "deepseek" | "gemin
       </SettingsActions>
       <hr className="sc__divider" />
       <SettingsRow label="模型"><WorkbenchSelect label={`${title} 默认模型`} value={model} disabled={pending || !status?.models.length} options={status?.models.map(entry => ({ value: entry.model, label: entry.displayName })) ?? []} onChange={value => { const entry = status?.models.find(item => item.model === value); setModel(value); setEffort(entry?.defaultReasoningEffort ?? entry?.supportedReasoningEfforts[0] ?? ""); }} /></SettingsRow>
-      <SettingsRow label="思考强度"><WorkbenchSelect label={`${title} 思考强度`} value={effort} disabled={pending || !selected} options={selected?.supportedReasoningEfforts.map(value => ({ value, label: ({none:'关闭',low:'轻量',medium:'标准',high:'深入',max:'最高'} as Record<string,string>)[value]??value })) ?? []} onChange={setEffort} /></SettingsRow>
+      <SettingsRow label="思考强度"><WorkbenchSelect label={`${title} 思考强度`} value={effort} disabled={pending || !selected} options={selected?.supportedReasoningEfforts.map(value => ({ value, label: reasoningEffortLabel(value) })) ?? []} onChange={setEffort} /></SettingsRow>
       <SettingsActions><button className="ghost-button" disabled={pending || !selected?.supportedReasoningEfforts.includes(effort)} onClick={() => void act(() => aiProviderApi.preference(targetId, model, effort))}>保存 {title} 模型选择</button></SettingsActions>
       {error && <p className="sc__alert" role="alert">{error}</p>}
     </SettingsCard>}

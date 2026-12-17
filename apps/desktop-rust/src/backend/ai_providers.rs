@@ -312,61 +312,56 @@ impl Default for InnerState {
     }
 }
 
+fn gemini_reasoning_profile(slug: &str) -> (&'static str, &'static [&'static str]) {
+    if slug.starts_with("gemini-4") {
+        let default_effort = if slug.contains("hydrogen") { "medium" } else { "high" };
+        (default_effort, &["low", "medium", "high", "xhigh"])
+    } else if slug.contains("lite") {
+        ("low", &["none", "low", "medium"])
+    } else if slug.contains("flash") {
+        ("medium", &["none", "low", "medium", "high"])
+    } else {
+        ("high", &["low", "medium", "high"])
+    }
+}
+
+fn gemini_model_entry(slug: &str, display_name: &str, is_default: bool) -> Value {
+    let (default_effort, efforts) = gemini_reasoning_profile(slug);
+    json!({
+        "id": slug,
+        "model": slug,
+        "displayName": display_name,
+        "isDefault": is_default,
+        "defaultReasoningEffort": default_effort,
+        "supportedReasoningEfforts": efforts,
+        "inputModalities": ["text", "image"]
+    })
+}
+
 pub(crate) fn default_gemini_models() -> Value {
     json!([
-        {
-            "id": "gemini-4-neon",
-            "model": "gemini-4-neon",
-            "displayName": "Gemini 4 Neon",
-            "isDefault": true,
-            "defaultReasoningEffort": "high",
-            "supportedReasoningEfforts": ["low", "medium", "high"],
-            "inputModalities": ["text", "image"]
-        },
-        {
-            "id": "gemini-4-carbon",
-            "model": "gemini-4-carbon",
-            "displayName": "Gemini 4 Carbon",
-            "isDefault": false,
-            "defaultReasoningEffort": "high",
-            "supportedReasoningEfforts": ["low", "medium", "high"],
-            "inputModalities": ["text", "image"]
-        },
-        {
-            "id": "gemini-4-hydrogen",
-            "model": "gemini-4-hydrogen",
-            "displayName": "Gemini 4 Hydrogen",
-            "isDefault": false,
-            "defaultReasoningEffort": "medium",
-            "supportedReasoningEfforts": ["none", "low", "medium", "high"],
-            "inputModalities": ["text", "image"]
-        },
-        {
-            "id": "gemini-3.8-flash",
-            "model": "gemini-3.8-flash",
-            "displayName": "Gemini 3.8 Flash",
-            "isDefault": false,
-            "defaultReasoningEffort": "medium",
-            "supportedReasoningEfforts": ["none", "low", "medium", "high"],
-            "inputModalities": ["text", "image"]
-        },
-        {
-            "id": "gemini-3.5-flash-lite",
-            "model": "gemini-3.5-flash-lite",
-            "displayName": "Gemini 3.5 Flash-Lite",
-            "isDefault": false,
-            "defaultReasoningEffort": "low",
-            "supportedReasoningEfforts": ["none", "low", "medium"],
-            "inputModalities": ["text", "image"]
-        }
+        gemini_model_entry("gemini-4-neon", "Gemini 4 Neon", true),
+        gemini_model_entry("gemini-4-carbon", "Gemini 4 Carbon", false),
+        gemini_model_entry("gemini-4-hydrogen", "Gemini 4 Hydrogen", false),
+        gemini_model_entry("gemini-3.8-flash", "Gemini 3.8 Flash", false),
+        gemini_model_entry("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", false),
     ])
 }
 
 pub(crate) fn gemini_models(app_data: &Path) -> Value {
     if let Ok(bytes) = fs::read(app_data.join(GEMINI_MODELS_CACHE_FILE)) {
-        if let Ok(parsed) = serde_json::from_slice::<Value>(&bytes) {
-            if parsed.as_array().is_some_and(|a| !a.is_empty()) {
-                return parsed;
+        if let Ok(mut parsed) = serde_json::from_slice::<Value>(&bytes) {
+            if let Some(list) = parsed.as_array_mut() {
+                if !list.is_empty() {
+                    for item in list.iter_mut() {
+                        if let Some(slug) = item["model"].as_str().map(str::to_owned) {
+                            let (default_effort, efforts) = gemini_reasoning_profile(&slug);
+                            item["defaultReasoningEffort"] = json!(default_effort);
+                            item["supportedReasoningEfforts"] = json!(efforts);
+                        }
+                    }
+                    return parsed;
+                }
             }
         }
     }
@@ -519,7 +514,9 @@ impl AiProviderState {
                     value["gemini"]["preference"]["model"].as_str(),
                     value["gemini"]["preference"]["effort"].as_str(),
                 ) {
-                    if let Ok((vm, ve)) = validate_gemini_preference(app_data, gm, ge) {
+                    if let Ok((vm, ve)) = validate_gemini_preference(app_data, gm, ge)
+                        .or_else(|_| validate_gemini_preference(app_data, gm, ""))
+                    {
                         inner.gemini_model = vm;
                         inner.gemini_effort = ve;
                     }
@@ -938,22 +935,7 @@ fn extract_gemini_models_from_api(body: &str) -> Option<Value> {
             continue;
         }
         let display = item["displayName"].as_str().unwrap_or(slug);
-        let is_lite = slug.contains("lite") || slug.contains("flash") || slug.contains("hydrogen");
-        let efforts = if is_lite {
-            json!(["none", "low", "medium", "high"])
-        } else {
-            json!(["low", "medium", "high"])
-        };
-        let default_effort = if is_lite { "medium" } else { "high" };
-        picked.push(json!({
-            "id": slug,
-            "model": slug,
-            "displayName": display,
-            "isDefault": picked.is_empty(),
-            "defaultReasoningEffort": default_effort,
-            "supportedReasoningEfforts": efforts,
-            "inputModalities": ["text", "image"]
-        }));
+        picked.push(gemini_model_entry(slug, display, picked.is_empty()));
     }
     if picked.is_empty() {
         return None;
@@ -1255,11 +1237,14 @@ mod tests {
         assert_eq!(exec["effort"], "low");
 
         let extracted = extract_gemini_models_from_api(
-            r#"{"models":[{"name":"models/gemini-4-neon","displayName":"Gemini 4 Neon","supportedGenerationMethods":["generateContent"]},{"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}]}"#,
+            r#"{"models":[{"name":"models/gemini-4-neon","displayName":"Gemini 4 Neon","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-3.8-flash","displayName":"Gemini 3.8 Flash","supportedGenerationMethods":["generateContent"]},{"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}]}"#,
         )
         .unwrap();
-        assert_eq!(extracted.as_array().unwrap().len(), 1);
+        assert_eq!(extracted.as_array().unwrap().len(), 2);
         assert_eq!(extracted[0]["model"], "gemini-4-neon");
+        assert_eq!(extracted[0]["supportedReasoningEfforts"], json!(["low", "medium", "high", "xhigh"]));
+        assert_eq!(extracted[1]["model"], "gemini-3.8-flash");
+        assert_eq!(extracted[1]["supportedReasoningEfforts"], json!(["none", "low", "medium", "high"]));
 
         let disconnected = state.disconnect_gemini(dir.path()).unwrap();
         assert_eq!(disconnected["defaultProvider"], "openai");

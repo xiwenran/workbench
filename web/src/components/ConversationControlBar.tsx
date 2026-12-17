@@ -8,7 +8,7 @@ import type { CodexAccountStatus } from "@core/codex-account-types.js";
 import { WorkbenchSelect, requestShortPopup, SHORT_POPUP_EVENT, type ShortPopupRequest, type SelectChoice } from "./WorkbenchSelect.js";
 import { ConversationVoice } from "./ConversationVoice.js";
 import { allowedApprovalMode, approvalPresets, type ApprovalMode, type ApprovalRequirements, type DesktopApprovalMode } from "@core/conversation-permissions.js";
-import { aiProviderApi, providerPreference } from "../lib/ai-provider-client.js";
+import { aiProviderApi, providerPreference, reasoningEffortLabel } from "../lib/ai-provider-client.js";
 import { isTauriRuntime } from "../lib/tauri-bridge.js";
 import type { AiProviderId, AiProvidersSnapshot } from "@core/ai-provider-types.js";
 
@@ -118,7 +118,6 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   const quotaDescription = provider === "deepseek" ? "DeepSeek API 按量计费"
     : provider === "gemini" ? "Google Gemini 官方 API 按量计费"
     : usesOpenAiApi ? "OpenAI API 按量计费" : "暂未读取到套餐额度";
-  const effortNames: Record<string,string> = { none:'由服务决定',minimal:'极简',low:'轻量',medium:'标准',high:'深入',xhigh:'更深入',max:'最高',ultra:'Ultra' };
   const modelChoices = (['openai','deepseek','gemini'] as const).flatMap(id => {
     const state = providers?.providers.find(entry => entry.id === id);
     const entries = id === 'openai' ? account?.models ?? [] : state?.models ?? [];
@@ -180,13 +179,13 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
           </div>
         </div>
       </details>
-      <WorkbenchSelect label="会话模型" variant="toolbar" icon={<svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor"><path d="M11.5 1.8 3.8 11h5l-.3 7.2 7.7-9.4h-5l.3-7Z"/></svg>} title={model?`${model.displayName} · ${effortNames[chosen.effort??'']??chosen.effort??'默认'}${busy?' · 下轮生效':''}`:'选择模型'} value={`${provider}:${chosen.model??''}`} displayLabel={model ? `${model.displayName} · ${effortNames[chosen.effort??'']??chosen.effort??'默认'}` : '选择模型'} disabled={!modelChoices.length} options={modelChoices} onChange={id=>{
+      <WorkbenchSelect label="会话模型" variant="toolbar" icon={<svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor"><path d="M11.5 1.8 3.8 11h5l-.3 7.2 7.7-9.4h-5l.3-7Z"/></svg>} title={model?`${model.displayName} · ${reasoningEffortLabel(chosen.effort) || 'Default'}${busy?' · 下轮生效':''}`:'选择模型'} value={`${provider}:${chosen.model??''}`} displayLabel={model ? `${model.displayName} · ${reasoningEffortLabel(chosen.effort) || 'Default'}` : '选择模型'} disabled={!modelChoices.length} options={modelChoices} onChange={id=>{
         const divider=id.indexOf(':'), nextProvider=id.slice(0,divider) as AiProviderId, nextId=id.slice(divider+1);
         if(nextProvider!==provider&&(providerLocked||locked||runtime.threadId))return;
         const next=(nextProvider==='openai'?account?.models:providers?.providers.find(entry=>entry.id===nextProvider)?.models)?.find(entry=>entry.model===nextId);
         if(next)onChange({...value,provider:nextProvider,model:next.model,effort:next.defaultReasoningEffort??next.supportedReasoningEfforts[0],serviceTier:undefined});
       }} footer={<>
-        {model&&<div className="conversation__efforts" role="group" aria-label="思考等级"><small>思考等级</small><div>{model.supportedReasoningEfforts.map(effort=><button type="button" key={effort} aria-pressed={chosen.effort===effort} onClick={()=>{onChange({...value,model:chosen.model,effort});requestShortPopup(null);}}>{effortNames[effort]??effort}</button>)}</div></div>}
+        {model&&<div className="conversation__efforts" role="group" aria-label="思考等级"><small>思考等级</small><div>{model.supportedReasoningEfforts.map(effort=><button type="button" key={effort} aria-pressed={chosen.effort===effort} onClick={()=>{onChange({...value,model:chosen.model,effort});requestShortPopup(null);}}>{reasoningEffortLabel(effort)}</button>)}</div></div>}
         {!!model?.serviceTiers?.length&&<div className="conversation__efforts" role="group" aria-label="运行速度"><small>运行速度</small><div>{[{id:"",name:"默认"},...model.serviceTiers].map(tier=><button type="button" key={tier.id} aria-pressed={(value.serviceTier??"")===tier.id} onClick={()=>{onChange({...value,serviceTier:tier.id||undefined});requestShortPopup(null);}}>{tier.name}</button>)}</div></div>}
         {provider==='openai'&&<div className="conversation__efforts" role="group" aria-label="公开思考摘要"><small>思考摘要</small><div>{([{id:"auto",label:"自动"},{id:"concise",label:"简洁"},{id:"detailed",label:"详细"},{id:"none",label:"关闭"}] as const).map(option=><button type="button" key={option.id} aria-pressed={(value.summary??"auto")===option.id} onClick={()=>{onChange({...value,summary:option.id});requestShortPopup(null);}}>{option.label}</button>)}</div></div>}
       </>} />
