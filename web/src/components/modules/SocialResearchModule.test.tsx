@@ -124,19 +124,34 @@ test("运营数据按账号数据、店铺数据与选题监控三页签展示�
     assert.deepEqual(tabs.map(b => b.textContent), ["账号数据", "店铺数据", "选题监控"]);
     assert.doesNotMatch(host.textContent ?? "", /热点与选题|作品采集|动态监控/);
 
-    // 默认进入账号数据：保留看板且同时开放底部 AI 对话框
+    // 默认进入账号数据：主区完整呈现看板，右侧 AI 助手分栏默认收起
     assert.ok(host.querySelector(".ops-feedback"));
-    assert.equal(host.querySelectorAll(".research-conversation .conversation__composer").length, 1);
+    const drawer = host.querySelector<HTMLElement>(".ai-drawer");
+    assert.ok(drawer);
+    assert.equal(drawer.getAttribute("data-open"), "false");
+    const trigger = host.querySelector<HTMLButtonElement>(".ai-drawer-trigger");
+    assert.ok(trigger);
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
 
-    // 店铺数据：上方只读看板 + 底部悬浮 AI 对话挂载 xiaohongshu-shop-ops
+    // 点击顶栏「AI 助手」展开右侧独立分栏，再点关闭收起
+    await act(async () => trigger.click());
+    assert.equal(drawer.getAttribute("data-open"), "true");
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
+    assert.equal(host.querySelectorAll(".research-conversation .conversation__composer").length, 1);
+    await act(async () => host.querySelector<HTMLButtonElement>(".ai-drawer__close")!.click());
+    assert.equal(drawer.getAttribute("data-open"), "false");
+
+    // 店铺数据：上方只读看板 + 展开右侧 AI 助手挂载 xiaohongshu-shop-ops
     await act(async () => tabs[1]!.click());
     assert.ok(host.querySelector(".shop-ops-panel"));
     assert.match(host.querySelector(".shop-ops-panel")?.textContent ?? "", /测试店铺A/);
     assert.match(host.querySelector(".shop-ops-panel")?.textContent ?? "", /英语语法课件/);
+    await act(async () => host.querySelector<HTMLButtonElement>(".ai-drawer-trigger")!.click());
+    assert.equal(host.querySelector<HTMLElement>(".ai-drawer")?.getAttribute("data-open"), "true");
     assert.ok(host.querySelector(".research-conversation .conversation__composer"));
     assert.match((host.querySelector(".research-conversation textarea") as HTMLTextAreaElement).placeholder, /千帆数据/);
 
-    // 选题监控（取代原动态监控）：独立只读看板 + 立即刷新 + 底部 AI 对话
+    // 选题监控（取代原动态监控）：独立只读看板 + 立即刷新 + 右侧 AI 助手分栏
     await act(async () => tabs[2]!.click());
     assert.equal(radarRead.mock.calls.length, 1);
     assert.ok(host.querySelector(".topic-radar"));

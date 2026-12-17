@@ -5281,10 +5281,9 @@ details pre {
    ========================================================= */
 
 .app-shell-v2 {
-  /* 2026-11-05：去掉窗口三团色晕（蓝/青/紫），纯中性白底；板块层次改由实色底+细分隔线表达。 */
-  background: #FFFFFF;
+  background: var(--t-bg-app);
   display: grid;
-  grid-template-columns: 128px minmax(0, 1fr);
+  grid-template-columns: var(--t-rail-width, 144px) minmax(0, 1fr);
   height: 100vh;
   overflow: hidden;
 }

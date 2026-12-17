@@ -1,16 +1,16 @@
 import { Component, StrictMode, type ReactNode } from "react";
-import { applyReduceMotion, applyUiTheme } from "./lib/ui-preferences.js";
+import { applyReduceMotion } from "./lib/ui-preferences.js";
 import { createRoot } from "react-dom/client";
+import "./design-tokens.css";
 import "./styles.css";
 import { App } from "./App.js";
 import "./ui-standard.css";
-import "./design-tokens.css";
 import "./ui-apple.css";
 import "./ui-controls.css";
 import "./components/modules/knowledge-reader.css";
 import "./components/agent-guide-settings.css";
+import "./ui-primitives.css";
 import "./motion.css";
-import "./theme-paper-teal.css";
 import { installMotion } from "./lib/motion.js";
 import { installTauriBridge } from "./lib/tauri-bridge.js";
 import { initializeBrowserSession } from "./lib/browser-session.js";
@@ -47,6 +47,5 @@ document.documentElement.dataset.desktopPlatform = window.tuyanDesktop?.platform
 void initializeBrowserSession().then(() => {
   createRoot(rootEl).render(<StrictMode><RootErrorBoundary><App /></RootErrorBoundary></StrictMode>);
 }).catch(error => { rootEl.textContent = error instanceof Error ? error.message : "工作台会话建立失败，请重新启动。"; });
-applyUiTheme();
 applyReduceMotion();
 installMotion();

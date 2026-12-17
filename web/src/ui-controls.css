@@ -367,37 +367,7 @@
   .native-workflow__image-preview, .video-card details[open] > :not(summary) { animation: none; }
 }
 
-/* 第 79 版共享控件；提高到根层以覆盖旧模块的局部样式。 */
-:root :is(.field-input, .field-select, .field-textarea, .workbench-select,
-  input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])), textarea, select,
-  .studio-settings-main input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])),
-  .studio-settings-main select, .studio-settings-main textarea,
-  .rj-workspace input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])),
-  .rj-workspace select, .rj-workspace textarea,
-  .ghost-button, .wb-file__button, .rj-workspace button, .native-workflow__ratios button) {
-  border: 0; border-radius: var(--c-radius-control);
-  background: var(--t-bg-raised); color: var(--l1); box-shadow: var(--sh1);
-}
-:root :is(.field-input, .field-select, .field-textarea, .workbench-select,
-  input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])), textarea, select,
-  .studio-settings-main input, .studio-settings-main select, .studio-settings-main textarea,
-  .rj-workspace input, .rj-workspace select, .rj-workspace textarea,
-  .ghost-button, .wb-file__button, .rj-workspace button, .native-workflow__ratios button):hover:not(:disabled) {
-  background: var(--t-bg-raised); box-shadow: var(--sh2); transform: none;
-}
-:root :is(.field-input, .field-select, .field-textarea, .workbench-select,
-  .studio-settings-main input, .studio-settings-main select, .studio-settings-main textarea):focus {
-  outline: 0; border-color: transparent; box-shadow: var(--sh2);
-}
-:root :is(.primary-button, .rj-workspace .rj-primary, .rj-settings .rj-primary, .zf-primary):not(:disabled),
-:root :is(.primary-button, .rj-workspace .rj-primary, .rj-settings .rj-primary, .zf-primary):not(:disabled):hover {
-  background: var(--grad); color: var(--t-accent-on); box-shadow: var(--t-shadow-primary);
-}
-:root :is(.sc, .settings-service-card, .echo-rule-panel__card, .wechat-settings__card,
-  .knowledge-settings > section, .rj-settings .settings-card, .zhifa-settings .zf-settings-card,
-  .xhs-product-settings .settings-card, .native-skills-panel__card, .preset-manager,
-  .archived-conversations) { border: 0; background: var(--t-bg-raised); box-shadow: var(--shc); }
-:root :is(.sc__divider, .sc__fold, .preset-manager__section-title) { border: 0; }
+/* 共享输入与按钮控件边界已迁移至 ui-primitives.css（第 2 层唯一基础控件层）。 */
 
 /* 原有开关保留开关语义；普通复选框为白底柔影。 */
 :root input[type="checkbox"]:not(.sc-switch input):not(.credential-remember input):not(.rj-settings .rj-check input):not(.echo-rule-panel__toggle input) {
@@ -439,32 +409,21 @@
 :root :is(.studio-settings-tabs button, .knowledge-settings__tabs button,
   .zf-topic-tabs button, .zhifa-settings .zf-settings-tabs button)::after { content: none; }
 
-/* 大选项：纯白选中 + 柔光环，选中悬停保持同一层级。 */
+/* 顶部标签栏不再套用大选项白卡片柔光环；仅保留侧栏与列表项选中层次。 */
 :root :is(.studio-settings-nav__item.is-active, .conversation__nav-thread:has(.is-active),
   .conversation__nav-project-toggle.is-current, .native-workflow__references article.is-selected,
   .native-workflow__preview-pages > div.is-selected, .cc-tool-card.is-active,
-  .rj-template-list button[aria-selected="true"], .rj-nav button[aria-current="page"],
-  .research-nav__items button.is-active,
-  .zf-nav-list > button.selected, .history-row.is-selected,
-  .studio-settings-tabs button.is-active, .knowledge-settings__tabs [aria-selected="true"],
-  .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active),
+  .rj-template-list button[aria-selected="true"], .zf-nav-list > button.selected, .history-row.is-selected),
 :root :is(.studio-settings-nav__item.is-active, .conversation__nav-thread:has(.is-active),
   .conversation__nav-project-toggle.is-current, .native-workflow__references article.is-selected,
-  .rj-template-list button[aria-selected="true"], .rj-nav button[aria-current="page"],
-  .studio-settings-tabs button.is-active, .knowledge-settings__tabs [aria-selected="true"],
-  .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active):hover {
+  .rj-template-list button[aria-selected="true"]):hover {
   position: relative; border: 0; border-radius: 10px; background: var(--t-bg-raised);
   color: var(--l1); box-shadow: var(--sh3); transform: none;
 }
-/* 大选项选中态采用静态层次，不再叠加灰色旋转流光边框 */
 :root :is(.studio-settings-nav__item.is-active, .conversation__nav-thread:has(.is-active),
   .conversation__nav-project-toggle.is-current, .native-workflow__references article.is-selected,
   .native-workflow__preview-pages > div.is-selected, .cc-tool-card.is-active,
-  .rj-template-list button[aria-selected="true"], .rj-nav button[aria-current="page"],
-  .research-nav__items button.is-active,
-  .zf-nav-list > button.selected, .history-row.is-selected,
-  .studio-settings-tabs button.is-active, .knowledge-settings__tabs [aria-selected="true"],
-  .zf-topic-tabs button.active, .zhifa-settings .zf-settings-tabs button.active)::after {
+  .rj-template-list button[aria-selected="true"], .zf-nav-list > button.selected, .history-row.is-selected)::after {
   content: none;
 }
 :root :is(.workbench-modal, .workbench-choice) :is([aria-selected="true"], .is-selected)::after { content: none; }
@@ -780,17 +739,12 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 
 /* ===== 其余页面对照原型：栏宽与顶部标签条（未能渲染快照的页面，按源码结构与原型实测数值改） ===== */
 /* 内容雷达、扩展技能：左竖栏改为顶部分段标签条 */
-:root .research-module { grid-template-columns: 1fr; grid-template-rows: 58px minmax(0, 1fr); background: transparent; }
-:root .research-nav { flex-direction: row; align-items: center; gap: 0; padding: 12px 24px; border: 0; background: transparent; }
-:root .research-nav h2, :root .research-nav__note, :root .research-project { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); padding: 0; border: 0; }
-:root .research-nav__items { display: flex; gap: 0; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
-:root .research-nav__items button { height: 28px; min-width: 84px; padding: 0 12px; border-radius: 8px; font-size: 12px; text-align: center; background: transparent; color: var(--l2); box-shadow: none; }
-:root .research-nav__items button.is-active, :root .research-nav__items button.is-active:hover:not(:disabled) { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(0,0,0,.22); }
+/* 运营数据顶栏与主区骨架已由 ui-primitives.css 与 social-research.css 接管。 */
 /* 发布排期外层沿用工作台底色 */
 :root .zhifa-module { background: transparent; padding: 0; gap: 0; --zf-app-bg: transparent; --zf-side: transparent; }
 /* 创作记录：左栏 320；知识库目录 268 */
 :root .history-workspace__panes { grid-template-columns: 320px minmax(0, 1fr); gap: 0; }
-:root .knowledge-reader__nav { width: 268px; background: transparent; }
+:root .knowledge-reader__nav { width: var(--t-workbench-middle-width); background: var(--t-bg-sidebar); }
 /* 设置页：左栏 252（对照原型实测） */
 :root .studio-settings-shell { grid-template-columns: 252px minmax(0, 1fr); }
 /* 输入框工具条按钮统一 30 高，发送 30×30（原型） */
@@ -1148,11 +1102,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .history-batch img { width: 96px; height: 128px; object-fit: cover; border-radius: 8px; flex: none; }
 
 /* 知识库左栏（原型）：标题行「知识库 … 刷新」；知识库切换、搜索、排序排成一行 */
-:root .knowledge-reader__nav-heading { display: flex; align-items: center; justify-content: space-between; }
-:root .knowledge-reader__refresh { height: auto !important; padding: 0 2px !important; border: 0 !important; background: transparent !important; box-shadow: none !important; color: var(--ac-tx) !important; font-size: 12px; }
-:root .knowledge-reader__nav-tools { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
-:root .knowledge-reader__nav-tools > input { flex: 1 1 0; min-width: 0; height: 30px; }
-:root .knowledge-reader__nav-tools > .workbench-select { flex: 0 0 auto; max-width: 92px; height: 30px; }
+/* 知识库中栏标题与工具栏已收口至 knowledge-reader.css。 */
 
 /* 扩展技能（原型）：不显示主区大标题「动画效果」和「效果图库／来源」标题块，顶部只有分类标签 */
 :root .third-party-skills .studio-settings-main__header { display: none; }
@@ -1311,12 +1261,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 .conversation__attachment-preview img { width: 36px; height: 36px; object-fit: cover; border-radius: 4px; }
 :root .research-form > button[type="submit"] { width: 100%; height: 36px; }
 /* 知识库阅读：「本文目录」收成消息框右上方的小按钮，点开浮出目录卡片，不再常驻右侧一栏，也不用实线边框 */
-:root .knowledge-page:has(.knowledge-page__outline[open]) .knowledge-page__columns { margin-right: 0; }
-:root .knowledge-page__outline, :root .knowledge-page__outline:not([open]) { position: absolute; top: auto; right: 24px; bottom: 168px; left: auto; width: auto; max-width: 260px; padding: 0; border: 0; border-radius: 12px; background: transparent; z-index: 5; }
-:root .knowledge-page__outline > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; margin: 0; padding: 0 14px; border-radius: 15px; background: rgba(255,255,255,.92); box-shadow: var(--sh1); font-size: 12px; color: var(--l1); cursor: pointer; float: right; }
-:root .knowledge-page__outline > summary::-webkit-details-marker { display: none; }
-:root .knowledge-page__outline[open] { width: 240px; padding: 8px; background: rgba(255,255,255,.96); box-shadow: var(--sh3); max-height: 50vh; overflow-y: auto; }
-:root .knowledge-page__outline[open] > summary { float: none; width: 100%; justify-content: center; margin-bottom: 6px; box-shadow: none; background: transparent; font-weight: 600; }
+/* 知识库本文目录样式已收口至 knowledge-reader.css。 */
 :root .knowledge-page__outline > button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; text-align: left; font-size: 12px; color: var(--l2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 :root .knowledge-page__outline > button:hover { background: rgba(0,0,0,0.064); color: var(--l1); }
 /* 创作记录：预览区固定在页面内，图片按可用高度完整显示（不再留下大块空白），有多张时「同批产物」接在下方 */
@@ -1582,76 +1527,7 @@ html.reduce-motion .conversation__nav .conversation__chevron::before { transitio
 /* 中栏与主区之间一条细线 */
 :root .conversation__nav { border-right: 1px solid var(--wb-rail-line); }
 
-/* ===== 2026-11-05 blocks+gradient residual =====
-   用户反馈：板块要能一眼分清；红框顶栏/输入区清掉蓝紫青渐变残留。
-   策略：放弃「透明透出色晕」；左浅灰 / 中浅灰 / 右纯白 + 细分隔线；
-   白卡片叠浅灰底；选中柔光环保持中性黑透明度。 */
-:root {
-  --wb-rail-bg: #F7F7F7;
-  --wb-middle-bg: #F5F5F5;
-  --wb-main-bg: #FFFFFF;
-  --wb-rail-line: rgba(0,0,0,.08);
-  --wb-card-shadow: 0 1px 2px rgba(0,0,0,.03);
-  --wb-card-border: 1px solid rgba(0,0,0,.08);
-  --t-bg-app: #FFFFFF;
-  --t-bg-rail: var(--wb-rail-bg);
-  --t-bg-sidebar: var(--wb-middle-bg);
-  --t-shadow-composer: 0 1px 2px rgba(0,0,0,.04), 0 6px 16px rgba(0,0,0,.05);
-  --studio-bg-app: #F7F7F7;
-  --studio-text-primary: #1C1C1E;
-  --studio-text-secondary: #636366;
-  --studio-text-muted: #8E8E93;
-}
-
-/* 窗口壳：彻底无径向色晕 */
-:root .app-shell-v2,
-html:root .app-shell-v2 {
-  background: #FFFFFF !important;
-}
-
-/* 三栏实色底 + 细分隔线 */
-:root .nav-rail {
-  background: var(--wb-rail-bg);
-  border-right: 1px solid var(--wb-rail-line);
-}
-:root :is(.conversation__nav, .video-sidebar, .xhs-product__templates,
-  .studio-settings-nav, .native-workflow__settings, .rj-sidebar) {
-  background: var(--wb-middle-bg) !important;
-  border-inline: 0;
-  border-right: 1px solid var(--wb-rail-line);
-  box-shadow: none;
-}
-/* 右栏舞台默认白；AI 对话主区改浅灰，让白顶栏/白输入卡「叠在灰底上」一眼可分 */
-:root :is(.main-stage, .main-stage__content, .conversation,
-  .studio-settings-main, .native-workflow, .rj-workspace, .rj-batch-main, .rj-content) {
-  background: var(--wb-main-bg) !important;
-}
-:root .conversation:not(.conversation--embedded) .conversation__main {
-  background: #F7F7F7 !important;
-}
-
-/* 顶栏：纯白平底 + 底部分隔，压在浅灰主区上 */
-:root :is(.conversation__header, .nav-rail__toolbar) {
-  background: #FFFFFF !important;
-  border-bottom: 1px solid var(--wb-rail-line);
-  box-shadow: none;
-}
-:root .studio-settings-main__header {
-  background: #F7F7F7 !important;
-  border-bottom: 1px solid var(--wb-rail-line);
-  box-shadow: none;
-}
-:root .app-shell-v2 .conversation__header {
-  background: #FFFFFF !important;
-}
-
-/* 输入区：白卡片 + 中性投影，叠在浅灰主区上（对齐中栏白卡片层次） */
-:root .conversation:not(.conversation--embedded) .conversation__main .conversation__composer,
-:root .conversation__composer {
-  background: #FFFFFF !important;
-  border: 1px solid rgba(0,0,0,.08);
-  box-shadow: var(--wb-card-shadow);
-}
+/* 第三套历史纸面色重赋值已拆除，全站纸面色由 design-tokens.css 与 ui-primitives.css 唯一提供。 */
 
 /* 中栏会话白卡片：浅灰底上的白块，阴影纯黑透明度 */
 :root .conversation__nav--sample .conversation__nav-thread {
@@ -1881,55 +1757,40 @@ html body .app-shell-v2 {
   box-shadow: none !important;
   border-bottom: 1px solid rgba(15, 23, 42, 0.08) !important;
 }
-:root .rj-workspace > .rj-nav > button:not(.rj-settings-link),
-:root .research-nav__items button {
+:root .rj-workspace > .rj-nav > button:not(.rj-settings-link) {
   position: relative;
-  margin: 0 !important;
-  padding: 6px 2px 10px !important;
-  height: auto !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  color: #5C616B !important;
-  font-size: 14px !important;
-  font-weight: 400 !important;
+  margin: 0;
+  padding: 6px 2px 10px;
+  height: auto;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--t-text-secondary);
+  font-size: var(--t-font-14);
+  font-weight: 400;
 }
-:root .rj-workspace > .rj-nav > button:not(.rj-settings-link):hover,
-:root .research-nav__items button:hover {
-  color: #1C1C1E !important;
-  background: transparent !important;
-  box-shadow: none !important;
+:root .rj-workspace > .rj-nav > button:not(.rj-settings-link):hover {
+  color: var(--t-text-primary);
+  background: transparent;
+  box-shadow: none;
 }
-:root .rj-workspace > .rj-nav > button[aria-current="page"],
-:root .research-nav__items button.is-active {
-  background: transparent !important;
-  color: var(--t-accent-solid) !important;
-  font-weight: 600 !important;
-  box-shadow: none !important;
+:root .rj-workspace > .rj-nav > button[aria-current="page"] {
+  background: transparent;
+  color: var(--t-accent-solid);
+  font-weight: 600;
+  box-shadow: none;
 }
-:root .rj-workspace > .rj-nav > button[aria-current="page"]::after,
-:root .research-nav__items button.is-active::after {
-  content: "" !important;
-  display: block !important;
-  position: absolute !important;
-  left: 0 !important;
-  right: 0 !important;
-  bottom: -1px !important;
-  top: auto !important;
-  height: 2px !important;
-  border-radius: 999px !important;
-  background: var(--t-accent-solid) !important;
-  animation: none !important;
-  -webkit-mask: none !important;
-  mask: none !important;
-}
-:root .research-nav__items {
-  display: inline-flex !important;
-  gap: 22px !important;
-  padding: 0 4px !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  border-radius: 0 !important;
+:root .rj-workspace > .rj-nav > button[aria-current="page"]::after {
+  content: "";
+  display: block;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  top: auto;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--t-accent-solid);
 }
 :root .rj-workspace button.rj-danger-link {
   background: transparent !important;
@@ -2106,40 +1967,7 @@ html body .app-shell-v2 {
   background: var(--t-accent-solid) !important;
 }
 
-/* 5. 全站视觉收口（2026-12-03）：中性灰气泡、去发虚浅绿、中栏去药片框、高对比正文与细腻微动效 */
-:root .conversation__item--user,
-:root .conversation__timeline-row--user {
-  background: #EFEFF4 !important;
-  color: #1C1C1E !important;
-  border: 0 !important;
-  box-shadow: none !important;
-  border-radius: 16px 16px 4px 16px !important;
-  padding: 10px 14px !important;
-  font-size: 14px !important;
-  line-height: 1.62 !important;
-}
-
-/* AI 正文与层级对比度拉齐 */
-:root .conversation__item--agent,
-:root .conversation__markdown,
-:root .conversation__item-text {
-  color: #1C1C1E !important;
-  font-size: 14px !important;
-  line-height: 1.68 !important;
-}
-
-/* 彻底清理发虚浅绿禁用态：禁用按钮统一中性浅灰 */
-:root button:disabled,
-:root .primary-button:disabled,
-:root .ghost-button:disabled,
-:root .conversation__send:disabled,
-:root .conversation__usage-footer button:disabled {
-  background: #F2F3F5 !important;
-  color: #A8ADB5 !important;
-  border-color: transparent !important;
-  box-shadow: none !important;
-  opacity: 1 !important;
-}
+/* 气泡、正文与禁用态已迁移至 ui-primitives.css（零 !important）。 */
 
 /* 中栏会话与文件夹去药片框化：极简无框列表 */
 :root .conversation__nav--sample .conversation__nav-thread {
@@ -2259,79 +2087,4 @@ html body .app-shell-v2 {
   font-weight: 500 !important;
 }
 
-/* 全站微动效与弹窗统一：按钮点击按压回弹、遮罩淡入、浮层弹入、模块切换淡入上浮 */
-@keyframes workbenchBackdropIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@keyframes workbenchPopoverIn {
-  from { opacity: 0; transform: translateY(4px) scale(0.97); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-@keyframes workbenchPageIn {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-:root .workbench-modal {
-  animation: workbenchBackdropIn 150ms ease !important;
-}
-:root .workbench-modal__panel {
-  border: 1px solid rgba(0, 0, 0, 0.08) !important;
-  border-radius: 14px !important;
-  background: #FFFFFF !important;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05) !important;
-  animation: workbenchPopoverIn 170ms cubic-bezier(0.22, 1, 0.36, 1) !important;
-}
-:root .workbench-select__menu,
-:root .workbench-context-menu,
-:root .conversation__cwd-menu,
-:root .conversation__skill-menu,
-:root .workspace-env {
-  border: 1px solid rgba(0, 0, 0, 0.08) !important;
-  border-radius: 12px !important;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.05) !important;
-  animation: workbenchPopoverIn 160ms cubic-bezier(0.22, 1, 0.36, 1) !important;
-}
-:root .module-stage > * {
-  animation: workbenchPageIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-:root :is(
-  button,
-  .primary-button,
-  .ghost-button,
-  .rj-primary,
-  .rj-secondary,
-  .zf-primary,
-  .zf-secondary,
-  .conversation__send,
-  .conversation__new-chat,
-  .conversation__cwd-trigger,
-  .workbench-select__trigger,
-  .module-rail__item
-):not(:disabled) {
-  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
-}
-:root :is(
-  .primary-button,
-  .ghost-button,
-  .rj-primary,
-  .rj-secondary,
-  .zf-primary,
-  .zf-secondary,
-  .conversation__send,
-  .conversation__new-chat,
-  .conversation__header button,
-  .conversation__cwd-trigger,
-  .workbench-select__trigger,
-  .workbench-modal__panel button,
-  .workbench-context-menu button,
-  .module-rail__item
-):not(:disabled):active {
-  transform: scale(0.97) !important;
-}
-@media (prefers-reduced-motion: reduce) {
-  :root *, :root *::before, :root *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
-  }
-}
+/* 全站微动效由 motion.css 唯一收口，此处旧动画覆写已拆除。 */

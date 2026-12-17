@@ -23,17 +23,23 @@ export function FeedbackDashboard({ analysis, disabled, onOpen }: { analysis: An
       const trend = feedbackPublicationTrend(analysis, group.platform);
       const trendMax = Math.max(1, ...trend.points.map(point => point.count));
       const keys = ['views', 'likes', 'saves', 'comments', ...(group.metrics.followersGained.known ? ['followersGained'] : [])] as Array<keyof typeof group.metrics>;
+      const multiPlatform = analysis.overview.length > 1;
       return <section key={group.key} data-platform={group.platform} className="feedback-dashboard__platform">
-        <div className="feedback-dashboard__heading"><h3>{labels[group.platform]} · 运营概况</h3><span>所选发布范围内作品 · 最新累计</span></div>
+        {multiPlatform && <div className="feedback-dashboard__heading"><h3>{labels[group.platform]}</h3></div>}
         <div className="feedback-dashboard__cards">
-          <div className="feedback-dashboard__stat"><span>已记录作品</span><strong>{group.publicationCount.toLocaleString('zh-CN')}</strong><small>篇 · 按发布日期筛选</small></div>
-          {keys.map(key => <div key={key} className="feedback-dashboard__stat"><span>{metricLabel(key, group.platform)}</span><strong>{format(group.metrics[key].value, group.metrics[key].exact)}</strong><small>{group.metrics[key].known}／{group.publicationCount} 篇有数据</small></div>)}
+          <div className="feedback-dashboard__stat">
+            <strong className="feedback-dashboard__value">{group.publicationCount.toLocaleString('zh-CN')}</strong>
+            <div className="feedback-dashboard__stat-meta"><span>已记录作品</span><small>篇</small></div>
+          </div>
+          {keys.map(key => <div key={key} className="feedback-dashboard__stat">
+            <strong className="feedback-dashboard__value">{format(group.metrics[key].value, group.metrics[key].exact)}</strong>
+            <div className="feedback-dashboard__stat-meta"><span>{metricLabel(key, group.platform)}</span><small>{group.metrics[key].known}/{group.publicationCount}</small></div>
+          </div>)}
         </div>
         <div className="feedback-dashboard__charts">
           <FeedbackTopics rows={rows} metric={metric} label={metricLabel(metric,group.platform)} disabled={disabled} onOpen={onOpen}/>
           <section className="feedback-dashboard__chart" aria-label="发布数量趋势">
-            <div className="feedback-dashboard__heading"><h4>发布数量</h4><span>{trend.stepDays === 1 ? '按日' : `每 ${trend.stepDays} 天汇总`} · 北京时间</span></div>
-            <p className="research-muted">已登记作品的发布节奏，空白日期表示没有已登记作品。</p>
+            <div className="feedback-dashboard__heading"><h4>发布数量</h4><span className="feedback-dashboard__chip">{trend.stepDays === 1 ? '按日' : `每 ${trend.stepDays} 天`} · 北京时间</span></div>
             {trend.points.length ? <>
               <div className="feedback-dashboard__columns" role="list" aria-label={`${labels[group.platform]}发布数量`}>
                 {trend.points.map(point => <div key={point.date} role="listitem" tabIndex={0} className="feedback-dashboard__column" aria-label={`${point.date}${point.date === point.endDate ? '' : ` 至 ${point.endDate}`}：${point.count} 篇`} title={`${point.date}${point.date === point.endDate ? '' : ` 至 ${point.endDate}`}：${point.count} 篇`}>
@@ -41,16 +47,15 @@ export function FeedbackDashboard({ analysis, disabled, onOpen }: { analysis: An
                 </div>)}
               </div>
               <div className="feedback-dashboard__axis"><span>{trend.points[0]!.date}</span><span>{trend.points[trend.points.length - 1]!.endDate}</span></div>
-            </> : <p className="feedback-dashboard__empty">缺少发布时间，补记后可查看发布趋势。</p>}
-            {trend.unknown > 0 && <small>{trend.unknown} 篇发布时间未知，未进入趋势图。</small>}
+            </> : <p className="feedback-dashboard__empty">暂无发布时间数据</p>}
+            {trend.unknown > 0 && <small className="feedback-dashboard__note">未计入 · {trend.unknown} 篇无发布时间</small>}
           </section>
           <section className="feedback-dashboard__chart" aria-label="优秀作品">
-            <div className="feedback-dashboard__heading"><h4>优秀作品</h4><span>{metricLabel(metric, group.platform)} · 前 5 篇</span></div>
+            <div className="feedback-dashboard__heading"><h4>优秀作品</h4><span className="feedback-dashboard__chip">Top 5 · {metricLabel(metric, group.platform)}</span></div>
             {ranked.length ? <ol className="feedback-dashboard__bars">{ranked.map(row => <li key={row.publication.id}>
               <button disabled={disabled} onClick={() => onOpen(row.publication.id)} title={row.publication.title}>{row.publication.title}</button><strong>{format(row.selectedMetric!.value, row.selectedMetric!.exact)}</strong>
               <Bar value={row.selectedMetric!.value} max={max}/>
-            </li>)}</ol> : <p className="feedback-dashboard__empty">尚未取得{metricLabel(metric, group.platform)}，暂时无法排名。</p>}
-            <small>按作品最新累计排名，点击标题查看历史。</small>
+            </li>)}</ol> : <p className="feedback-dashboard__empty">暂无{metricLabel(metric, group.platform)}数据</p>}
           </section>
           <FeedbackPerformanceCharts rows={rows} accounts={analysis.groups.accounts.filter(account=>account.platform===group.platform)} metric={metric} label={metricLabel(metric,group.platform)} disabled={disabled} onOpen={onOpen}/>
         </div>

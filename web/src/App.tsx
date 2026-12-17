@@ -1074,7 +1074,7 @@ export function App() {
                   const expanded = activeModule === id && visualToolsExpanded;
                   return <div key={id} className="cc-sidebar__section">
                     <button type="button" className={className} aria-expanded={expanded} aria-controls="visual-tool-navigation" onClick={sidebarActions[id]}>
-                      <ModuleIcon kind={icon} /><span className="nav-rail__group-label">{SIDEBAR_MODULES[id]}</span><span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+                      <ModuleIcon kind={icon} /><span className="nav-rail__group-label">{SIDEBAR_MODULES[id]}</span><span className="nav-rail__chevron" aria-hidden="true">{expanded ? "▾" : "▸"}</span>
                     </button>
                     {expanded && <div id="visual-tool-navigation" className="cc-sidebar__tools" role="group" aria-label="图类选择">
                       {CONTENT_CREATION_TOOLS.map(option => <button key={option.kind} type="button" className={`cc-tool-card${visualKind === option.kind ? " is-active" : ""}`} aria-pressed={visualKind === option.kind} onClick={() => selectVisualTool(option.kind)}><span className="cc-tool-card__name">{option.name}</span></button>)}
