@@ -11,8 +11,7 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
 
 | 风格 | 适用场景 | 必读风格包 | 核心视觉皮肤 |
 | --- | --- | --- | --- |
-| **多皮肤 × 苹果多色渐变 × 五池（现役主力）** | 观点拆解、避坑实测、工具实操、暗黑撞色 Bento 与拟物微交互（3:4 & 16:9 双画幅） | [styles/multi-skin.md](references/styles/multi-skin.md) 与 [shot-cheatsheet.md](references/shot-cheatsheet.md) | 封面严格纯色 `solidAccent` 禁渐变无字幕无小人；正片底色与卡片极简撞色，标题重点字与超大 KPI 选用 7 行苹果多色渐变预设（禁无脑默认蓝色） |
-| **苹果经典兼容包（仅兼容老工程）** | 既有 `apple-light` / `apple-dark` 历史工程续改或极净发布会参考 | [styles/apple.md](references/styles/apple.md) | 历史兼容皮肤，新片优先从 7 套推荐皮肤池＋多色渐变预设选配 |
+| **多皮肤 × 苹果多色渐变 × 五池（唯一现役入口）** | 观点拆解、避坑实测、工具实操、暗黑撞色 Bento 与拟物微交互（3:4 & 16:9 双画幅） | [styles/multi-skin.md](references/styles/multi-skin.md) 与 [shot-cheatsheet.md](references/shot-cheatsheet.md) | 封面严格纯色 `solidAccent` 禁渐变无字幕无小人；正片从 7 套现役皮肤池显式选配，标题重点字与超大 KPI 选用 7 行苹果多色渐变预设（禁无脑默认蓝色） |
 
 > 共用音画/OCR/小人/归档规范读 [references/production.md](references/production.md) ；144 动效选型与 CLI 抽用读 [references/motion-recipes.md](references/motion-recipes.md) 。**制片查拍型字段与参数只读唯一现役速查卡 [references/shot-cheatsheet.md](references/shot-cheatsheet.md) ，严禁在制片会话里逐文件读取 `scripts/pools/*.js` 源码浪费上下文。**
 

@@ -72,10 +72,6 @@
     "alert-red",
     "bright-blue"
   ],
-  "legacyCompatSkins": [
-    "apple-light",
-    "apple-dark"
-  ],
   "skins": {
     "bright-blue": {
       "id": "bright-blue",
@@ -287,64 +283,6 @@
       "mascotBubbleBg": "#0F766E",
       "mascotBubbleText": "#F0FDFA",
       "propDarkSurface": "#11161D"
-    },
-    "apple-light": {
-      "id": "apple-light",
-      "label": "苹果经典浅（历史兼容）",
-      "mode": "light",
-      "tier": "legacy",
-      "ground": "#F5F6F8",
-      "groundPattern": "none",
-      "surface": "#FFFFFF",
-      "surfaceSoft": "#EBEEF3",
-      "surfaceTint": "#EEF2FF",
-      "ink": "#0B0D12",
-      "inkSub": "#525B6B",
-      "inkMute": "#7B8596",
-      "solidAccent": "#0071E3",
-      "accentSoft": "rgba(0, 113, 227, 0.14)",
-      "accentGlow": "rgba(0, 113, 227, 0.28)",
-      "videoGradient": "linear-gradient(100deg, #024F97 0%, #0071E3 55%, #3B82F6 100%)",
-      "shadow": "0 32px 80px rgba(15, 23, 42, 0.08), 0 4px 16px rgba(15, 23, 42, 0.04)",
-      "subBg": "rgba(15, 17, 23, 0.86)",
-      "subText": "#FFFFFF",
-      "subBorder": "none",
-      "topBar": null,
-      "cardBorder": "none",
-      "titleFont": "PingFang",
-      "annotationsDefault": false,
-      "mascotBubbleBg": "#0071E3",
-      "mascotBubbleText": "#FFFFFF",
-      "propDarkSurface": "#14171F"
-    },
-    "apple-dark": {
-      "id": "apple-dark",
-      "label": "苹果经典深（历史兼容）",
-      "mode": "dark",
-      "tier": "legacy",
-      "ground": "#07080B",
-      "groundPattern": "none",
-      "surface": "#14171F",
-      "surfaceSoft": "rgba(255, 255, 255, 0.08)",
-      "surfaceTint": "rgba(255, 255, 255, 0.06)",
-      "ink": "#F8FAFC",
-      "inkSub": "#A1AAB8",
-      "inkMute": "#6E7889",
-      "solidAccent": "#0071E3",
-      "accentSoft": "rgba(0, 113, 227, 0.18)",
-      "accentGlow": "rgba(0, 113, 227, 0.34)",
-      "videoGradient": "linear-gradient(100deg, #1D6EB6 0%, #3B82F6 55%, #93C5FD 100%)",
-      "shadow": "0 40px 100px rgba(0, 0, 0, 0.65)",
-      "subBg": "rgba(24, 27, 36, 0.86)",
-      "subText": "#F8FAFC",
-      "subBorder": "none",
-      "topBar": null,
-      "cardBorder": "1px solid rgba(255, 255, 255, 0.08)",
-      "titleFont": "PingFang",
-      "annotationsDefault": false,
-      "mascotBubbleBg": "#0071E3",
-      "mascotBubbleText": "#FFFFFF",
-      "propDarkSurface": "#0E1016"
     }
   }
 }

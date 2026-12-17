@@ -361,3 +361,29 @@ test('lint_flow.py enforces --has-audio sync-track gate: checks single-line titl
   const okOut = execFileSync('python3', [lintScript, '--plan', pSynced, '--is-sample', '--allow-text-heavy', '--has-audio'], { encoding: 'utf8' });
   assert.match(okOut, /静态质检通过/);
 });
+
+test('legacy apple-light/apple-dark skins are completely removed and rejected at top-level and beat-level', () => {
+  const skinsJson = JSON.parse(fs.readFileSync(path.resolve(SCRIPTS_DIR, '..', 'assets', 'skins', 'skins.json'), 'utf8'));
+  const keys = Object.keys(skinsJson.skins || {});
+  assert.equal(keys.length, 7, `expected exactly 7 active skins, got ${JSON.stringify(keys)}`);
+  assert.ok(!keys.includes('apple-light') && !keys.includes('apple-dark'));
+  assert.equal(skinsJson.legacyCompatSkins, undefined);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ip-skin-cleanup-'));
+  const lintScript = path.join(SCRIPTS_DIR, 'lint_flow.py');
+  for (const [name, payload] of [
+    ['missing-skin.json', { aspect: '3:4', duration: 6.0, beats: [{ id: 'b1', kind: 'soundwave-opener', start: 0, end: 3.0, title: '标题' }, { id: 'b2', kind: 'minimal-signoff', start: 3.0, end: 6.0, transition: 'ribbon-slide', title: '收尾' }] }],
+    ['legacy-top.json', { aspect: '3:4', skin: 'apple-light', duration: 6.0, beats: [{ id: 'b1', kind: 'soundwave-opener', start: 0, end: 3.0, title: '标题' }, { id: 'b2', kind: 'minimal-signoff', start: 3.0, end: 6.0, transition: 'ribbon-slide', title: '收尾' }] }],
+    ['legacy-beat.json', { aspect: '3:4', skin: 'warm-cream', duration: 6.0, beats: [{ id: 'b1', kind: 'soundwave-opener', skin: 'apple-dark', start: 0, end: 3.0, title: '标题' }, { id: 'b2', kind: 'minimal-signoff', start: 3.0, end: 6.0, transition: 'ribbon-slide', title: '收尾' }] }],
+  ]) {
+    const f = path.join(tmpDir, name);
+    fs.writeFileSync(f, JSON.stringify(payload));
+    let failed = false;
+    try {
+      execFileSync('python3', [lintScript, '--plan', f, '--is-sample', '--allow-text-heavy'], { encoding: 'utf8', stdio: 'pipe' });
+    } catch {
+      failed = true;
+    }
+    assert.equal(failed, true, `lint_flow must reject ${name}`);
+  }
+});

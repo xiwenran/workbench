@@ -54,8 +54,6 @@ def load_valid_skins() -> set[str]:
         "coral-pop",
         "mono-minimal",
         "cyber-bento",
-        "apple-light",
-        "apple-dark",
     }
 
 
@@ -359,9 +357,9 @@ def main() -> int:
     warnings: list[str] = []
     fixed = 0
 
-    skin = data.get("skin", "apple-light")
-    if skin not in VALID_SKINS:
-        errors.append(f"皮肤 '{skin}' 不在已注册皮肤清单 {sorted(VALID_SKINS)} 内")
+    skin = data.get("skin")
+    if not skin or skin not in VALID_SKINS:
+        errors.append(f"必须显式声明顶层皮肤 skin，当前 '{skin}' 无效，仅支持 7 套现役皮肤 {sorted(VALID_SKINS)}")
 
     aspect = data.get("aspect", "3:4")
     if aspect not in VALID_ASPECTS:
@@ -561,6 +559,8 @@ def main() -> int:
                 errors.append(f"[{bid}] subtitleStyle '{b.get('subtitleStyle')}' 无效，仅支持 {sorted(VALID_SUBTITLE_STYLES)}")
             if b.get("gradientPreset") is not None and b.get("gradientPreset") not in VALID_GRADIENT_PRESETS:
                 errors.append(f"[{bid}] gradientPreset '{b.get('gradientPreset')}' 无效，仅支持 {sorted(VALID_GRADIENT_PRESETS)}")
+            if b.get("skin") is not None and b.get("skin") not in VALID_SKINS:
+                errors.append(f"[{bid}] skin '{b.get('skin')}' 无效，仅支持 7 套现役皮肤 {sorted(VALID_SKINS)}")
             if b.get("titleAnim") is not None and b.get("titleAnim") not in VALID_TITLE_ANIMS:
                 errors.append(f"[{bid}] titleAnim '{b.get('titleAnim')}' 无效，仅支持 {sorted(VALID_TITLE_ANIMS)}")
             if b.get("enterAnim") is not None and b.get("enterAnim") not in VALID_ENTER_ANIMS:

@@ -6,7 +6,7 @@
     "avatarPolicy": "个人 IP 默认开启（55%-65% 陪伴，crop-callout/media-hero 暂隐）"
   },
   "aspect": "3:4",
-  "skin": "apple-light",
+  "skin": "alert-red",
   "accent": "appleBlue",
   "duration": 32.0,
   "avatar": {

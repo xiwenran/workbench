@@ -300,7 +300,7 @@
       return Object.assign({}, s, { name: s.mode || 'light' });
     }
     if (beatTheme === 'dark' || beatTheme === 'light') return THEMES[beatTheme];
-    return planSkin === 'apple-dark' ? THEMES.dark : THEMES.light;
+    return planSkin === 'cyber-bento' ? THEMES.dark : THEMES.light;
   }
 
   function resolveAccent(name, skinObj) {
@@ -621,8 +621,7 @@
       el.className = 'ks-beat';
       el.dataset.beatId = beat.id || ('beat-' + (idx + 1));
       const th = resolveTheme(beat.theme, beat.skin || planSkin, beat.gradientPreset || planGradient);
-      const isLegacySkin = (beat.skin || planSkin) === 'apple-light' || (beat.skin || planSkin) === 'apple-dark';
-      const rawAccentName = beat.accent || (isLegacySkin ? (plan.accent || 'appleBlue') : 'skin');
+      const rawAccentName = beat.accent || 'skin';
       const ac = resolveAccent(rawAccentName, th);
       el.style.backgroundColor = beat.ground || th.ground;
       if (th.groundPattern && th.groundPattern !== 'none' && !beat.ground) {

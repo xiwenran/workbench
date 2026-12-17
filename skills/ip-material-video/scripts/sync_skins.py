@@ -50,7 +50,7 @@ def render_js(data: dict) -> str:
       else if (beatTheme === 'light' && base.mode === 'dark') resolved = RAW.skins['mono-minimal'];
       else resolved = base;
     }} else {{
-      resolved = beatTheme === 'dark' ? RAW.skins['apple-dark'] : RAW.skins['apple-light'];
+      resolved = beatTheme === 'dark' ? RAW.skins['cyber-bento'] : RAW.skins[defaultSkinId()];
     }}
     const gp = getGradientPreset(gradientPreset);
     if (gp && gp.css) {{
@@ -76,7 +76,6 @@ def render_js(data: dict) -> str:
     CRAFT_TOKENS: RAW.craftTokens,
     GRADIENT_PRESETS: RAW.gradientPresets || {{}},
     RECOMMENDED_SKINS: RAW.recommendedSkins,
-    LEGACY_COMPAT_SKINS: RAW.legacyCompatSkins,
     SKINS: RAW.skins,
     getSkin,
     getGradientPreset,
@@ -117,7 +116,7 @@ def main() -> int:
         return 0
 
     atomic_write(OUT_JS, expected)
-    print(f"[OK] 已生成 {OUT_JS}（{len(data['skins'])} 套皮肤：7 推荐 + 2 历史兼容）")
+    print(f"[OK] 已生成 {OUT_JS}（{len(data['skins'])} 套现役皮肤）")
     return 0
 
 
