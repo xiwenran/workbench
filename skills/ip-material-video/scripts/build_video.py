@@ -196,9 +196,18 @@ def run_doctor(
 
     skins_json = SKILL_DIR / "assets" / "skins" / "skins.json"
     skins_js = SCRIPTS_DIR / "skins.js"
+    sync_skins_py = SCRIPTS_DIR / "sync_skins.py"
     douyin_font = SKILL_DIR / "assets" / "fonts" / "DouyinSansBold.ttf"
     if not skins_json.exists() or not skins_js.exists():
         core_errors.append(f"缺少皮肤真源或派生脚本：{skins_json} / {skins_js}")
+    elif sync_skins_py.exists():
+        chk = subprocess.run([sys.executable, str(sync_skins_py), "--check"], capture_output=True, text=True)
+        if chk.returncode != 0:
+            core_errors.append(
+                f"皮肤真源与派生脚本漂移（请先跑 python3 {sync_skins_py}）：{(chk.stderr or chk.stdout).strip()}"
+            )
+        else:
+            notes.append(f"[核心就绪] 皮肤真源同步校验通过: {skins_json.name} == {skins_js.name}")
     else:
         notes.append(f"[核心就绪] 皮肤真源: {skins_json.name} + {skins_js.name}")
     if not douyin_font.exists():
@@ -422,10 +431,14 @@ def normalize_plan_media_uris(plan: dict, plan_dir: Path) -> dict:
             ]
         if isinstance(b.get("hero"), dict) and isinstance(b["hero"].get("image"), str) and b["hero"]["image"].strip():
             b["hero"]["image"] = _resolve_uri(b["hero"]["image"].strip(), plan_dir)
-        if isinstance(b.get("shots"), list):
-            for sh in b["shots"]:
-                if isinstance(sh, dict) and isinstance(sh.get("image"), str) and sh["image"].strip():
-                    sh["image"] = _resolve_uri(sh["image"].strip(), plan_dir)
+        for side in ("left", "right"):
+            if isinstance(b.get(side), dict) and isinstance(b[side].get("image"), str) and b[side]["image"].strip():
+                b[side]["image"] = _resolve_uri(b[side]["image"].strip(), plan_dir)
+        for arr_key in ("shots", "steps", "cards"):
+            if isinstance(b.get(arr_key), list):
+                for item in b[arr_key]:
+                    if isinstance(item, dict) and isinstance(item.get("image"), str) and item["image"].strip():
+                        item["image"] = _resolve_uri(item["image"].strip(), plan_dir)
         if isinstance(b.get("html"), str) and b["html"]:
             def _repl(m: re.Match[str]) -> str:
                 prefix, url, quote = m.group(1), m.group(2), m.group(3)
@@ -543,7 +556,69 @@ def derive_sfx_events(plan: dict, duration: float) -> dict:
             sh_t = st + 1.18
             if sh_t < duration:
                 evs.append({"t": round(sh_t, 2), "sfx": "ui_pop", "tier": "t1"})
+        elif kind in ("big-stat-hook", "metrics-matrix", "cyber-dashboard", "soundwave-opener"):
+            tick_t = st + 0.42
+            if tick_t < duration:
+                evs.append({"t": round(tick_t, 2), "sfx": "data_tick", "tier": "t1"})
+        elif kind in ("prop-pain-card", "spotlight-focus", "pitfall-compare", "verdict-stamp", "band-contrast"):
+            pop_t = st + 0.62
+            if pop_t < duration:
+                evs.append({"t": round(pop_t, 2), "sfx": "ui_pop", "tier": "t1"})
+        elif kind in ("bento-showcase", "checklist-close", "cheatsheet-card", "gain-summary", "outcome-gallery"):
+            pop_t = st + 0.48
+            if pop_t < duration:
+                evs.append({"t": round(pop_t, 2), "sfx": "ui_pop", "tier": "t1"})
+        elif kind == "custom" and b.get("snippet"):
+            sn = str(b.get("snippet"))
+            if sn == "snippet-retro-crash":
+                t1 = st + 0.72
+                if t1 < duration:
+                    evs.append({"t": round(t1, 2), "sfx": "toast_ding", "tier": "t2"})
+            elif sn == "snippet-badge-peel":
+                t1 = st + 0.65
+                if t1 < duration:
+                    evs.append({"t": round(t1, 2), "sfx": "shimmer_sweep", "tier": "t1"})
+            else:
+                t1 = st + 0.55
+                if t1 < duration:
+                    evs.append({"t": round(t1, 2), "sfx": "ui_pop", "tier": "t1"})
+        for anno in (b.get("annotations") or []):
+            if isinstance(anno, dict) and anno.get("type") in ("stamp", "callout", "circle"):
+                at_s = st + float(anno.get("at", 0.5))
+                if at_s < duration:
+                    sfx_a = "toast_ding" if anno.get("type") == "stamp" else "ui_pop"
+                    evs.append({"t": round(at_s, 2), "sfx": sfx_a, "tier": "t1"})
     return {"duration": duration, "events": evs}
+
+
+def run_freeze_gate(ffmpeg: str, mp4_path: Path, draft: bool, max_freeze_sec: float = 1.8) -> tuple[bool, list[dict]]:
+    """对出片跑可执行参数的 ffmpeg freezedetect 死停门禁（草稿 n=0.002，精渲 n=0.001）。"""
+    noise = "0.002" if draft else "0.001"
+    cmd = [
+        ffmpeg,
+        "-i",
+        str(mp4_path),
+        "-vf",
+        f"freezedetect=n={noise}:d={max_freeze_sec:.2f}",
+        "-f",
+        "null",
+        "-",
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    events: list[dict] = []
+    cur: dict = {}
+    for line in (res.stderr or "").splitlines():
+        if "lavfi.freezedetect.freeze_start:" in line:
+            cur = {"start": float(line.split("freeze_start:")[-1].strip())}
+        elif "lavfi.freezedetect.freeze_duration:" in line:
+            cur["duration"] = float(line.split("freeze_duration:")[-1].strip())
+        elif "lavfi.freezedetect.freeze_end:" in line:
+            cur["end"] = float(line.split("freeze_end:")[-1].strip())
+            events.append(cur)
+            cur = {}
+    if cur and "start" in cur:
+        events.append(cur)
+    return len(events) == 0, events
 
 
 def resolve_montage_config(args: argparse.Namespace, plan: dict) -> dict | None:
@@ -592,10 +667,11 @@ def select_montage_slices(plan: dict, main_dur: float, cfg: dict) -> list[dict]:
         dur = e - s
         if dur < 1.05:
             continue
-        eff_clip = min(clip_dur, max(0.8, dur - 0.32))
-        trans_pad = float(b.get("transitionDur", 0.50)) * 0.85 if s > 0 else 0.35
-        pick_s = min(e - eff_clip - 0.08, s + max(trans_pad + 0.25, dur * 0.38))
-        pick_s = max(s + 0.15, pick_s)
+        eff_clip = min(clip_dur, max(0.8, dur - 0.28))
+        trans_pad = float(b.get("transitionDur", 0.50)) * 0.72 if s > 0 else 0.12
+        # 优先切在入场推进与动态高光区，避免切进尾段低动区
+        pick_s = min(e - eff_clip - 0.06, s + max(trans_pad, min(0.55, dur * 0.16)))
+        pick_s = max(s + 0.08, pick_s)
         candidates.append({"beatId": b.get("id") or "beat", "start": round(pick_s, 3), "dur": round(eff_clip, 3)})
 
     if not candidates:
@@ -904,6 +980,14 @@ def cmd_render(args: argparse.Namespace) -> int:
             lint_cmd.append("--is-sample")
         if args.allow_text_heavy:
             lint_cmd.append("--allow-text-heavy")
+        recent_dirs = list(getattr(args, "recent_dir", None) or [])
+        if not recent_dirs and not getattr(args, "no_recent_check", False):
+            # 自动推导同级视频项目根目录（如 imagegen/），用于跨片防连撞开头与皮肤
+            cand = plan_path.parent.parent.parent if plan_path.parent.name == "video" else plan_path.parent.parent
+            if cand.exists() and cand != plan_path.parent:
+                recent_dirs.append(str(cand))
+        for rd in recent_dirs:
+            lint_cmd.extend(["--recent-dir", str(rd)])
         subprocess.run(lint_cmd, check=True)
 
     # 2. 2 秒运行态联系表预检 + 3:4 竖屏空洞/小人零碰撞检测
@@ -949,7 +1033,6 @@ def cmd_render(args: argparse.Namespace) -> int:
         events_json = out_dir / f"sfx-events-{tag}.json"
         atomic_write_text(events_json, json.dumps(events_data, ensure_ascii=False, indent=2))
         mix_audio = out_dir / f"mix-{tag}.wav"
-        bgm_path = Path(args.bgm).expanduser().resolve() if args.bgm else DEFAULT_SOFT_BGM
         mixer_cmd = [
             sys.executable,
             str(SCRIPTS_DIR / "sfx_mixer.py"),
@@ -960,8 +1043,11 @@ def cmd_render(args: argparse.Namespace) -> int:
             "--out",
             str(mix_audio),
         ]
-        if bgm_path.exists():
-            mixer_cmd.extend(["--bgm", str(bgm_path)])
+        # 未显式传 --bgm 时留给 sfx_mixer.py 按规范先扫描 融景/music 曲库再回退 music.wav
+        if args.bgm:
+            bgm_path = Path(args.bgm).expanduser().resolve()
+            if bgm_path.exists():
+                mixer_cmd.extend(["--bgm", str(bgm_path)])
         subprocess.run(mixer_cmd, check=True)
     elif args.bgm:
         bgm_src = Path(args.bgm).expanduser().resolve()
@@ -1016,6 +1102,23 @@ def cmd_render(args: argparse.Namespace) -> int:
             draft=bool(args.draft),
             bgm_path=mont_bgm,
         )
+
+    # 4.8 画面死停硬门禁（ffmpeg freezedetect：草稿 n=0.002:d=1.8，精渲 n=0.001:d=1.8）
+    freeze_d = float(getattr(args, "max_freeze_sec", 1.8) or 1.8)
+    freeze_ok, freeze_hits = run_freeze_gate(ffmpeg, mp4_out, draft=bool(args.draft), max_freeze_sec=freeze_d)
+    noise_label = "n=0.002" if args.draft else "n=0.001"
+    if not freeze_ok:
+        detail = ", ".join(
+            f"{h.get('start', 0):.2f}s–{h.get('end', h.get('start', 0)):.2f}s({h.get('duration', 0):.2f}s)"
+            for h in freeze_hits
+        )
+        msg = f"freezedetect({noise_label}, d={freeze_d:.2f}s) 检出 {len(freeze_hits)} 段画面死停：{detail}"
+        if not getattr(args, "allow_freeze_warn", False):
+            print(f"❌ 死停门禁拦截：{msg}\n   请缩短静态拍、开启持续微动或添加标注/交互推进后重渲（调试可加 --allow-freeze-warn）", file=sys.stderr)
+            return 3
+        print(f"⚠️ 死停告警（已按 --allow-freeze-warn 放行）：{msg}", file=sys.stderr)
+    else:
+        print(f"✅ 死停门禁通过：freezedetect({noise_label}, d={freeze_d:.2f}s) 0 死停")
 
     # 5. 自动导出 SRT 字幕（开启开场快剪时自动顺延时间戳）
     subs = plan.get("subtitles") or []
@@ -1118,6 +1221,10 @@ def main() -> int:
     p_ren.add_argument("--allow-text-heavy", action="store_true", help="纯观点/数据片放行，豁免全片独立本地素材数下限")
     p_ren.add_argument("--include-transitions", action="store_true", help="联系表额外包含切页过渡中间帧")
     p_ren.add_argument("--allow-inspect-warn", action="store_true", help="运行态联系表有告警时仍继续渲染")
+    p_ren.add_argument("--allow-freeze-warn", action="store_true", help="freezedetect 检出画面死停时仍返回 0（仅调试用，正式禁开）")
+    p_ren.add_argument("--max-freeze-sec", type=float, default=1.8, help="freezedetect 死停阻断时长阈值（秒，默认 1.8）")
+    p_ren.add_argument("--recent-dir", action="append", default=[], help="可选：跨片防撞扫描目录（默认自动推同级根目录）")
+    p_ren.add_argument("--no-recent-check", action="store_true", help="跳过自动跨片防撞目录推导")
     p_ren.add_argument("--montage", action="store_true", help="可选：开启开场 6–8 秒高能快剪蒙太奇预告（默认关闭）")
     p_ren.add_argument("--no-montage", action="store_true", help="强制关闭开场快剪蒙太奇（即使 plan.json 已声明开启）")
     p_ren.add_argument("--montage-sec", type=float, default=None, help="可选：开场快剪蒙太奇目标总时长（秒，默认 6.0）")

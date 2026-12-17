@@ -178,13 +178,16 @@ async def _render_segment_async(cfg: dict) -> dict:
     ]
     proc = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
+    browser = None
+    stdin_closed = False
 
     try:
         async with async_playwright() as pw:
+            launch_args = ["--disable-gpu", "--disable-dev-shm-usage"]
             try:
-                browser = await pw.chromium.launch()
+                browser = await pw.chromium.launch(args=launch_args)
             except Exception:
-                browser = await pw.chromium.launch(channel="chrome")
+                browser = await pw.chromium.launch(channel="chrome", args=launch_args)
             page = await browser.new_page(viewport={"width": view_w, "height": view_h}, device_scale_factor=1)
             if plan_json is not None:
                 avatar_rig_js = Path(__file__).resolve().parent / "avatar_rig.js"
@@ -230,10 +233,20 @@ async def _render_segment_async(cfg: dict) -> dict:
 
                 proc.stdin.write(rgb.tobytes())
 
-            await browser.close()
+            # 先关闭 FFmpeg stdin 让编码器落盘，再设超时关闭浏览器防止 macOS Chromium 关闭挂死
+            proc.stdin.close()
+            stdin_closed = True
+            try:
+                await asyncio.wait_for(browser.close(), timeout=8.0)
+            except asyncio.TimeoutError:
+                print(f"⚠️ Playwright browser.close() 超过 8s 未响应，已跳过等待并继续落盘：{seg_mp4}", file=sys.stderr)
     finally:
-        proc.stdin.close()
-        ret = proc.wait()
+        if not stdin_closed:
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
+        ret = proc.wait(timeout=60)
         if ret != 0:
             raise RuntimeError(f"FFmpeg 切片编码失败（退出码 {ret}）：{seg_mp4}")
 
@@ -365,8 +378,29 @@ def main() -> int:
         if len(tasks) == 1:
             results = [_worker_entry(tasks[0])]
         else:
-            with ProcessPoolExecutor(max_workers=len(tasks)) as pool:
-                results = list(pool.map(_worker_entry, tasks))
+            # 并发分段看门狗：避免 macOS 多进程 Playwright 偶发挂死；挂死时自动降级 --workers 1（零画质损耗）
+            seg_timeout = max(90.0, (total_frames / max(1, len(tasks))) * (0.45 if args.draft else 1.25))
+            try:
+                with ProcessPoolExecutor(max_workers=len(tasks)) as pool:
+                    futs = [pool.submit(_worker_entry, t) for t in tasks]
+                    results = [f.result(timeout=seg_timeout) for f in futs]
+            except Exception as exc:
+                print(
+                    f"⚠️ 并发渲染（workers={len(tasks)}）异常/超时（{type(exc).__name__}: {exc}），"
+                    "按零视觉损耗白名单自动降级 --workers 1 单进程重跑...",
+                    file=sys.stderr,
+                )
+                for sp in seg_paths:
+                    if sp.exists():
+                        sp.unlink()
+                single_seg = tmp_path / "seg_single.mp4"
+                single_task = dict(tasks[0])
+                single_task["start_frame"] = 0
+                single_task["end_frame"] = total_frames
+                single_task["seg_mp4"] = str(single_seg)
+                seg_paths = [single_seg]
+                worker_count = 1
+                results = [_worker_entry(single_task)]
 
         audio_p = Path(args.audio) if args.audio else None
         concat_and_mux(ffmpeg, seg_paths, Path(args.out), audio_p)

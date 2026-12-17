@@ -1,0 +1,93 @@
+# IP 视频现役拍型与视觉参数一页速查卡（唯一现役入口）
+
+> **铁律**：制片编写 `plan.json` 时**只查阅本页速查卡**，严禁逐文件读取 `scripts/pools/*.js` 源码浪费上下文。冷区旧档 `references/layout-catalog.md` 仅留作只读历史参考。
+
+---
+
+## 一、皮肤底色 × 7 行苹果原厂多色渐变（解耦选配，禁连撞蓝）
+
+- **顶层必填/选配**：`"skin": "warm-cream"`（推荐按题材在 `warm-cream` / `mono-minimal` / `cyber-bento` / `coral-pop` / `soft-violet` / `alert-red` / `bright-blue` 间轮换，**严禁跨片连续使用 `bright-blue`**），`"gradientPreset": "high-energy"`（可选，覆盖皮肤默认渐变；也可单拍覆写）。
+- **封面硬隔离**：`cover_gen.py` 永远锁定纯色 `solidAccent` 禁渐变；下列 7 行多色渐变仅用于视频正片标题重点词（`highlight`）与超大 KPI。
+
+| `gradientPreset` | 中文名 | 色标（源自 `04_font_color_grid.png`） | 适合题材 |
+| --- | --- | --- | --- |
+| `high-energy` | 高能猛进 | `#F06620 → #EEB355 → #164BC5 → #7BAED1` | 效率实测、算力对比、工具提效 |
+| `vivid-chroma` | 神通妙彩 | `#A07AC7 → #8580C7 → #7189BC → #659955` | AI 拆解、提示词与创意工作流 |
+| `focus-me` | 都来看我 | `#398FFE → #7F50F3 → #E6529F → #F66941` | 黑白撞色发布会、核心大结论 |
+| `hey-siri` | 嘿 Siri | `#FD9F59 → #F487A3 → #C488C8 → #81C4FD` | 轻工具实战、亲和口播、生活化避坑 |
+| `beauty-shot` | 美美写照 | `#8846AA → #B93886` | 审美对比、内容质感升级 |
+| `cool-breeze` | 超拉风 | `#024F97 → #1D6EB6` | 极简科技蓝单点（避免连片使用） |
+| `ultra-thin` | 极致轻薄 | `#4E5D68 → #647582 → #929FAB` | 克制金属灰、极简复盘 |
+
+---
+
+## 二、全局质感开关、动态标注与 SVG 隐喻道具（开工卡必勾选）
+
+- **纸艺柔影**：`"cardElevation": "paper"`（顶层或单拍，现已全池生效，替代扁平白卡片）。
+- **轻毛玻璃字幕**：`"subtitleStyle": "soft"`（默认 `"classic"` 黑底高反差胶囊）。
+- **上推让位切页**：`"transition": "morph-carry", "transitionOpts": { "pushUp": true }`。
+- **动态矢量标注（`annotations` 数组，单拍加 ≥2 条跨度 ≥1.2s 的 `at` 可使静态拍延展至 6.5s）**：
+  - `{"type": "circle" | "highlight" | "arrow" | "stamp" | "callout", "at": 0.6, "x": 52, "y": 42, "w": 30, "h": 12, "text": "必看"}`
+- **无框透明小人情绪气泡**：单拍配 `"mascotBubble": "重点在这！", "mascotBubbleAt": 0.45`（无框融合、零白方盒，仅说话时脚底轻亮微光）。
+- **3 个皮肤自适应 SVG 隐喻道具（`kind: "custom"`）**：
+  - `"snippet": "snippet-retro-crash"`（复古弹窗第 3 天报错，适合踩坑/闲置扣费/口径失控，配 `props: {titleLine1, titleLine2, dayTarget, windowTitle, errorTitle, errorDesc, buttonText, footerText}`）
+  - `"snippet": "snippet-badge-peel"`（工牌撕便利贴，适合揭穿误区露出真实能力）
+  - `"snippet": "snippet-stack-compare"`（单页 vs 堆叠高塔，适合零散拼凑 vs 唯一真源对照）
+
+---
+
+## 三、五池 46 个现役双画幅积木速查（时长红线：静态拍 ≤3.8s｜停顿拍 ≤2.5s｜交互/多段拍 ≤6.5s）
+
+### A 池 · 开场钩子（9）
+- `soundwave-opener` ⭐破格无卡开场：`titleLines`, `highlight`, `subline`, `darkStage`(默认 true), `metrics:[{value,label}]`（26–34 根实时律动多色声场光柱＋滚数，支持 ≤6.5s）
+- `spotlight-focus` ⭐支持圆形放大镜：`titleLines`, `highlight`, `image`, `stamp`, `focusCard:{title,desc}`, `lens:{x,y,size,zoom,dx,dy}`（移动圆形放大镜特写）或 `circle:{x,y,w,h}`
+- `prop-pain-card`：`titleLines`, `highlight`, `prop:{topLeft,topRight,formula,errorValue,pills:[{label,value}],alert,button}`, `actionText`
+- `hero-stage`：`titleLines`, `highlight`, `subline`, `image`, `metrics:[{value,label}]`
+- `phone-float-hero`：`titleLines`, `highlight`, `image`, `leftCards:[{title,desc,filled}]`, `rightTag`（自动绘出左右弯曲指向箭头）
+- `big-stat-hook`：`titleLines`, `highlight`, `metrics:[{value,label}]`（自动数字滚动）, `image`
+- `watermark-opener`：`titleLines`, `highlight`, `subline`, `watermark`, `cards:[{value,title,desc}]`
+- `dual-shot-hook`：`titleLines`, `highlight`, `left:{label,image}`, `right:{label,image}`
+- `inline-switch`（兼容保留，禁跨片连撞）：`prefix`, `beforeWord`, `afterWord`, `flipAt`
+
+### B 池 · 章节重置（7，停顿类严控 ≤2.5s）
+- `band-contrast` ⭐破格满幅黑白交替条带：`bands:[{text,sub,dark,gradient,highlight}]`（或 `topText`/`midText`/`bottomText`）
+- `keynote-pause`（≤2.5s）：`titleLines`, `highlight`, `subline`, `stepIndex`, `totalSteps`
+- `divider-verdict`（≤2.5s）：`topText`, `bottomText`, `highlight`
+- `keyword-zoom`（≤2.5s）：`keyword`, `subline`
+- `chapter-num-left`：`num`, `titleLines`, `highlight`, `subline`
+- `question-flip`：`question`, `answer`, `flipAt`
+- `contrast-beat`：`titleLines`, `highlight`, `subline`（深浅反差瞬切）
+
+### C 池 · 正文拆解（18）
+- `bento-showcase` ⭐暗黑撞色破框 Bento：`titleLines`, `highlight`, `darkHero`(浅底默认 true), `bleedImage`(破框叠影), `hero:{title,desc,highlights,image}`, `cards:[{label,value,desc,filled}]`
+- `metrics-matrix`：`titleLines`, `highlight`, `hero:{label,value,desc}`（自动滚数）, `cards:[{label,value,desc}]`
+- `cyber-dashboard`：`titleLines`, `highlight`, `mainLabel`, `mainValue`（自动滚数）, `bars:[...]`, `progress:{label,value,ratio}`, `heatmap:{label,badge,cells}`
+- `steps-split`（多段 `at` 可至 6.5s）：`titleLines`, `highlight`, `steps:[{title,desc,image,at}]`
+- `cards-rail`（多段 `at` 可至 6.5s）：`titleLines`, `highlight`, `cards:[{tag,title,desc,image,at}]`
+- `annotate-doc`：`titleLines`, `highlight`, `doc:{headerLeft,headerRight,text,highlights,circleWord}`, `stamp`, `callout`
+- `pitfall-compare`：`titleLines`, `highlight`, `badStamp`, `before:{label,desc}`, `after:{label,desc}`, `stats:[{label,value}]`
+- 向下兼容 11 拍（均已接入渐变 `highlight`）：`crop-callout`（`image`, `focusSteps:[{at,focusRect,calloutLabel}]`, `title`, `highlight`）、`media-zoom`（≤6.5s 自动慢推）、`multi-media`、`split-compare`、`metric-tick`、`ui-press`、`flow-relay`（`steps[].at`）、`media-hero`、`left-anchor`（`points[].at`）、`spotlight-list`（`items[].at`）、`before-after`
+
+### D 池 · 收尾定音（6）
+- `checklist-close`：`titleLines`, `highlight`, `stamp`, `items:[{title,desc}]`, `takeaway`, `takeawayTag`
+- `verdict-stamp`：`titleLines`, `highlight`, `bigValue`, `quote`, `stamp`
+- `outcome-gallery`：`titleLines`, `highlight`, `shots:[{image,label}]`（图文数须严格对齐口播）
+- `gain-summary`：`titleLines`, `highlight`, `gains:[{label,before,after}]`
+- `cheatsheet-card`：`titleLines`, `highlight`, `rows:[{key,val}]`
+- `minimal-signoff`：`titleLines`, `highlight`, `subline`
+
+### E 池 · 拟物微交互插件（6，支持 ≤6.5s）
+- `terminal-command`：`titleLines`, `highlight`, `windowTitle`, `cwd`, `command`, `typeStart`, `typeDur`, `outputs:[{text,badge,accent}]`, `statusLeft`, `statusRight`, `takeaway`
+- `code-debug-card`：`titleLines`, `highlight`, `filename`, `statusBadge`, `lines:[{code,highlight,error,note}]`, `fix:{label,desc,badge}`
+- `social-proof-counter`：`titleLines`, `highlight`, `post:{author,handle,badge,body,quote}`, `counters:[{icon,value,label}]`
+- `notebook-shield`：`titleLines`, `highlight`, `pageLabel`, `sheetTitle`, `items:[{text,sub}]`, `shield:{title,desc,badge}`
+- `phone-switches`：`titleLines`, `highlight`, `switches:[{label,desc,on}]`（≤3 组）, `notification:{title,body}`
+- `curve-thermostat`：`titleLines`, `highlight`, `fromVal`, `toVal`, `unit`, `points:[...]`
+
+---
+
+## 四、三重门禁速查（命中即停，严禁静默降级）
+
+1. **静态门禁**：`lint_flow.py`（未知 `kind` 硬报错、普通静态拍 ≤3.8s、停顿拍 ≤2.5s、跨片防连撞 `bright-blue`、字幕查重）。
+2. **运行态门禁**：`stills_sheet.py`（含 `.ks-anno-layer`、`mascotBubble`、五池最小字号 17px、3:4 小人真实底边线、0 碰撞）。
+3. **死停门禁**：`build_video.py render` 自动执行 `ffmpeg freezedetect`（草稿 `n=0.002:d=1.8`，精渲 `n=0.001:d=1.8`），检出死停自动返回非零阻断。

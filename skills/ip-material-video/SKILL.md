@@ -1,20 +1,20 @@
 ---
 name: ip-material-video
-description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯配乐视觉片双模式。采用唯一皮肤真源（assets/skins/skins.json 7 套严格 3 色皮肤）、模块化 A/B/C/D 四池 38 个双画幅积木（scripts/pools/）、独立动态标注与小人情绪层（annotations.js + avatar_rig.js）、独立 3:4 纯色封面生成器（cover_gen.py）、build_video.py（doctor / prep / render / remux-audio / cover）、lint_flow.py 静态门禁与 stills_sheet.py 运行态零碰撞预检。"
+description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯配乐视觉片双模式。采用唯一皮肤真源（assets/skins/skins.json 7 套皮肤 + 7 行苹果多色渐变预设）、模块化 A/B/C/D/E 五池双画幅积木（scripts/pools/）、独立动态标注与无框小人层（annotations.js + avatar_rig.js）、独立 3:4 纯色封面生成器（cover_gen.py）、build_video.py（doctor / prep / render / remux-audio / cover）、lint_flow.py 静态门禁、stills_sheet.py 运行态零碰撞预检与 freezedetect 死停门禁。"
 ---
 
-# IP 视频（多皮肤唯一真源 ＋ A/B/C/D 四池双画幅引擎）
+# IP 视频（多皮肤＋苹果多色渐变唯一真源 ＋ 五池双画幅引擎）
 
-本 Skill 是 IP 视频的**唯一主入口**，**有旁白/原声讲解与无旁白纯配乐视觉片双模式通用**。现役唯一真相源链路为：**`assets/skins/skins.json`（7 套严格 3 色皮肤双强调值） ＋ `keynote_stage.js` 舞台内核与 `scripts/pools/` 四池 38 个双画幅积木 ＋ `annotations.js` 动态矢量标注层 ＋ `avatar_rig.js` 同舞台小人挂件 ＋ `cover_gen.py` 独立 3:4 纯色封面器 ＋ `build_video.py` 总控 ＋ `lint_flow.py` / `stills_sheet.py` 双闸门 ＋ `render_fast.py` / `sfx_mixer.py`**。
+本 Skill 是 IP 视频的**唯一主入口**，**有旁白/原声讲解与无旁白纯配乐视觉片双模式通用**。现役唯一真相源链路为：**`assets/skins/skins.json`（7 套皮肤＋7 行苹果原厂多色渐变，派生至 `scripts/skins.js`） ＋ `keynote_stage.js` 舞台内核与 `scripts/pools/` 五池双画幅积木 ＋ `annotations.js` 动态矢量标注层 ＋ `avatar_rig.js` 同舞台无框小人挂件 ＋ `cover_gen.py` 独立 3:4 纯色封面器 ＋ `build_video.py` 总控 ＋ `lint_flow.py` / `stills_sheet.py` / `freezedetect` 三重门禁 ＋ `render_fast.py` / `sfx_mixer.py`**。
 
 ## 风格包路由
 
 | 风格 | 适用场景 | 必读风格包 | 核心视觉皮肤 |
 | --- | --- | --- | --- |
-| **7 套多皮肤 × A/B/C/D 四池（现役主力）** | 观点拆解、避坑实测、工具实操、Bento 数据与轻赛博账本（3:4 & 16:9 双画幅） | [styles/multi-skin.md](references/styles/multi-skin.md) | 7 套严格 3 色皮肤（封面纯色无字幕无小人 vs 正片苹果同色系渐变 + 动态标注与小人联动）＋ 抖音美好体 ＋ 四池 38 积木自由混搭 |
-| **苹果经典兼容包（仅兼容老工程）** | 既有 `apple-light` / `apple-dark` 历史工程续改或极净发布会参考 | [styles/apple.md](references/styles/apple.md) | 历史兼容皮肤，新片优先从 7 套推荐皮肤池选配 |
+| **多皮肤 × 苹果多色渐变 × 五池（现役主力）** | 观点拆解、避坑实测、工具实操、暗黑撞色 Bento 与拟物微交互（3:4 & 16:9 双画幅） | [styles/multi-skin.md](references/styles/multi-skin.md) 与 [shot-cheatsheet.md](references/shot-cheatsheet.md) | 封面严格纯色 `solidAccent` 禁渐变无字幕无小人；正片底色与卡片极简撞色，标题重点字与超大 KPI 选用 7 行苹果多色渐变预设（禁无脑默认蓝色） |
+| **苹果经典兼容包（仅兼容老工程）** | 既有 `apple-light` / `apple-dark` 历史工程续改或极净发布会参考 | [styles/apple.md](references/styles/apple.md) | 历史兼容皮肤，新片优先从 7 套推荐皮肤池＋多色渐变预设选配 |
 
-> 共用音画/OCR/小人/归档规范读 [references/production.md](references/production.md) ；144 动效选型与 CLI 抽用读 [references/motion-recipes.md](references/motion-recipes.md) 。
+> 共用音画/OCR/小人/归档规范读 [references/production.md](references/production.md) ；144 动效选型与 CLI 抽用读 [references/motion-recipes.md](references/motion-recipes.md) 。**制片查拍型字段与参数只读唯一现役速查卡 [references/shot-cheatsheet.md](references/shot-cheatsheet.md) ，严禁在制片会话里逐文件读取 `scripts/pools/*.js` 源码浪费上下文。**
 
 ## 5 步标准主线
 
@@ -42,10 +42,10 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
      `python3 <本Skill>/scripts/build_video.py prep --audio narration.mp3 --out-dir ./video`
    - **Step B · 全片联系表预检 ＋ 短样真机验货（同一份 `plan.json`）**：
      - 联系表先过双闸门：`python3 <本Skill>/scripts/build_video.py render --plan plan.json --out-dir ./video --audio narration.wav --brief ../brief.md --avatar auto --sheet-only`
-     - `lint_flow.py`（静态闸门）自动拦住：相邻撞切页、相邻撞拍型、单拍型超上限、`> 6.5s` 且无多段推进的纯静态拍、3:4 横图邮票（位图 Pillow ＋ SVG `viewBox` 分流解析）、单屏超 3 组、字幕重合 ≥60%；
-     - `stills_sheet.py`（运行态闸门）基于 `window.__inspect(t)` 自动验真并签发：采样帧数、核验内容块数、小人现身帧数、0 越界 / 0 压字幕 / 0 压小人；
-     - **打破「自己查自己」独立盲审**：联系表生成后，交付前可调起干净只读 `research` 子代理（或独立审查会话），**仅喂「选题目标 ＋ 联系表 `sheet-*.png` ＋ 6 项硬伤清单」**（不传创作辩护理由），专挑撞型、蚂蚁字、压小人、字幕重复。
-     - **先 1 后 N 短样与精渲**：同日多选题生产先磨透第 1 条（出覆盖开头小人与关键连续镜段的 15–28s `--draft` 短样，确认后再扩全片去掉 `--draft` 跑最后 1 次 1080p30 精渲）；换配乐走 `build_video.py remux-audio` 1 秒无损换轨。
+     - `lint_flow.py`（静态闸门）自动拦住：未知拍型（硬阻断，禁退化 `seal`）、相邻撞切页、相邻撞拍型、单拍型超上限、超长无多段推进静态拍（普通 `> 3.8s`、停顿拍 `> 2.5s`）、3:4 横图邮票、单屏超 3 组、字幕重合 ≥60%、跨片撞皮肤/撞开头；
+     - `stills_sheet.py`（运行态闸门）基于 `window.__inspect(t)` 自动验真并签发：采样帧数、核验内容块数、小人现身帧数、0 越界 / 0 压字幕 / 0 压小人（含标注层与小人气泡）；短样/正片出片后由 `build_video.py` 自动跑 `ffmpeg freezedetect` 死停门禁（草稿 `n=0.002:d=1.8`、精渲 `n=0.001:d=1.8`）；
+     - **打破「自己查自己」独立盲审与二审闭环**：联系表生成后，交付前调起干净只读 `research` 子代理（或独立审查会话），**仅喂「选题目标 ＋ 联系表 `sheet-*.png` ＋ 6 项硬伤清单」**（不传创作辩护理由），专挑撞型、蚂蚁字、压小人、字幕重复与表单单调感；**凡有阻断级返修，修完必须用 `send_message` 将终版联系表发回原盲审子代理二审通过后才可精渲**。
+     - **两段式切会话与先 1 后 N**：选题、母本与高清素材搜集验收在会话 1 落盘即止；进入配音、编排与渲染时另开 0K 新会话。同日多选题先磨透第 1 条（出 15–28s `--draft` 短样验收后再全片精渲）；换配乐走 `build_video.py remux-audio` 1 秒无损换轨。
 
 5. **交付归档 ＋ 收尾复利沉淀**
    - 逐镜抽帧核验无压字、无穿帮后，交付 MP4、`subtitles.srt`、对应画幅封面图、`发布文案.txt` 及同题贴图组，并默认同步归档到 `~/Downloads/{YYYY-MM-DD}-{选题名}/`。

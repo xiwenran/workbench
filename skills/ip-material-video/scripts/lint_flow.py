@@ -59,7 +59,21 @@ def load_valid_skins() -> set[str]:
     }
 
 
+def load_valid_gradient_presets() -> set[str]:
+    skins_json = Path(__file__).resolve().parent.parent / "assets" / "skins" / "skins.json"
+    if skins_json.exists():
+        try:
+            data = json.loads(skins_json.read_text(encoding="utf-8"))
+            gp = data.get("gradientPresets") or {}
+            if isinstance(gp, dict) and gp:
+                return set(gp.keys())
+        except (OSError, ValueError):
+            pass
+    return {"high-energy", "vivid-chroma", "cool-breeze", "ultra-thin", "hey-siri", "beauty-shot", "focus-me"}
+
+
 VALID_SKINS = load_valid_skins()
+VALID_GRADIENT_PRESETS = load_valid_gradient_presets()
 VALID_ASPECTS = {"3:4", "16:9"}
 VALID_TRANSITIONS = {
     "ribbon-slide",
@@ -92,6 +106,7 @@ BUILTIN_KINDS = {
     "big-stat-hook",
     "watermark-opener",
     "dual-shot-hook",
+    "soundwave-opener",
     # B 池（新章节）
     "keynote-pause",
     "chapter-num-left",
@@ -99,6 +114,7 @@ BUILTIN_KINDS = {
     "divider-verdict",
     "question-flip",
     "contrast-beat",
+    "band-contrast",
     # C 池（新正文与官网镜头）
     "bento-showcase",
     "cyber-dashboard",
@@ -299,7 +315,8 @@ def main() -> int:
     ap.add_argument("--plan", required=True, help="剧本 JSON 路径")
     ap.add_argument("--fix", action="store_true", help="自动为高重合度字幕补上 hide_sub: true")
     ap.add_argument("--max-shot-sec", type=float, default=10.0, help="单拍最大允许时长（秒）")
-    ap.add_argument("--max-static-sec", type=float, default=6.5, help="无多段推进的纯静态拍最大允许时长（秒，默认 6.5）")
+    ap.add_argument("--max-static-sec", type=float, default=3.8, help="无多段推进的纯静态拍最大允许时长（秒，默认 3.8）")
+    ap.add_argument("--max-pause-sec", type=float, default=2.5, help="停顿/章隔拍（keynote-pause/divider-verdict/keyword-zoom）最大时长（秒，默认 2.5）")
     ap.add_argument("--min-media", type=int, default=3, help="正式全片去重后的最少独立本地图片素材数（默认 3）")
     ap.add_argument("--is-sample", action="store_true", help="短样模式（豁免全片独立素材数下限检查）")
     ap.add_argument("--allow-text-heavy", action="store_true", help="纯观点/数据片显式放行，豁免独立本地图片数下限")
@@ -328,6 +345,10 @@ def main() -> int:
     if card_elev is not None and card_elev not in VALID_CARD_ELEVATIONS:
         errors.append(f"顶层 cardElevation '{card_elev}' 无效，仅支持 {sorted(VALID_CARD_ELEVATIONS)}")
 
+    grad_preset = data.get("gradientPreset")
+    if grad_preset is not None and grad_preset not in VALID_GRADIENT_PRESETS:
+        errors.append(f"顶层 gradientPreset '{grad_preset}' 无效，仅支持 {sorted(VALID_GRADIENT_PRESETS)}")
+
     beats = data.get("beats") or []
     kind_counter: Counter[str] = Counter()
     unique_bitmap_media: set[str] = set()
@@ -348,7 +369,7 @@ def main() -> int:
             kind = b.get("kind") or "seal"
             kind_counter[kind] += 1
             if kind != "custom" and kind not in BUILTIN_KINDS:
-                warnings.append(f"[{bid}] 未知内置拍型 '{kind}'，将回退至默认收束样式")
+                errors.append(f"[{bid}] 未知内置拍型 '{kind}'（硬阻断：严禁静默降级为默认 seal，请核对 shot-cheatsheet.md）")
 
             s = float(b.get("start", -1))
             e = float(b.get("end", -1))
@@ -396,7 +417,28 @@ def main() -> int:
                         if not _valid_rect(fs.get("focusRect") or b.get("focusRect")):
                             errors.append(f"[{bid}] focusSteps[{fsi}] 缺少有效 focusRect（须含正数 w/h）")
 
-            at_field_by_kind = {"left-anchor": "points", "flow-relay": "steps", "spotlight-list": "items"}
+            at_field_by_kind = {
+                "left-anchor": "points",
+                "flow-relay": "steps",
+                "spotlight-list": "items",
+                "steps-split": "steps",
+                "cards-rail": "cards",
+            }
+            interactive_kinds = {
+                "social-proof-counter",
+                "terminal-command",
+                "code-debug-card",
+                "notebook-shield",
+                "phone-switches",
+                "curve-thermostat",
+                "media-zoom",
+                "soundwave-opener",
+            }
+            pause_kinds = {"keynote-pause", "divider-verdict", "keyword-zoom"}
+            if kind in pause_kinds and dur > args.max_pause_sec:
+                errors.append(
+                    f"[{bid}] 节奏停顿拍 '{kind}' 时长 {dur:.2f}s > {args.max_pause_sec}s（呼吸停顿拍过长会造成 PPT 死定格，请压缩至 <= {args.max_pause_sec}s）"
+                )
             if kind in at_field_by_kind:
                 entries = b.get(at_field_by_kind[kind]) or []
                 explicit_ats: list[float] = []
@@ -411,9 +453,9 @@ def main() -> int:
                             errors.append(f"[{bid}] {at_field_by_kind[kind]}[{ei}].at={ev_at:.2f}s 超出镜内时长 [0, {dur:.2f}s)")
                         explicit_ats.append(ev_at)
                 if dur > args.max_static_sec:
-                    if len(explicit_ats) < 2 or (max(explicit_ats) - min(explicit_ats)) < 1.5:
+                    if len(explicit_ats) < 2 or (max(explicit_ats) - min(explicit_ats)) < 1.2:
                         errors.append(
-                            f"[{bid}] {kind} 时长 {dur:.2f}s > {args.max_static_sec}s 且缺少口播逐条卡点（须为至少 2 条 {at_field_by_kind[kind]} 填 at 秒数且跨度 >= 1.5s）"
+                            f"[{bid}] {kind} 时长 {dur:.2f}s > {args.max_static_sec}s 且缺少口播逐条卡点（须为至少 2 条 {at_field_by_kind[kind]} 填 at 秒数且跨度 >= 1.2s）"
                         )
             elif kind == "crop-callout":
                 if dur > args.max_static_sec:
@@ -425,14 +467,26 @@ def main() -> int:
                                 valid_ats.append(float(fs["at"]))
                             except (TypeError, ValueError):
                                 pass
-                    if len(valid_ats) < 2 or (max(valid_ats) - min(valid_ats)) < 1.5:
+                    if len(valid_ats) < 2 or (max(valid_ats) - min(valid_ats)) < 1.2:
                         errors.append(
-                            f"[{bid}] crop-callout 时长 {dur:.2f}s > {args.max_static_sec}s 且无多焦区接力（须配 >= 2 段 focusSteps 且跨度 >= 1.5s，避免久停死镜）"
+                            f"[{bid}] crop-callout 时长 {dur:.2f}s > {args.max_static_sec}s 且无多焦区接力（须配 >= 2 段 focusSteps 且跨度 >= 1.2s，避免久停死镜）"
                         )
-            elif kind != "custom" and dur > args.max_static_sec:
-                errors.append(
-                    f"[{bid}] 静态/单阶段拍型 '{kind}' 时长 {dur:.2f}s > {args.max_static_sec}s 无多段推进，请拆镜至 <= {args.max_static_sec}s 或改用 crop-callout(focusSteps)/列表拍(at)"
-                )
+            elif kind in interactive_kinds:
+                if dur > 6.5:
+                    errors.append(
+                        f"[{bid}] 交互/微推拍 '{kind}' 时长 {dur:.2f}s > 6.5s，请拆镜保持画面节奏"
+                    )
+            elif kind != "custom" and kind not in pause_kinds and dur > args.max_static_sec:
+                anno_ats = [
+                    float(a.get("at"))
+                    for a in (b.get("annotations") or [])
+                    if isinstance(a, dict) and a.get("at") is not None
+                ]
+                has_anno_prog = len(anno_ats) >= 2 and (max(anno_ats) - min(anno_ats)) >= 1.2 and dur <= 6.5
+                if not has_anno_prog:
+                    errors.append(
+                        f"[{bid}] 静态/单阶段拍型 '{kind}' 时长 {dur:.2f}s > {args.max_static_sec}s 无多段推进，请拆镜至 <= {args.max_static_sec}s 或加 >=2 段 annotations / 改用交互拍"
+                    )
 
             # 相邻切页与相邻拍型防重
             if idx > 0:
@@ -475,6 +529,8 @@ def main() -> int:
                 errors.append(f"[{bid}] cardElevation '{b.get('cardElevation')}' 无效，仅支持 {sorted(VALID_CARD_ELEVATIONS)}")
             if b.get("subtitleStyle") is not None and b.get("subtitleStyle") not in VALID_SUBTITLE_STYLES:
                 errors.append(f"[{bid}] subtitleStyle '{b.get('subtitleStyle')}' 无效，仅支持 {sorted(VALID_SUBTITLE_STYLES)}")
+            if b.get("gradientPreset") is not None and b.get("gradientPreset") not in VALID_GRADIENT_PRESETS:
+                errors.append(f"[{bid}] gradientPreset '{b.get('gradientPreset')}' 无效，仅支持 {sorted(VALID_GRADIENT_PRESETS)}")
 
         if len(durations) >= 3:
             ratio = max(durations) / max(0.01, min(durations))
@@ -561,10 +617,12 @@ def main() -> int:
                     "请先从官网/文档/真机补齐高清素材后再渲染；若确为纯观点/纯数据拆解片，请显式加 --allow-text-heavy 放行"
                 )
 
-    # 跨片开头防撞校验（可选 --recent-dir）
+    # 跨片开头与皮肤防撞校验（可选 --recent-dir）
     if args.recent_dir and beats:
         cur_resolved = plan_path.resolve()
+        cur_dir_resolved = plan_path.parent.resolve()
         cur_b0_kind = beats[0].get("kind") or "seal"
+        cur_skin = str(data.get("skin") or "").strip()
         cur_tr3 = tuple(b.get("transition") or "none" for b in beats[:3])
         recent_plans: list[tuple[float, Path]] = []
         for rd in args.recent_dir:
@@ -572,7 +630,7 @@ def main() -> int:
             if not rdp.exists():
                 continue
             for p in rdp.rglob("plan*.json"):
-                if p.name.startswith(".") or p.resolve() == cur_resolved:
+                if p.name.startswith(".") or p.resolve() == cur_resolved or p.parent.resolve() == cur_dir_resolved:
                     continue
                 try:
                     recent_plans.append((p.stat().st_mtime, p))
@@ -581,6 +639,7 @@ def main() -> int:
         recent_plans.sort(key=lambda x: x[0], reverse=True)
         seen_b0_same: list[str] = []
         seen_tr3_same: list[str] = []
+        seen_skin_same: list[str] = []
         seen_projects: set[str] = set()
         for _, rp in recent_plans:
             label = rp.parent.name if rp.parent.name != "video" else rp.parent.parent.name
@@ -596,12 +655,21 @@ def main() -> int:
                     continue
                 rb0 = rbeats[0].get("kind") or "seal"
                 rtr3 = tuple(b.get("transition") or "none" for b in rbeats[:3])
+                rskin = str(rdata.get("skin") or "").strip()
                 if cur_b0_kind != "custom" and rb0 == cur_b0_kind:
                     seen_b0_same.append(label)
                 if len(cur_tr3) >= 3 and rtr3 == cur_tr3:
                     seen_tr3_same.append(label)
+                if cur_skin and rskin == cur_skin and len(seen_projects) <= 2:
+                    seen_skin_same.append(label)
             except (OSError, ValueError):
                 continue
+        if cur_skin == "bright-blue" and seen_skin_same:
+            errors.append(
+                f"跨片皮肤连撞蓝色：最近成片 {seen_skin_same} 已使用 'bright-blue'，禁止继续无脑选默认蓝，请更换其他皮肤或搭配多色苹果渐变"
+            )
+        elif len(seen_skin_same) >= 2:
+            warnings.append(f"跨片皮肤趋同：本片皮肤 '{cur_skin}' 与最近 2 条成片 {seen_skin_same} 相同，建议轮换色系")
         if cur_b0_kind == "inline-switch" and seen_b0_same:
             errors.append(
                 f"跨片开头撞脸：第 1 镜再次使用 'inline-switch'，与最近成片 {seen_b0_same} 重复；请改用情景道具/真机直推/电影开场等差异化 b01"

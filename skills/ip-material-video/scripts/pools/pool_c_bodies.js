@@ -10,7 +10,10 @@
   const Stage = global.IPKeynoteStage;
   if (!Stage || typeof Stage.registerKind !== 'function') return;
 
-  function cardStyle(skin, extra) {
+  function cardStyle(skin, extra, ctx) {
+    if (ctx && ctx.helpers && typeof ctx.helpers.getCardStyle === 'function') {
+      return ctx.helpers.getCardStyle(skin, ctx.beat, ctx.plan, extra);
+    }
     const border = skin.cardBorder && skin.cardBorder !== 'none' ? `border:${skin.cardBorder};` : '';
     return `background:${skin.surface}; box-shadow:${skin.shadow}; ${border} ${extra || ''}`;
   }
@@ -33,31 +36,54 @@
   Stage.registerKind('C', 'bento-showcase', {
     build(ctx) {
       const { beat, inner, isPortrait, skin, accent, helpers } = ctx;
-      const { escapeHtml, renderTitleLines, getSkinTitleFont } = helpers;
+      const { escapeHtml, renderTitleLines, renderGradientText, getSkinTitleFont } = helpers;
       const tf = getSkinTitleFont(skin);
       const hero = beat.hero || {};
       const cards = Array.isArray(beat.cards) ? beat.cards.slice(0, 2) : [];
       const padW = isPortrait ? 944 : 1620;
 
+      const darkHero = beat.darkHero === true || (beat.darkHero !== false && skin.mode === 'light');
+      const heroBg = darkHero
+        ? `background:${skin.propDarkSurface || '#111318'}; color:#F8FAFC; box-shadow:0 30px 72px rgba(15,23,42,0.24); border:1px solid rgba(255,255,255,0.10);`
+        : cardStyle(skin, '', ctx);
+      const heroTitleHtml = darkHero
+        ? renderGradientText(hero.title || '', hero.title || '', skin, accent)
+        : `<span style="color:${accent.hex};">${escapeHtml(hero.title || '')}</span>`;
+      const heroDescColor = darkHero ? '#CBD5E1' : skin.inkSub;
+      const bleedStyle = beat.bleedImage
+        ? 'margin:-14px -22px -14px 0; transform:rotate(-1.5deg); box-shadow:0 24px 52px rgba(0,0,0,0.34);'
+        : `border:1px solid ${darkHero ? 'rgba(255,255,255,0.14)' : skin.surfaceSoft}; box-shadow:0 14px 30px rgba(15,23,42,0.12);`;
+
       const heroHtml = `
-        <div data-role="bs-hero" style="${cardStyle(skin, `border-radius:42px; padding:${isPortrait ? '34px 36px' : '34px 40px'}; display:grid; grid-template-columns:${isPortrait ? '1fr 330px' : '1fr 460px'}; gap:28px; align-items:center;`)}">
+        <div data-role="bs-hero" style="${heroBg} border-radius:42px; padding:${isPortrait ? '36px 38px' : '34px 40px'}; display:grid; grid-template-columns:${isPortrait ? '1fr 336px' : '1fr 460px'}; gap:28px; align-items:center; overflow:${beat.bleedImage ? 'visible' : 'hidden'};">
           <div>
-            <div style="font-family:${tf}; font-size:${isPortrait ? 44 : 42}px; color:${accent.hex}; margin-bottom:16px;">${escapeHtml(hero.title || '')}</div>
-            <div style="font-size:${isPortrait ? 27 : 25}px; color:${skin.inkSub}; line-height:1.8;">
-              ${applyInlineHighlight(hero.desc || '', hero.highlights, skin, accent, escapeHtml).replace(/\n/g, '<br/>')}
+            <div style="font-family:${tf}; font-size:${isPortrait ? 46 : 44}px; font-weight:700; margin-bottom:16px; line-height:1.18;">${heroTitleHtml}</div>
+            <div style="font-size:${isPortrait ? 27 : 25}px; color:${heroDescColor}; line-height:1.75;">
+              ${applyInlineHighlight(hero.desc || '', hero.highlights, darkHero ? Object.assign({}, skin, { ink: '#FFFFFF' }) : skin, accent, escapeHtml).replace(/\n/g, '<br/>')}
             </div>
           </div>
-          ${hero.image ? `<div style="border-radius:26px; overflow:hidden; border:1px solid ${skin.surfaceSoft}; box-shadow:0 14px 30px rgba(15,23,42,0.08);">
-            <img src="${escapeHtml(hero.image)}" style="width:100%; height:${isPortrait ? 310 : 330}px; object-fit:cover; object-position:top; display:block;" alt="" />
+          ${hero.image ? `<div style="border-radius:26px; overflow:hidden; ${bleedStyle}">
+            <img src="${escapeHtml(hero.image)}" style="width:100%; height:${isPortrait ? 316 : 330}px; object-fit:cover; object-position:top; display:block;" alt="" />
           </div>` : ''}
         </div>`;
 
-      const smallHtml = cards.map((c, i) => `
-        <div data-role="bs-card-${i}" style="${cardStyle(skin, `border-radius:36px; padding:${isPortrait ? '30px 34px' : '28px 34px'}; display:flex; flex-direction:column; justify-content:space-between;`)}">
-          <div style="font-size:24px; color:${skin.inkSub};">${escapeHtml(c.label || '')}</div>
-          <div style="margin-top:12px; font-family:${tf}; font-size:${isPortrait ? 72 : 68}px; color:${i === 0 ? accent.hex : skin.ink}; line-height:1.08;">${escapeHtml(c.value || '')}</div>
-          ${c.desc ? `<div style="margin-top:10px; font-size:22px; color:${skin.inkMute};">${escapeHtml(c.desc)}</div>` : ''}
-        </div>`).join('');
+      const smallHtml = cards.map((c, i) => {
+        const isFilled = Boolean(c.filled);
+        const cStyle = isFilled
+          ? `background:${accent.hex}; color:#FFFFFF; box-shadow:0 22px 46px ${accent.glow}; border:none;`
+          : cardStyle(skin, '', ctx);
+        const cLabelCol = isFilled ? 'rgba(255,255,255,0.86)' : skin.inkSub;
+        const cValHtml = isFilled
+          ? `<span style="color:#FFFFFF;">${escapeHtml(c.value || '')}</span>`
+          : (i === 0 ? renderGradientText(c.value || '', c.value || '', skin, accent) : `<span style="color:${skin.ink};">${escapeHtml(c.value || '')}</span>`);
+        const cDescCol = isFilled ? 'rgba(255,255,255,0.82)' : skin.inkMute;
+        return `
+        <div data-role="bs-card-${i}" style="${cStyle} border-radius:36px; padding:${isPortrait ? '30px 34px' : '28px 34px'}; display:flex; flex-direction:column; justify-content:space-between;">
+          <div style="font-size:24px; color:${cLabelCol};">${escapeHtml(c.label || '')}</div>
+          <div style="margin-top:12px; font-family:${tf}; font-size:${isPortrait ? 72 : 68}px; line-height:1.08;">${cValHtml}</div>
+          ${c.desc ? `<div style="margin-top:10px; font-size:22px; color:${cDescCol};">${escapeHtml(c.desc)}</div>` : ''}
+        </div>`;
+      }).join('');
 
       if (isPortrait) {
         inner.innerHTML = `
@@ -115,7 +141,7 @@
       const heat = beat.heatmap || { label: '每一天，都有真实跑批记录', badge: '184 活跃日', cells: 18 };
       const padW = isPortrait ? 944 : 1620;
 
-      const cardCss = cardStyle(skin, 'border-radius:32px; padding:32px 36px; display:flex; flex-direction:column; justify-content:space-between;');
+      const cardCss = cardStyle(skin, 'border-radius:32px; padding:32px 36px; display:flex; flex-direction:column; justify-content:space-between;', ctx);
       inner.innerHTML = `
         <div class="ks-pool-root" style="width:${padW}px; display:flex; flex-direction:column; gap:${isPortrait ? 30 : 28}px;">
           <div style="font-family:${tf}; font-size:${isPortrait ? 76 : 70}px; font-weight:700; color:${skin.ink}; text-align:left;">
@@ -124,7 +150,7 @@
           <div style="display:grid; grid-template-columns:${isPortrait ? '1.15fr 0.85fr' : '1.2fr 1fr'}; gap:22px;">
             <div data-role="cd-c0" style="${cardCss} min-height:${isPortrait ? 320 : 290}px;">
               <div style="font-size:24px; color:${skin.inkSub};">${escapeHtml(beat.mainLabel || '累计处理总量')}</div>
-              <div style="font-family:${tf}; font-size:${isPortrait ? 84 : 80}px; line-height:1.05;">
+              <div data-role="cd-main-val" data-raw="${escapeHtml(beat.mainValue || '1.28 B')}" style="font-family:${tf}; font-size:${isPortrait ? 84 : 80}px; line-height:1.05;">
                 ${renderGradientText(beat.mainValue || '1.28 B', beat.mainValue || '1.28 B', skin, accent)}
               </div>
               <div style="display:flex; align-items:flex-end; gap:10px; height:84px; margin-top:16px;">
@@ -160,7 +186,12 @@
     },
     update(ctx) {
       const { el, stageT, helpers } = ctx;
-      const { clamp, invLerp, EASE } = helpers;
+      const { clamp, invLerp, EASE, animateNumericText } = helpers;
+      const mv = el.querySelector('[data-role="cd-main-val"]');
+      if (mv && typeof animateNumericText === 'function') {
+        const sp = mv.querySelector('span') || mv;
+        sp.textContent = animateNumericText(mv.dataset.raw || '', invLerp(0.08, 1.05, stageT));
+      }
       el.querySelectorAll('[data-role^="cd-bar-"]').forEach((bar, i) => {
         const u = EASE.expoOut(invLerp(0.08 + i * 0.04, 0.58 + i * 0.04, stageT));
         bar.style.height = `${(Number(bar.dataset.target || 50) * u).toFixed(1)}%`;
@@ -276,21 +307,21 @@
             ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
           </div>
           <div style="display:grid; grid-template-columns:${isPortrait ? '1fr' : '1.15fr 1fr'}; gap:24px; align-items:stretch;">
-            <div data-role="mm-hero" style="${cardStyle(skin, `border-radius:42px; padding:${isPortrait ? '44px 46px' : '46px 48px'}; display:flex; flex-direction:column; justify-content:space-between; min-height:${isPortrait ? 380 : 440}px;`)}">
+            <div data-role="mm-hero" style="${cardStyle(skin, `border-radius:42px; padding:${isPortrait ? '44px 46px' : '46px 48px'}; display:flex; flex-direction:column; justify-content:space-between; min-height:${isPortrait ? 380 : 440}px;`, ctx)}">
               <div style="font-size:26px; color:${skin.inkSub};">${escapeHtml(hero.label || '')}</div>
-              <div style="font-family:${tf}; font-size:${isPortrait ? 116 : 112}px; font-weight:700; line-height:1; letter-spacing:-2px; margin:20px 0;">
+              <div data-role="mm-hero-val" data-raw="${escapeHtml(hero.value || '')}" style="font-family:${tf}; font-size:${isPortrait ? 116 : 112}px; font-weight:700; line-height:1; letter-spacing:-2px; margin:20px 0;">
                 ${renderGradientText(hero.value || '', hero.value || '', skin, accent)}
               </div>
               <div style="font-size:25px; font-weight:300; line-height:1.55; color:${skin.inkMute};">${escapeHtml(hero.desc || '')}</div>
             </div>
             <div style="display:grid; grid-template-columns:${isPortrait ? '1fr 1fr' : '1fr'}; gap:24px;">
               ${cards.map((c, i) => `
-                <div data-role="mm-c-${i}" style="${cardStyle(skin, `border-radius:36px; padding:34px 38px; display:flex; ${isPortrait ? 'flex-direction:column; justify-content:space-between;' : 'align-items:center; justify-content:space-between;'}`)}">
+                <div data-role="mm-c-${i}" style="${cardStyle(skin, `border-radius:36px; padding:34px 38px; display:flex; ${isPortrait ? 'flex-direction:column; justify-content:space-between;' : 'align-items:center; justify-content:space-between;'}`, ctx)}">
                   <div>
                     <div style="font-size:26px; color:${skin.inkSub};">${escapeHtml(c.label || '')}</div>
                     ${c.desc ? `<div style="margin-top:8px; font-size:22px; font-weight:300; color:${skin.inkMute};">${escapeHtml(c.desc)}</div>` : ''}
                   </div>
-                  <div style="font-family:${tf}; font-size:${isPortrait ? 76 : 74}px; font-weight:700; color:${skin.ink}; letter-spacing:-1.5px; ${isPortrait ? 'margin-top:18px;' : ''}">${escapeHtml(c.value || '')}</div>
+                  <div data-role="mm-cval-${i}" data-raw="${escapeHtml(c.value || '')}" style="font-family:${tf}; font-size:${isPortrait ? 76 : 74}px; font-weight:700; color:${skin.ink}; letter-spacing:-1.5px; ${isPortrait ? 'margin-top:18px;' : ''}">${escapeHtml(c.value || '')}</div>
                 </div>`).join('')}
             </div>
           </div>
@@ -298,7 +329,7 @@
     },
     update(ctx) {
       const { el, stageT, helpers } = ctx;
-      const { clamp, lerp, spring } = helpers;
+      const { clamp, lerp, spring, invLerp, animateNumericText } = helpers;
       ['mm-hero', 'mm-c-0', 'mm-c-1'].forEach((role, i) => {
         const n = el.querySelector(`[data-role="${role}"]`);
         if (!n) return;
@@ -306,6 +337,17 @@
         n.style.opacity = String(p.toFixed(3));
         n.style.transform = `translate3d(0, ${lerp(30, 0, p).toFixed(1)}px, 0)`;
       });
+      if (typeof animateNumericText === 'function') {
+        const hv = el.querySelector('[data-role="mm-hero-val"]');
+        if (hv) {
+          const sp = hv.querySelector('span') || hv;
+          sp.textContent = animateNumericText(hv.dataset.raw || '', invLerp(0.10, 1.10, stageT));
+        }
+        [0, 1].forEach(i => {
+          const cv = el.querySelector(`[data-role="mm-cval-${i}"]`);
+          if (cv) cv.textContent = animateNumericText(cv.dataset.raw || '', invLerp(0.26 + i * 0.14, 1.18 + i * 0.14, stageT));
+        });
+      }
     },
   });
 
@@ -313,7 +355,7 @@
   Stage.registerKind('C', 'annotate-doc', {
     build(ctx) {
       const { beat, inner, isPortrait, skin, accent, helpers } = ctx;
-      const { escapeHtml, renderTitleLines, getSkinTitleFont } = helpers;
+      const { escapeHtml, renderTitleLines, renderGradientText, getSkinTitleFont } = helpers;
       const tf = getSkinTitleFont(skin);
       const doc = beat.doc || {};
       let bodyHtml = applyInlineHighlight(doc.text || '', doc.highlights, skin, accent, escapeHtml);
@@ -333,7 +375,7 @@
             ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
           </div>
           ${beat.subline ? `<div style="margin-top:34px; font-size:28px; font-weight:300; line-height:1.5; color:${skin.inkSub};">${escapeHtml(beat.subline)}</div>` : ''}
-          <div data-role="ad-card" style="${cardStyle(skin, `margin-top:36px; border-radius:42px; padding:${isPortrait ? '42px 44px 48px' : '38px 46px 44px'}; position:relative;`)}">
+          <div data-role="ad-card" style="${cardStyle(skin, `margin-top:36px; border-radius:42px; padding:${isPortrait ? '42px 44px 48px' : '38px 46px 44px'}; position:relative;`, ctx)}">
             <div style="display:flex; justify-content:space-between; font-size:24px; color:${skin.inkMute}; margin-bottom:24px;">
               <span>${escapeHtml(doc.headerLeft || '')}</span>
               <span style="color:${accent.hex}; font-weight:700;">${escapeHtml(doc.headerRight || '')}</span>
@@ -377,7 +419,7 @@
   Stage.registerKind('C', 'cards-rail', {
     build(ctx) {
       const { beat, inner, isPortrait, skin, accent, helpers } = ctx;
-      const { escapeHtml, renderTitleLines, getSkinTitleFont } = helpers;
+      const { escapeHtml, renderTitleLines, renderGradientText, getSkinTitleFont } = helpers;
       const tf = getSkinTitleFont(skin);
       const cards = Array.isArray(beat.cards) ? beat.cards.slice(0, 3) : [];
       const padW = isPortrait ? 944 : 1640;
@@ -388,7 +430,7 @@
           </div>
           <div style="display:grid; grid-template-columns:${isPortrait ? '1fr' : `repeat(${Math.max(1, cards.length)}, 1fr)`}; gap:24px;">
             ${cards.map((c, i) => `
-              <div data-role="cr-card-${i}" style="${cardStyle(skin, `border-radius:36px; padding:32px 34px; display:flex; flex-direction:column; justify-content:space-between; gap:18px;`)}">
+              <div data-role="cr-card-${i}" style="${cardStyle(skin, `border-radius:36px; padding:32px 34px; display:flex; flex-direction:column; justify-content:space-between; gap:18px;`, ctx)}">
                 <div style="display:flex; align-items:center; justify-content:space-between;">
                   <span style="font-family:${tf}; font-size:32px; color:${accent.hex};">0${i + 1}</span>
                   ${c.badge ? `<span style="font-size:22px; color:${skin.inkSub}; font-weight:600;">${escapeHtml(c.badge)}</span>` : ''}
@@ -446,7 +488,7 @@
               <div style="font-size:24px; font-weight:600; margin-bottom:14px;">× ${escapeHtml(bef.label || '以前直接问')}</div>
               <div style="font-size:30px; line-height:1.75; text-decoration:line-through;">${escapeHtml(bef.text || '')}</div>
             </div>
-            <div data-role="pc-good" style="${cardStyle(skin, 'border-radius:36px; padding:34px 38px;')}">
+            <div data-role="pc-good" style="${cardStyle(skin, 'border-radius:36px; padding:34px 38px;', ctx)}">
               <div style="display:flex; align-items:center; gap:14px; font-size:25px; font-weight:700; color:${accent.hex}; margin-bottom:14px;">
                 ${renderBarPill(accent.hex, 28)}
                 <span>✓ ${escapeHtml(aft.label || '直接照抄的新写法')}</span>
@@ -458,7 +500,7 @@
           </div>
           ${stats.length ? `<div data-role="pc-stats" style="display:grid; grid-template-columns:1fr 1fr; gap:24px;">
             ${stats.map((st, i) => `
-              <div style="${cardStyle(skin, 'border-radius:34px; padding:30px 36px; display:flex; align-items:baseline; justify-content:space-between;')}">
+              <div style="${cardStyle(skin, 'border-radius:34px; padding:30px 36px; display:flex; align-items:baseline; justify-content:space-between;', ctx)}">
                 <span style="font-size:25px; color:${skin.inkSub};">${escapeHtml(st.label || '')}</span>
                 <span style="font-family:${tf}; font-size:58px; color:${i === 0 ? accent.hex : skin.ink};">${escapeHtml(st.value || '')}</span>
               </div>`).join('')}

@@ -213,4 +213,57 @@
       }
     },
   });
+  // 7. band-contrast：苹果风全幅黑白交替条带（还原 03_three_numbers_grid 强明暗撞击＋苹果多色巨字）
+  Stage.registerKind('B', 'band-contrast', {
+    exemptEmptyCheck: true,
+    fullBleed: true,
+    build(ctx) {
+      const { beat, el, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderGradientText, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      el.style.padding = '0';
+      const bands = Array.isArray(beat.bands) && beat.bands.length
+        ? beat.bands.slice(0, 3)
+        : [
+            { text: beat.topText || '旧办法硬扛', sub: beat.topSub || '', dark: false },
+            { text: beat.midText || beat.title || '换一条真正顺手的路', sub: beat.midSub || '', dark: true, gradient: true },
+            { text: beat.bottomText || beat.subline || '', sub: beat.bottomSub || '', dark: false },
+          ].filter(x => x.text);
+
+      inner.style.width = '100%';
+      inner.innerHTML = `
+        <div class="ks-pool-root" style="width:100%; display:flex; flex-direction:column; justify-content:center; margin-bottom:${isPortrait ? 190 : 80}px;">
+          ${bands.map((b, i) => {
+            const isDark = Boolean(b.dark);
+            const bg = isDark ? '#0B0D12' : '#FFFFFF';
+            const fg = isDark ? '#F8FAFC' : '#111318';
+            const subCol = isDark ? '#94A3B8' : '#64748B';
+            const textHtml = b.gradient
+              ? renderGradientText(b.text || '', b.highlight || b.text || '', skin, accent)
+              : escapeHtml(b.text || '');
+            return `
+              <div data-role="bc-band-${i}" style="width:100%; background:${bg}; color:${fg};
+                   padding:${isPortrait ? '64px 72px' : '46px 110px'}; display:flex; flex-direction:column; gap:14px;
+                   border-top:${isDark ? 'none' : '1px solid rgba(15,23,42,0.06)'};">
+                <div style="font-family:${tf}; font-size:${isPortrait ? (isDark ? 82 : 66) : (isDark ? 80 : 62)}px; font-weight:700; line-height:1.15; letter-spacing:-0.02em;">
+                  ${textHtml}
+                </div>
+                ${b.sub ? `<div style="font-size:${isPortrait ? 28 : 26}px; color:${subCol}; line-height:1.45;">${escapeHtml(b.sub)}</div>` : ''}
+              </div>`;
+          }).join('')}
+        </div>`;
+    },
+    update(ctx) {
+      const { el, stageT, helpers } = ctx;
+      const { clamp, lerp, spring } = helpers;
+      [0, 1, 2].forEach(i => {
+        const band = el.querySelector(`[data-role="bc-band-${i}"]`);
+        if (!band) return;
+        const p = clamp(spring(Math.max(0, stageT - i * 0.16), 'snappy'), 0, 1);
+        const dir = i % 2 === 0 ? -46 : 46;
+        band.style.opacity = String(clamp(p * 1.4, 0, 1).toFixed(3));
+        band.style.transform = `translate3d(${lerp(dir, 0, p).toFixed(1)}px, 0, 0)`;
+      });
+    },
+  });
 })(typeof window !== 'undefined' ? window : globalThis);

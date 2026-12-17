@@ -11,7 +11,10 @@
   const Stage = global.IPKeynoteStage;
   if (!Stage || typeof Stage.registerKind !== 'function') return;
 
-  function cardStyle(skin, extra) {
+  function cardStyle(skin, extra, ctx) {
+    if (ctx && ctx.helpers && typeof ctx.helpers.getCardStyle === 'function') {
+      return ctx.helpers.getCardStyle(skin, ctx.beat, ctx.plan, extra);
+    }
     const border = skin.cardBorder && skin.cardBorder !== 'none' ? `border:${skin.cardBorder};` : '';
     return `background:${skin.surface}; box-shadow:${skin.shadow}; ${border} ${extra || ''}`;
   }
@@ -133,17 +136,32 @@
                    fill="none" stroke="${accent.hex}" stroke-width="6.5" stroke-dasharray="900" stroke-dashoffset="900"/>
         </svg>` : '';
 
+      const lens = beat.lens || null;
+      const lensSize = Number((lens && lens.size) || (isPortrait ? 210 : 196));
+      const lensZoom = Number((lens && lens.zoom) || 2.15);
+      const lensX = Number((lens && lens.x != null ? lens.x : 54));
+      const lensY = Number((lens && lens.y != null ? lens.y : 48));
+      const lensHtml = lens && beat.image ? `
+        <div data-role="sp-lens" data-x="${lensX}" data-y="${lensY}" data-dx="${Number(lens.dx || 14)}" data-dy="${Number(lens.dy || -6)}"
+             style="position:absolute; left:${lensX}%; top:${lensY}%; width:${lensSize}px; height:${lensSize}px;
+                    margin-left:-${lensSize / 2}px; margin-top:-${lensSize / 2}px; border-radius:50%; z-index:6;
+                    background-image:url('${escapeHtml(beat.image)}'); background-repeat:no-repeat;
+                    background-size:${Math.round(lensZoom * 100)}% auto; background-position:${lensX}% ${lensY}%;
+                    border:4.5px solid #FFFFFF; box-shadow:0 22px 48px rgba(0,0,0,0.42), 0 0 0 3px ${accent.hex}, inset 0 2px 14px rgba(255,255,255,0.65);
+                    opacity:0; pointer-events:none;"></div>` : '';
+
       const stageBox = `
         <div data-role="sp-stage" style="position:relative; border-radius:36px; background:${skin.propDarkSurface || '#1B1D23'};
              padding:${isPortrait ? '34px 32px 34px' : '28px 30px'}; overflow:hidden; width:100%;">
           <img src="${escapeHtml(beat.image || '')}" style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0.20; filter:blur(2px);" alt="" />
           <div data-role="sp-win" style="position:relative; z-index:3; border-radius:26px; background:#FFFFFF; padding:12px;
                box-shadow:0 28px 66px rgba(0,0,0,0.46), 0 0 0 4px ${accent.hex};">
-            <img src="${escapeHtml(beat.image || '')}" style="width:100%; max-height:${isPortrait ? 430 : 420}px; object-fit:cover; display:block; border-radius:16px;" alt="" />
+            <img src="${escapeHtml(beat.image || '')}" data-no-kenburns="${lens ? '1' : '0'}" style="width:100%; max-height:${isPortrait ? 430 : 420}px; object-fit:cover; display:block; border-radius:16px;" alt="" />
             ${beat.stamp ? `<div data-role="sp-stamp" style="position:absolute; top:-22px; right:18px; background:${accent.hex}; color:#FFFFFF;
                  font-family:${tf}; font-size:${isPortrait ? 32 : 28}px; padding:12px 28px; border-radius:16px; transform:rotate(4deg);
                  box-shadow:0 16px 34px ${accent.glow};">${escapeHtml(beat.stamp)}</div>` : ''}
             ${circleSvg}
+            ${lensHtml}
           </div>
           ${fc.title ? `<div data-role="sp-bar" style="position:relative; z-index:4; margin-top:26px; background:#FFFFFF; color:#18181B;
                border-radius:22px; padding:22px 28px; box-shadow:0 18px 40px rgba(0,0,0,0.30); display:flex; align-items:center; gap:18px;">
@@ -195,6 +213,22 @@
         stamp.style.opacity = String(clamp((stageT - 0.34) / 0.1, 0, 1).toFixed(3));
         stamp.style.transform = `rotate(4deg) scale(${lerp(1.65, 1.0, clamp(p, 0, 1.15)).toFixed(3)})`;
       }
+      const lens = el.querySelector('[data-role="sp-lens"]');
+      if (lens) {
+        const pL = clamp(spring(Math.max(0, stageT - 0.28), 'bouncy'), 0, 1);
+        const driftU = EASE.sineInOut(invLerp(0.35, Math.max(2.2, ctx.beatDur || 3.2), stageT));
+        const bx = Number(lens.dataset.x || 50);
+        const by = Number(lens.dataset.y || 48);
+        const dx = Number(lens.dataset.dx || 14);
+        const dy = Number(lens.dataset.dy || -6);
+        const cx = bx - dx * 0.5 + dx * driftU;
+        const cy = by - dy * 0.5 + dy * driftU;
+        lens.style.opacity = String(clamp(pL * 1.4, 0, 1).toFixed(3));
+        lens.style.left = `${cx.toFixed(2)}%`;
+        lens.style.top = `${cy.toFixed(2)}%`;
+        lens.style.backgroundPosition = `${cx.toFixed(2)}% ${cy.toFixed(2)}%`;
+        lens.style.transform = `scale(${lerp(0.65, 1.0, pL).toFixed(3)})`;
+      }
       if (bar) {
         const p = clamp(spring(Math.max(0, stageT - 0.56), 'snappy'), 0, 1);
         bar.style.opacity = String(p.toFixed(3));
@@ -222,7 +256,7 @@
         </div>` : '';
 
       const screenHtml = `
-        <div data-role="hs-screen" style="${cardStyle(skin, `border-radius:36px; padding:14px; width:100%;`)}">
+        <div data-role="hs-screen" style="${cardStyle(skin, `border-radius:36px; padding:14px; width:100%;`, ctx)}">
           <img src="${escapeHtml(beat.image || '')}" style="width:100%; height:${isPortrait ? 500 : 500}px; object-fit:cover; display:block; border-radius:24px;" alt="" />
         </div>`;
 
@@ -289,7 +323,7 @@
           ${leftCards.map((lc, i) => `
             <div data-role="pf-left-${i}" style="position:absolute; left:${isPortrait ? 0 : 40}px; top:${i === 0 ? 86 : 264}px;
                  width:${isPortrait ? 266 : 286}px; border-radius:26px; padding:22px 24px; z-index:5;
-                 ${lc.filled ? `background:${accent.hex}; color:#FFFFFF; box-shadow:0 22px 46px ${accent.glow};` : cardStyle(skin)}">
+                 ${lc.filled ? `background:${accent.hex}; color:#FFFFFF; box-shadow:0 22px 46px ${accent.glow};` : cardStyle(skin, '', ctx)}">
               <div style="font-family:${tf}; font-size:${isPortrait ? 28 : 28}px; font-weight:700; white-space:nowrap; color:${lc.filled ? '#FFFFFF' : skin.ink};">${escapeHtml(lc.title || '')}</div>
               ${lc.desc ? `<div style="margin-top:8px; font-size:21px; color:${lc.filled ? 'rgba(255,255,255,0.92)' : skin.inkSub};">${escapeHtml(lc.desc)}</div>` : ''}
             </div>`).join('')}
@@ -302,6 +336,10 @@
                font-family:${tf}; font-size:28px; box-shadow:0 20px 42px rgba(15,23,42,0.20); z-index:6;">
             ${escapeHtml(rightTag)}
           </div>` : ''}
+          <svg viewBox="0 0 944 650" style="position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:4;">
+            ${leftCards.length ? `<path data-role="pf-arr-l" d="M 262 156 C 296 164, 304 202, 316 224" fill="none" stroke="${accent.hex}" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="140" stroke-dashoffset="140"/>` : ''}
+            ${rightTag ? `<path data-role="pf-arr-r" d="M 702 224 C 668 232, 654 252, 634 274" fill="none" stroke="${accent.hex}" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="140" stroke-dashoffset="140"/>` : ''}
+          </svg>
         </div>`;
 
       if (isPortrait) {
@@ -345,6 +383,12 @@
         rt.style.opacity = String(clamp(p * 1.4, 0, 1).toFixed(3));
         rt.style.transform = `translate3d(${lerp(36, 0, p).toFixed(1)}px, 0, 0)`;
       }
+      ['pf-arr-l', 'pf-arr-r'].forEach((role, idx) => {
+        const arr = el.querySelector(`[data-role="${role}"]`);
+        if (!arr) return;
+        const u = clamp((stageT - (0.40 + idx * 0.16)) / 0.38, 0, 1);
+        arr.setAttribute('stroke-dashoffset', String((140 * (1 - u)).toFixed(1)));
+      });
     },
   });
 
@@ -360,11 +404,11 @@
           <div data-role="bs-title" style="font-family:${tf}; font-size:${isPortrait ? 78 : 72}px; font-weight:700; color:${skin.ink}; text-align:left;">
             ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
           </div>
-          <div data-role="bs-panel" style="${cardStyle(skin, `border-radius:40px; padding:${isPortrait ? '40px 42px' : '34px 40px'}; display:grid; grid-template-columns:${isPortrait ? '1fr' : '0.85fr 1.15fr'}; gap:30px; align-items:center;`)}">
+          <div data-role="bs-panel" style="${cardStyle(skin, `border-radius:40px; padding:${isPortrait ? '40px 42px' : '34px 40px'}; display:grid; grid-template-columns:${isPortrait ? '1fr' : '0.85fr 1.15fr'}; gap:30px; align-items:center;`, ctx)}">
             <div style="display:flex; ${isPortrait ? 'justify-content:space-between; align-items:baseline;' : 'flex-direction:column; gap:28px;'}">
               ${metrics.map((m, i) => `
                 <div>
-                  <div style="font-family:${tf}; font-size:${isPortrait ? 96 : 90}px; font-weight:700; line-height:1;">
+                  <div data-role="bs-mval-${i}" data-raw="${escapeHtml(m.value || '')}" style="font-family:${tf}; font-size:${isPortrait ? 96 : 90}px; font-weight:700; line-height:1;">
                     ${i === 0 ? renderGradientText(m.value || '', m.value || '', skin, accent) : `<span style="color:${skin.ink};">${escapeHtml(m.value || '')}</span>`}
                   </div>
                   <div style="margin-top:10px; font-size:26px; color:${skin.inkSub};">${escapeHtml(m.label || '')}</div>
@@ -378,12 +422,22 @@
     },
     update(ctx) {
       const { el, stageT, helpers } = ctx;
-      const { clamp, lerp, spring } = helpers;
+      const { clamp, lerp, spring, invLerp, animateNumericText } = helpers;
       const panel = el.querySelector('[data-role="bs-panel"]');
       if (panel) {
         const p = clamp(spring(Math.max(0, stageT - 0.12), 'snappy'), 0, 1);
         panel.style.opacity = String(p.toFixed(3));
         panel.style.transform = `translate3d(0, ${lerp(36, 0, p).toFixed(1)}px, 0)`;
+      }
+      if (typeof animateNumericText === 'function') {
+        [0, 1].forEach(i => {
+          const mv = el.querySelector(`[data-role="bs-mval-${i}"]`);
+          if (!mv) return;
+          const raw = mv.dataset.raw || '';
+          const targetEl = mv.querySelector('span') || mv;
+          const u = invLerp(0.16 + i * 0.14, 1.15 + i * 0.14, stageT);
+          targetEl.textContent = animateNumericText(raw, u);
+        });
       }
     },
   });
@@ -412,7 +466,7 @@
           </div>
           ${cards.length ? `<div data-role="wm-cards" style="position:relative; z-index:2; display:grid; grid-template-columns:1fr 1fr; gap:24px;">
             ${cards.map((c, i) => `
-              <div style="${cardStyle(skin, 'border-radius:34px; padding:34px 36px;')}">
+              <div style="${cardStyle(skin, 'border-radius:34px; padding:34px 36px;', ctx)}">
                 <div style="font-family:${tf}; font-size:66px; color:${i === 0 ? accent.hex : skin.ink}; line-height:1.05;">${escapeHtml(c.value || '')}</div>
                 <div style="margin-top:12px; font-size:26px; font-weight:600; color:${skin.ink};">${escapeHtml(c.title || '')}</div>
                 ${c.desc ? `<div style="margin-top:8px; font-size:22px; color:${skin.inkSub}; line-height:1.5;">${escapeHtml(c.desc)}</div>` : ''}
@@ -446,11 +500,11 @@
             ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
           </div>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:24px;">
-            <div data-role="ds-0" style="${cardStyle(skin, 'border-radius:34px; padding:18px; opacity:0.88;')}">
+            <div data-role="ds-0" style="${cardStyle(skin, 'border-radius:34px; padding:18px; opacity:0.88;', ctx)}">
               <div style="font-size:24px; font-weight:600; color:${skin.inkMute}; margin-bottom:14px;">${escapeHtml(left.label || '之前')}</div>
               <img src="${escapeHtml(left.image || '')}" style="width:100%; height:${isPortrait ? 520 : 420}px; object-fit:cover; border-radius:22px; display:block;" alt="" />
             </div>
-            <div data-role="ds-1" style="${cardStyle(skin, `border-radius:34px; padding:18px; box-shadow:0 28px 64px ${accent.soft};`)}">
+            <div data-role="ds-1" style="${cardStyle(skin, `border-radius:34px; padding:18px; box-shadow:0 28px 64px ${accent.soft};`, ctx)}">
               <div style="font-size:24px; font-weight:700; color:${accent.hex}; margin-bottom:14px;">${escapeHtml(right.label || '之后')}</div>
               <img src="${escapeHtml(right.image || '')}" style="width:100%; height:${isPortrait ? 520 : 420}px; object-fit:cover; border-radius:22px; display:block;" alt="" />
             </div>
@@ -467,6 +521,75 @@
         n.style.opacity = String(p.toFixed(3));
         n.style.transform = `translate3d(0, ${lerp(36, 0, p).toFixed(1)}px, 0)`;
       });
+    },
+  });
+  // 8. soundwave-opener：动态声场大字开场（无卡片边框，提炼苹果发布会声场光柱＋超大苹果多色渐变巨字）
+  Stage.registerKind('A', 'soundwave-opener', {
+    exemptEmptyCheck: true,
+    build(ctx) {
+      const { beat, el, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderTitleLines, renderGradientText, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      const darkStage = beat.darkStage !== false;
+      if (darkStage) {
+        el.style.backgroundColor = '#0B0D12';
+      }
+      const inkCol = darkStage ? '#F8FAFC' : skin.ink;
+      const subCol = darkStage ? '#94A3B8' : skin.inkSub;
+      const barCount = isPortrait ? 26 : 34;
+      const barsHtml = Array.from({ length: barCount }, (_, i) => {
+        const phase = (i / barCount) * Math.PI;
+        const baseH = Math.round(28 + Math.sin(phase) * 145 + ((i * 19) % 34));
+        return `<div data-role="sw-bar-${i}" data-base="${baseH}" style="flex:1; height:${baseH}px; border-radius:999px;
+                     background:${skin.videoGradient || accent.hex}; opacity:0.88; transform-origin:center center;"></div>`;
+      }).join('');
+      const metrics = Array.isArray(beat.metrics) ? beat.metrics.slice(0, 2) : [];
+
+      inner.innerHTML = `
+        <div class="ks-pool-root" style="width:${isPortrait ? 944 : 1580}px; display:flex; flex-direction:column; gap:${isPortrait ? 44 : 36}px; align-items:flex-start;">
+          <div data-role="sw-title" style="font-family:${tf}; font-size:${isPortrait ? 96 : 104}px; font-weight:700; line-height:1.12; color:${inkCol}; text-align:left;">
+            ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
+          </div>
+          ${beat.subline ? `<div data-role="sw-sub" style="font-size:${isPortrait ? 32 : 30}px; color:${subCol}; line-height:1.48; max-width:92%;">${escapeHtml(beat.subline)}</div>` : ''}
+          <div data-role="sw-field" style="width:100%; height:${isPortrait ? 240 : 210}px; display:flex; align-items:center; gap:${isPortrait ? 12 : 14}px; padding:12px 4px;">
+            ${barsHtml}
+          </div>
+          ${metrics.length ? `<div data-role="sw-metrics" style="width:100%; display:grid; grid-template-columns:repeat(${metrics.length}, 1fr); gap:24px; padding-top:8px; border-top:1px solid ${darkStage ? 'rgba(255,255,255,0.14)' : skin.surfaceSoft};">
+            ${metrics.map((m, i) => `
+              <div>
+                <div data-role="sw-mval-${i}" data-raw="${escapeHtml(m.value || '')}" style="font-family:${tf}; font-size:${isPortrait ? 72 : 68}px; font-weight:700; line-height:1.05;">
+                  ${i === 0 ? renderGradientText(m.value || '', m.value || '', skin, accent) : `<span style="color:${inkCol};">${escapeHtml(m.value || '')}</span>`}
+                </div>
+                <div style="margin-top:8px; font-size:24px; color:${subCol};">${escapeHtml(m.label || '')}</div>
+              </div>`).join('')}
+          </div>` : ''}
+        </div>`;
+    },
+    update(ctx) {
+      const { el, stageT, local, helpers } = ctx;
+      const { clamp, lerp, spring, invLerp, animateNumericText } = helpers;
+      const ttl = el.querySelector('[data-role="sw-title"]');
+      if (ttl) {
+        const p = clamp(spring(stageT, 'snappy'), 0, 1);
+        ttl.style.opacity = String(p.toFixed(3));
+        ttl.style.transform = `translate3d(0, ${lerp(36, 0, p).toFixed(1)}px, 0)`;
+      }
+      el.querySelectorAll('[data-role^="sw-bar-"]').forEach((bar, i) => {
+        const base = Number(bar.dataset.base || 80);
+        const wave = 0.56 + 0.44 * Math.sin(local * 4.6 + i * 0.48) * Math.cos(local * 2.1 - i * 0.22);
+        const enter = clamp(spring(Math.max(0, stageT - i * 0.012), 'bouncy'), 0, 1);
+        const h = Math.max(18, base * (0.45 + 0.72 * wave) * enter);
+        bar.style.height = `${h.toFixed(1)}px`;
+        bar.style.opacity = String((0.42 + 0.54 * wave).toFixed(3));
+      });
+      if (typeof animateNumericText === 'function') {
+        [0, 1].forEach(i => {
+          const mv = el.querySelector(`[data-role="sw-mval-${i}"]`);
+          if (!mv) return;
+          const sp = mv.querySelector('span') || mv;
+          sp.textContent = animateNumericText(mv.dataset.raw || '', invLerp(0.18 + i * 0.14, 1.12 + i * 0.14, stageT));
+        });
+      }
     },
   });
 })(typeof window !== 'undefined' ? window : globalThis);

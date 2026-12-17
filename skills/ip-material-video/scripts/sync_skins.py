@@ -26,21 +26,37 @@ def render_js(data: dict) -> str:
 
   const RAW = {payload};
 
-  function getSkin(skinId) {{
-    if (skinId && RAW.skins[skinId]) return RAW.skins[skinId];
-    return RAW.skins['bright-blue'];
+  function defaultSkinId() {{
+    return (Array.isArray(RAW.recommendedSkins) && RAW.recommendedSkins[0]) || 'warm-cream';
   }}
 
-  function resolveSkinForBeat(beatTheme, planSkin) {{
-    if (beatTheme && RAW.skins[beatTheme]) return RAW.skins[beatTheme];
-    if (planSkin && RAW.skins[planSkin]) {{
+  function getSkin(skinId) {{
+    if (skinId && RAW.skins[skinId]) return RAW.skins[skinId];
+    return RAW.skins[defaultSkinId()] || RAW.skins['warm-cream'];
+  }}
+
+  function getGradientPreset(presetId) {{
+    const map = RAW.gradientPresets || {{}};
+    if (presetId && map[presetId]) return map[presetId];
+    return null;
+  }}
+
+  function resolveSkinForBeat(beatTheme, planSkin, gradientPreset) {{
+    let resolved = null;
+    if (beatTheme && RAW.skins[beatTheme]) resolved = RAW.skins[beatTheme];
+    else if (planSkin && RAW.skins[planSkin]) {{
       const base = RAW.skins[planSkin];
-      if (beatTheme === 'dark' && base.mode === 'light') return RAW.skins['cyber-bento'];
-      if (beatTheme === 'light' && base.mode === 'dark') return RAW.skins['bright-blue'];
-      return base;
+      if (beatTheme === 'dark' && base.mode === 'light') resolved = RAW.skins['cyber-bento'];
+      else if (beatTheme === 'light' && base.mode === 'dark') resolved = RAW.skins['mono-minimal'];
+      else resolved = base;
+    }} else {{
+      resolved = beatTheme === 'dark' ? RAW.skins['apple-dark'] : RAW.skins['apple-light'];
     }}
-    if (beatTheme === 'dark') return RAW.skins['apple-dark'];
-    return RAW.skins['apple-light'];
+    const gp = getGradientPreset(gradientPreset);
+    if (gp && gp.css) {{
+      return Object.assign({{}}, resolved, {{ videoGradient: gp.css, activeGradientPreset: gp.id }});
+    }}
+    return resolved;
   }}
 
   function isValidSkin(skinId) {{
@@ -48,7 +64,7 @@ def render_js(data: dict) -> str:
   }}
 
   function getTitleFontFamily(skin) {{
-    const s = typeof skin === 'string' ? getSkin(skin) : (skin || RAW.skins['bright-blue']);
+    const s = typeof skin === 'string' ? getSkin(skin) : (skin || getSkin(null));
     if (s.titleFont === 'DouyinSans') {{
       return "'DouyinSans', 'PingFang SC', -apple-system, BlinkMacSystemFont, sans-serif";
     }}
@@ -58,10 +74,12 @@ def render_js(data: dict) -> str:
   const api = {{
     VERSION: RAW.version,
     CRAFT_TOKENS: RAW.craftTokens,
+    GRADIENT_PRESETS: RAW.gradientPresets || {{}},
     RECOMMENDED_SKINS: RAW.recommendedSkins,
     LEGACY_COMPAT_SKINS: RAW.legacyCompatSkins,
     SKINS: RAW.skins,
     getSkin,
+    getGradientPreset,
     resolveSkinForBeat,
     isValidSkin,
     getTitleFontFamily,

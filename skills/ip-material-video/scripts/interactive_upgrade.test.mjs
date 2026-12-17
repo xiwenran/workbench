@@ -184,3 +184,55 @@ test('lint_flow.py 放行 E 池与合法可选参数，拦截非法 subtitleStyl
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('苹果 7 行多色渐变预设、皮肤派生校验、破格新拍型与未知拍型硬阻断生效', () => {
+  const syncOut = execFileSync('python3', [path.join(SCRIPTS_DIR, 'sync_skins.py'), '--check'], {
+    encoding: 'utf8',
+    stdio: 'pipe',
+  });
+  assert.match(syncOut, /完全一致/);
+
+  const skinsCode = fs.readFileSync(path.join(SCRIPTS_DIR, 'skins.js'), 'utf8');
+  const skinsSandbox = { window: {} };
+  vm.runInNewContext(skinsCode, skinsSandbox);
+  const skinsApi = skinsSandbox.window.IPVideoSkins;
+  assert.equal(Object.keys(skinsApi.GRADIENT_PRESETS).length, 7);
+  assert.notEqual(skinsApi.RECOMMENDED_SKINS[0], 'bright-blue');
+  const resolved = skinsApi.resolveSkinForBeat(null, 'warm-cream', 'focus-me');
+  assert.match(resolved.videoGradient, /#398FFE/);
+
+  const poolA = fs.readFileSync(path.join(SCRIPTS_DIR, 'pools', 'pool_a_openers.js'), 'utf8');
+  const poolB = fs.readFileSync(path.join(SCRIPTS_DIR, 'pools', 'pool_b_chapters.js'), 'utf8');
+  assert.match(poolA, /registerKind\('A',\s*'soundwave-opener'/);
+  assert.match(poolB, /registerKind\('B',\s*'band-contrast'/);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ip-v2-gate-'));
+  try {
+    const unknownKindPath = path.join(tmp, 'unknown.json');
+    fs.writeFileSync(
+      unknownKindPath,
+      JSON.stringify({
+        aspect: '3:4',
+        skin: 'warm-cream',
+        gradientPreset: 'high-energy',
+        beats: [
+          { id: 'b1', kind: 'soundwave-opener', start: 0, end: 3.0, transition: 'none' },
+          { id: 'b2', kind: 'nonexistent-kind', start: 3.0, end: 5.5, transition: 'iris-open' },
+        ],
+      }),
+    );
+    let blocked = false;
+    try {
+      execFileSync('python3', [path.join(SCRIPTS_DIR, 'lint_flow.py'), '--plan', unknownKindPath, '--is-sample'], {
+        encoding: 'utf8',
+        stdio: 'pipe',
+      });
+    } catch (err) {
+      blocked = true;
+      assert.match(String(err.stderr || ''), /未知内置拍型/);
+    }
+    assert.equal(blocked, true, '未知 kind 必须硬阻断，严禁静默降级为 seal');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

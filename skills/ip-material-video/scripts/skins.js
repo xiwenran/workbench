@@ -7,8 +7,82 @@
   'use strict';
 
   const RAW = {
-  "version": "2.0.0",
-  "description": "IP 视频 7 套严格 3 色皮肤池与共用工艺唯一真相源（封面用 solidAccent 禁渐变，视频开头/正片用 videoGradient 苹果同色系渐变）",
+  "version": "2.1.0",
+  "description": "IP 视频 7 套皮肤与 7 行苹果原厂多色渐变预设唯一真相源（封面严守 solidAccent 纯色禁渐变；正片底色与卡片极简少色，标题重点字与超大 KPI 支持 7 行苹果多色渐变预设）",
+  "gradientPresets": {
+    "high-energy": {
+      "id": "high-energy",
+      "label": "高能猛进",
+      "colors": [
+        "#F06620",
+        "#EEB355",
+        "#164BC5",
+        "#7BAED1"
+      ],
+      "css": "linear-gradient(100deg, #F06620 0%, #EEB355 34%, #164BC5 70%, #7BAED1 100%)"
+    },
+    "vivid-chroma": {
+      "id": "vivid-chroma",
+      "label": "神通妙彩",
+      "colors": [
+        "#A07AC7",
+        "#8580C7",
+        "#7189BC",
+        "#659955"
+      ],
+      "css": "linear-gradient(100deg, #A07AC7 0%, #8580C7 34%, #7189BC 68%, #659955 100%)"
+    },
+    "cool-breeze": {
+      "id": "cool-breeze",
+      "label": "超拉风",
+      "colors": [
+        "#024F97",
+        "#1D6EB6"
+      ],
+      "css": "linear-gradient(180deg, #024F97 0%, #1D6EB6 100%)"
+    },
+    "ultra-thin": {
+      "id": "ultra-thin",
+      "label": "极致轻薄",
+      "colors": [
+        "#4E5D68",
+        "#647582",
+        "#929FAB"
+      ],
+      "css": "linear-gradient(180deg, #4E5D68 0%, #647582 55%, #929FAB 100%)"
+    },
+    "hey-siri": {
+      "id": "hey-siri",
+      "label": "嘿 Siri",
+      "colors": [
+        "#FD9F59",
+        "#F487A3",
+        "#C488C8",
+        "#81C4FD"
+      ],
+      "css": "linear-gradient(100deg, #FD9F59 0%, #F487A3 34%, #C488C8 68%, #81C4FD 100%)"
+    },
+    "beauty-shot": {
+      "id": "beauty-shot",
+      "label": "美美写照",
+      "colors": [
+        "#8846AA",
+        "#B93886"
+      ],
+      "css": "linear-gradient(180deg, #8846AA 0%, #B93886 100%)"
+    },
+    "focus-me": {
+      "id": "focus-me",
+      "label": "都来看我",
+      "colors": [
+        "#398FFE",
+        "#7F50F3",
+        "#E6529F",
+        "#F66941"
+      ],
+      "css": "linear-gradient(100deg, #398FFE 0%, #7F50F3 34%, #E6529F 68%, #F66941 100%)"
+    }
+  },
   "craftTokens": {
     "titleFontPrimary": "DouyinSansBold",
     "titleFontFile": "assets/fonts/DouyinSansBold.ttf",
@@ -28,13 +102,13 @@
     "forbidCoverMascot": true
   },
   "recommendedSkins": [
-    "bright-blue",
     "warm-cream",
-    "alert-red",
-    "soft-violet",
-    "coral-pop",
     "mono-minimal",
-    "cyber-bento"
+    "cyber-bento",
+    "coral-pop",
+    "soft-violet",
+    "alert-red",
+    "bright-blue"
   ],
   "legacyCompatSkins": [
     "apple-light",
@@ -57,7 +131,8 @@
       "solidAccent": "#165DFF",
       "accentSoft": "rgba(22, 93, 255, 0.14)",
       "accentGlow": "rgba(22, 93, 255, 0.26)",
-      "videoGradient": "linear-gradient(100deg, #024F97 0%, #1D6EB6 52%, #3B82F6 100%)",
+      "videoGradient": "linear-gradient(100deg, #398FFE 0%, #7F50F3 34%, #E6529F 68%, #F66941 100%)",
+      "defaultGradientPreset": "focus-me",
       "shadow": "0 24px 60px rgba(15, 23, 42, 0.065), 0 4px 14px rgba(15, 23, 42, 0.03)",
       "subBg": "rgba(17, 20, 26, 0.90)",
       "subText": "#FFFFFF",
@@ -86,7 +161,8 @@
       "solidAccent": "#D9531E",
       "accentSoft": "rgba(217, 83, 30, 0.16)",
       "accentGlow": "rgba(217, 83, 30, 0.26)",
-      "videoGradient": "linear-gradient(100deg, #AD340A 0%, #DF5920 52%, #F59449 100%)",
+      "videoGradient": "linear-gradient(100deg, #F06620 0%, #EEB355 34%, #164BC5 70%, #7BAED1 100%)",
+      "defaultGradientPreset": "high-energy",
       "shadow": "0 24px 58px rgba(31, 26, 23, 0.065), 0 4px 14px rgba(31, 26, 23, 0.03)",
       "subBg": "rgba(31, 26, 23, 0.90)",
       "subText": "#FFFFFF",
@@ -115,7 +191,8 @@
       "solidAccent": "#E11D48",
       "accentSoft": "rgba(225, 29, 72, 0.15)",
       "accentGlow": "rgba(225, 29, 72, 0.28)",
-      "videoGradient": "linear-gradient(100deg, #9F1239 0%, #E11D48 52%, #FB7185 100%)",
+      "videoGradient": "linear-gradient(100deg, #E11D48 0%, #F487A3 48%, #FD9F59 100%)",
+      "defaultGradientPreset": "hey-siri",
       "shadow": "0 24px 60px rgba(24, 24, 27, 0.075), 0 4px 14px rgba(24, 24, 27, 0.03)",
       "subBg": "rgba(24, 24, 27, 0.92)",
       "subText": "#FFFFFF",
@@ -144,7 +221,8 @@
       "solidAccent": "#6D28D9",
       "accentSoft": "rgba(109, 40, 217, 0.16)",
       "accentGlow": "rgba(109, 40, 217, 0.28)",
-      "videoGradient": "linear-gradient(100deg, #4C1D95 0%, #7C3AED 52%, #A78BFA 100%)",
+      "videoGradient": "linear-gradient(100deg, #A07AC7 0%, #8580C7 34%, #7189BC 68%, #659955 100%)",
+      "defaultGradientPreset": "vivid-chroma",
       "shadow": "0 24px 60px rgba(26, 22, 37, 0.065), 0 4px 14px rgba(26, 22, 37, 0.03)",
       "subBg": "rgba(26, 22, 37, 0.90)",
       "subText": "#FFFFFF",
@@ -173,7 +251,8 @@
       "solidAccent": "#E84C3D",
       "accentSoft": "rgba(232, 76, 61, 0.15)",
       "accentGlow": "rgba(232, 76, 61, 0.28)",
-      "videoGradient": "linear-gradient(100deg, #C83E30 0%, #DC5849 48%, #EE8561 100%)",
+      "videoGradient": "linear-gradient(100deg, #FD9F59 0%, #F487A3 34%, #C488C8 68%, #81C4FD 100%)",
+      "defaultGradientPreset": "hey-siri",
       "shadow": "0 24px 58px rgba(30, 27, 26, 0.065), 0 4px 14px rgba(30, 27, 26, 0.03)",
       "subBg": "rgba(30, 27, 26, 0.90)",
       "subText": "#FFFFFF",
@@ -202,7 +281,8 @@
       "solidAccent": "#1D1D1F",
       "accentSoft": "rgba(29, 29, 31, 0.10)",
       "accentGlow": "rgba(29, 29, 31, 0.18)",
-      "videoGradient": "linear-gradient(100deg, #1D1D1F 0%, #4E5D68 55%, #8E9AA5 100%)",
+      "videoGradient": "linear-gradient(100deg, #398FFE 0%, #7F50F3 34%, #E6529F 68%, #F66941 100%)",
+      "defaultGradientPreset": "focus-me",
       "shadow": "0 22px 54px rgba(0, 0, 0, 0.055), 0 3px 10px rgba(0, 0, 0, 0.025)",
       "subBg": "rgba(29, 29, 31, 0.90)",
       "subText": "#FFFFFF",
@@ -232,7 +312,8 @@
       "solidAccent": "#2DD4BF",
       "accentSoft": "rgba(45, 212, 191, 0.16)",
       "accentGlow": "rgba(45, 212, 191, 0.32)",
-      "videoGradient": "linear-gradient(100deg, #0D9488 0%, #2DD4BF 52%, #67E8F9 100%)",
+      "videoGradient": "linear-gradient(100deg, #398FFE 0%, #2DD4BF 48%, #A07AC7 100%)",
+      "defaultGradientPreset": "vivid-chroma",
       "shadow": "0 26px 64px rgba(0, 0, 0, 0.36)",
       "subBg": "rgba(12, 17, 24, 0.92)",
       "subText": "#F1F5F9",
@@ -306,21 +387,37 @@
   }
 };
 
-  function getSkin(skinId) {
-    if (skinId && RAW.skins[skinId]) return RAW.skins[skinId];
-    return RAW.skins['bright-blue'];
+  function defaultSkinId() {
+    return (Array.isArray(RAW.recommendedSkins) && RAW.recommendedSkins[0]) || 'warm-cream';
   }
 
-  function resolveSkinForBeat(beatTheme, planSkin) {
-    if (beatTheme && RAW.skins[beatTheme]) return RAW.skins[beatTheme];
-    if (planSkin && RAW.skins[planSkin]) {
+  function getSkin(skinId) {
+    if (skinId && RAW.skins[skinId]) return RAW.skins[skinId];
+    return RAW.skins[defaultSkinId()] || RAW.skins['warm-cream'];
+  }
+
+  function getGradientPreset(presetId) {
+    const map = RAW.gradientPresets || {};
+    if (presetId && map[presetId]) return map[presetId];
+    return null;
+  }
+
+  function resolveSkinForBeat(beatTheme, planSkin, gradientPreset) {
+    let resolved = null;
+    if (beatTheme && RAW.skins[beatTheme]) resolved = RAW.skins[beatTheme];
+    else if (planSkin && RAW.skins[planSkin]) {
       const base = RAW.skins[planSkin];
-      if (beatTheme === 'dark' && base.mode === 'light') return RAW.skins['cyber-bento'];
-      if (beatTheme === 'light' && base.mode === 'dark') return RAW.skins['bright-blue'];
-      return base;
+      if (beatTheme === 'dark' && base.mode === 'light') resolved = RAW.skins['cyber-bento'];
+      else if (beatTheme === 'light' && base.mode === 'dark') resolved = RAW.skins['mono-minimal'];
+      else resolved = base;
+    } else {
+      resolved = beatTheme === 'dark' ? RAW.skins['apple-dark'] : RAW.skins['apple-light'];
     }
-    if (beatTheme === 'dark') return RAW.skins['apple-dark'];
-    return RAW.skins['apple-light'];
+    const gp = getGradientPreset(gradientPreset);
+    if (gp && gp.css) {
+      return Object.assign({}, resolved, { videoGradient: gp.css, activeGradientPreset: gp.id });
+    }
+    return resolved;
   }
 
   function isValidSkin(skinId) {
@@ -328,7 +425,7 @@
   }
 
   function getTitleFontFamily(skin) {
-    const s = typeof skin === 'string' ? getSkin(skin) : (skin || RAW.skins['bright-blue']);
+    const s = typeof skin === 'string' ? getSkin(skin) : (skin || getSkin(null));
     if (s.titleFont === 'DouyinSans') {
       return "'DouyinSans', 'PingFang SC', -apple-system, BlinkMacSystemFont, sans-serif";
     }
@@ -338,10 +435,12 @@
   const api = {
     VERSION: RAW.version,
     CRAFT_TOKENS: RAW.craftTokens,
+    GRADIENT_PRESETS: RAW.gradientPresets || {},
     RECOMMENDED_SKINS: RAW.recommendedSkins,
     LEGACY_COMPAT_SKINS: RAW.legacyCompatSkins,
     SKINS: RAW.skins,
     getSkin,
+    getGradientPreset,
     resolveSkinForBeat,
     isValidSkin,
     getTitleFontFamily,

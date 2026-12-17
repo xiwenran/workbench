@@ -1,26 +1,35 @@
-# 多皮肤体系 × A/B/C/D 四池双画幅积木规范
+# 多皮肤体系 × 苹果多色渐变 × 五池双画幅积木规范
 
-> **唯一皮肤真相源**：[assets/skins/skins.json](../../assets/skins/skins.json)（修改后运行 `python3 scripts/sync_skins.py` 自动派生 `scripts/skins.js`，`--check` 校验零漂移；`lint_flow.py` 与 `cover_gen.py` 直读同一份 JSON）。
+> **唯一皮肤真相源**：[assets/skins/skins.json](../../assets/skins/skins.json)（修改后必须运行 `python3 scripts/sync_skins.py` 自动派生 `scripts/skins.js`，`build_video.py doctor` 内置 `--check` 校验零漂移；`lint_flow.py` 与 `cover_gen.py` 直读同一份 JSON）。
 
-## 一、7 套严格 3 色推荐皮肤（6 明底 + 1 轻赛博）
+## 一、7 套推荐皮肤 ＋ 7 行苹果原厂多色渐变预设（底色克制，重点字出彩）
 
-每套严格遵守「1 底色 + 1 中性文字色 + 1 唯一强调色（IP 小人与真机截图原色不计入）」，不单列苹果冷白蓝风（`apple-light` / `apple-dark` 仅留底层兼容老工程）；淘汰整屏死黑、深绿、商业金。
+底色与卡片坚持高反差极简少色，**封面严格使用纯色 `solidAccent` 禁渐变**；**正片大标题重点字与超大 KPI 允许使用 7 行苹果原厂多色渐变预设（`plan.gradientPreset` 或单拍 `beat.gradientPreset`）**，并与皮肤底色完全解耦（禁止无脑每条都选 `bright-blue`）。
 
-- `bright-blue`（清爽宝蓝）：知识拆解、工具方法论、效率工作台
-- `warm-cream`（暖奶油焦糖）：生活化工具、去 AI 味、亲和口播与 Bento 展示
+- `warm-cream`（暖奶油焦糖，推荐首选）：默认配 `high-energy`（高能猛进），适合生活化实测、工具方法论与 Bento 展示
+- `mono-minimal`（极简纯黑白）：默认配 `focus-me`（都来看我），苹果发布会经典黑白撞色＋多色重点字
+- `cyber-bento`（轻赛博仪表盘）：唯一深底皮肤（深板岩微点阵 `#161B22`），适合数据账本与工程指标
+- `coral-pop`（活力珊瑚橘粉）：默认配 `hey-siri`（嘿 Siri），适合轻工具实战与行动清单
+- `soft-violet`（科技浅雾紫）：默认配 `vivid-chroma`（神通妙彩），适合提示词拆解与概念反转
 - `alert-red`（警示朱红）：避坑实测、扣费预警、踩坑 vs 实操对照
-- `soft-violet`（科技浅雾紫）：AI 提示词拆解、文档批注、概念反转
-- `coral-pop`（活力珊瑚橘粉）：轻工具实战、三步人话公式、行动清单
-- `mono-minimal`（极简纯黑白）：方法论总结、排版与数据矩阵（默认 `PingFang SC` Heavy + Light 极差，默认关闭涂鸦标注）
-- `cyber-bento`（轻赛博仪表盘）：唯一深底皮肤（深板岩微点阵 `#161B22`，非死黑 + 唯一冰青电光色），适合数据账本与工程指标
+- `bright-blue`（清爽宝蓝，跨片禁连续撞蓝）：仅按题材显式点选，不可连片默认
+
+**7 行苹果原厂多色渐变预设（源自 `04_font_color_grid.png`）：**
+- `high-energy`（高能猛进）：`#F06620 → #EEB355 → #164BC5 → #7BAED1`
+- `vivid-chroma`（神通妙彩）：`#A07AC7 → #8580C7 → #7189BC → #659955`
+- `cool-breeze`（超拉风）：`#024F97 → #1D6EB6`
+- `ultra-thin`（极致轻薄）：`#4E5D68 → #647582 → #929FAB`
+- `hey-siri`（嘿 Siri）：`#FD9F59 → #F487A3 → #C488C8 → #81C4FD`
+- `beauty-shot`（美美写照）：`#8846AA → #B93886`
+- `focus-me`（都来看我）：`#398FFE → #7F50F3 → #E6529F → #F66941`
 
 ## 二、封面 vs 视频开头/正片硬隔离
 
 | 维度 | 3:4 独立视频封面（`build_video.py cover`） | 视频开头与正片（3:4 & 16:9） |
 | --- | --- | --- |
-| 强调字工艺 | **仅用纯色 `solidAccent`**，代码级禁渐变 | **使用同色系平滑渐变 `videoGradient`** |
+| 强调字工艺 | **仅用纯色 `solidAccent`**，代码级禁渐变 | **使用 7 行苹果多色渐变 `gradientPreset` / `videoGradient`** |
 | 底部字幕条 | **彻底禁止**（含底部黑胶囊伪字幕） | 保留标准底部字幕安全区与字幕条 |
-| 标注与小人 | 脱离旧手绘小人；最多 1 处克制锚点 | 非苹果大众皮肤自由叠加 `annotations.js` 与 `mascotBubble` |
+| 标注与小人 | 脱离旧手绘小人；最多 1 处克制锚点 | 自由叠加 `annotations.js` 与无框透明小人 + `mascotBubble` |
 
 ## 三、4 条高颜值构图铁律（全池通用）
 

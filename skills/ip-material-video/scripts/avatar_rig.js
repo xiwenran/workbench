@@ -104,12 +104,17 @@
         }
         #avatar-voice-ring {
           position: absolute;
-          inset: -5px;
-          border-radius: 30px;
+          left: 16%;
+          right: 16%;
+          bottom: -4px;
+          height: 10px;
+          border-radius: 999px;
           pointer-events: none;
           opacity: 0;
-          border: 2.2px solid rgba(59, 130, 246, 0.72);
-          box-shadow: 0 0 22px rgba(59, 130, 246, 0.30);
+          border: none;
+          background: radial-gradient(ellipse at center, rgba(59, 130, 246, 0.52) 0%, rgba(59, 130, 246, 0) 74%);
+          filter: blur(4px);
+          transition: none;
         }
         #avatar-card {
           position: relative;
@@ -137,7 +142,7 @@
           opacity: 0;
           pointer-events: none;
           user-select: none;
-          filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.55)) drop-shadow(0 5px 12px rgba(0, 0, 0, 0.28));
+          filter: drop-shadow(0 8px 16px rgba(15, 23, 42, 0.20));
         }
         #avatar-face-svg {
           position: absolute;
@@ -149,15 +154,16 @@
         }
         #avatar-audio-bars {
           position: absolute;
-          right: 8px;
-          bottom: 8px;
+          right: 6px;
+          bottom: 4px;
           display: flex;
           align-items: flex-end;
           gap: 3px;
-          height: 16px;
-          padding: 3px 5px;
-          border-radius: 8px;
-          background: rgba(11, 13, 18, 0.52);
+          height: 14px;
+          padding: 0;
+          border-radius: 0;
+          background: transparent;
+          opacity: 0;
         }
         #avatar-audio-bars span {
           display: block;
@@ -369,12 +375,16 @@
         if (poseEls[k]) poseEls[k].style.opacity = k === poseName ? '1' : '0';
       });
 
-      // 真正按语义色动态着色外环与电平柱
-      ring.style.borderColor = accentObj.ring;
-      ring.style.boxShadow = `0 0 22px ${accentObj.glow}`;
-      const ringOp = speaking ? clamp((v - 0.10) * 1.15, 0, 0.88) : 0.22;
+      // 无框自然融合：不说话时底弧与声波完全隐身，说话时仅亮极轻脚底语义光晕与细声波
+      ring.style.background = `radial-gradient(ellipse at center, ${accentObj.ring} 0%, rgba(0, 0, 0, 0) 74%)`;
+      const ringOp = speaking ? clamp((v - 0.12) * 0.95, 0, 0.65) : 0;
       ring.style.opacity = ringOp.toFixed(3);
-      ring.style.transform = `scale(${(1.0 + v * 0.04).toFixed(4)})`;
+      ring.style.transform = `scaleX(${(0.92 + v * 0.22).toFixed(4)})`;
+
+      const barsWrap = dock.querySelector('#avatar-audio-bars');
+      if (barsWrap) {
+        barsWrap.style.opacity = speaking ? clamp((v - 0.12) * 1.15, 0, 0.78).toFixed(3) : '0';
+      }
 
       const heights = [
         3 + Math.round(v * 9 * (0.45 + 0.55 * Math.abs(Math.sin(t * 16.0)))),

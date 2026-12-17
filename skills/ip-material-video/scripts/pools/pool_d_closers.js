@@ -7,7 +7,10 @@
   const Stage = global.IPKeynoteStage;
   if (!Stage || typeof Stage.registerKind !== 'function') return;
 
-  function cardStyle(skin, extra) {
+  function cardStyle(skin, extra, ctx) {
+    if (ctx && ctx.helpers && typeof ctx.helpers.getCardStyle === 'function') {
+      return ctx.helpers.getCardStyle(skin, ctx.beat, ctx.plan, extra);
+    }
     const border = skin.cardBorder && skin.cardBorder !== 'none' ? `border:${skin.cardBorder};` : '';
     return `background:${skin.surface}; box-shadow:${skin.shadow}; ${border} ${extra || ''}`;
   }
@@ -28,7 +31,7 @@
           </div>
           <div style="display:grid; grid-template-columns:${isPortrait ? '1fr' : '1fr 1fr'}; gap:22px;">
             ${items.map((it, i) => `
-              <div data-role="cl-it-${i}" style="${cardStyle(skin, 'border-radius:32px; padding:28px 32px; display:flex; align-items:center; gap:22px;')}">
+              <div data-role="cl-it-${i}" style="${cardStyle(skin, 'border-radius:32px; padding:28px 32px; display:flex; align-items:center; gap:22px;', ctx)}">
                 <div style="width:64px; height:64px; border-radius:20px; background:${skin.accentSoft}; color:${accent.hex};
                      font-family:${tf}; font-size:32px; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
                   0${i + 1}
@@ -70,7 +73,7 @@
       const tf = getSkinTitleFont(skin);
       inner.innerHTML = `
         <div class="ks-pool-root" style="width:${isPortrait ? 920 : 1480}px; display:flex; flex-direction:column; gap:34px;">
-          <div style="${cardStyle(skin, `border-radius:44px; padding:${isPortrait ? '56px 50px' : '50px 58px'}; position:relative;`)}">
+          <div style="${cardStyle(skin, `border-radius:44px; padding:${isPortrait ? '56px 50px' : '50px 58px'}; position:relative;`, ctx)}">
             ${beat.metric ? `<div style="font-family:${tf}; font-size:${isPortrait ? 112 : 108}px; line-height:1; margin-bottom:24px;">
               ${renderGradientText(beat.metric, beat.metric, skin, accent)}
             </div>` : ''}
@@ -109,7 +112,7 @@
           </div>
           <div style="display:grid; grid-template-columns:${isPortrait ? '1fr 1fr' : `repeat(${Math.max(1, shots.length)}, 1fr)`}; gap:22px;">
             ${shots.map((sh, i) => `
-              <div data-role="og-${i}" style="${cardStyle(skin, `border-radius:34px; padding:18px; ${isPortrait && i === 0 && shots.length === 3 ? 'grid-column:span 2;' : ''}`)}">
+              <div data-role="og-${i}" style="${cardStyle(skin, `border-radius:34px; padding:18px; ${isPortrait && i === 0 && shots.length === 3 ? 'grid-column:span 2;' : ''}`, ctx)}">
                 <img src="${escapeHtml(sh.image || '')}" style="width:100%; height:${isPortrait ? (i === 0 && shots.length === 3 ? 340 : 250) : 340}px; object-fit:cover; border-radius:22px; display:block;" alt="" />
                 ${sh.label ? `<div style="margin-top:14px; font-size:24px; font-weight:600; color:${skin.ink};">${escapeHtml(sh.label)}</div>` : ''}
               </div>`).join('')}
@@ -141,7 +144,7 @@
           </div>
           <div style="display:flex; flex-direction:column; gap:20px;">
             ${rows.map((g, i) => `
-              <div data-role="gs-${i}" style="${cardStyle(skin, 'border-radius:34px; padding:32px 38px; display:flex; align-items:center; justify-content:space-between; gap:24px;')}">
+              <div data-role="gs-${i}" style="${cardStyle(skin, 'border-radius:34px; padding:32px 38px; display:flex; align-items:center; justify-content:space-between; gap:24px;', ctx)}">
                 <div style="font-size:30px; font-weight:600; color:${skin.ink};">${escapeHtml(g.label || '')}</div>
                 <div style="display:flex; align-items:baseline; gap:22px;">
                   <span style="font-size:32px; color:${skin.inkMute}; text-decoration:line-through;">${escapeHtml(g.before || '')}</span>
@@ -175,7 +178,7 @@
           <div style="font-family:${tf}; font-size:${isPortrait ? 74 : 66}px; color:${skin.ink}; text-align:left;">
             ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
           </div>
-          <div style="${cardStyle(skin, 'border-radius:40px; padding:34px 40px; display:flex; flex-direction:column; gap:24px;')}">
+          <div style="${cardStyle(skin, 'border-radius:40px; padding:34px 40px; display:flex; flex-direction:column; gap:24px;', ctx)}">
             ${rows.map((r, i) => `
               <div data-role="cs-${i}" style="display:flex; align-items:flex-start; gap:18px; ${i > 0 ? `border-top:1px solid ${skin.surfaceSoft}; padding-top:24px;` : ''}">
                 ${renderBarPill(accent.hex, 34)}
