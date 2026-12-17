@@ -4,13 +4,16 @@
 - **① 目标用户具体处境卡 ＋ 语感样本库**：具体给谁看、此刻正卡在什么动作、最怕踩什么坑（例：在职教师 · 期末赶课件不想到处充 AI 会员，怕领错账号作废）；口播与画面字起草前已核对 `~/Obsidian/PersonalWiki/规范/写作方法论.md` 真人语感样本库；**结尾干脆收束，默认禁塞「评论区说说 XXX」互动尾句**（仅用户明确要求时写）。
 - **② 本片唯一视觉母题（3 选 1）**：`句内活组件贯穿` / `真图大比例聚焦推拉` / `单组件因果连跳`
 - **③ 账号线与同舞台小人**：`个人 IP（西里Talk · --avatar auto 开启 55%–65%）` / `商业变现（--avatar auto 关闭隔离）`
-- **④ 基准样板锚点与禁区**：可参考 `templates/presets/` 起步但禁止原样照抄开头与前 3 镜转场；**禁区**：第 1 镜默认禁止无脑套 `inline-switch`（应与最近 3 条已成片 b01 避重，优先用情景道具/真机直推/电影开场），3:4 竖屏严禁横图 `media-zoom + contain` 缩成邮票，相邻两拍禁同切页与同内置拍型，单拍 `> 6.5s` 禁无多段推进（须配 `focusSteps` 或 `at` 卡口播）。
+- **④ 基准样板锚点与禁区**：查拍型字段只读唯一速查卡 `references/shot-cheatsheet.md`（禁读 `pools/*.js` 源码）；可参考 `templates/presets/` 起步但禁止照抄开头与前 3 镜转场；**禁区**：第 1 镜避开最近 3 片 b01，严禁跨片连续使用 `bright-blue`，3:4 竖屏禁横图 `media-zoom + contain` 缩邮票，相邻禁同切页/同拍型，静态拍 `> 3.8s`（停顿拍 `> 2.5s`）禁无多段推进。
 
-## 1. 锁定输入与风格
-- **所选视觉皮肤**：从唯一真相源 `assets/skins/skins.json` 的 7 套推荐皮肤选配 1 套统一全片（`bright-blue` / `warm-cream` / `alert-red` / `soft-violet` / `coral-pop` / `mono-minimal` / `cyber-bento`；封面纯色无字幕无小人，视频开头与正片用同色系渐变重点字 + 标注/小人；`apple-light`/`apple-dark` 仅留历史兼容；旧手绘已下线）
+## 1. 锁定输入与风格（含 3 项视觉质感必勾选）
+- **所选皮肤 × 苹果多色渐变**：皮肤从 `warm-cream` / `mono-minimal` / `cyber-bento` / `coral-pop` / `soft-violet` / `alert-red` / `bright-blue` 选 1（禁连撞蓝）；正片标题重点字与超大 KPI 必选 1 套苹果多色渐变预设 `gradientPreset`（`high-energy` / `vivid-chroma` / `focus-me` / `hey-siri` / `beauty-shot` / `cool-breeze` / `ultra-thin`；封面继续纯色禁渐变）
+- **必勾选 ① 质感与破格开关**：`cardElevation: "paper"`（是/否）｜`subtitleStyle`（`classic`/`soft`）｜本片拟用破格积木（如 `soundwave-opener` / `bento-showcase(darkHero)` / `band-contrast` / `spotlight-focus(lens)`）
+- **必勾选 ② SVG 隐喻道具槽位**：`snippet-retro-crash` / `snippet-badge-peel` / `snippet-stack-compare` / 无（写明原因）
+- **必勾选 ③ 动态标注与小人气泡**：是否启用 `annotations` 手绘圈选/箭头与 `mascotBubble`（个人 IP 线无框小人默认开启）
 - **画幅比例**：默认 `3:4`（`1080×1440`），横屏教程改选 `16:9`（`1920×1080`）
 - **母本与素材目录**：`brief.md` 路径与本地高清素材目录
-- **原声与对齐**：默认统一使用西里本人连贯原声或本人克隆音色（全账号与全题材不另切人设音色）、`build_video.py prep` 输出的 `sentences.txt`（禁逐句硬拼 TTS）
+- **配音与对齐**：默认直接使用西里本人克隆音色（MiniMax `speech-2.8-turbo`，全账号与全题材通用，仅用户主动提时改原声或切音色）、`narration.mjs` / `build_video.py prep` 输出的词级时间轴（禁逐句硬拼 TTS）
 - **配乐与音效**：默认柔和苹果纯乐（或自定义 BGM 路径），SFX 全走 `sfx_mixer.py`
 
 ## 2. 全片分镜与拍型轮换表（单屏重心 ≤3 组，相邻禁重）
