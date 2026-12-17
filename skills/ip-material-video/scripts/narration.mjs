@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
@@ -14,8 +15,24 @@ import { resolveVideoTool } from '../../../packages/core/src/video-runtime.ts';
 const execute = promisify(execFile);
 const hash = value => createHash('sha256').update(value).digest('hex');
 const model = 'speech-2.8-turbo';
-const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.resolve(scriptDir, '../../..');
 const defaultState = path.join(os.homedir(), '.config/content-workbench/video-speech');
+const presetsPath = path.resolve(scriptDir, '../assets/voice-presets.json');
+export const VOICE_PRESETS = JSON.parse(fsSync.readFileSync(presetsPath, 'utf8'));
+export const ALLOWED_TEMPOS = VOICE_PRESETS.allowedTempos;
+export function resolveVoiceProfile(profileName = VOICE_PRESETS.defaultProfile) {
+  const profile = VOICE_PRESETS.profiles?.[profileName];
+  if (!profile) throw Error(`未知音色档位：${profileName}（支持：${Object.keys(VOICE_PRESETS.profiles || {}).join(' / ')}）。`);
+  return { name: profileName, ...profile };
+}
+export function buildTempoPitchFilter(tempo, pitchSemitones = 0, sampleRate = 48000) {
+  if (!pitchSemitones) return `atempo=${tempo}`;
+  const pitchRatio = 2 ** (pitchSemitones / 12);
+  const tempoComp = tempo / pitchRatio;
+  if (tempoComp < 0.5 || tempoComp > 2.0) throw Error(`变速与变调组合超出单级 atempo 安全范围：tempo=${tempo}, pitch=${pitchSemitones}`);
+  return `aresample=${sampleRate},asetrate=${sampleRate}*${pitchRatio.toFixed(6)},aresample=${sampleRate},atempo=${tempoComp.toFixed(6)}`;
+}
 async function json(file) {
   try {
     const stat = await fs.lstat(file);
@@ -34,10 +51,11 @@ async function writeJson(file, value) {
   await fs.writeFile(temp, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   await fs.rename(temp, file);
 }
-const normalized = value => value.normalize('NFKC').replace(/[\p{P}\p{Z}\p{S}\s]/gu, '').toLowerCase();
+export const stripPauseTags = value => value.replace(/<#\d+(?:\.\d+)?#>/g, '');
+const normalized = value => stripPauseTags(value).normalize('NFKC').replace(/[\p{P}\p{Z}\p{S}\s]/gu, '').toLowerCase();
 
 export function normalizeWords(subtitle, text, duration, tempo = 1) {
-  if (!Number.isFinite(duration) || duration <= 0 || ![1, 1.25].includes(tempo)) throw Error('音轨时长或变速参数无效。');
+  if (!Number.isFinite(duration) || duration <= 0 || !ALLOWED_TEMPOS.includes(tempo)) throw Error('音轨时长或变速参数无效。');
   const segments = Array.isArray(subtitle) ? subtitle : subtitle?.subtitles;
   if (!Array.isArray(segments) || !segments.length || segments.some(s => !Array.isArray(s.timestamped_words) || !s.timestamped_words.length))
     throw Error('平台未提供真实词级字幕；已停止，不能把句级字幕按字数拆时。');
@@ -123,8 +141,9 @@ async function mediaTools() {
       if (!Number.isFinite(duration) || duration <= 0) throw Error('实际音轨时长无效。');
       return duration;
     },
-    async convert(source, output, tempo) {
-      await execute(ffmpeg, ['-v', 'error', '-xerror', '-nostdin', '-i', source, '-af', `atempo=${tempo}`, '-ar', '32000', '-ac', '1', '-c:a', 'pcm_s16le', output], { timeout: 120000, maxBuffer: 65536 });
+    async convert(source, output, tempo, pitchSemitones = 0, sampleRate = 48000) {
+      const af = buildTempoPitchFilter(tempo, pitchSemitones, sampleRate);
+      await execute(ffmpeg, ['-v', 'error', '-xerror', '-nostdin', '-i', source, '-af', af, '-ar', String(sampleRate), '-ac', '1', '-c:a', 'pcm_s16le', output], { timeout: 120000, maxBuffer: 65536 });
     },
   };
 }
@@ -154,11 +173,35 @@ export class Narration {
     const activated = await json(path.join(this.state, hash(this.voice) + '.json'));
     return { provider: 'minimax', model, activated: activated?.activated === true && activated.voiceId === this.voice, pending, ready: pending.length === 0 };
   }
-  prepare(text, tempo) {
+  prepare(text, tempoOrOptions) {
     if (typeof text !== 'string' || !text.trim() || text.length >= 10000) throw Error('纯稿不能为空且须少于一万字符；整篇只提交一次。');
-    if (![1, 1.25].includes(tempo)) throw Error('tempo 只支持 1 或 1.25。');
+    let tempo, pitchSemitones = 0, outputSampleRate = 48000, profile = null;
+    if (typeof tempoOrOptions === 'object' && tempoOrOptions !== null) {
+      if (tempoOrOptions.profile !== undefined && tempoOrOptions.tempo !== undefined) {
+        throw Error('profile 与 tempo 互斥，请仅指定其一。');
+      }
+      if (tempoOrOptions.profile !== undefined) {
+        const preset = resolveVoiceProfile(tempoOrOptions.profile);
+        profile = preset.name;
+        tempo = preset.tempo;
+        pitchSemitones = preset.pitchSemitones ?? 0;
+        outputSampleRate = preset.outputSampleRate ?? 48000;
+      } else {
+        tempo = tempoOrOptions.tempo ?? resolveVoiceProfile().tempo;
+        pitchSemitones = tempoOrOptions.pitchSemitones ?? 0;
+        outputSampleRate = tempoOrOptions.outputSampleRate ?? (tempo === 1.25 && pitchSemitones === 0 ? 32000 : 48000);
+      }
+    } else {
+      tempo = tempoOrOptions;
+      outputSampleRate = tempo === 1.25 ? 32000 : 48000;
+    }
+    if (!ALLOWED_TEMPOS.includes(tempo)) throw Error(`tempo 只支持 ${ALLOWED_TEMPOS.join(' / ')}。`);
+    if (!Number.isFinite(pitchSemitones) || pitchSemitones < -3 || pitchSemitones > 3) throw Error('pitchSemitones 须在 [-3, 3] 范围内。');
     const synthesisKey = hash(JSON.stringify([model, this.voice, text, { speed: 1, vol: 1, pitch: 0, sampleRate: 32000, subtitle: 'word' }]));
-    return { synthesisKey, inputSha256: hash(text), quoteHash: hash(JSON.stringify([synthesisKey, tempo])), tempo };
+    const quotePayload = profile === null && pitchSemitones === 0
+      ? [synthesisKey, tempo]
+      : [synthesisKey, tempo, pitchSemitones, outputSampleRate, profile ?? 'custom'];
+    return { synthesisKey, inputSha256: hash(text), quoteHash: hash(JSON.stringify(quotePayload)), tempo, pitchSemitones, outputSampleRate, profile };
   }
   async cached(key) {
     const root = path.join(this.state, 'full-narration-cache', key);
@@ -170,19 +213,24 @@ export class Narration {
     if (receipt.synthesisKey !== key || receipt.audioSha256 !== hash(audio) || receipt.subtitleSha256 !== hash(subtitle)) throw Error('配音缓存摘要不符。');
     return { root, audioPath: path.join(root, 'source.mp3'), subtitle: JSON.parse(subtitle), receipt };
   }
-  async quote(text, tempo = 1.25) {
-    const prepared = this.prepare(text, tempo), status = await this.status();
+  async quote(text, tempoOrOptions = { profile: VOICE_PRESETS.defaultProfile }) {
+    const prepared = this.prepare(text, tempoOrOptions), status = await this.status();
     if (!status.ready) throw Error('已有配音结果未知；先核对原平台记录，禁止重新提交。');
     const cached = !!await this.cached(prepared.synthesisKey);
-    const units = [...text].reduce((n, c) => n + (/[\u3400-\u9fff]/u.test(c) ? 2 : c.length), 0);
+    const units = [...stripPauseTags(text)].reduce((n, c) => n + (/[\u3400-\u9fff]/u.test(c) ? 2 : c.length), 0);
     const textFeeRmb = cached ? 0 : units * 2 / 10000;
     const firstUseFeeRmb = cached || status.activated ? 0 : 9.9;
     return { ...prepared, provider: 'minimax', model, cached, textFeeRmb, firstUseFeeRmb,
       maxRmb: Math.ceil((textFeeRmb + firstUseFeeRmb) * 100) / 100,
       priceBasis: 'existing-video-minimax-speech-2026-11-01-estimate', priceIsEstimate: true };
   }
-  async generate({ text, output, approvedMaxRmb, quoteHash, tempo = 1.25 }) {
-    const prepared = this.prepare(text, tempo);
+  async generate({ text, output, approvedMaxRmb, quoteHash, tempo, profile, pitchSemitones, outputSampleRate }) {
+    const prepArg = profile !== undefined
+      ? { profile, ...(tempo !== undefined ? { tempo } : {}) }
+      : tempo !== undefined
+        ? (pitchSemitones !== undefined || outputSampleRate !== undefined ? { tempo, pitchSemitones, outputSampleRate } : tempo)
+        : { profile: VOICE_PRESETS.defaultProfile };
+    const prepared = this.prepare(text, prepArg);
     if (!Number.isFinite(approvedMaxRmb) || approvedMaxRmb < 0) throw Error('必须明确 approvedMaxRmb。');
     if (quoteHash !== prepared.quoteHash) throw Error('quote-hash 与本次纯稿或声音参数不符，请重新报价。');
     const tools = await this.tools(); // Missing local tools must fail before a billable request.
@@ -194,7 +242,7 @@ export class Narration {
     try { lock = await fs.open(lockPath, 'wx', 0o600); } catch (e) { if (e.code === 'EEXIST') throw Error('另一笔整篇配音正在执行或未正常退出；请先核对锁与原任务。'); throw e; }
     let active;
     try {
-      const quote = await this.quote(text, tempo);
+      const quote = await this.quote(text, prepArg);
       if (approvedMaxRmb < quote.maxRmb) throw Error('批准上限低于估算，首次音色可能包含 9.9 元激活费。');
       await fs.mkdir(out, { recursive: false, mode: 0o700 });
       if (await fs.realpath(out) !== out) throw Error('输出目录不能重定向。');
@@ -236,16 +284,17 @@ export class Narration {
         cache = await this.cached(prepared.synthesisKey);
       }
       const sourceDuration = await tools.duration(cache.audioPath);
-      const words = normalizeWords(cache.subtitle, text, sourceDuration, tempo);
+      const words = normalizeWords(cache.subtitle, text, sourceDuration, prepared.tempo);
       const audioPath = path.join(out, 'narration.wav');
-      await tools.convert(cache.audioPath, audioPath, tempo);
+      await tools.convert(cache.audioPath, audioPath, prepared.tempo, prepared.pitchSemitones, prepared.outputSampleRate);
       const duration = await tools.duration(audioPath);
-      if (Math.abs(duration - sourceDuration / tempo) > 0.15 || words.at(-1).end > duration + 0.1) throw Error('变速后的实际音轨与词级时间不一致。');
+      if (Math.abs(duration - sourceDuration / prepared.tempo) > 0.15 || words.at(-1).end > duration + 0.1) throw Error('变速后的实际音轨与词级时间不一致。');
       const audio = await fs.readFile(audioPath), wordsRaw = Buffer.from(JSON.stringify(words, null, 2) + '\n');
       await fs.writeFile(path.join(out, 'words.json'), wordsRaw, { flag: 'wx', mode: 0o600 });
       const wordsSource = cache.subtitle?.source === 'local-mlx-whisper' ? 'local-mlx-whisper' : 'official-timestamped_words';
       const receipt = { version: 1, kind: 'ip-material-narration', provider: 'minimax', model,
-        inputSha256: prepared.inputSha256, quoteHash: quote.quoteHash, tempo, duration, sourceDuration,
+        profile: prepared.profile, tempo: prepared.tempo, pitchSemitones: prepared.pitchSemitones, outputSampleRate: prepared.outputSampleRate,
+        inputSha256: prepared.inputSha256, quoteHash: quote.quoteHash, duration, sourceDuration,
         audio: { path: 'narration.wav', sha256: hash(audio) }, words: { path: 'words.json', sha256: hash(wordsRaw), count: words.length, unit: 'seconds', source: wordsSource },
         quote, approvedMaxRmb, generatedAt: new Date().toISOString() };
       await writeJson(path.join(out, 'receipt.json'), receipt);
@@ -268,8 +317,13 @@ export class Narration {
 }
 
 export const usage = `node --import tsx skills/ip-material-video/scripts/narration.mjs status
-node --import tsx skills/ip-material-video/scripts/narration.mjs quote --text /absolute/script.txt [--tempo 1.25]
-node --import tsx skills/ip-material-video/scripts/narration.mjs generate --text /absolute/script.txt --out /absolute/new-narration --quote-hash QUOTE_HASH --approved-max-rmb 4.99 [--tempo 1.25]
+node --import tsx skills/ip-material-video/scripts/narration.mjs quote --text /absolute/script.txt [--profile longform|short|legacy | --tempo 1.08]
+node --import tsx skills/ip-material-video/scripts/narration.mjs generate --text /absolute/script.txt --out /absolute/new-narration --quote-hash QUOTE_HASH --approved-max-rmb 4.99 [--profile longform|short|legacy | --tempo 1.08]
+档位预设（唯一真源 assets/voice-presets.json）：
+  - longform（默认，长视频 B 档）：1.08x + 原音高（48kHz）
+  - short（短视频 C 档）：1.12x + 微降 0.5 半音（48kHz，单次滤波无二次拉伸）
+  - legacy（历史 A 档）：1.25x + 原音高（32kHz）
+同稿在不同档位间切换 100% 复用 1.0x 本地缓存、不重复扣费。支持文稿内嵌 <#0.4#> 停顿标签。
 status/quote 不读密钥、不发收费请求。generate 整篇一次请求；已有 unknown 不重发。
 首次报价可能含 9.9 元激活费；须按实际 quote.maxRmb 确认上限。价格为现有链路估算。
 输出 narration.wav、words.json（真实词级秒数）、receipt.json（音轨/计时摘要）。
@@ -279,16 +333,23 @@ async function cli() {
   if (command === '--help' || command === 'help') { console.log(usage); return; }
   const flags = {};
   for (let i = 0; i < args.length; i += 2) {
-    if (!['--text', '--out', '--quote-hash', '--approved-max-rmb', '--tempo'].includes(args[i]) || !args[i + 1] || flags[args[i]] !== undefined) throw Error('参数缺失、重复或未知。\n' + usage);
+    if (!['--text', '--out', '--quote-hash', '--approved-max-rmb', '--tempo', '--profile'].includes(args[i]) || !args[i + 1] || flags[args[i]] !== undefined) throw Error('参数缺失、重复或未知。\n' + usage);
     flags[args[i]] = args[i + 1];
   }
   const service = new Narration();
   if (command === 'status' && !args.length) return console.log(JSON.stringify(await service.status(), null, 2));
   if (!['quote', 'generate'].includes(command) || !flags['--text']) throw Error(usage);
-  const text = await fs.readFile(flags['--text'], 'utf8'), tempo = flags['--tempo'] === undefined ? 1.25 : Number(flags['--tempo']);
-  if (command === 'quote') return console.log(JSON.stringify(await service.quote(text, tempo), null, 2));
+  if (flags['--profile'] !== undefined && flags['--tempo'] !== undefined) throw Error('--profile 与 --tempo 互斥，请仅指定其一。\n' + usage);
+  const text = await fs.readFile(flags['--text'], 'utf8');
+  const mode = flags['--tempo'] !== undefined
+    ? Number(flags['--tempo'])
+    : { profile: flags['--profile'] ?? VOICE_PRESETS.defaultProfile };
+  if (command === 'quote') return console.log(JSON.stringify(await service.quote(text, mode), null, 2));
   if (!flags['--out']) throw Error('必须指定新输出目录。');
-  const receipt = await service.generate({ text, tempo, output: flags['--out'], quoteHash: flags['--quote-hash'], approvedMaxRmb: Number(flags['--approved-max-rmb']) });
+  const genArgs = typeof mode === 'number'
+    ? { text, tempo: mode, output: flags['--out'], quoteHash: flags['--quote-hash'], approvedMaxRmb: Number(flags['--approved-max-rmb']) }
+    : { text, profile: mode.profile, output: flags['--out'], quoteHash: flags['--quote-hash'], approvedMaxRmb: Number(flags['--approved-max-rmb']) };
+  const receipt = await service.generate(genArgs);
   console.log(JSON.stringify(receipt, null, 2));
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

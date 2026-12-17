@@ -28,6 +28,32 @@ PUBLIC_SFX_DIR = SKILL_DIR / "assets" / "sfx"
 FFMPEG = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
 FFPROBE = shutil.which("ffprobe") or "/opt/homebrew/bin/ffprobe"
 SR = 48000
+VOICE_PRESETS_PATH = Path(__file__).resolve().parent.parent / "assets" / "voice-presets.json"
+
+
+def load_voice_presets() -> dict:
+    return json.loads(VOICE_PRESETS_PATH.read_text(encoding="utf-8"))
+
+
+def build_voice_chain(profile_name: str, duration: float) -> tuple[str, dict]:
+    presets = load_voice_presets()
+    profiles = presets.get("profiles") or {}
+    if profile_name not in profiles:
+        raise ValueError(f"未知音色润色档位: {profile_name}（合法值：{sorted(profiles.keys())}）")
+    mixer = profiles[profile_name]["mixer"]
+    parts = [f"atrim=0:{duration}", "asetpts=PTS-STARTPTS", f"highpass=f={mixer['highpassHz']}"]
+    for band in mixer.get("eq") or []:
+        parts.append(f"equalizer=f={band['f']}:t=q:w={band['q']}:g={band['gainDb']}")
+    hs = mixer.get("highshelf")
+    if hs:
+        parts.append(f"highshelf=f={hs['f']}:g={hs['gainDb']}")
+    comp = mixer["compressor"]
+    parts.append(
+        f"acompressor=threshold={comp['thresholdDb']}dB:ratio={comp['ratio']}"
+        f":attack={comp['attackMs']}:release={comp['releaseMs']}"
+    )
+    parts.append(f"volume={mixer.get('voiceGain', 1.3)}")
+    return ",".join(parts), mixer["loudnorm"]
 
 # 锁死三级克制响度（严禁随意调大导致刺耳或抢人声）
 TIER_AMP = {
@@ -807,7 +833,6 @@ def write_stereo_wav(path: Path, mono: np.ndarray, stereo_spread: bool = True) -
         wf.setframerate(SR)
         wf.writeframes(pcm.tobytes())
 
-
 def render_sfx_track(
     events_data: dict,
     *,
@@ -883,13 +908,23 @@ def render_sfx_track(
 
 
 def main() -> int:
+    presets = load_voice_presets()
+    default_profile = presets.get("defaultProfile", "longform")
+    valid_profiles = sorted((presets.get("profiles") or {}).keys())
+
     ap = argparse.ArgumentParser(
-        description="IP 视频多皮肤 SFX 混音器（默认纯配音＋音效，仅显式传 --bgm 时才混入 BGM 与闪避）"
+        description="IP 视频多皮肤 SFX 混音器（播客暖声润色＋皮肤派生 SFX；默认纯配音＋音效，仅显式传 --bgm 时才混入 BGM 与闪避）"
     )
     ap.add_argument("--events", required=True, help="events.json 路径")
     ap.add_argument("--voice", required=True, help="连贯人声音频路径")
     ap.add_argument("--out", required=True, help="输出混音 wav 路径")
     ap.add_argument("--bgm", default=None, help="可选：显式指定 BGM 文件（不传则纯配音＋音效，绝不自动兜底垫乐）")
+    ap.add_argument(
+        "--voice-profile",
+        default=default_profile,
+        choices=valid_profiles,
+        help=f"人声润色档位（唯一真源 assets/voice-presets.json，默认 {default_profile}）",
+    )
     ap.add_argument("--skin", default=None, help="可选：覆盖 events.json 中的皮肤音色 ID")
     ap.add_argument("--seed", type=int, default=None, help="可选：覆盖随机种子（默认取 events.json.seed）")
     args = ap.parse_args()
@@ -928,16 +963,16 @@ def main() -> int:
     sfx_tmp = out_path.with_suffix(".sfx.wav")
     write_stereo_wav(sfx_tmp, sfx_mono, stereo_spread=True)
 
+    voice_chain, ln = build_voice_chain(args.voice_profile, duration)
     if bgm_path is not None:
         fade_out_st = max(0.0, duration - 1.5)
         fc = (
-            f"[0:a]atrim=0:{duration},asetpts=PTS-STARTPTS,highpass=f=85,"
-            f"acompressor=threshold=-18dB:ratio=2.3:attack=6:release=85,volume=1.30,asplit=2[vo][vo_sc];"
+            f"[0:a]{voice_chain},asplit=2[vo][vo_sc];"
             f"[1:a]aloop=loop=-1:size=4000000,atrim=0:{duration},asetpts=PTS-STARTPTS,"
             f"volume=0.17,afade=t=in:st=0:d=0.6,afade=t=out:st={fade_out_st}:d=1.4[bgm];"
             f"[bgm][vo_sc]sidechaincompress=threshold=0.024:ratio=6:attack=18:release=260[bgm_d];"
             f"[vo][bgm_d][2:a]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,"
-            f"loudnorm=I=-16:TP=-1.5:LRA=9[out]"
+            f"loudnorm=I={ln['I']}:TP={ln['TP']}:LRA={ln['LRA']}[out]"
         )
         cmd = [
             FFMPEG, "-y", "-v", "error",
@@ -947,12 +982,11 @@ def main() -> int:
         ]
         bgm_status = f"开启({bgm_path.name})"
     else:
-        # 默认干净两路滤镜：人声 + 多皮肤 SFX（零隐式垫乐）
+        # 默认干净两路滤镜：人声润色 + 多皮肤 SFX（零隐式垫乐）
         fc = (
-            f"[0:a]atrim=0:{duration},asetpts=PTS-STARTPTS,highpass=f=85,"
-            f"acompressor=threshold=-18dB:ratio=2.2:attack=6:release=85,volume=1.28[vo];"
+            f"[0:a]{voice_chain}[vo];"
             f"[vo][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
-            f"loudnorm=I=-16:TP=-1.5:LRA=9[out]"
+            f"loudnorm=I={ln['I']}:TP={ln['TP']}:LRA={ln['LRA']}[out]"
         )
         cmd = [
             FFMPEG, "-y", "-v", "error",
@@ -966,7 +1000,7 @@ def main() -> int:
     act_str = ", ".join(f"{k}×{v}" for k, v in receipt["action_counts"].items()) or "无"
     cust_str = ", ".join(receipt["custom_files"]) if receipt["custom_files"] else "无"
     print(
-        f"OK: {out_path} ({duration:.2f}s)｜音色={receipt['profile_id']}({receipt['profile_label']})｜"
+        f"OK: {out_path} ({duration:.2f}s)｜人声={args.voice_profile}｜音色={receipt['profile_id']}({receipt['profile_label']})｜"
         f"种子={receipt['seed']}｜动作({receipt['placed']}个): {act_str}｜自定义={cust_str}｜BGM={bgm_status}"
     )
     return 0
