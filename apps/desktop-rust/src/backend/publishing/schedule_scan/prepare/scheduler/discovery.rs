@@ -543,13 +543,38 @@ pub(super) fn changed(backend: &Backend, job: &Job) -> Result<bool, String> {
     if due == Some(job.due_at) {
         return Ok(false);
     }
-    if due.is_none_or(|due| approval.platform == "douyin" && due <= now_ms()) {
-        return Err("飞书排期时间已调整，请重新扫描排期".into());
-    }
     // Every provider request is preceded by a durable attempt. An accepted, unknown or
     // in-flight attempt, or any unreadable ledger, cannot be cleared by a new Feishu date.
     let facts = Facts::open(&backend.engine.app_data, &root, &approval.project_id)?;
-    Ok(facts.record(&source, &approval.record_id, remote)?.is_none())
+    let no_prior_fact = facts.record(&source, &approval.record_id, remote)?.is_none();
+    classify_rescheduled_remote(&approval.platform, remote, due, now_ms(), no_prior_fact)
+}
+
+fn classify_rescheduled_remote(
+    platform_key: &str,
+    remote: &Value,
+    due: Option<i64>,
+    now: i64,
+    no_prior_fact: bool,
+) -> Result<bool, String> {
+    if !no_prior_fact {
+        return Ok(false);
+    }
+    let status = if platform_key == "xiaohongshu" {
+        &remote["xiaohongshuStatus"]
+    } else {
+        &remote["douyinStatus"]
+    };
+    let inactive_status = status != "待发布"
+        || (platform_key == "douyin" && remote["published"] == true);
+    let outside_window = due.is_none_or(|due| {
+        due > now.saturating_add(SCHEDULE_WINDOW_MS)
+            || (platform_key == "douyin" && due <= now)
+    });
+    if inactive_status || outside_window {
+        return Err("飞书排期时间已调整，请重新扫描排期".into());
+    }
+    Ok(true)
 }
 
 pub(in crate::backend::publishing::schedule_scan::prepare) fn preparation_id(
@@ -898,4 +923,71 @@ fn cancelled_automatic_revision_stays_closed_after_leaving_the_queue() {
     let next = preparation_id(project, &key, &scope, &core, Some(101));
     assert_ne!(next, id);
     assert!(plan_file(&store.dir, project, &next).unwrap().is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn rescheduled_beyond_window_or_inactive_closes_old_queued_slot() {
+    use serde_json::json;
+    let now = 1_797_475_000_000i64;
+    let pending_xhs = json!({"xiaohongshuStatus": "待发布"});
+    let done_xhs = json!({"xiaohongshuStatus": "已发布"});
+    let pending_dy = json!({"douyinStatus": "待发布", "published": false});
+    let published_dy = json!({"douyinStatus": "待发布", "published": true});
+
+    // 1. 24 小时以内改期：保持原逻辑，返回 Ok(true) 等待重排
+    assert_eq!(
+        classify_rescheduled_remote("xiaohongshu", &pending_xhs, Some(now + 3_600_000), now, true),
+        Ok(true)
+    );
+    assert_eq!(
+        classify_rescheduled_remote(
+            "xiaohongshu",
+            &pending_xhs,
+            Some(now + SCHEDULE_WINDOW_MS),
+            now,
+            true
+        ),
+        Ok(true)
+    );
+
+    // 2. 改期超过 24 小时窗口（例如 12-16 改到 12-19）：返回可自动收口的过时错误，避免旧 Queued 无限空转
+    let err = classify_rescheduled_remote(
+        "xiaohongshu",
+        &pending_xhs,
+        Some(now + SCHEDULE_WINDOW_MS + 60_000),
+        now,
+        true,
+    )
+    .unwrap_err();
+    assert!(super::is_obsolete_feishu_snapshot(&err));
+
+    // 3. 改期后状态不再是「待发布」或抖音已发布/改到过去时间：同样自动收口
+    for res in [
+        classify_rescheduled_remote("xiaohongshu", &done_xhs, Some(now + 3_600_000), now, true),
+        classify_rescheduled_remote("xiaohongshu", &pending_xhs, None, now, true),
+        classify_rescheduled_remote("douyin", &pending_dy, Some(now - 60_000), now, true),
+        classify_rescheduled_remote(
+            "douyin",
+            &pending_dy,
+            Some(now + SCHEDULE_WINDOW_MS + 60_000),
+            now,
+            true,
+        ),
+        classify_rescheduled_remote("douyin", &published_dy, Some(now + 3_600_000), now, true),
+    ] {
+        assert!(super::is_obsolete_feishu_snapshot(&res.unwrap_err()));
+    }
+
+    // 4. 已有未决发布事实时绝不因改期被收口
+    assert_eq!(
+        classify_rescheduled_remote(
+            "xiaohongshu",
+            &pending_xhs,
+            Some(now + SCHEDULE_WINDOW_MS + 60_000),
+            now,
+            false
+        ),
+        Ok(false)
+    );
 }
