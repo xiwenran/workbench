@@ -230,12 +230,12 @@
             ? renderGradientTextFn(part.text, part.text, skinObj, accentObj)
             : escapeHtml(part.text);
           const idx = segIdx++;
-          return `<span class="ks-t-seg ks-t-hi" data-ks-seg="${idx}" data-ks-line="${li}" data-ks-hi="1" style="--ks-sweep-bg:${accentSoft};">${innerHtml}</span>`;
+          return `<span class="ks-t-seg ks-t-hi" data-ks-seg="${idx}" data-ks-line="${li}" data-ks-hi="1" data-ks-text="${escapeHtml(part.text)}" style="--ks-sweep-bg:${accentSoft};">${innerHtml}</span>`;
         }
         const chunks = tokenizePlainText(part.text);
         return chunks.map(ch => {
           const idx = segIdx++;
-          return `<span class="ks-t-seg" data-ks-seg="${idx}" data-ks-line="${li}">${escapeHtml(ch)}</span>`;
+          return `<span class="ks-t-seg" data-ks-seg="${idx}" data-ks-line="${li}" data-ks-text="${escapeHtml(ch)}">${escapeHtml(ch)}</span>`;
         }).join('');
       }).join('');
 
@@ -283,6 +283,67 @@
       root.appendChild(cur);
     }
     return cur;
+  }
+
+  function normSegText(str) {
+    return String(str || '').replace(/[\s，。！？：；、,.!?:;"'“”‘’（）()\[\]【】《》—…\-]+/g, '').toLowerCase();
+  }
+
+  /**
+   * 基于编译期 charMap（逐字真实声学秒数）为每个显示词块分配精准发声秒数，彻底告别整行平摊错拍
+   */
+  function resolveRowSegStarts(rowSegs, win) {
+    const n = rowSegs.length;
+    if (!n) return [];
+    const wStart = Number(win.startLocal || 0);
+    const wEnd = Math.max(wStart + 0.16, Number(win.endLocal || wStart + 0.5));
+    const cmap = Array.isArray(win.charMap) ? win.charMap : null;
+
+    if (!cmap || !cmap.length) {
+      if (n === 1) return [wStart];
+      const step = (wEnd - wStart) / n;
+      return rowSegs.map((_, i) => Number((wStart + i * step).toFixed(4)));
+    }
+
+    const joined = cmap.map(p => String(p[0] || '')).join('');
+    const matched = new Array(n).fill(null);
+    let cursor = 0;
+
+    for (let i = 0; i < n; i++) {
+      const segTxt = normSegText(rowSegs[i].textContent || rowSegs[i].dataset.ksText || '');
+      if (!segTxt) continue;
+      let hit = -1;
+      // 优先匹配整块，再退而匹配前 2 字、再匹配首字（单调推进 cursor，防重字倒退）
+      const probes = [segTxt, segTxt.slice(0, 2), segTxt.slice(0, 1)].filter(Boolean);
+      for (const probe of probes) {
+        const idx = joined.indexOf(probe, cursor);
+        if (idx !== -1) {
+          hit = idx;
+          break;
+        }
+      }
+      if (hit !== -1) {
+        matched[i] = Number(cmap[hit][1]);
+        cursor = Math.min(cmap.length, hit + Math.max(1, Math.min(segTxt.length, 2)));
+      }
+    }
+
+    // 对未直接命中的少量缩写/数字块，用前后已知锚点做保序线性插值
+    if (matched[0] == null) matched[0] = wStart;
+    for (let i = 1; i < n; i++) {
+      if (matched[i] != null) continue;
+      let nextIdx = i + 1;
+      while (nextIdx < n && matched[nextIdx] == null) nextIdx++;
+      const prevT = matched[i - 1];
+      const nextT = nextIdx < n ? matched[nextIdx] : wEnd;
+      const frac = 1 / (nextIdx - (i - 1));
+      matched[i] = Number((prevT + (nextT - prevT) * frac).toFixed(4));
+    }
+    // 保证单调不递减
+    for (let i = 1; i < n; i++) {
+      if (matched[i] < matched[i - 1]) matched[i] = matched[i - 1];
+    }
+    return matched;
   }
 
   function applyHighlightCue(segs, cueDt, helpers) {
@@ -386,11 +447,10 @@
           inners.forEach((inner, li) => {
             const win = lineWins[li];
             const rowSegs = Array.from(inner.querySelectorAll('[data-ks-seg]'));
-            const span = Math.max(0.18, Number(win.endLocal) - Number(win.startLocal));
-            const gap = rowSegs.length > 1 ? Math.min(0.14, (span * 0.72) / (rowSegs.length - 1)) : 0;
+            const segStarts = resolveRowSegStarts(rowSegs, win);
             rowSegs.forEach((seg, si) => {
               const isHi = seg.dataset.ksHi === '1';
-              const dt = local - (Number(win.startLocal) + si * gap);
+              const dt = local - segStarts[si];
               const p = springPos(dt, isHi ? 'pop' : 'bouncy', helpers);
               const op = springAlpha(dt, 'snappy', helpers);
               const ty = lerp(isHi ? 30 : 22, 0, p);
@@ -439,18 +499,16 @@
           inners.forEach((inner, li) => {
             const win = lineWins[li];
             const rowSegs = Array.from(inner.querySelectorAll('[data-ks-seg]'));
-            const wStart = Number(win.startLocal);
-            const wEnd = Math.max(wStart + 0.18, Number(win.endLocal));
+            const segStarts = resolveRowSegStarts(rowSegs, win);
+            const wEnd = Math.max(Number(win.startLocal || 0) + 0.18, Number(win.endLocal || 0));
             if (wEnd > finishAt) finishAt = wEnd;
-            const u = invLerp(wStart, wEnd, local);
-            const shown = local >= wStart ? Math.max(1, Math.min(rowSegs.length, Math.ceil(u * rowSegs.length))) : 0;
             rowSegs.forEach((seg, si) => {
               const isHi = seg.dataset.ksHi === '1';
-              if (si < shown) {
+              const segStart = segStarts[si];
+              if (local >= segStart) {
                 seg.style.display = 'inline-block';
                 seg.style.opacity = '1';
                 seg.style.clipPath = 'none';
-                const segStart = wStart + (si / Math.max(1, rowSegs.length)) * (wEnd - wStart);
                 const p = isHi ? springPos(local - segStart, 'pop', helpers) : springPos(local - segStart, 'snappy', helpers);
                 const fromSc = isHi ? 0.86 : 0.94;
                 seg.style.transform = Math.abs(p - 1) > 0.002
@@ -466,7 +524,7 @@
             });
           });
           const cursor = ensureCursor(root, accentHex);
-          if (lastVisible && local <= finishAt + 0.24) {
+          if (lastVisible && local <= finishAt + 0.22) {
             const blinkOn = Math.floor(local * 5) % 2 === 0;
             cursor.style.display = 'inline-block';
             cursor.style.opacity = blinkOn ? '1' : '0.18';
@@ -650,6 +708,7 @@
     renderChoreographedTitle,
     computeTitleBudget,
     updateBeatTitle,
+    resolveRowSegStarts,
     applyEnterMotion,
     computeItemDt,
   };

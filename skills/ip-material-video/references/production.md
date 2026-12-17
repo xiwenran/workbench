@@ -43,9 +43,9 @@
 
 1. **严格划分标题双轨（门禁硬拦）**
    - **轨道 1 · 页眉提炼轨（标题 ≠ 嘴里原话，默认 `mask-rise`）**：标题在 `≤0.24s` 内干脆落稳当视觉页眉，无词表时不对高亮词自动微弹；仅当声明 `beat.highlightTrigger` 时，在嘴里念到该关键词的真实帧对 `.ks-t-hi` 触发一次扫色与轻弹。
-   - **轨道 2 · 口播同步轨（标题 = 嘴里原话，`chunk-pop` / `type-cursor` / `slam-scale`）**：有旁白模式下**必须声明与标题行数等长且同文的 `lineTriggers`**（无旁白纯配乐片方可显式 `allowUnsyncedTitle: true`），由 `build_video.py --words` 编译为 `_resolvedLineWindows`，使打字速度与逐行起演严格咬死真实语速。
+   - **轨道 2 · 口播同步轨（标题 = 嘴里原话，`chunk-pop` / `type-cursor` / `slam-scale`）**：有旁白模式下**必须声明与标题行数等长且同文的 `lineTriggers`**（无旁白纯配乐片方可显式 `allowUnsyncedTitle: true`），由 `build_video.py --words` 默认自动执行**音频静音槽声学上升沿校准**（消除 MiniMax/ASR 句首吞静音抢跑并同步校准底栏字幕），再输出逐字 `charMap` 驱动前端逐词块精准对齐真实语速。
 2. **镜内零件按词序拆件（绕开切页滞后）**
-   - 卡片、指标、红章、列表项挂 `triggerWord`（默认 `triggerOffset: -0.06` 抢先约 2 帧），由 `computeItemDt` 直接走 `local` 轴绕开 `stageDelay` 拖慢，并在 `0.26s` 内纯 2D 利落成型；未挂 `triggerWord` 的默认元素仍走 `stageT` 保留切页 65% 防抢跑。
+   - 卡片、指标、红章、列表项挂 `triggerWord`（经声学静音槽校准后默认 `triggerOffset: 0.0`），由 `computeItemDt` 直接走 `local` 轴绕开 `stageDelay` 拖慢，并在 `0.26s` 内纯 2D 利落成型；未挂 `triggerWord` 的默认元素仍走 `stageT` 保留切页 65% 防抢跑。
 3. **晚触发落稳抽帧与切页防遮**
    - `stills_sheet.py` 自动按 `max(62%, max_trigger + 0.32s)` 抽取核心落稳帧，确保晚触发元素 100% 进碰撞门禁；若首词触发在开拍 `local < 0.15s`，切页优先避开强遮罩 `iris-open` / `zoom-through`。
 

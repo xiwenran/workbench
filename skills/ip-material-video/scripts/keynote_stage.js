@@ -756,7 +756,7 @@
       } else if (beat.kind === 'metric-tick') {
         const items = Array.isArray(beat.metrics) ? beat.metrics.slice(0, 2) : [];
         inner.innerHTML = `
-          ${beat.title ? `<div class="ks-hero-line" style="font-size:${isPortrait ? 56 : 62}px; color:${th.ink}; margin-bottom:40px;">${renderGradientText(beat.title, beat.highlight, th, ac)}</div>` : ''}
+          ${(beat.titleLines || beat.title) ? `<div class="ks-hero-line" style="font-size:${isPortrait ? 56 : 62}px; color:${th.ink}; margin-bottom:40px;">${renderTitleLines(beat.titleLines || beat.title, beat.highlight, th, ac)}</div>` : ''}
           <div class="ks-metrics" data-role="lag">
             ${items.map((m, mi) => `
               <div class="ks-metric-card" data-role="mcard-${mi}" style="background:${th.surface}; box-shadow:${th.shadow};">
@@ -1180,10 +1180,10 @@
           res.style.transform = `translateY(${lerp(24, 0, rp).toFixed(1)}px)`;
         }
       } else if (beat.kind === 'metric-tick') {
-        // 阶梯式数据渐进：先亮主卡 + 跳步 + 进度条 + 扫光，0.62s 后第二张卡依次弹起跳步
+        // 阶梯式数据渐进：支持词级 triggerWord（绕开 stageDelay），未声明时按 0.08 + mi * 0.62 错峰
         const items = Array.isArray(beat.metrics) ? beat.metrics.slice(0, 2) : [];
         items.forEach((m, mi) => {
-          const startAt = 0.08 + mi * 0.62;
+          const dt = stageHelpers.computeItemDt(m, 0.08 + mi * 0.62);
           const cardEl = el.querySelector(`[data-role="mcard-${mi}"]`);
           const valEl = el.querySelector(`[data-role="mval-${mi}"]`);
           const keyEl = el.querySelector(`[data-role="mkey-${mi}"]`);
@@ -1191,26 +1191,26 @@
           const barEl = el.querySelector(`[data-role="mbar-${mi}"]`);
           const shimEl = el.querySelector(`[data-role="mshimmer-${mi}"]`);
 
-          const pCard = spring(Math.max(0, stageT - startAt), 'snappy');
-          const pText = clamp(spring(Math.max(0, stageT - (startAt + 0.16)), 'smooth'), 0, 1);
+          const pCard = stageHelpers.springPos(dt, 'snappy');
+          const pText = stageHelpers.springAlpha(dt - 0.10, 'snappy');
           if (cardEl) {
-            cardEl.style.opacity = String(clamp(pCard * 1.7, 0, 1).toFixed(3));
-            cardEl.style.transform = `translate3d(0, ${lerp(56, 0, pCard).toFixed(1)}px, 0) scale(${lerp(0.92, 1.0, pCard).toFixed(3)})`;
+            cardEl.style.opacity = String(stageHelpers.springAlpha(dt, 'snappy').toFixed(3));
+            cardEl.style.transform = `translate3d(0, ${lerp(48, 0, pCard).toFixed(1)}px, 0) scale(${lerp(0.92, 1.0, pCard).toFixed(3)})`;
           }
-          const val = tickNumber(Number(m.value || 0), Math.max(0, stageT - (startAt + 0.06)), {
+          const val = tickNumber(Number(m.value || 0), Math.max(0, dt - 0.04), {
             startRatio: m.startRatio != null ? m.startRatio : 0.82,
-            duration: 0.62,
+            duration: 0.48,
             decimals: m.decimals || 0,
           });
           if (valEl) valEl.textContent = `${m.prefix || ''}${val}${m.suffix || ''}`;
           if (keyEl) keyEl.style.opacity = String(pText.toFixed(3));
           if (noteEl) noteEl.style.opacity = String(pText.toFixed(3));
           if (barEl) {
-            const fillPct = Number(m.barPct != null ? m.barPct : 82) * EASE.expoOut(invLerp(startAt + 0.10, startAt + 0.78, stageT));
+            const fillPct = Number(m.barPct != null ? m.barPct : 82) * EASE.expoOut(invLerp(0.06, 0.56, dt));
             barEl.style.width = `${fillPct.toFixed(1)}%`;
           }
           if (shimEl) {
-            const su = invLerp(startAt + 0.35, startAt + 0.95, stageT);
+            const su = invLerp(0.24, 0.72, dt);
             shimEl.style.transform = `translateX(${lerp(-130, 150, EASE.cubicOut(su)).toFixed(1)}%)`;
             shimEl.style.opacity = (su > 0.01 && su < 0.99) ? '1' : '0';
           }

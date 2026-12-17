@@ -1025,6 +1025,120 @@ def resolve_words_path(
     )
 
 
+def extract_audio_silence_gaps(
+    audio_path: Path,
+    frame_sec: float = 0.01,
+    rms_thresh: float = 0.006,
+    min_gap_sec: float = 0.08,
+) -> list[tuple[float, float]]:
+    """读取音频 10ms RMS 能量包络，提取所有持续 >= min_gap_sec 的纯静音槽 [(sil_start, sil_end)]。"""
+    import math
+    import struct
+
+    def _read_pcm16_mono(wav_file: Path) -> tuple[int, list[int]]:
+        with wave.open(str(wav_file), "rb") as wf:
+            if wf.getsampwidth() != 2 or wf.getcomptype() != "NONE":
+                raise wave.Error("not pcm16")
+            sr = wf.getframerate()
+            ch = wf.getnchannels()
+            n = wf.getnframes()
+            raw = wf.readframes(n)
+        samples = struct.unpack(f"<{n * ch}h", raw)
+        return sr, list(samples[::ch]) if ch > 1 else list(samples)
+
+    try:
+        sr, mono = _read_pcm16_mono(audio_path)
+    except Exception:
+        ffmpeg = find_ffmpeg()
+        if not ffmpeg:
+            return []
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_wav = Path(tmp) / "mono.wav"
+            subprocess.run(
+                [ffmpeg, "-y", "-loglevel", "error", "-i", str(audio_path), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(tmp_wav)],
+                check=True,
+            )
+            sr, mono = _read_pcm16_mono(tmp_wav)
+
+    step = max(1, int(sr * frame_sec))
+    total_frames = len(mono) // step
+    gaps: list[tuple[float, float]] = []
+    in_sil = False
+    sil_start = 0.0
+    for fi in range(total_frames):
+        seg = mono[fi * step : (fi + 1) * step]
+        rms = math.sqrt(sum(x * x for x in seg) / len(seg)) / 32768.0 if seg else 0.0
+        t = fi * frame_sec
+        if rms < rms_thresh:
+            if not in_sil:
+                in_sil = True
+                sil_start = t
+        else:
+            if in_sil:
+                if t - sil_start >= min_gap_sec:
+                    gaps.append((round(sil_start, 4), round(t, 4)))
+                in_sil = False
+    if in_sil:
+        end_t = total_frames * frame_sec
+        if end_t - sil_start >= min_gap_sec:
+            gaps.append((round(sil_start, 4), round(end_t, 4)))
+    return gaps
+
+
+def calibrate_tokens_with_audio(
+    tokens: list[dict],
+    audio_path: Path | None,
+) -> tuple[list[dict], int, list[tuple[float, float]]]:
+    """用真实音频静音槽上升沿自动校准 MiniMax/Whisper 句首吞静音偏移（零错别字、默认自动开启）。"""
+    if audio_path is None or not audio_path.is_file():
+        return copy.deepcopy(tokens), 0, []
+    gaps = extract_audio_silence_gaps(audio_path)
+    if not gaps:
+        return copy.deepcopy(tokens), 0, []
+
+    calibrated = copy.deepcopy(tokens)
+    fixed_count = 0
+    for tok in calibrated:
+        nt = _normalize_match_text(tok.get("text", ""))
+        if not nt:
+            continue
+        st = float(tok["start"])
+        ed = float(tok["end"])
+        for g0, g1 in gaps:
+            # 命中条件：该词横跨一个纯静音槽（前字尾音+停顿被吞进本词），或起点落在静音槽内
+            if (st < g0 and ed >= g1 - 0.06) or (g0 - 0.04 <= st < g1 - 0.03):
+                new_st = round(g1, 4)
+                if new_st > st + 0.03:
+                    tok["start"] = new_st
+                    tok["end"] = round(max(ed, new_st + 0.08), 4)
+                    fixed_count += 1
+                break
+    return calibrated, fixed_count, gaps
+
+
+def calibrate_subtitles_with_silences(plan: dict, silence_gaps: list[tuple[float, float]]) -> int:
+    """同步用音频静音槽校准底栏字幕起止，消除句间停顿导致的字幕提前半秒抢跑。"""
+    subs = plan.get("subtitles")
+    if not isinstance(subs, list) or not silence_gaps:
+        return 0
+    fixed = 0
+    for idx, sub in enumerate(subs):
+        if not isinstance(sub, dict) or sub.get("start") is None or sub.get("end") is None:
+            continue
+        st = float(sub["start"])
+        ed = float(sub["end"])
+        for g0, g1 in silence_gaps:
+            if g0 - 0.16 <= st < g1 - 0.03 and ed > g1 + 0.15:
+                sub["start"] = round(g1, 3)
+                if idx > 0 and isinstance(subs[idx - 1], dict) and subs[idx - 1].get("end") is not None:
+                    prev_ed = float(subs[idx - 1]["end"])
+                    if prev_ed > g0 + 0.06:
+                        subs[idx - 1]["end"] = round(min(prev_ed, g0 + 0.06), 3)
+                fixed += 1
+                break
+    return fixed
+
+
 def compile_trigger_words(plan: dict, word_tokens: list[dict]) -> tuple[dict, int]:
     """将拍内任意 triggerWord 与拍级 lineTriggers 确定性编译为 _resolvedLocalAt / _resolvedLineWindows，缺词即停报错。"""
     compiled = copy.deepcopy(plan)
@@ -1084,9 +1198,18 @@ def compile_trigger_words(plan: dict, word_tokens: list[dict]) -> tuple[dict, in
                         )
                         continue
                     end_pos = min(len(char_ends) - 1, pos + len(needle) - 1)
-                    st_local = round(max(0.0, char_starts[pos] - b_start - 0.06), 4)
+                    st_local = round(max(0.0, char_starts[pos] - b_start), 4)
                     ed_local = round(max(st_local + 0.16, char_ends[end_pos] - b_start), 4)
-                    windows.append({"startLocal": st_local, "endLocal": ed_local, "word": str(raw_lt)})
+                    char_map = [
+                        [norm_chars[ci], round(max(0.0, char_starts[ci] - b_start), 4)]
+                        for ci in range(pos, end_pos + 1)
+                    ]
+                    windows.append({
+                        "startLocal": st_local,
+                        "endLocal": ed_local,
+                        "word": str(raw_lt),
+                        "charMap": char_map,
+                    })
                     search_from = end_pos + 1
                     resolved_count += 1
                     if st_local < 0.15 and b_trans in heavy_mask_transitions:
@@ -1096,7 +1219,7 @@ def compile_trigger_words(plan: dict, word_tokens: list[dict]) -> tuple[dict, in
                 if len(windows) == len(line_triggers):
                     beat["_resolvedLineWindows"] = windows
 
-        # 2. 递归编译任意子对象与 beat.highlightTrigger 的 triggerWord（默认提前 0.06s ≈ 2 帧）
+        # 2. 递归编译任意子对象与 beat.highlightTrigger 的 triggerWord（声学校准后默认 offset=0.0）
         def _walk(obj: object, path_hint: str) -> None:
             nonlocal resolved_count
             if isinstance(obj, dict):
@@ -1113,7 +1236,7 @@ def compile_trigger_words(plan: dict, word_tokens: list[dict]) -> tuple[dict, in
                                 f"本拍实录词串='{preview}'"
                             )
                         else:
-                            offset = float(obj.get("triggerOffset") if obj.get("triggerOffset") is not None else -0.06)
+                            offset = float(obj.get("triggerOffset") if obj.get("triggerOffset") is not None else 0.0)
                             local_at = round(max(0.0, char_starts[pos] - b_start + offset), 4)
                             obj["_resolvedLocalAt"] = local_at
                             obj["_resolvedWord"] = str(tw)
@@ -1179,8 +1302,18 @@ def cmd_render(args: argparse.Namespace) -> int:
         )
         if words_file is not None and has_triggers:
             tokens = load_word_tokens(words_file)
+            tokens, fixed_toks, sil_gaps = calibrate_tokens_with_audio(tokens, voice_path)
+            fixed_subs = calibrate_subtitles_with_silences(runtime_plan, sil_gaps)
             runtime_plan, hit_n = compile_trigger_words(runtime_plan, tokens)
-            print(f"🎯 词级卡点编译完成：{hit_n} 处 triggerWord 已精准锁定（词表：{words_file}）")
+            print(
+                f"🎯 词级卡点编译完成：{hit_n} 处已锁定｜声学静音槽校准 {fixed_toks} 词 / 字幕 {fixed_subs} 条"
+                f"（词表：{words_file}）"
+            )
+        elif voice_path is not None and runtime_plan.get("subtitles"):
+            sil_gaps = extract_audio_silence_gaps(voice_path)
+            fixed_subs = calibrate_subtitles_with_silences(runtime_plan, sil_gaps)
+            if fixed_subs > 0:
+                print(f"🎙️ 声学静音槽校准底栏字幕：{fixed_subs} 条已对齐真实开口")
     except Exception as exc:
         print(f"❌ {exc}", file=sys.stderr)
         return 1

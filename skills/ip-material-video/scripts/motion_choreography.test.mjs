@@ -164,33 +164,41 @@ test('default mask-rise does NOT pulse highlight without highlightTrigger, and t
   assert.match(hiSeg.style.transform, /scale\(/);
 });
 
-test('type-cursor places cursor right after lastVisible via after() and follows _resolvedLineWindows on local axis', () => {
+test('type-cursor places cursor right after lastVisible via after() and follows charMap per-segment speech times', () => {
   const beatEl = makeMockNode('section');
   const root = beatEl.appendChild(makeMockNode('div', { ksTitleRoot: '1' }));
   const inner0 = root.appendChild(makeMockNode('span', { ksLineInner: '0' }));
-  const seg0 = inner0.appendChild(makeMockNode('span', { ksSeg: '0' }));
-  const seg1 = inner0.appendChild(makeMockNode('span', { ksSeg: '1' }));
-  const inner1 = root.appendChild(makeMockNode('span', { ksLineInner: '1' }));
-  const seg2 = inner1.appendChild(makeMockNode('span', { ksSeg: '2' }));
+  const seg0 = inner0.appendChild(makeMockNode('span', { ksSeg: '0', ksText: '省事' }));
+  const seg1 = inner0.appendChild(makeMockNode('span', { ksSeg: '1', ksText: '办法' }));
+  const seg2 = inner0.appendChild(makeMockNode('span', { ksSeg: '2', ksText: '不用自己背命令', ksHi: '1' }));
 
-  // 伪造 document.createElement 供 ensureCursor 使用
   ctx.document = { createElement: (t) => makeMockNode(t) };
 
+  // 模拟口播「最省事的办法，其实根本不用自己背命令」，中间 2.6-3.4s 在念「其实根本」
   const beat = {
     titleAnim: 'type-cursor',
-    _resolvedLineWindows: [
-      { startLocal: 0.10, endLocal: 0.80 },
-      { startLocal: 1.20, endLocal: 2.00 },
-    ],
+    _resolvedLineWindows: [{
+      startLocal: 2.00,
+      endLocal: 4.30,
+      charMap: [
+        ['最', 2.00], ['省', 2.15], ['事', 2.30], ['的', 2.40], ['办', 2.50], ['法', 2.62],
+        ['其', 2.85], ['实', 2.98], ['根', 3.12], ['本', 3.25],
+        ['不', 3.55], ['用', 3.68], ['自', 3.80], ['己', 3.92], ['背', 4.05], ['命', 4.16], ['令', 4.25],
+      ],
+    }],
   };
 
-  // local=0.30s：仅第 1 行第 1 块显示，第 2 行完全隐藏，光标紧跟 seg0 之后
-  MC.updateBeatTitle(beatEl, { beat, local: 0.30, stageT: 0.0, stageDelay: 0.32, beatDur: 3.0, accent: { hex: '#165DFF' }, helpers: {} });
+  // local=3.10s（嘴里正在念「其实根本」）：屏幕必须停在「省事办法|」，绝不能提前打出「不用自己背命令」
+  MC.updateBeatTitle(beatEl, { beat, local: 3.10, stageT: 2.78, stageDelay: 0.32, beatDur: 4.7, accent: { hex: '#165DFF' }, helpers: {} });
   assert.equal(seg0.style.display, 'inline-block');
-  assert.equal(seg1.style.display, 'none');
-  assert.equal(seg2.style.display, 'none');
+  assert.equal(seg1.style.display, 'inline-block');
+  assert.equal(seg2.style.display, 'none', 'must wait until speech reaches 不(3.55s), not uniform linear split');
   const curIdx = inner0.children.findIndex(c => c.className === 'ks-t-cursor');
-  assert.equal(curIdx, 1, 'cursor must sit immediately after seg0, not after hidden seg1');
+  assert.equal(curIdx, 2, 'cursor must sit immediately after seg1');
+
+  // local=3.60s（嘴里刚念出「不用」）：seg2 立即显示
+  MC.updateBeatTitle(beatEl, { beat, local: 3.60, stageT: 3.28, stageDelay: 0.32, beatDur: 4.7, accent: { hex: '#165DFF' }, helpers: {} });
+  assert.equal(seg2.style.display, 'inline-block');
 });
 
 test('build_video.py compiles lineTriggers & highlightTrigger across dual schemas and stills_sheet adapts late-trigger settle time', () => {
@@ -243,9 +251,35 @@ compiled, n = bv.compile_trigger_words(plan, flat_toks)
 assert n == 3
 wins = compiled["beats"][0]["_resolvedLineWindows"]
 assert len(wins) == 2
-assert abs(wins[0]["startLocal"] - 0.04) < 1e-4 and abs(wins[0]["endLocal"] - 0.90) < 1e-4
-assert abs(wins[1]["startLocal"] - 2.04) < 1e-4 and abs(wins[1]["endLocal"] - 2.80) < 1e-4
-assert abs(compiled["beats"][0]["highlightTrigger"]["_resolvedLocalAt"] - 2.04) < 1e-4
+assert abs(wins[0]["startLocal"] - 0.10) < 1e-4 and abs(wins[0]["endLocal"] - 0.90) < 1e-4
+assert abs(wins[1]["startLocal"] - 2.10) < 1e-4 and abs(wins[1]["endLocal"] - 2.80) < 1e-4
+assert len(wins[0]["charMap"]) == 6 and wins[0]["charMap"][0][0] == "问"
+assert abs(compiled["beats"][0]["highlightTrigger"]["_resolvedLocalAt"] - 2.10) < 1e-4
+
+# 声学静音槽校准测试：造一个 [0.0-0.25 有声, 0.25-0.55 纯静音, 0.55-0.90 有声] 的真实 WAV
+import math, struct, wave
+wav_test = Path(${JSON.stringify(tmpDir)}) / "sil_test.wav"
+sr = 16000
+buf = []
+for i in range(int(sr * 1.0)):
+  t = i / sr
+  amp = 0.0 if (0.25 <= t < 0.55) else 8000.0 * math.sin(2 * math.pi * 440 * t)
+  buf.append(int(amp))
+with wave.open(str(wav_test), "wb") as wf:
+  wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
+  wf.writeframes(struct.pack(f"<{len(buf)}h", *buf))
+
+raw_toks = [
+  {"text": "前", "start": 0.05, "end": 0.22},
+  {"text": "后", "start": 0.23, "end": 0.62},  # 模拟 MiniMax 吞进 [0.25, 0.55] 静音槽
+]
+cal_toks, fixed_n, gaps = bv.calibrate_tokens_with_audio(raw_toks, wav_test)
+assert fixed_n == 1, f"expected 1 calibrated token, got {fixed_n}"
+assert 0.52 <= cal_toks[1]["start"] <= 0.58, f"expected onset snapped to ~0.55s, got {cal_toks[1]['start']}"
+
+sub_plan = {"subtitles": [{"start": 0.05, "end": 0.24, "text": "前"}, {"start": 0.24, "end": 0.90, "text": "后"}]}
+sub_fixed = bv.calibrate_subtitles_with_silences(sub_plan, gaps)
+assert sub_fixed == 1 and 0.52 <= sub_plan["subtitles"][1]["start"] <= 0.58
 
 # stills_sheet 必须把晚触发拍的核心落稳帧从 62%(2.23s) 顺延至 >= 2.80 + 0.32 = 3.12s
 times = ss.pick_default_times(compiled)
