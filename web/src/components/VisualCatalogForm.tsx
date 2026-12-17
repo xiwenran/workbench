@@ -1,7 +1,6 @@
-import type { ChangeEvent } from "react";
-
 import type { SkillCatalog } from "@core/skill-catalog-types.js";
 import { VisualOptionPicker } from "./VisualOptionPicker.js";
+import { WorkbenchSelect } from "./WorkbenchSelect.js";
 
 export interface VisualCatalogFormProps {
   catalog: SkillCatalog;
@@ -22,12 +21,6 @@ export function VisualCatalogForm({
   disabled,
   errors
 }: VisualCatalogFormProps) {
-  function handleSelect(key: string) {
-    return (event: ChangeEvent<HTMLSelectElement>) => {
-      onValueChange(key, event.target.value);
-    };
-  }
-
   return (
     <div className="form-grid visual-catalog-form">
       {catalog.dimensions.map((dim) => {
@@ -52,24 +45,20 @@ export function VisualCatalogForm({
                 onChange={(value) => onValueChange(dim.key, value)}
               />
             ) : (
-              <select
-                id={`catalog-${dim.key}`}
-                className={`field-input${hasError ? " has-error" : ""}`}
+              <WorkbenchSelect
+                label={dim.label}
                 value={rawValue}
                 disabled={disabled}
-                onChange={handleSelect(dim.key)}
-              >
-                <option value="">请选择</option>
-                {dim.options.map((opt) => (
-                  <option
-                    key={opt.value}
-                    value={opt.value}
-                    title={opt.description ?? ""}
-                  >
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: "", label: "请选择" },
+                  ...dim.options.map((opt) => ({
+                    value: opt.value,
+                    label: opt.label,
+                    description: opt.description,
+                  })),
+                ]}
+                onChange={(next) => onValueChange(dim.key, next)}
+              />
             )}
             {hasError && errorText ? (
               <div className="field-help field-help--error">
@@ -84,19 +73,16 @@ export function VisualCatalogForm({
         <label className="field-label" htmlFor="catalog-aspect-ratio">
           画幅比例
         </label>
-        <select
-          id="catalog-aspect-ratio"
-          className="field-input"
+        <WorkbenchSelect
+          label="画幅比例"
           value={aspectRatio}
           disabled={disabled}
-          onChange={(event) => onAspectRatioChange(event.target.value)}
-        >
-          {catalog.aspectRatios.map((ar) => (
-            <option key={ar.value} value={ar.value}>
-              {ar.label}
-            </option>
-          ))}
-        </select>
+          options={catalog.aspectRatios.map((ar) => ({
+            value: ar.value,
+            label: ar.label,
+          }))}
+          onChange={onAspectRatioChange}
+        />
       </div>
 
       {catalog.multiImage && !catalog.multiImageSpec?.countKey ? (

@@ -49,7 +49,7 @@ export function XiaohongshuProductModule({ bootstrap, workspaceDirectories, sele
     <main className="xhs-product__main">
       <header className="xhs-product__header"><h2>商品管理</h2></header>
       {!project && <p className="xhs-product__notice">商品保存位置尚未准备，请刷新工作台。</p>}
-      {error && <p className="xhs-product__notice" role="alert">{error} <button type="button" onClick={() => setRevision(value => value + 1)}>重试</button></p>}
+      {error && <p className="xhs-product__notice" role="alert">{error} <button type="button" className="ghost-button" onClick={() => setRevision(value => value + 1)}>重试</button></p>}
       {project && !data && !error && <p className="xhs-product__notice">正在读取商品工作区…</p>}
       {data && <section className="xhs-product__templates" aria-label="商品模板">
         <div className="xhs-product__template-heading"><h3>商品模板</h3><div><button type="button" className="xhs-product__link" disabled={!canConverse || !outputDirectory} onClick={() => { if (outputDirectory) { setSelected([]); addDraft(createTemplateDraft(outputDirectory)); } }}>＋ 创建</button></div></div>

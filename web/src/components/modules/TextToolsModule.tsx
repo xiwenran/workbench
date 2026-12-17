@@ -6,6 +6,7 @@
  * 产物统一写入当前项目文件夹 `text-tools/<tool>/` 子目录。
  */
 import { useState, type ReactNode } from "react";
+import { WorkbenchSelect } from "../WorkbenchSelect.js";
 
 import type { BootstrapState } from "../../shared/contracts.js";
 import {
@@ -180,14 +181,15 @@ function ProviderSelect(props: {
   return (
     <label className="cc-params__field-label">
       AI 服务
-      <select className="tt-select" value={props.value} onChange={(e) => props.onChange(e.target.value)}>
-        <option value="">选择 AI 引擎</option>
-        {props.options.map((opt) => (
-          <option key={opt.id} value={opt.id}>
-            {opt.label}
-          </option>
-        ))}
-      </select>
+      <WorkbenchSelect
+        label="AI 服务"
+        value={props.value}
+        options={[
+          { value: "", label: "选择 AI 引擎" },
+          ...props.options.map((opt) => ({ value: opt.id, label: opt.label })),
+        ]}
+        onChange={props.onChange}
+      />
     </label>
   );
 }
@@ -248,13 +250,12 @@ function TranslateTool(
           />
           <label className="cc-params__field-label">
             目标语言
-            <select className="tt-select" value={targetLanguage} onChange={(e) => setTargetLanguage(e.target.value)}>
-              {TARGET_LANGUAGES.map((l) => (
-                <option key={l.value} value={l.value}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
+            <WorkbenchSelect
+              label="目标语言"
+              value={targetLanguage}
+              options={TARGET_LANGUAGES.map((l) => ({ value: l.value, label: l.label }))}
+              onChange={setTargetLanguage}
+            />
           </label>
           <ProviderSelect value={providerId} options={props.providerOptions} onChange={setProviderId} />
           <button

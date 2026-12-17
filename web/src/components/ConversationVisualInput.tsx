@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getNativeBridge } from "../lib/native-bridge.js";
+import { WorkbenchSelect } from "./WorkbenchSelect.js";
 
 export function ConversationVisualInput({ kind, onClose, onAttach }: {
   kind: "sketch" | "snapshot"; onClose: () => void; onAttach: (dataUrl: string, kind: "sketch" | "snapshot", isActive: () => boolean) => Promise<boolean>;
@@ -67,7 +68,7 @@ export function ConversationVisualInput({ kind, onClose, onAttach }: {
         const choices = await bridge.listSnapshotWindows();
         if (alive.current) { setWindows(choices); setChosen(""); setPreview(""); if (!choices.length) setError("未取得窗口列表，请核对系统权限或重新选择。"); }
       })}>选择应用窗口</button>
-      {!!windows.length && <><select aria-label="快照窗口" disabled={busy} value={chosen} onChange={(event) => { setChosen(event.target.value); setPreview(""); }}><option value="">请选择窗口</option>{windows.map((entry) => <option key={entry.token} value={entry.token}>{entry.name}</option>)}</select>
+      {!!windows.length && <><WorkbenchSelect label="快照窗口" disabled={busy} value={chosen} options={[{ value: "", label: "请选择窗口" }, ...windows.map((entry) => ({ value: entry.token, label: entry.name }))]} onChange={(value) => { setChosen(value); setPreview(""); }} />
         <button type="button" disabled={busy || !chosen} onClick={() => void perform(async () => { const bridge = getNativeBridge(); if (!bridge?.captureSnapshotWindow) throw new Error("窗口快照接口不可用"); const token = chosen; setWindows([]); setChosen(""); const data = await bridge.captureSnapshotWindow(token); if (alive.current) setPreview(data); })}>读取一次快照</button></>}
       {preview && <img src={preview} alt="所选应用窗口快照预览" />}
     </>}

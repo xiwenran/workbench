@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ConversationApprovalInput } from "@core/conversation-types.js";
 import { WorkbenchModal } from "./WorkbenchModal.js";
+import { WorkbenchSelect } from "./WorkbenchSelect.js";
 
 export type ApprovalRequest = { requestId: string; connectionNonce: string; method: string; params: Record<string, unknown> };
 type Reply = ConversationApprovalInput & { action?: "accept" | "decline" | "cancel"; content?: Record<string, unknown> };
@@ -58,7 +59,7 @@ export function ConversationApproval({ approval, onRespond }: { approval: Approv
       {mode === "url" && safeUrl && <p><a href={safeUrl} target="_blank" rel="noopener noreferrer">打开工具提供的验证页面</a></p>}
       {supported && fields.map(([name, field]) => <label className="conversation__approval-field" key={name}>{asText(field.title) || name}{required.includes(name) ? "（必填）" : ""}
         {field.type === "boolean" ? <input type="checkbox" checked={form[name] === true} onChange={(event) => setForm((current) => ({ ...current, [name]: event.target.checked }))} />
-          : Array.isArray(field.enum) ? <select value={asText(form[name])} onChange={(event) => setForm((current) => ({ ...current, [name]: event.target.value }))}><option value="">请选择</option>{field.enum.map((choice) => <option key={choice as string} value={choice as string}>{choice as string}</option>)}</select>
+          : Array.isArray(field.enum) ? <WorkbenchSelect label={asText(field.title) || name} value={asText(form[name])} options={[{ value: "", label: "请选择" }, ...field.enum.map((choice) => ({ value: choice as string, label: choice as string }))]} onChange={(value) => setForm((current) => ({ ...current, [name]: value }))} />
           : <input type={field.format === "password" ? "password" : field.type === "number" || field.type === "integer" ? "number" : "text"} value={asText(form[name])} onChange={(event) => setForm((current) => ({ ...current, [name]: event.target.value }))} />}
       </label>)}
       {!supported && <p>此类表单暂不支持在工作台填写。可取消本次请求后，在原生客户端重新执行相关任务。</p>}

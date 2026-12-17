@@ -142,8 +142,10 @@ test("参考页仅按明确目录选择读取，飞书建议只由独立勾选�
   knowledgeApi.intakeSnapshot = async (input) => { selected.push(input); return { ...prepared, ...input }; };
   try {
     await act(async () => ui.root.render(<KnowledgeIntakePanel projectId="project" cwd="/fixture" />)); assert.deepEqual(listed, []);
-    const field = ui.host.querySelector('[aria-label="资料参考授权目录"]') as HTMLSelectElement;
-    await act(async () => { const options = [...field.querySelectorAll("option")]; for (const option of options) option.selected = false; options.find((option) => option.value === "项目/工作台")!.selected = true; field.dispatchEvent(new ui.window.Event("change", { bubbles: true })); });
+    const field = ui.host.querySelector('[aria-label="资料参考授权目录"]') as HTMLButtonElement;
+    ui.window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, bottom: 32, right: 180, width: 180, height: 32, x: 0, y: 0, toJSON: () => ({}) });
+    await act(async () => field.click());
+    await act(async () => ui.window.document.querySelector<HTMLButtonElement>('[data-value="项目/工作台"]')!.click());
     await ui.input("资料正文", "本次提供正文");
     const reference = [...ui.host.querySelectorAll('input[type="checkbox"]')].find((input) => input.parentElement?.textContent === "项目/工作台/参考.md") as HTMLInputElement;
     const feishu = ui.host.querySelector('[aria-label="仅请求飞书收录建议"]') as HTMLInputElement;

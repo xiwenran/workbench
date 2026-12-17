@@ -400,51 +400,50 @@ export function ShopOpsDashboardPanel({
           {!digest || !shopNames.length ? (
             <div className="feedback-dashboard__empty shop-ops__empty">
               <p>当前目录尚无已聚合的店铺数据摘要。</p>
-              <p>可以直接在下方对话框让 AI 拉取千帆订单与数据中心（拉取后自动聚合刷新），或点击上方「关联已有目录」选择电脑里已保存千帆导出数据的文件夹。</p>
-              <small>当前读取目录：{state.dataDir}</small>
+              <p>可点击右上角「AI 助手」拉取千帆订单与数据中心（拉取后自动聚合刷新），或点击上方「关联已有目录」选择已有导出目录。</p>
+              <small>读取目录：{state.dataDir}</small>
             </div>
           ) : (
             <div className="feedback-dashboard" aria-label="店铺经营概况">
               <section className="feedback-dashboard__platform">
-                <div className="feedback-dashboard__heading">
-                  <h3>{selectedShop === "all" ? `全部店铺 · 经营概况` : `${selectedShop} · 经营概况`}</h3>
-                  <span>
-                    {totals.dateRangeText ? `订单范围 ${totals.dateRangeText}` : "已聚合记录"}
-                    {digest.generated_at ? ` · 聚合于 ${digest.generated_at}` : ""}
-                  </span>
-                </div>
                 <div className="feedback-dashboard__cards">
                   <div className="feedback-dashboard__stat">
-                    <span>{windowMode === "7d" ? "近 7 日净成交" : "净成交金额"}</span>
-                    <strong>{money(totals.displayAmount)}</strong>
-                    <small>{integer(totals.displayOrders)} 单 · 均单 {money(totals.avgOrder)}</small>
+                    <strong className="feedback-dashboard__value">{money(totals.displayAmount)}</strong>
+                    <div className="feedback-dashboard__stat-meta">
+                      <span>{windowMode === "7d" ? "近 7 日净成交" : "净成交金额"}</span>
+                      <small>{integer(totals.displayOrders)} 单</small>
+                    </div>
                   </div>
                   <div className="feedback-dashboard__stat">
-                    <span>{windowMode === "7d" ? "在表总净成交" : "近 7 日净成交"}</span>
-                    <strong>{money(windowMode === "7d" ? totals.netAmount : totals.recent7dAmount)}</strong>
-                    <small>{integer(windowMode === "7d" ? totals.netOrders : totals.recent7dOrders)} 单</small>
+                    <strong className="feedback-dashboard__value">{money(windowMode === "7d" ? totals.netAmount : totals.recent7dAmount)}</strong>
+                    <div className="feedback-dashboard__stat-meta">
+                      <span>{windowMode === "7d" ? "在表总净成交" : "近 7 日净成交"}</span>
+                      <small>{integer(windowMode === "7d" ? totals.netOrders : totals.recent7dOrders)} 单</small>
+                    </div>
                   </div>
                   <div className="feedback-dashboard__stat">
-                    <span>退款单数</span>
-                    <strong>{integer(totals.refundOrders)}</strong>
-                    <small>退款金额 {money(totals.refundAmount)}</small>
+                    <strong className="feedback-dashboard__value">{integer(totals.refundOrders)}</strong>
+                    <div className="feedback-dashboard__stat-meta">
+                      <span>退款单数</span>
+                      <small>{money(totals.refundAmount)}</small>
+                    </div>
                   </div>
                   {totals.hasProductCard && (
                     <div className="feedback-dashboard__stat">
-                      <span>商品卡点击 / 成交</span>
-                      <strong>{money(totals.cardPayAmount)}</strong>
-                      <small>
-                        曝光 {integer(totals.cardExposureUsers)} · 点击 {integer(totals.cardClickUsers)}（{pct(totals.cardCtr)}）
-                      </small>
+                      <strong className="feedback-dashboard__value">{money(totals.cardPayAmount)}</strong>
+                      <div className="feedback-dashboard__stat-meta">
+                        <span>商品卡成交</span>
+                        <small>{pct(totals.cardCtr)}</small>
+                      </div>
                     </div>
                   )}
                   {totals.hasSearchOverview && (
                     <div className="feedback-dashboard__stat">
-                      <span>搜索支付金额</span>
-                      <strong>{money(totals.searchPayAmount)}</strong>
-                      <small>
-                        {integer(totals.searchPayOrders)} 单 · 搜索点击 {integer(totals.searchClickUsers)} 人
-                      </small>
+                      <strong className="feedback-dashboard__value">{money(totals.searchPayAmount)}</strong>
+                      <div className="feedback-dashboard__stat-meta">
+                        <span>搜索成交</span>
+                        <small>{integer(totals.searchPayOrders)} 单</small>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -453,7 +452,10 @@ export function ShopOpsDashboardPanel({
                   <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="店铺成交与商品规格">
                     <div className="feedback-dashboard__heading">
                       <h4>店铺成交排行与 Top 规格</h4>
-                      <span>{windowMode === "7d" ? "按近 7 日净成交排序" : "按在表净成交排序"}</span>
+                      <span className="feedback-dashboard__chip">
+                        {windowMode === "7d" ? "近 7 日净成交" : "全量净成交"}
+                        {totals.dateRangeText ? ` · ${totals.dateRangeText}` : ""}
+                      </span>
                     </div>
                     <div className="feedback-topics__layout">
                       <div className="feedback-topics__list">

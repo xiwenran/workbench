@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { EnvironmentSnapshot } from "../lib/workspace-environment-api.js";
+import { WorkbenchSelect } from "./WorkbenchSelect.js";
 
 export function WorkspaceEnvironment({ snapshot, loading, error, notice, busy, records, sessionBusy, sources, onClose, onRefresh, onOpen, onCommit, onPush, onSwitch, onCreateWorktree, onUseWorktree, onRemoveWorktree, onAddFiles }: {
   snapshot: EnvironmentSnapshot | null; loading: boolean; error: string; notice: string; busy: string;
@@ -35,10 +36,16 @@ export function WorkspaceEnvironment({ snapshot, loading, error, notice, busy, r
     </div>
     {git && <>
       <div className="workspace-env__row"><span>分支</span>
-        <select aria-label="切换分支" value={git.detached ? "" : git.branch} disabled={!!busy} onChange={(event) => { if (event.target.value) onSwitch(event.target.value); }}>
-          {git.detached && <option value="">DETACHED</option>}
-          {git.branches.map((branch) => <option key={branch} value={branch}>{branch}</option>)}
-        </select>
+        <WorkbenchSelect
+          label="切换分支"
+          value={git.detached ? "" : git.branch}
+          disabled={!!busy}
+          options={[
+            ...(git.detached ? [{ value: "", label: "DETACHED" }] : []),
+            ...git.branches.map((branch) => ({ value: branch, label: branch })),
+          ]}
+          onChange={(value) => { if (value) onSwitch(value); }}
+        />
         <strong>↑{git.ahead} ↓{git.behind}</strong></div>
       <label>提交说明<input aria-label="提交说明" value={message} maxLength={200} placeholder="说明这次提交" onChange={(event) => setMessage(event.target.value)} /></label>
       <p className="workspace-env__note">提交会纳入这个仓库里全部未提交的改动。</p>

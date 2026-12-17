@@ -323,14 +323,14 @@ test("ContentCreationModule 可选择项目中的具体文本和确认成品", a
     await flush();
     await flush();
     const source = view.host.querySelector(".cc-paramcol__source")!;
-    const select = source.querySelectorAll("select")[1] as HTMLSelectElement;
+    const select = source.querySelector('[aria-label="本次内容"]') as HTMLButtonElement;
+    view.window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, bottom: 32, right: 180, width: 180, height: 32, x: 0, y: 0, toJSON: () => ({}) });
     assert.match(source.textContent ?? "", /第一条的正文/);
     assert.doesNotMatch(source.textContent ?? "", /旧项目预览/);
-    assert.match(select.textContent ?? "", /第二条成品 · 确认成品/);
-    Object.defineProperty(select, "value", { configurable: true, value: "confirmed-1" });
-    await act(async () => {
-      select.dispatchEvent(new view.window.Event("change", { bubbles: true }));
-    });
+    await act(async () => select.click());
+    const option = view.window.document.querySelector<HTMLButtonElement>('[data-value="confirmed-1"]')!;
+    assert.match(option.textContent ?? "", /第二条成品 · 确认成品/);
+    await act(async () => option.click());
     await flush();
     assert.match(source.textContent ?? "", /第二条的正文/);
     assert.doesNotMatch(source.textContent ?? "", /第一条的正文/);
@@ -559,11 +559,12 @@ test("ContentCreationModule 当前项目文件夹不存在时禁用生成并提�
   assert.ok(button.disabled);
   assert.match(view.host.textContent ?? "", /当前项目的文件夹已不存在，请到设置 → 项目管理切换或新建项目/);
   assert.equal(contentRequests, 0);
-  const projectSelect = view.host.querySelector(".cc-paramcol__source select") as HTMLSelectElement;
-  assert.equal(projectSelect.value, "p1");
+  const projectSelect = view.host.querySelector('.cc-paramcol__source [aria-label="选择项目"]') as HTMLButtonElement;
+  view.window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, bottom: 32, right: 180, width: 180, height: 32, x: 0, y: 0, toJSON: () => ({}) });
   assert.match(projectSelect.textContent ?? "", /项目一（文件夹不存在）/);
-  assert.ok(projectSelect.querySelector('option[value="p1"]')?.hasAttribute("disabled"));
-  assert.ok((view.host.querySelectorAll(".cc-paramcol__source select")[1] as HTMLSelectElement).disabled);
+  await act(async () => projectSelect.click());
+  assert.ok(view.window.document.querySelector<HTMLButtonElement>('[data-value="p1"]')?.disabled);
+  assert.ok((view.host.querySelector('.cc-paramcol__source [aria-label="本次内容"]') as HTMLButtonElement).disabled);
   assert.doesNotMatch(view.host.textContent ?? "", /读取项目内容失败/);
 
   await view.cleanup();

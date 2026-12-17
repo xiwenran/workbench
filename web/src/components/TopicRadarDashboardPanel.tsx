@@ -595,28 +595,34 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
 
         <section className="topic-radar__kpis" aria-label="选题概览指标">
           <div className="topic-radar__kpi">
-            <span className="topic-radar__kpi-label">累计入库作品</span>
             <strong className="topic-radar__kpi-value">{integer(kpi.totalWorks)}</strong>
-            <span className="topic-radar__kpi-sub" title={platformSummary}>
-              {platformSummary || '暂无平台分布'}
-            </span>
+            <div className="topic-radar__kpi-meta">
+              <span className="topic-radar__kpi-label">入库作品</span>
+              <span className="topic-radar__kpi-sub" title={platformSummary}>
+                {platformSummary || '—'}
+              </span>
+            </div>
           </div>
           <div className="topic-radar__kpi">
-            <span className="topic-radar__kpi-label">覆盖作者数</span>
             <strong className="topic-radar__kpi-value">{integer(kpi.monitoredAuthors)}</strong>
-            <span className="topic-radar__kpi-sub">已去噪有效样本</span>
+            <div className="topic-radar__kpi-meta">
+              <span className="topic-radar__kpi-label">覆盖作者</span>
+              <span className="topic-radar__kpi-sub">有效样本</span>
+            </div>
           </div>
           <div className="topic-radar__kpi">
-            <span className="topic-radar__kpi-label">近 7 天新增</span>
             <strong className="topic-radar__kpi-value">{integer(kpi.recent7dWorks)}</strong>
-            <span className="topic-radar__kpi-sub">本轮采集 {integer(runState.api_calls ?? 0)} 次</span>
+            <div className="topic-radar__kpi-meta">
+              <span className="topic-radar__kpi-label">近 7 日新增</span>
+              <span className="topic-radar__kpi-sub">{integer(runState.api_calls ?? 0)} 次采集</span>
+            </div>
           </div>
           <div className="topic-radar__kpi">
-            <span className="topic-radar__kpi-label">互动中位数</span>
             <strong className="topic-radar__kpi-value">{integer(kpi.medianInteraction)}</strong>
-            <span className="topic-radar__kpi-sub">
-              过滤噪音 {integer(runState.filtered_noise_count ?? 0)} 篇
-            </span>
+            <div className="topic-radar__kpi-meta">
+              <span className="topic-radar__kpi-label">互动中位数</span>
+              <span className="topic-radar__kpi-sub">去噪 {integer(runState.filtered_noise_count ?? 0)}</span>
+            </div>
           </div>
         </section>
 
@@ -625,7 +631,6 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
             <div className="topic-radar__pane-head">
               <div className="topic-radar__pane-title">
                 <h3>热门选题分组</h3>
-                <span className="topic-radar__panel-meta">点击分组查看代表作</span>
               </div>
               <div className="topic-radar__seg" role="group" aria-label="选题排序">
                 <button

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { knowledgeApi, type KnowledgeIntakeRun } from "../lib/knowledge-api.js";
 import type { KnowledgePreparationHandoff } from "../lib/conversation-api.js";
 import type { KnowledgeSaveHandoff } from "./KnowledgeSavePanel.js";
+import { WorkbenchSelect } from "./WorkbenchSelect.js";
 
 export interface KnowledgeIntakeHandoff { projectId: string; runId: string; threadId: string }
 const sourceTypes = { webpage: "网页资料", wechat_article: "公众号文章", xhs_product: "小红书产品资料", pdf: "PDF 资料", docx: "Word 资料", pptx: "课件资料", github: "GitHub 资料", feishu_doc: "飞书文档", video_transcript: "视频逐字稿", ai_session: "AI 会话", manual: "手动提供", unknown: "类型待确认" };
@@ -121,7 +122,7 @@ export function KnowledgeIntakePanel({ projectId, cwd, initialText = "", onPrepa
       <label><input type="checkbox" aria-label="仅请求飞书收录建议" checked={requestFeishuSuggestion} disabled={busy} onChange={(event) => { changeInput(); setRequestFeishuSuggestion(event.target.checked); }} />另给飞书收录建议（不执行同步）</label>
       {!!directories.length && <details><summary>选择参考页（可选，最多 12 页）</summary>
         
-        <label className="field-label">授权参考目录<select aria-label="资料参考授权目录" disabled={busy} value={directories.includes(directory) ? directory : ""} onChange={(event) => void action((id) => folder(event.target.value, id))}><option value="">选择目录</option>{directories.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
+        <label className="field-label">授权参考目录<WorkbenchSelect label="资料参考授权目录" disabled={busy} value={directories.includes(directory) ? directory : ""} options={[{ value: "", label: "选择目录" }, ...directories.map((item) => ({ value: item, label: item }))]} onChange={(value) => void action((id) => folder(value, id))} /></label>
         {directory && <p>当前目录：{directory}</p>}{canGoUp && <button className="ghost-button" disabled={busy} onClick={() => void action((id) => folder(parent, id))}>返回参考上级目录</button>}
         {children.map((item) => <button className="ghost-button" key={item} disabled={busy} onClick={() => void action((id) => folder(item, id))}>打开参考目录 {item.split("/").at(-1)}</button>)}
         {files.map((item) => <label key={item} style={{ display: "block" }}><input type="checkbox" disabled={busy || (!references.includes(item) && references.length >= 12)} checked={references.includes(item)} onChange={(event) => { changeInput(); setReferences((items) => event.target.checked ? [...items, item] : items.filter((value) => value !== item)); }} />{item}</label>)}

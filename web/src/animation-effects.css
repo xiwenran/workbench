@@ -61,8 +61,35 @@
 :root .skills-page__tabs .studio-settings-tabs { flex-wrap: nowrap; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.88); box-shadow: var(--sh1); }
 :root .skills-page__tabs .studio-settings-tabs button { min-width: 84px; min-height: 28px; padding: 0 12px; font-size: 12px; white-space: nowrap; }
 :root .skills-page__tabs .studio-settings-tabs button.is-active { box-shadow: 0 3px 10px rgba(0,0,0,.22); }
-:root .skills-page__plugins { margin-left: auto; height: 28px; min-width: 64px; padding: 0 12px; border: 0; border-radius: 8px; background: rgba(255,255,255,.88); color: var(--l2); font-size: 12px; cursor: pointer; }
-:root .skills-page__plugins.is-active { background: var(--t-bg-raised); color: var(--l1); box-shadow: 0 3px 10px rgba(0,0,0,.22); }
+:root .skills-page__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--t-space-2);
+  margin-left: auto;
+  flex: none;
+}
+:root .skills-page__plugins {
+  height: 30px;
+  min-width: 60px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--t-radius-sm);
+  background: var(--t-bg-raised);
+  color: var(--t-text-secondary);
+  font-size: var(--t-font-13);
+  font-weight: var(--t-weight-medium);
+  box-shadow: var(--t-shadow-control);
+  cursor: pointer;
+}
+:root .skills-page__plugins:hover {
+  color: var(--t-text-primary);
+  box-shadow: var(--t-shadow-surface-hover);
+}
+:root .skills-page__plugins.is-active {
+  background: var(--t-accent);
+  color: var(--t-text-on-accent);
+  box-shadow: var(--t-shadow-selected);
+}
 :root .skills-page__error { margin: 0 24px 8px; }
 :root .skills-page .third-party-skills__body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
 :root .skills-page__split { display: grid; flex: 1; grid-template-columns: 232px minmax(0, 1fr); gap: 16px; min-height: 0; padding: 0 24px 16px; }
@@ -90,64 +117,17 @@
 :root .skill-modal p { margin: 0; }
 :root .skill-modal__text { color: var(--l2); font-size: 13px; line-height: 1.7; white-space: pre-wrap; max-height: 50vh; overflow-y: auto; }
 :root .skill-row .native-skills-panel__tag { height: auto; padding: 0; background: transparent; color: var(--l3); font-size: 12px; white-space: nowrap; }
-/* 动画效果：分类条与网格铺在页面底色上，输入框沿用统一阅读宽度。 */
-:root .skills-page .animation-gallery { padding: 0 24px; gap: 0; border: 0; background: transparent; }
-:root .skills-page .animation-gallery__scroll { margin-top: 6px; padding-bottom: 12px; scrollbar-width: none; }
+/* 动画效果：分类条与网格铺在浅中性画布上，AI 助手走右侧独立分栏，卡片区零遮挡 */
+:root .skills-page .animation-gallery { flex: 1 1 auto; min-height: 0; max-height: none; padding: 8px var(--t-page-gutter) 0; gap: 6px; border: 0; background: transparent; }
+:root .skills-page .animation-gallery__scroll { margin-top: 6px; padding-bottom: 24px; scrollbar-width: none; }
 :root .skills-page .animation-gallery__scroll::-webkit-scrollbar { display: none; }
-:root .skills-page .third-party-skills__conversation .conversation__composer { margin-bottom: 20px; }
+:root .skills-page .third-party-skills__body { position: relative; height: 100%; }
+:root .skills-page .third-party-skills__conversation { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; overflow: hidden; }
+:root .skills-page .third-party-skills__conversation .conversation { height: 100%; }
+:root .skills-page .third-party-skills__conversation .conversation__composer { margin-bottom: 12px; }
 
-/* 扩展技能沿用工作台统一动效：选中项柔光环、卡片悬停上浮、按钮按下回弹。 */
-:root :is(.skills-page__plugins.is-active, .skills-page__item.is-active) { position: relative; }
-:root :is(.skills-page__plugins.is-active, .skills-page__item.is-active)::after {
-  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 2px; pointer-events: none;
-  background: conic-gradient(from var(--rot), transparent 0 55%, rgba(0,0,0,.28) 72%, rgba(0,0,0,.16) 86%, rgba(0,0,0,.06) 96%, transparent);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor; mask-composite: exclude;
-  animation: workbench-ring-spin 3.2s linear infinite;
-}
-:root :is(.skills-page__item, .plugin-list .skill-row) { transition: transform var(--c-dur-chip, .18s) ease, box-shadow var(--c-dur-chip, .18s) ease; }
-:root .skills-page__item:not(.is-active):hover, :root .plugin-list .skill-row:hover { transform: translateY(-1px); box-shadow: var(--shch); }
-:root :is(.skill-row > .primary-button, .skill-row > .ghost-button, .skills-page__plugins):active:not(:disabled) { transform: scale(0.97); }
-@media (prefers-reduced-motion: reduce) {
-  :root :is(.skills-page__plugins.is-active, .skills-page__item.is-active)::after { animation: none; }
-  :root :is(.skills-page__item, .plugin-list .skill-row):hover { transform: none; }
-}
-
+:root :is(.skills-page__item, .plugin-list .skill-row) { transition: transform var(--t-dur-press, 110ms) ease, box-shadow var(--t-dur-press, 110ms) ease; }
+:root .skills-page__item:not(.is-active):hover, :root .plugin-list .skill-row:hover { transform: translateY(-1px); box-shadow: var(--t-shadow-surface-hover); }
 :root .skill-detail__actions { display: flex; justify-content: flex-end; }
-:root .skill-detail .skill-detail__delete.ghost-button { min-width: 88px; height: 30px; justify-content: center; color: var(--c-danger); }
-
-/* 扩展技能动画效果页：动效列表通底可滚 + 空会话聊天框居中磨砂悬浮，滚到最后一行完整可见 */
-:root .skills-page .third-party-skills__body { position: relative; }
-:root .skills-page .animation-gallery__scroll { padding-bottom: 184px; }
-:root .skills-page .third-party-skills__conversation:has(.conversation__empty) {
-  position: absolute;
-  left: 50%;
-  bottom: 16px;
-  transform: translateX(-50%);
-  width: min(calc(100% - 48px), 680px);
-  max-width: 680px;
-  z-index: 12;
-  background: transparent;
-  overflow: visible;
-  pointer-events: none;
-}
-:root .skills-page .third-party-skills__conversation:has(.conversation__empty) .conversation {
-  width: 100%;
-  --conversation-gutter: 0px;
-  --conversation-reading-width: 100%;
-  pointer-events: auto;
-  background: transparent;
-  border-radius: 20px;
-  box-shadow: none;
-}
-:root .skills-page .third-party-skills__conversation:has(.conversation__empty) .conversation__main {
-  background: transparent;
-  border-radius: inherit;
-}
-:root .skills-page .third-party-skills__conversation:has(.conversation__empty) .conversation__composer {
-  margin-bottom: 0;
-  border-radius: 20px;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
-}
+:root .skill-detail .skill-detail__delete.ghost-button { min-width: 88px; height: 30px; justify-content: center; color: var(--t-danger); }
 

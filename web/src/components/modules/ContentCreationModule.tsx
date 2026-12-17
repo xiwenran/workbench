@@ -5,6 +5,7 @@
  * 核心生成逻辑完全复用 VisualModule 的 catalog-driven 实现，不重写。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { WorkbenchSelect } from "../WorkbenchSelect.js";
 
 import type { SkillCatalog, SkillQuickPreset } from "@core/skill-catalog-types.js";
 import type { BootstrapState } from "../../shared/contracts.js";
@@ -346,30 +347,41 @@ export function ContentCreationModule(props: ContentCreationModuleProps) {
           <div className="cc-stage__section-head"><div><h3>内容来源</h3><p>确认这次要做图的内容</p></div></div>
           <label className="cc-params__field-label">
             选择项目
-            <select className="tt-select" value={props.selectedProjectId} onChange={(event) => props.onSelectProject(event.target.value)} disabled={generating}>
-              <option value="">请选择项目</option>
-              {projectMissing && <option value={props.selectedProjectId} disabled>{currentProjectName || "当前项目"}（文件夹不存在）</option>}
-              {(props.bootstrap?.projects ?? []).filter((project) => project.status !== "missing").map((project) => (
-                <option key={project.id} value={project.id}>{project.name}</option>
-              ))}
-            </select>
+            <WorkbenchSelect
+              label="选择项目"
+              value={props.selectedProjectId}
+              disabled={generating}
+              options={[
+                { value: "", label: "请选择项目" },
+                ...(projectMissing ? [{ value: props.selectedProjectId, label: `${currentProjectName || "当前项目"}（文件夹不存在）`, disabled: true }] : []),
+                ...(props.bootstrap?.projects ?? []).filter((project) => project.status !== "missing").map((project) => ({ value: project.id, label: project.name })),
+              ]}
+              onChange={(value) => props.onSelectProject(value)}
+            />
           </label>
           {projectMissing && <p className="cc-params__hint" role="alert">{MISSING_PROJECT_HINT}</p>}
           <label className="cc-params__field-label">
             本次内容
-            <select className="tt-select" value={sourceMode === "paste" ? "new" : selectedContentId} onChange={(event) => {
-              if (event.target.value === "new") props.onSourceModeChange?.("paste");
-              else {
-                setSelectedContentId(event.target.value);
-                props.onSourceModeChange?.("project");
-              }
-            }} disabled={generating || !hasProject || projectMissing}>
-              <option value="" disabled>选择一条内容</option>
-              {(projectContents?.projectId === props.selectedProjectId ? projectContents.items : []).map((item) => (
-                <option key={item.id} value={item.id}>{item.title} · {item.status === "confirmed" ? "确认成品" : "项目文本"}</option>
-              ))}
-              <option value="new">输入新内容</option>
-            </select>
+            <WorkbenchSelect
+              label="本次内容"
+              value={sourceMode === "paste" ? "new" : selectedContentId}
+              disabled={generating || !hasProject || projectMissing}
+              options={[
+                { value: "", label: "选择一条内容", disabled: true },
+                ...(projectContents?.projectId === props.selectedProjectId ? projectContents.items : []).map((item) => ({
+                  value: item.id,
+                  label: `${item.title} · ${item.status === "confirmed" ? "确认成品" : "项目文本"}`,
+                })),
+                { value: "new", label: "输入新内容" },
+              ]}
+              onChange={(value) => {
+                if (value === "new") props.onSourceModeChange?.("paste");
+                else {
+                  setSelectedContentId(value);
+                  props.onSourceModeChange?.("project");
+                }
+              }}
+            />
           </label>
           {sourceMode === "paste" ? (
             <textarea className="cc-params__extra-input tt-input-textarea" rows={7} value={props.pasteText ?? ""} onChange={(event) => props.onPasteTextChange?.(event.target.value)} disabled={generating} placeholder="输入或粘贴这次要做图的内容…" aria-label="输入新内容" />

@@ -1,6 +1,7 @@
 import type { ChangeEvent } from "react";
 
 import type { SkillParamSchema } from "@core/skill-param-schema.js";
+import { WorkbenchSelect } from "./WorkbenchSelect.js";
 
 interface Props {
   schema: SkillParamSchema;
@@ -59,19 +60,18 @@ export function SkillParamForm({ schema, values, onChange }: Props) {
 
     if (param.type === "select") {
       return (
-        <select
-          id={param.key}
-          className="field-input"
+        <WorkbenchSelect
+          label={param.label}
           value={String(value)}
-          onChange={(event) => updateValue(param.key, event.target.value)}
-        >
-          <option value="">请选择</option>
-          {(param.options ?? []).map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+          options={[
+            { value: "", label: "请选择" },
+            ...(param.options ?? []).map((option) => ({
+              value: option.value,
+              label: option.label,
+            })),
+          ]}
+          onChange={(next) => updateValue(param.key, next)}
+        />
       );
     }
 

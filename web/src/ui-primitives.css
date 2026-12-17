@@ -158,19 +158,55 @@
   box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.18);
 }
 
-/* ── 3. 全站统一 52px 顶栏（去硬底线，采用柔和微影分隔）───── */
+/* ── 3. 全站统一 52px 顶栏（去硬底线，采用柔和微影分隔，统一 24px 左右边距）─ */
 :root .app-shell-v2 .conversation:not(.conversation--embedded) .conversation__header,
 :root .studio-settings-main__header,
 :root .knowledge-page__toolbar,
-:root .research-topbar {
+:root .research-topbar,
+:root .zhifa-module--unified .zf-topbar,
+:root .skills-page__tabs {
   position: relative;
   z-index: 4;
   height: var(--t-topbar-height);
   min-height: var(--t-topbar-height);
+  padding: 0 var(--t-page-gutter);
   box-sizing: border-box;
   background: var(--t-bg-raised);
   border-bottom: 0;
   box-shadow: var(--t-shadow-topbar);
+}
+
+:root .xhs-product--single .xhs-product__header {
+  display: none;
+}
+
+:root .xhs-product--single .xhs-product__templates {
+  padding: 16px 14px;
+}
+
+:root .shop-ops-panel .feedback-dashboard__cards {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+
+:root .zhifa-module--unified .zf-topbar {
+  background: var(--t-bg-canvas);
+  box-shadow: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--t-space-3);
+}
+
+:root .studio-settings-main__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--t-bg-canvas);
+  box-shadow: none;
+}
+
+:root .studio-settings-main__body {
+  padding: 12px var(--t-page-gutter) 32px;
 }
 
 :root .knowledge-reader__nav-heading {
@@ -184,40 +220,119 @@
   margin: 0;
 }
 
-:root .app-shell-v2 .conversation:not(.conversation--embedded) .conversation__header {
-  left: calc(var(--t-rail-width) + var(--t-workbench-middle-width));
-  padding: 0 var(--t-space-5);
+:root .app-shell-v2 .conversation__main {
+  padding-top: 0;
 }
 
-/* 运营数据顶栏：去底线、去多余大方块，改为清爽紧凑的胶囊分段切换，严格对齐 24px 左右边距 */
-:root .research-topbar {
+:root .app-shell-v2 .conversation:not(.conversation--embedded) .conversation__header,
+:root .app-shell-v2 .native-workflow__conversation .conversation__header {
+  position: relative;
+  inset: auto;
+  left: auto;
+  right: auto;
+  top: auto;
+  padding: 0 var(--t-page-gutter);
+}
+
+:root .native-workflow__ratios > span,
+:root .native-workflow__controls label {
+  text-align: left;
+}
+
+:root .native-workflow__ratios button {
+  border: 0;
+  border-radius: var(--t-radius-sm);
+  background: var(--t-bg-sunken);
+  color: var(--t-text-secondary);
+  box-shadow: none;
+}
+
+:root .native-workflow__ratios button:hover:not(:disabled) {
+  background: var(--t-bg-hover);
+  color: var(--t-text-primary);
+  border: 0;
+  box-shadow: none;
+}
+
+:root .native-workflow__ratios button[aria-pressed="true"],
+:root .native-workflow__ratios button[aria-pressed="true"]:hover {
+  background: var(--t-bg-raised);
+  color: var(--t-text-primary);
+  font-weight: var(--t-weight-semibold);
+  border: 0;
+  box-shadow: var(--t-shadow-selected);
+}
+
+/* 全站顶部标签栏（运营数据 / 图文合成 / 扩展技能 / 设置内页 / 发布排期）：统一为无底线胶囊分段切换 */
+:root .research-topbar,
+:root .skills-page__tabs {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--t-space-4);
-  padding: 0 var(--t-page-gutter);
   flex: none;
   background: var(--t-bg-canvas);
   box-shadow: none;
 }
 
-:root .research-topbar__tabs {
+:root .rj-workspace > .rj-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  width: fit-content;
+  height: 34px;
+  margin: 9px var(--t-page-gutter);
+  padding: 3px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--t-bg-sunken);
+  box-shadow: none;
+}
+
+:root :is(
+  .research-topbar__tabs,
+  .skills-page__tabs .studio-settings-tabs,
+  .studio-settings-tabs,
+  .settings-account-switch,
+  .knowledge-settings__tabs,
+  .zf-topic-tabs,
+  .zhifa-settings .zf-settings-tabs,
+  .rj-seg,
+  .zf-seg,
+  .segmented
+) {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 3px;
+  border: 0;
   border-radius: 10px;
   background: var(--t-bg-sunken);
+  box-shadow: none;
   min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
 }
 
-:root .research-topbar__tabs button {
+:root :is(
+  .research-topbar__tabs button,
+  .rj-workspace > .rj-nav > button:not(.rj-settings-link),
+  .skills-page__tabs .studio-settings-tabs button,
+  .studio-settings-tabs button,
+  .settings-account-switch button,
+  .knowledge-settings__tabs button,
+  .zf-topic-tabs button,
+  .zhifa-settings .zf-settings-tabs button,
+  .rj-seg button,
+  .zf-seg button,
+  .segmented button
+) {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   height: 28px;
+  min-height: 28px;
   margin: 0;
   padding: 0 12px;
   border: 0;
@@ -231,21 +346,88 @@
   box-shadow: none;
 }
 
-:root .research-topbar__tabs button:hover {
+:root :is(
+  .research-topbar__tabs button,
+  .rj-workspace > .rj-nav > button:not(.rj-settings-link),
+  .skills-page__tabs .studio-settings-tabs button,
+  .studio-settings-tabs button,
+  .settings-account-switch button,
+  .knowledge-settings__tabs button,
+  .zf-topic-tabs button,
+  .zhifa-settings .zf-settings-tabs button,
+  .rj-seg button,
+  .zf-seg button,
+  .segmented button
+):hover:not(:disabled) {
   background: transparent;
   color: var(--t-text-primary);
+  box-shadow: none;
 }
 
-:root .research-topbar__tabs button.is-active,
-:root .research-topbar__tabs button.is-active:hover {
+:root :is(
+  .research-topbar__tabs button.is-active,
+  .rj-workspace > .rj-nav > button[aria-current="page"],
+  .skills-page__tabs .studio-settings-tabs button.is-active,
+  .studio-settings-tabs button.is-active,
+  .settings-account-switch button.is-active,
+  .knowledge-settings__tabs button.is-active,
+  .knowledge-settings__tabs button[aria-selected="true"],
+  .zf-topic-tabs button.active,
+  .zhifa-settings .zf-settings-tabs button.active,
+  .rj-seg button[aria-pressed="true"],
+  .zf-seg button[aria-pressed="true"],
+  .segmented button.active
+) {
   background: var(--t-bg-raised);
   color: var(--t-text-primary);
   font-weight: var(--t-weight-semibold);
   box-shadow: var(--t-shadow-selected);
 }
 
-:root .research-topbar__tabs button.is-active::after {
+:root :is(
+  .research-topbar__tabs button.is-active,
+  .rj-workspace > .rj-nav > button[aria-current="page"],
+  .skills-page__tabs .studio-settings-tabs button.is-active,
+  .studio-settings-tabs button.is-active,
+  .settings-account-switch button.is-active,
+  .knowledge-settings__tabs button.is-active,
+  .zf-topic-tabs button.active,
+  .zhifa-settings .zf-settings-tabs button.active
+)::after {
   content: none;
+}
+
+/* 筛选胶囊（动效库分组、历史筛选）统一轻柔样式 */
+:root :is(.history-workspace__filters button, .animation-gallery__packs button) {
+  border: 0;
+  border-radius: var(--t-radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--t-text-secondary);
+  font-size: var(--t-font-13);
+}
+
+:root :is(.history-workspace__filters button, .animation-gallery__packs button):hover {
+  background: var(--t-bg-hover);
+  color: var(--t-text-primary);
+}
+
+:root :is(.history-workspace__filters button.is-active, .animation-gallery__packs button.is-active) {
+  background: var(--t-bg-raised);
+  color: var(--t-text-primary);
+  font-weight: var(--t-weight-semibold);
+  box-shadow: var(--t-shadow-selected);
+}
+
+/* 开关与复选框统一墨黑强调 */
+:root .sc-switch input:checked + .sc-switch__track,
+:root .zhifa-settings .zf-check input[type="checkbox"]:checked {
+  background: var(--t-accent);
+}
+
+/* 卡片型画布统一背景（扩展技能、发布排期、图文合成、设置） */
+:root :is(.zhifa-module, .skills-page, .animation-gallery) {
+  background: var(--t-bg-canvas);
 }
 
 :root .research-topbar__actions {
@@ -380,6 +562,10 @@
   .xhs-product-settings .settings-card,
   .native-skills-panel__card,
   .archived-conversations,
+  .agent-guide__card,
+  .native-workflow__references article,
+  .xhs-product__template,
+  .animation-gallery__card,
   .feedback-dashboard__stat,
   .feedback-dashboard__chart
 ) {
@@ -387,6 +573,17 @@
   border: 0;
   border-radius: var(--t-radius-md);
   box-shadow: var(--t-shadow-surface);
+}
+
+/* 创作类模块统一中栏宽度（图片创作 280px 宽档，其余 240px 标准档） */
+:root .native-workflow,
+:root .native-workflow--visual {
+  grid-template-columns: var(--t-workbench-middle-wide) minmax(0, 1fr);
+}
+
+:root .xhs-product__template.is-selected,
+:root .native-workflow__references article.is-selected {
+  box-shadow: var(--t-shadow-ring), var(--t-shadow-surface);
 }
 
 :root :is(

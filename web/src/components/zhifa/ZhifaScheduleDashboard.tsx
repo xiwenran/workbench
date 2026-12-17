@@ -359,31 +359,35 @@ export function ZhifaScheduleDashboard({
 
   return (
     <div className="feedback-dashboard zf-dashboard" aria-label="发布排期看板">
-      {/* 顶部 4 张概况大数字卡片（固定置顶） */}
+      {/* 顶部 4 张概况大数字卡片（重要数字置顶，无框柔影） */}
       <div className="feedback-dashboard__cards zf-dashboard__cards">
         <div className="feedback-dashboard__stat">
-          <span>待发布笔记</span>
-          <strong>{totalCount.toLocaleString("zh-CN")}</strong>
-          <small>
-            今天 {todayCount} 条 · 明天 {tomorrowCount} 条
-          </small>
+          <strong className="feedback-dashboard__value">{totalCount.toLocaleString("zh-CN")}</strong>
+          <div className="feedback-dashboard__stat-meta">
+            <span>待发布笔记</span>
+            <small>今 {todayCount} · 明 {tomorrowCount}</small>
+          </div>
         </div>
         <div className="feedback-dashboard__stat">
-          <span>处理中 / 等回执</span>
-          <strong>{processingJobs.length.toLocaleString("zh-CN")}</strong>
-          <small>
-            {processingJobs.length ? `正在发 ${runningCount} · 等回执 ${followingCount}` : "当前空闲"}
-          </small>
+          <strong className="feedback-dashboard__value">{processingJobs.length.toLocaleString("zh-CN")}</strong>
+          <div className="feedback-dashboard__stat-meta">
+            <span>处理中</span>
+            <small>{processingJobs.length ? `发 ${runningCount} · 等 ${followingCount}` : "空闲"}</small>
+          </div>
         </div>
         <div className="feedback-dashboard__stat">
-          <span>排期账号</span>
-          <strong>{(namedAccountCount || accountStats.length).toLocaleString("zh-CN")}</strong>
-          <small>{namedAccountCount ? "个待发布账号" : "加载账号明细中"}</small>
+          <strong className="feedback-dashboard__value">{(namedAccountCount || accountStats.length).toLocaleString("zh-CN")}</strong>
+          <div className="feedback-dashboard__stat-meta">
+            <span>排期账号</span>
+            <small>{namedAccountCount ? "个" : "加载中"}</small>
+          </div>
         </div>
         <div className={`feedback-dashboard__stat${reviewCount > 0 ? " zf-stat--warn" : ""}`}>
-          <span>待核对异常</span>
-          <strong>{reviewCount.toLocaleString("zh-CN")}</strong>
-          <small>{reviewCount > 0 ? "需核对原发布回执" : "当前运行正常"}</small>
+          <strong className="feedback-dashboard__value">{reviewCount.toLocaleString("zh-CN")}</strong>
+          <div className="feedback-dashboard__stat-meta">
+            <span>待核对异常</span>
+            <small>{reviewCount > 0 ? "需核对" : "正常"}</small>
+          </div>
         </div>
       </div>
 

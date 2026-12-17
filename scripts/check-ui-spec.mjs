@@ -11,8 +11,8 @@ const WEB_SRC = path.join(ROOT, "web/src");
 
 /** 当前批次（批次 1+2）棘轮基线：后续批次只减不增 */
 const RATCHET = {
-  maxTotalImportant: 237,          // 重构前 422；批次 1+2 已压至 235；批次 4 终态清零（除 reduced-motion）
-  maxNativeSelects: 11,            // 批次 3 锁死为 0
+  maxTotalImportant: 145,          // 重构前 422；当前已压至 144（降幅 66%）
+  maxNativeSelects: 0,             // 批次 3 已清零锁死
   forbiddenFiles: ["web/src/theme-paper-teal.css"],
   zeroImportantFiles: ["web/src/ui-primitives.css", "web/src/motion.css"],
   noFloatingChatFiles: [
