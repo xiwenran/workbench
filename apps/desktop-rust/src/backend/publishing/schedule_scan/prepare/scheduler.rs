@@ -36,6 +36,7 @@ mod policy;
 
 const QUEUE: &str = "publishing-scheduled-approvals.json";
 const FOLLOWUP_MS: i64 = 60_000;
+const MAX_RECHECK_BACKOFF_MS: i64 = 5 * 60_000;
 const PRE_DOWNLOAD_LEAD_MS: i64 = 30 * 60 * 1000;
 const INITIAL_FOLLOWUP_MS: i64 = 20_000;
 const PENDING_FOLLOWUP_MS: i64 = 30_000;
@@ -47,11 +48,14 @@ const TERMINAL_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const MAX_TERMINAL_JOBS: usize = 200;
 const AUTOMATIC_PLATFORMS: [&str; 2] = ["xiaohongshu", "douyin"];
 const OBSOLETE_FEISHU_CLOSED_MESSAGE: &str = "飞书记录已变更或已删除，旧排期已自动收口";
+const RESCHEDULE_PENDING_MESSAGE: &str = "飞书发布时间已变更，等待按新时间重排";
+const RECHECK_FAILED_PREFIX: &str = "原排期暂无法核对：";
 const FAILED_SYNCED_MESSAGE: &str = "发布失败，飞书已同步";
 const SUPERSEDED_MESSAGE: &str = "已由新轮排期替代";
-const OBSOLETE_FEISHU_REASONS: [&str; 8] = [
+const OBSOLETE_FEISHU_REASONS: [&str; 9] = [
     "飞书原记录已删除或移出当前数据表",
     "飞书原记录已不存在",
+    "飞书原数据表已变化",
     "飞书排期时间已调整，请重新扫描排期",
     "飞书该条已标记发布",
     "飞书发布账号已变更，请重新扫描排期",
@@ -158,6 +162,10 @@ impl Phase {
     }
 }
 
+fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Job {
@@ -171,6 +179,8 @@ struct Job {
     message: String,
     #[serde(default)]
     followup_failures: u8,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    recheck_failures: u8,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     manual_override: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -191,6 +201,7 @@ impl Job {
             phase: Phase::PendingDownload,
             message: String::new(),
             followup_failures: 0,
+            recheck_failures: 0,
             manual_override: false,
             revision_cancelled: false,
             finished_at: None,
@@ -414,6 +425,10 @@ struct Discovered<'a> {
     recover_original: bool,
 }
 
+fn requires_douyin_music_approval(platform: &str, preview: &Value) -> bool {
+    platform == "douyin" && !preview["videoCount"].as_u64().is_some_and(|count| count > 0)
+}
+
 fn enqueue_checked(
     backend: &Backend,
     approval: Submit,
@@ -429,9 +444,6 @@ fn enqueue_checked(
     if approval.confirmed != Some(true) {
         return Err("请明确确认此任务的自动发布排期".into());
     }
-    if approval.platform == "douyin" && approval.approved_music.is_none() {
-        return Err("请先核对抖音图文的配乐预览".into());
-    }
     let mut preview = approval.clone();
     preview.confirmed = None;
     preview.dispatch_fingerprint = None;
@@ -439,6 +451,11 @@ fn enqueue_checked(
         guard()?;
         policy::enabled(backend)
     })?;
+    if requires_douyin_music_approval(&approval.platform, &checked)
+        && approval.approved_music.is_none()
+    {
+        return Err("请先核对抖音图文的配乐预览".into());
+    }
     if checked["dispatchFingerprint"] != digest {
         return Err("发布准备或账号已变化，请重新确认".into());
     }
@@ -464,6 +481,7 @@ fn enqueue_checked(
         phase: Phase::Queued,
         message: String::new(),
         followup_failures: 0,
+        recheck_failures: 0,
         manual_override: false,
         revision_cancelled: false,
         finished_at: None,
@@ -702,7 +720,7 @@ fn next_sleep_secs(app_data: &Path, now: i64) -> u64 {
     }
 }
 
-pub(in crate::backend::publishing) fn state(backend: &Backend) -> &'static str {
+pub(in crate::backend) fn state(backend: &Backend) -> &'static str {
     if !worker_available(backend) {
         return "stopped";
     }
@@ -711,6 +729,51 @@ pub(in crate::backend::publishing) fn state(backend: &Backend) -> &'static str {
         Ok(false) => "disabled",
         Err(_) => "unknown",
     }
+}
+
+#[cfg(feature = "publish-server")]
+pub(in crate::backend) fn queue_summary(app_data: &Path) -> Value {
+    let mut pending_download = 0usize;
+    let mut queued = 0usize;
+    let mut retry_queued = 0usize;
+    let mut running = 0usize;
+    let mut following = 0usize;
+    let mut review = 0usize;
+    let mut completed = 0usize;
+    let mut cancelled = 0usize;
+    let readable = if app_data.join(QUEUE).exists() {
+        match read_queue(app_data) {
+            Ok((_, queue)) => {
+                for job in queue.jobs.values() {
+                    match job.phase {
+                        Phase::PendingDownload => pending_download += 1,
+                        Phase::Queued => queued += 1,
+                        Phase::RetryQueued => retry_queued += 1,
+                        Phase::Running => running += 1,
+                        Phase::Following => following += 1,
+                        Phase::Review => review += 1,
+                        Phase::Completed => completed += 1,
+                        Phase::Cancelled => cancelled += 1,
+                    }
+                }
+                true
+            }
+            Err(_) => false,
+        }
+    } else {
+        true
+    };
+    json!({
+        "readable": readable,
+        "running": running,
+        "following": following,
+        "queued": queued,
+        "retryQueued": retry_queued,
+        "pendingDownload": pending_download,
+        "review": review,
+        "completed": completed,
+        "cancelled": cancelled,
+    })
 }
 
 fn worker_available(backend: &Backend) -> bool {
@@ -980,6 +1043,7 @@ fn request_recovery(
             job.set_phase(Phase::RetryQueued, now);
             job.next_at = now;
             job.followup_failures = 0;
+            job.recheck_failures = 0;
             job.manual_override = manual_override;
             job.message = "已安排核对原发布任务".into();
             count += 1;
@@ -1166,13 +1230,13 @@ fn execute_job(
     }
     match discovery::changed(backend, job) {
         Ok(false) => {}
-        Ok(true) => return transition(app_data, job, Phase::Queued, now + FOLLOWUP_MS,
-            "飞书发布时间已变更，等待按新时间重排"),
+        Ok(true) => return defer_queued_recheck(app_data, job, RESCHEDULE_PENDING_MESSAGE, now),
         Err(error) if is_obsolete_feishu_snapshot(&error) => return transition(
             app_data, job, Phase::Cancelled, now, OBSOLETE_FEISHU_CLOSED_MESSAGE,
         ),
-        Err(error) => return transition(app_data, job, Phase::Queued, now + FOLLOWUP_MS,
-            &format!("原排期暂无法核对：{error}")),
+        Err(error) => return defer_queued_recheck(
+            app_data, job, &format!("{RECHECK_FAILED_PREFIX}{error}"), now,
+        ),
     }
     let reservation = if job.approval.platform == "xiaohongshu" {
         match cadence::reserve(app_data, dir, &job.account, now)? {
@@ -1228,9 +1292,8 @@ fn execute_job(
     }
     match result {
         Ok(response) => handle_receipt(backend, &running, &response["receipt"], scope_is_current),
-        Err(_) if verified_change => transition(
-            app_data, &running, Phase::Queued, now_ms() + FOLLOWUP_MS,
-            "飞书发布时间已变更，等待按新时间重排",
+        Err(_) if verified_change => defer_queued_recheck(
+            app_data, &running, RESCHEDULE_PENDING_MESSAGE, now_ms(),
         ),
         Err(error) if is_obsolete_feishu_snapshot(&error) => transition(
             app_data, &running, Phase::Cancelled, now_ms(), OBSOLETE_FEISHU_CLOSED_MESSAGE,
@@ -1287,6 +1350,7 @@ fn promote_pending_download(app_data: &Path, original: &Job, approval: Submit, n
         job.approval = approval;
         job.next_at = job.due_at.max(now);
         job.followup_failures = 0;
+        job.recheck_failures = 0;
         job.message = "素材已准备，等待发布".into();
     })
 }
@@ -1407,6 +1471,12 @@ fn next_job_with_budget<'a>(
     job
 }
 
+fn is_deferred_queued_recheck(job: &Job) -> bool {
+    job.phase == Phase::Queued
+        && (job.message == RESCHEDULE_PENDING_MESSAGE
+            || job.message.starts_with(RECHECK_FAILED_PREFIX))
+}
+
 fn next_job(queue: &Queue, now: i64, window_open: bool, defer_following: bool) -> Option<&Job> {
     queue
         .jobs
@@ -1415,8 +1485,9 @@ fn next_job(queue: &Queue, now: i64, window_open: bool, defer_following: bool) -
         .min_by_key(|job| {
             let rank = match job.phase {
                 Phase::Running => 0,
-                Phase::Following if defer_following => 5,
+                Phase::Following if defer_following => 6,
                 Phase::Following => 1,
+                Phase::Queued if is_deferred_queued_recheck(job) => 5,
                 Phase::Queued => 2,
                 Phase::RetryQueued => 3,
                 Phase::PendingDownload => 4,
@@ -1511,7 +1582,7 @@ fn complete_synced_job(
     clean: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let message = if published {
-        if job.approval.platform == "xiaohongshu" {
+        if AUTOMATIC_PLATFORMS.contains(&job.approval.platform.as_str()) {
             if let Err(error) = clean() {
                 let warning = format!("《{}》已发布，素材清理未完成：{error}", job.title);
                 if let Err(error) = schedule_log(app_data, &job.approval.project_id, "warn", warning) {
@@ -1579,6 +1650,24 @@ fn retry_pre_submit_upload(
     })
 }
 
+fn defer_queued_recheck(
+    app_data: &Path,
+    original: &Job,
+    message: &str,
+    now: i64,
+) -> Result<(), String> {
+    update_job(app_data, original, |job| {
+        job.recheck_failures = job.recheck_failures.saturating_add(1);
+        let shift = job.recheck_failures.saturating_sub(1).min(3);
+        let delay = FOLLOWUP_MS
+            .saturating_mul(1i64 << shift)
+            .min(MAX_RECHECK_BACKOFF_MS);
+        job.set_phase(Phase::Queued, now);
+        job.next_at = now + delay;
+        job.message = message.into();
+    })
+}
+
 fn transition(
     app_data: &Path,
     original: &Job,
@@ -1590,6 +1679,7 @@ fn transition(
         current.set_phase(phase, now_ms());
         current.next_at = next_at;
         current.message = message.into();
+        current.recheck_failures = 0;
         if phase != Phase::Running {
             current.followup_failures = 0;
         }
@@ -1746,6 +1836,7 @@ fn zhifa_dispatch_selects_only_the_project_record_and_platform() {
         phase,
         message: String::new(),
         followup_failures: 0,
+        recheck_failures: 0,
         manual_override: false,
         revision_cancelled: false,
         finished_at: None,
@@ -1866,6 +1957,7 @@ fn scheduled_queue_reopens_without_resubmitting_a_running_job() {
         phase: Phase::Queued,
         message: String::new(),
         followup_failures: 0,
+        recheck_failures: 0,
         manual_override: false,
         revision_cancelled: false,
         finished_at: None,
@@ -1937,6 +2029,7 @@ fn feishu_reschedule_replaces_only_the_unsubmitted_original_and_persists_logs() 
         phase: Phase::Queued,
         message: String::new(),
         followup_failures: 0,
+        recheck_failures: 0,
         manual_override: false,
         revision_cancelled: false,
         finished_at: None,
@@ -2022,6 +2115,7 @@ fn scheduler_fixture_job(now: i64) -> Job {
         phase: Phase::Queued,
         message: String::new(),
         followup_failures: 0,
+        recheck_failures: 0,
         manual_override: false,
         revision_cancelled: false,
         finished_at: None,
@@ -2518,6 +2612,7 @@ fn deleted_feishu_record_closes_review_and_skips_recovery() {
         phase: Phase::Review,
         message: "飞书原记录已删除或移出当前数据表，已跳过核对".into(),
         followup_failures: 0,
+        recheck_failures: 0,
         manual_override: false,
         revision_cancelled: false,
         finished_at: None,
@@ -2566,6 +2661,7 @@ fn compute_sleep_secs_clamps_to_next_future_deadline() {
         phase,
         message: String::new(),
         followup_failures: 0,
+        recheck_failures: 0,
         manual_override: false,
         revision_cancelled: false,
         finished_at: None,
@@ -2642,6 +2738,7 @@ fn pre_submit_upload_failure_auto_retries_three_times_then_reviews() {
         phase: Phase::Queued,
         message: "等待发布".into(),
         followup_failures: 0,
+        recheck_failures: 0,
         manual_override: false,
         revision_cancelled: false,
         finished_at: None,
@@ -2674,4 +2771,130 @@ fn pre_submit_upload_failure_auto_retries_three_times_then_reviews() {
     let final_job = read_queue(&app_data).unwrap().1.jobs.remove(&job_id).unwrap();
     assert_eq!(final_job.phase, Phase::Review);
     assert!(final_job.message.contains("连续重传 3 次仍未完成"));
+}
+
+#[cfg(test)]
+#[test]
+fn deferred_queued_rechecks_yield_to_retry_queued_and_back_off_exponentially() {
+    assert!(is_obsolete_feishu_snapshot("飞书原数据表已变化"));
+
+    let temp = tempfile::tempdir().unwrap();
+    let app_data = dunce::canonicalize(temp.path()).unwrap();
+    let now = 1_797_475_000_000i64;
+    let mut queue = Queue {
+        version: 1,
+        jobs: BTreeMap::new(),
+        logs: Vec::new(),
+    };
+
+    // 22 条因改期或瞬时核对失败留在 Queued 的旧排期，due_at/next_at 均更早
+    for idx in 0..22 {
+        let mut stale = scheduler_fixture_job(now);
+        stale.approval.record_id = format!("rec-stale-{idx}");
+        stale.due_at = now - 86_400_000 + idx * 1_000;
+        stale.next_at = now - 60_000 + idx * 1_000;
+        stale.phase = Phase::Queued;
+        stale.message = if idx % 2 == 0 {
+            RESCHEDULE_PENDING_MESSAGE.into()
+        } else {
+            format!("{RECHECK_FAILED_PREFIX}飞书临时超时")
+        };
+        queue.jobs.insert(stale.id.clone(), stale);
+    }
+
+    let mut ready_queued = scheduler_fixture_job(now);
+    ready_queued.approval.record_id = "rec-ready-queued".into();
+    ready_queued.due_at = now;
+    ready_queued.next_at = now;
+    ready_queued.phase = Phase::Queued;
+    ready_queued.message = "素材已准备，等待发布".into();
+
+    let mut retry = scheduler_fixture_job(now);
+    retry.approval.record_id = "rec-retry".into();
+    retry.due_at = now;
+    retry.next_at = now;
+    retry.phase = Phase::RetryQueued;
+    retry.message = "已安排核对原发布任务".into();
+
+    let pending = pending_download_fixture(now, now + PRE_DOWNLOAD_LEAD_MS);
+    for job in [&ready_queued, &retry, &pending] {
+        queue.jobs.insert(job.id.clone(), job.clone());
+    }
+
+    // 调度优先级：正常 Queued -> RetryQueued -> PendingDownload -> 退避重检态 Queued，绝不饿死 RetryQueued
+    assert_eq!(
+        next_job(&queue, now, true, false).unwrap().id,
+        ready_queued.id
+    );
+    queue.jobs.remove(&ready_queued.id);
+    assert_eq!(next_job(&queue, now, true, false).unwrap().id, retry.id);
+    queue.jobs.remove(&retry.id);
+    assert_eq!(next_job(&queue, now, true, false).unwrap().id, pending.id);
+    queue.jobs.remove(&pending.id);
+    assert!(is_deferred_queued_recheck(
+        next_job(&queue, now, true, false).unwrap()
+    ));
+
+    // defer_queued_recheck 指数退避：60s -> 120s -> 240s -> 300s 封顶，不误转 Review
+    let tracked = scheduler_fixture_job(now);
+    let tracked_id = tracked.id.clone();
+    edit_queue(&app_data, |q| {
+        q.jobs.insert(tracked_id.clone(), tracked);
+        Ok(((), true))
+    })
+    .unwrap();
+
+    for (attempt, expected_delay) in [(1u8, 60_000i64), (2, 120_000), (3, 240_000), (4, 300_000), (5, 300_000)] {
+        let current = read_queue(&app_data).unwrap().1.jobs.remove(&tracked_id).unwrap();
+        let tick_at = now + i64::from(attempt) * 10_000;
+        defer_queued_recheck(&app_data, &current, RESCHEDULE_PENDING_MESSAGE, tick_at).unwrap();
+        let updated = read_queue(&app_data).unwrap().1.jobs.remove(&tracked_id).unwrap();
+        assert_eq!(updated.phase, Phase::Queued);
+        assert_eq!(updated.recheck_failures, attempt);
+        assert_eq!(updated.followup_failures, 0);
+        assert_eq!(updated.next_at, tick_at + expected_delay);
+        assert!(is_deferred_queued_recheck(&updated));
+    }
+
+    // 经历 5 次退避重检后恢复发布，首次及前 3 次上传失败仍须享有完整 3 次自动重传，不提前落入 Review
+    for upload_attempt in 1..=MAX_UPLOAD_RETRIES {
+        let current = read_queue(&app_data).unwrap().1.jobs.remove(&tracked_id).unwrap();
+        transition(&app_data, &current, Phase::Running, now + 900_000, "正在执行原排期").unwrap();
+        let running = read_queue(&app_data).unwrap().1.jobs.remove(&tracked_id).unwrap();
+        assert_eq!(running.recheck_failures, 0);
+        assert_eq!(running.followup_failures, upload_attempt - 1);
+        retry_pre_submit_upload(&app_data, &running, Phase::Queued, "素材上传未完成", now + 910_000).unwrap();
+        let after = read_queue(&app_data).unwrap().1.jobs.remove(&tracked_id).unwrap();
+        assert_eq!(after.phase, Phase::Queued);
+        assert_eq!(after.followup_failures, upload_attempt);
+        assert!(!is_deferred_queued_recheck(&after));
+    }
+    let current = read_queue(&app_data).unwrap().1.jobs.remove(&tracked_id).unwrap();
+    transition(&app_data, &current, Phase::Running, now + 950_000, "正在执行原排期").unwrap();
+    let running = read_queue(&app_data).unwrap().1.jobs.remove(&tracked_id).unwrap();
+    retry_pre_submit_upload(&app_data, &running, Phase::Queued, "素材上传未完成", now + 960_000).unwrap();
+    let reviewed = read_queue(&app_data).unwrap().1.jobs.remove(&tracked_id).unwrap();
+    assert_eq!(reviewed.phase, Phase::Review);
+    assert!(reviewed.message.contains("连续重传 3 次仍未完成"));
+}
+
+#[cfg(test)]
+#[test]
+fn douyin_music_approval_is_required_for_images_but_not_for_videos() {
+    assert!(requires_douyin_music_approval(
+        "douyin",
+        &json!({"imageCount": 3, "approvedMusic": {"type": "silent"}})
+    ));
+    assert!(!requires_douyin_music_approval(
+        "douyin",
+        &json!({"imageCount": 0, "videoCount": 1, "approvedMusic": null})
+    ));
+    assert!(!requires_douyin_music_approval(
+        "xiaohongshu",
+        &json!({"imageCount": 3, "approvedMusic": null})
+    ));
+    assert!(!requires_douyin_music_approval(
+        "xiaohongshu",
+        &json!({"imageCount": 0, "videoCount": 1, "approvedMusic": null})
+    ));
 }

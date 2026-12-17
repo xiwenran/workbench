@@ -358,7 +358,7 @@ pub(super) fn clean_published_materials(
     approval: &Submit,
     guard: impl Fn() -> Result<(), String>,
 ) -> Result<(), String> {
-    if approval.platform != "xiaohongshu" {
+    if !matches!(approval.platform.as_str(), "xiaohongshu" | "douyin") {
         return Ok(());
     }
     let store = Store::open(project, false)?.ok_or("准备任务不存在")?;
@@ -997,6 +997,37 @@ fn published_materials_cleanup_keeps_manifest_and_leaves_untracked_or_manual_mat
         }
         clean_published_materials(&project, &approval, || Ok(())).unwrap();
     }
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let project = Dir::open_ambient_dir(root, cap_std::ambient_authority()).unwrap();
+    let store = Store::open(&project, true).unwrap().unwrap();
+    let (mut douyin_approval, douyin_set) = cleanup_fixture(&store, true, 1);
+    let mut douyin_plan = plan_file(&store.dir, &douyin_approval.project_id, &douyin_approval.id)
+        .unwrap()
+        .unwrap();
+    douyin_approval.platform = "douyin".into();
+    let douyin_key = super::Key {
+        platform: "douyin".into(),
+        record_id: douyin_approval.record_id.clone(),
+    };
+    let douyin_id = super::scheduler::discovery::preparation_id(
+        &douyin_approval.project_id,
+        &douyin_key,
+        &douyin_plan.rows[0].scope_hash,
+        &douyin_plan.rows[0].fingerprint,
+        None,
+    );
+    douyin_approval.id = douyin_id.clone();
+    douyin_plan.id = douyin_id;
+    douyin_plan.rows[0].key.platform = "douyin".into();
+    douyin_plan.materials.as_mut().unwrap().rows[0].platform = "douyin".into();
+    store.write(&douyin_plan, false, || Ok(())).unwrap();
+    clean_published_materials(&project, &douyin_approval, || Ok(())).unwrap();
+    assert!(!store.dir.is_dir(&douyin_set));
+    assert!(plan_file(&store.dir, &douyin_approval.project_id, &douyin_approval.id)
+        .unwrap()
+        .unwrap()
+        .materials_cleaned);
 }
 
 #[cfg(all(test, unix))]

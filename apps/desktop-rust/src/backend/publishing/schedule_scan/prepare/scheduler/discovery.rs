@@ -547,11 +547,19 @@ pub(super) fn changed(backend: &Backend, job: &Job) -> Result<bool, String> {
     // in-flight attempt, or any unreadable ledger, cannot be cleared by a new Feishu date.
     let facts = Facts::open(&backend.engine.app_data, &root, &approval.project_id)?;
     let no_prior_fact = facts.record(&source, &approval.record_id, remote)?.is_none();
-    classify_rescheduled_remote(&approval.platform, remote, due, now_ms(), no_prior_fact)
+    classify_rescheduled_remote(
+        &approval.platform,
+        &row.account,
+        remote,
+        due,
+        now_ms(),
+        no_prior_fact,
+    )
 }
 
 fn classify_rescheduled_remote(
     platform_key: &str,
+    expected_account: &str,
     remote: &Value,
     due: Option<i64>,
     now: i64,
@@ -559,6 +567,18 @@ fn classify_rescheduled_remote(
 ) -> Result<bool, String> {
     if !no_prior_fact {
         return Ok(false);
+    }
+    let account_field = if platform_key == "xiaohongshu" {
+        "xiaohongshuAccount"
+    } else {
+        "douyinAccount"
+    };
+    if remote
+        .get(account_field)
+        .and_then(Value::as_str)
+        .is_some_and(|account| account != expected_account)
+    {
+        return Err("飞书发布账号已变更，请重新扫描排期".into());
     }
     let status = if platform_key == "xiaohongshu" {
         &remote["xiaohongshuStatus"]
@@ -930,19 +950,28 @@ fn cancelled_automatic_revision_stays_closed_after_leaving_the_queue() {
 fn rescheduled_beyond_window_or_inactive_closes_old_queued_slot() {
     use serde_json::json;
     let now = 1_797_475_000_000i64;
-    let pending_xhs = json!({"xiaohongshuStatus": "待发布"});
-    let done_xhs = json!({"xiaohongshuStatus": "已发布"});
-    let pending_dy = json!({"douyinStatus": "待发布", "published": false});
-    let published_dy = json!({"douyinStatus": "待发布", "published": true});
+    let pending_xhs = json!({"xiaohongshuStatus": "待发布", "xiaohongshuAccount": "原账号"});
+    let moved_account_xhs = json!({"xiaohongshuStatus": "待发布", "xiaohongshuAccount": "新账号"});
+    let done_xhs = json!({"xiaohongshuStatus": "已发布", "xiaohongshuAccount": "原账号"});
+    let pending_dy = json!({"douyinStatus": "待发布", "published": false, "douyinAccount": "原账号"});
+    let published_dy = json!({"douyinStatus": "待发布", "published": true, "douyinAccount": "原账号"});
 
-    // 1. 24 小时以内改期：保持原逻辑，返回 Ok(true) 等待重排
+    // 1. 24 小时以内改期且账号未变：保持原逻辑，返回 Ok(true) 等待重排
     assert_eq!(
-        classify_rescheduled_remote("xiaohongshu", &pending_xhs, Some(now + 3_600_000), now, true),
+        classify_rescheduled_remote(
+            "xiaohongshu",
+            "原账号",
+            &pending_xhs,
+            Some(now + 3_600_000),
+            now,
+            true
+        ),
         Ok(true)
     );
     assert_eq!(
         classify_rescheduled_remote(
             "xiaohongshu",
+            "原账号",
             &pending_xhs,
             Some(now + SCHEDULE_WINDOW_MS),
             now,
@@ -954,6 +983,7 @@ fn rescheduled_beyond_window_or_inactive_closes_old_queued_slot() {
     // 2. 改期超过 24 小时窗口（例如 12-16 改到 12-19）：返回可自动收口的过时错误，避免旧 Queued 无限空转
     let err = classify_rescheduled_remote(
         "xiaohongshu",
+        "原账号",
         &pending_xhs,
         Some(now + SCHEDULE_WINDOW_MS + 60_000),
         now,
@@ -962,28 +992,31 @@ fn rescheduled_beyond_window_or_inactive_closes_old_queued_slot() {
     .unwrap_err();
     assert!(super::is_obsolete_feishu_snapshot(&err));
 
-    // 3. 改期后状态不再是「待发布」或抖音已发布/改到过去时间：同样自动收口
+    // 3. 改期后状态不再是「待发布」、账号已变更或抖音已发布/改到过去时间：同样自动收口
     for res in [
-        classify_rescheduled_remote("xiaohongshu", &done_xhs, Some(now + 3_600_000), now, true),
-        classify_rescheduled_remote("xiaohongshu", &pending_xhs, None, now, true),
-        classify_rescheduled_remote("douyin", &pending_dy, Some(now - 60_000), now, true),
+        classify_rescheduled_remote("xiaohongshu", "原账号", &moved_account_xhs, Some(now + 3_600_000), now, true),
+        classify_rescheduled_remote("xiaohongshu", "原账号", &done_xhs, Some(now + 3_600_000), now, true),
+        classify_rescheduled_remote("xiaohongshu", "原账号", &pending_xhs, None, now, true),
+        classify_rescheduled_remote("douyin", "原账号", &pending_dy, Some(now - 60_000), now, true),
         classify_rescheduled_remote(
             "douyin",
+            "原账号",
             &pending_dy,
             Some(now + SCHEDULE_WINDOW_MS + 60_000),
             now,
             true,
         ),
-        classify_rescheduled_remote("douyin", &published_dy, Some(now + 3_600_000), now, true),
+        classify_rescheduled_remote("douyin", "原账号", &published_dy, Some(now + 3_600_000), now, true),
     ] {
         assert!(super::is_obsolete_feishu_snapshot(&res.unwrap_err()));
     }
 
-    // 4. 已有未决发布事实时绝不因改期被收口
+    // 4. 已有未决发布事实时绝不因改期或改账号被收口
     assert_eq!(
         classify_rescheduled_remote(
             "xiaohongshu",
-            &pending_xhs,
+            "原账号",
+            &moved_account_xhs,
             Some(now + SCHEDULE_WINDOW_MS + 60_000),
             now,
             false

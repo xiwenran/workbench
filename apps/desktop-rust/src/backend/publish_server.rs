@@ -27,6 +27,34 @@ const SESSION_FILE: &str = ".publish-server-session";
 const SESSION_COOKIE_MAX_AGE: u64 = 30 * 24 * 60 * 60;
 const POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
+#[cfg(unix)]
+static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+extern "C" fn handle_shutdown_signal(_: libc::c_int) {
+    SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);
+}
+
+#[cfg(unix)]
+fn install_shutdown_handlers() {
+    SHUTDOWN_REQUESTED.store(false, Ordering::SeqCst);
+    unsafe {
+        libc::signal(libc::SIGTERM, handle_shutdown_signal as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGINT, handle_shutdown_signal as *const () as libc::sighandler_t);
+    }
+}
+
+fn shutdown_requested() -> bool {
+    #[cfg(unix)]
+    {
+        SHUTDOWN_REQUESTED.load(Ordering::Acquire)
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
 pub(crate) type Body = UnsyncBoxBody<Bytes, std::io::Error>;
 
 pub(crate) struct ServeConfig {
@@ -400,33 +428,62 @@ pub(crate) fn serve(config: ServeConfig) -> Result<(), Box<dyn Error>> {
     spawn_launch_socket(&canonical_data, config.host.clone(), config.port, backend.clone())?;
 
     let addr = SocketAddr::new(ip, config.port);
+    #[cfg(unix)]
+    install_shutdown_handlers();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     let tz = std::env::var("TZ").unwrap_or_else(|_| "<system-default>".into());
     eprintln!(
-        "[workbench-publish-server] ready host_label={} bind=http://{} tz={} workspace_id={}",
-        config.host_label, addr, tz, publishing_id
+        "[workbench-publish-server] ready host_label={} bind=http://{} tz={} workspace_id={} commit={} built_at={}",
+        config.host_label,
+        addr,
+        tz,
+        publishing_id,
+        env!("WORKBENCH_GIT_SHA"),
+        env!("WORKBENCH_BUILD_TIME")
     );
 
-    runtime.block_on(async move {
+    let serve_backend = Arc::clone(&backend);
+    let result = runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(addr).await?;
         loop {
-            let (stream, _) = listener.accept().await?;
-            let backend = Arc::clone(&backend);
-            tokio::spawn(async move {
-                let service = service_fn(move |req| {
-                    let backend = Arc::clone(&backend);
-                    async move { Ok::<_, Infallible>(route(backend, req).await) }
-                });
-                let _ = http1::Builder::new()
-                    .serve_connection(TokioIo::new(stream), service)
-                    .await;
-            });
+            if shutdown_requested() {
+                break;
+            }
+            match tokio::time::timeout(Duration::from_millis(500), listener.accept()).await {
+                Ok(Ok((stream, _))) => {
+                    let backend = Arc::clone(&serve_backend);
+                    tokio::spawn(async move {
+                        let service = service_fn(move |req| {
+                            let backend = Arc::clone(&backend);
+                            async move { Ok::<_, Infallible>(route(backend, req).await) }
+                        });
+                        let _ = http1::Builder::new()
+                            .serve_connection(TokioIo::new(stream), service)
+                            .await;
+                    });
+                }
+                Ok(Err(err)) => return Err(err.into()),
+                Err(_) => continue,
+            }
         }
-        #[allow(unreachable_code)]
         Ok::<(), Box<dyn Error>>(())
-    })
+    });
+
+    if shutdown_requested() {
+        eprintln!("[workbench-publish-server] shutdown signal received, draining scheduler...");
+        backend.closing.store(true, Ordering::Release);
+        if let Some(worker) = backend.publishing_scheduler.get() {
+            worker.thread().unpark();
+            let deadline = Instant::now() + Duration::from_secs(25);
+            while !worker.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        eprintln!("[workbench-publish-server] shutdown complete.");
+    }
+    result
 }
 
 async fn route(backend: Arc<Backend>, request: Request<Incoming>) -> Response<Body> {
@@ -612,15 +669,21 @@ fn health_response(backend: &Backend) -> Response<Body> {
         .ok()
         .and_then(|value| value["schedule"]["isMasterPublisher"].as_bool())
         .unwrap_or(false);
+    let scheduler_state = publishing::scheduler_state(backend);
+    let queue = publishing::queue_summary(&backend.engine.app_data);
     json_response(
         StatusCode::OK,
         json!({
             "ok": true,
             "mode": "publish-server",
             "version": env!("CARGO_PKG_VERSION"),
+            "gitCommit": env!("WORKBENCH_GIT_SHA"),
+            "builtAt": env!("WORKBENCH_BUILD_TIME"),
             "hostLabel": backend.host_label,
             "tzEnv": tz,
             "isMasterPublisher": master,
+            "schedulerState": scheduler_state,
+            "queue": queue,
         }),
     )
 }
@@ -1153,14 +1216,20 @@ mod tests {
                 (status, body)
             }
 
-            // 1. /health 无需登录
+            // 1. /health 无需登录，且包含编译版本与纯数字队列摘要
             let (st, body) = send_raw(
                 port,
                 &format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
             )
             .await;
             assert_eq!(st, 200);
-            assert!(body.contains("e2e-oracle"));
+            let health: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(health["hostLabel"], "e2e-oracle");
+            assert!(health["gitCommit"].as_str().is_some_and(|s| !s.is_empty()));
+            assert!(health["builtAt"].as_str().is_some_and(|s| !s.is_empty()));
+            assert_eq!(health["queue"]["readable"], true);
+            assert_eq!(health["queue"]["running"], 0);
+            assert_eq!(health["queue"]["following"], 0);
 
             // 2. 未登录访问 /api/bootstrap 必须 401
             let (st, _) = send_raw(

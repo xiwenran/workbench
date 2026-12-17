@@ -398,7 +398,7 @@ fn response_ok(reply: &Reply) -> bool {
 
 fn response(reply: Reply) -> Result<Value, String> {
     if !response_ok(&reply) {
-        return Err("蚁小二未确认本次请求".into());
+        return Err(unconfirmed_api_diagnostics("蚁小二未确认本次请求", &reply));
     }
     Ok(match reply.data {
         Value::Object(mut data) if data.contains_key("data") => {
@@ -494,7 +494,7 @@ fn transport_reason(error: &str) -> String {
     }
 }
 
-fn unconfirmed_reply_reason(reply: &Reply) -> String {
+fn unconfirmed_api_diagnostics(prefix: &str, reply: &Reply) -> String {
     let status = reply.status;
     let mut codes = ["statusCode", "code"]
         .iter()
@@ -536,15 +536,16 @@ fn unconfirmed_reply_reason(reply: &Reply) -> String {
         }
     }
     if !codes.is_empty() {
-        return format!(
-            "蚁小二提交结果待核对（HTTP {status}，业务错误码 {}）",
-            codes.join("、")
-        );
+        return format!("{prefix}（HTTP {status}，业务错误码 {}）", codes.join("、"));
     }
     if response_ok(reply) {
         return format!("蚁小二响应缺少可核对的任务编号（HTTP {status}）");
     }
-    format!("蚁小二提交结果待核对（HTTP {status}）")
+    format!("{prefix}（HTTP {status}）")
+}
+
+fn unconfirmed_reply_reason(reply: &Reply) -> String {
+    unconfirmed_api_diagnostics("蚁小二提交结果待核对", reply)
 }
 
 pub(in crate::backend::publishing) fn selected_tags<'a>(
@@ -1005,5 +1006,21 @@ fn unknown_submission_exposes_only_safe_diagnostics() {
     assert_eq!(
         submission_receipt(Err("传输不透明标记".into())),
         SubmissionReceipt::Unknown("蚁小二提交连接未返回可核对的响应".into()),
+    );
+    assert_eq!(
+        response(Reply {
+            status: 403,
+            data: json!({"statusCode": 403, "message": "token=secret-value 无权限"}),
+        })
+        .unwrap_err(),
+        "蚁小二未确认本次请求（HTTP 403，业务错误码 403）",
+    );
+    assert_eq!(
+        response(Reply {
+            status: 500,
+            data: Value::Null,
+        })
+        .unwrap_err(),
+        "蚁小二未确认本次请求（HTTP 500）",
     );
 }

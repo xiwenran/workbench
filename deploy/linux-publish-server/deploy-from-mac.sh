@@ -15,10 +15,22 @@ usage() {
 }
 
 WEB_ONLY=0
-if [[ "${1:-}" == "--web-only" ]]; then
-  WEB_ONLY=1
-  shift
-fi
+FORCE_RESTART=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --web-only)
+      WEB_ONLY=1
+      shift
+      ;;
+    --force-restart)
+      FORCE_RESTART=1
+      shift
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
 
 if [[ $# -eq 1 ]]; then
   TARGET="$1"
@@ -63,6 +75,13 @@ echo "=== [1/2] 打包并传输最新源码与前端产物至 $TARGET ==="
 ) | ssh "${SSH_OPTS[@]}" "$TARGET" \
   'set -euo pipefail; U="$(id -un)"; G="$(id -gn)"; sudo install -d -o "$U" -g "$G" /opt/workbench-publish/src /opt/workbench-publish/web-dist; rm -rf /opt/workbench-publish/src/apps/desktop-rust/src /opt/workbench-publish/src/deploy /opt/workbench-publish/src/web; find /opt/workbench-publish/web-dist -mindepth 1 -delete; tar -xzf - -C /opt/workbench-publish/src; cp -r /opt/workbench-publish/src/web/dist/. /opt/workbench-publish/web-dist/'
 
-echo "=== [2/2] 在服务器执行编译、doctor 体检与 systemd 安装 ==="
+GIT_SHA="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+INSTALL_FLAGS=""
+if (( FORCE_RESTART )); then
+  INSTALL_FLAGS="--force-restart"
+fi
+
+echo "=== [2/2] 在服务器执行编译、doctor 体检与 systemd 安装（commit=${GIT_SHA}） ==="
 ssh "${SSH_OPTS[@]}" "$TARGET" \
-  'bash /opt/workbench-publish/src/deploy/linux-publish-server/install-on-oracle.sh'
+  "WORKBENCH_GIT_SHA='${GIT_SHA}' WORKBENCH_BUILD_TIME='${BUILD_TIME}' bash /opt/workbench-publish/src/deploy/linux-publish-server/install-on-oracle.sh ${INSTALL_FLAGS}"

@@ -11,7 +11,40 @@ const MAX_RESPONSE: u64 = 16 * 1024 * 1024;
 
 pub(super) fn post(url: &Url, token: Option<&str>, body: &Value) -> Result<Reply, String> {
     let config = request_config(url, token, body)?;
-    send("POST", &config)
+    if is_retryable_feishu_read_post(url) {
+        send_bounded_retryable("POST", &config, MAX_RESPONSE)
+    } else {
+        send("POST", &config)
+    }
+}
+
+fn is_retryable_feishu_read_post(url: &Url) -> bool {
+    let Ok(origin) = Url::parse(FEISHU) else {
+        return false;
+    };
+    if url.origin() != origin.origin() {
+        return false;
+    }
+    if url.path() == "/open-apis/auth/v3/tenant_access_token/internal" {
+        return true;
+    }
+    let Some(parts) = url.path_segments().map(|items| items.collect::<Vec<_>>()) else {
+        return false;
+    };
+    matches!(
+        parts.as_slice(),
+        [
+            "open-apis",
+            "bitable",
+            "v1",
+            "apps",
+            base,
+            "tables",
+            table,
+            "records",
+            "search" | "batch_get"
+        ] if super::valid_id(base) && super::valid_id(table)
+    )
 }
 
 pub(super) fn put_status(url: &Url, token: &str, body: &Value) -> Result<Reply, String> {
@@ -355,20 +388,21 @@ fn upload_yixiaoer_reader(
     let status = std::str::from_utf8(&returned.stdout)
         .ok()
         .and_then(|value| value.trim().parse::<u16>().ok());
+    let media_label = if is_video { "视频" } else { "图片" };
     if returned.status.success() && status.is_some_and(|code| (200..300).contains(&code)) {
         Ok(())
     } else if let Some(code) = status.filter(|code| *code > 0) {
         let retryable = code >= 500 || code == 408 || code == 429;
         Err((
             retryable,
-            format!("蚁小二图片上传失败（HTTP {code}），尚未提交发布任务"),
+            format!("蚁小二{media_label}上传失败（HTTP {code}），尚未提交发布任务"),
         ))
     } else {
         let exit_code = returned.status.code();
         Err((
             is_retryable_curl_code(exit_code),
             format!(
-                "蚁小二图片上传中断（连接错误 {}），尚未提交发布任务",
+                "蚁小二{media_label}上传中断（连接错误 {}），尚未提交发布任务",
                 exit_code.unwrap_or(-1)
             ),
         ))
@@ -446,6 +480,10 @@ fn send_bounded(method: &str, config: &str, limit: u64) -> Result<Reply, String>
     if method != "GET" {
         return send_bounded_once(method, config, limit, "30");
     }
+    send_bounded_retryable(method, config, limit)
+}
+
+fn send_bounded_retryable(method: &str, config: &str, limit: u64) -> Result<Reply, String> {
     let delays = [1u64, 3u64];
     for attempt in 0..=delays.len() {
         match send_bounded_once_status(method, config, limit, "30") {
@@ -860,4 +898,24 @@ pub(super) fn contract_probe(
     body: &Value,
 ) -> Result<String, String> {
     request_config(url, token, body)
+}
+
+#[cfg(test)]
+#[test]
+fn retryable_feishu_read_post_allows_only_idempotent_reads() {
+    for allowed in [
+        "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+        "https://open.feishu.cn/open-apis/bitable/v1/apps/app123/tables/tbl456/records/search?page_size=80",
+        "https://open.feishu.cn/open-apis/bitable/v1/apps/app123/tables/tbl456/records/batch_get",
+    ] {
+        assert!(is_retryable_feishu_read_post(&Url::parse(allowed).unwrap()), "{allowed}");
+    }
+    for forbidden in [
+        "https://open.feishu.cn/open-apis/bitable/v1/apps/app123/tables/tbl456/records",
+        "https://open.feishu.cn/open-apis/bitable/v1/apps/app123/tables/tbl456/records/batch_create",
+        "https://open.feishu.cn/open-apis/drive/v1/medias/upload_all",
+        "https://www.yixiaoer.cn/api/taskSets/v2",
+    ] {
+        assert!(!is_retryable_feishu_read_post(&Url::parse(forbidden).unwrap()), "{forbidden}");
+    }
 }

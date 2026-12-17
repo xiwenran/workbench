@@ -28,13 +28,16 @@ pub(in crate::backend) use prepare::{
     cancel as cancel_preparation, check_receipt, create as create_preparation, download_materials,
     list as list_preparations, manage_schedule, recover_records, route as preparation_route, start_schedule, submit_preparation, ReceiptAction, ScheduleAction,
 };
+#[cfg(feature = "publish-server")]
+pub(in crate::backend) use prepare::queue_summary;
+pub(in crate::backend) use prepare::scheduler_state;
 #[cfg(feature = "desktop")]
 pub(super) use prepare::{
     browser_preview_confirmed, browser_submit_confirmed, BrowserApproval, PublicationReview,
 };
 pub(super) use prepare::{
     conversation_download, conversation_enqueue, conversation_prepare, conversation_preview,
-    list_preparation_views, list_scheduled_jobs, scheduler_state, zhifa_scheduler_status, ChatSchedule,
+    list_preparation_views, list_scheduled_jobs, zhifa_scheduler_status, ChatSchedule,
 };
 
 pub(super) fn scan_project(backend: &Backend, project: &str, platforms: Vec<String>) -> Result<Value, String> {

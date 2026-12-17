@@ -19,6 +19,7 @@ ExecStart=/usr/local/bin/workbench-publish-server \
   --host-label cloud-oracle
 Restart=on-failure
 RestartSec=5
+TimeoutStopSec=35
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

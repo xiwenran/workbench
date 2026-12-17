@@ -2,7 +2,39 @@
 #[path = "src/native_command_acl.rs"]
 mod native_command_acl;
 
+fn emit_build_metadata() {
+    println!("cargo:rerun-if-env-changed=WORKBENCH_GIT_SHA");
+    println!("cargo:rerun-if-env-changed=WORKBENCH_BUILD_TIME");
+    let git_sha = std::env::var("WORKBENCH_GIT_SHA")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            std::process::Command::new("git")
+                .args(["rev-parse", "--short", "HEAD"])
+                .output()
+                .ok()
+                .filter(|out| out.status.success())
+                .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| "unknown".into());
+    let build_time = std::env::var("WORKBENCH_BUILD_TIME")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs().to_string())
+                .unwrap_or_else(|_| "0".into())
+        });
+    println!("cargo:rustc-env=WORKBENCH_GIT_SHA={git_sha}");
+    println!("cargo:rustc-env=WORKBENCH_BUILD_TIME={build_time}");
+}
+
 fn main() {
+    emit_build_metadata();
     #[cfg(not(feature = "desktop"))]
     {
         return;
