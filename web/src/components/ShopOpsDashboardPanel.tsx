@@ -532,9 +532,11 @@ export function ShopOpsDashboardPanel({
                       <div className="feedback-dashboard__cards shop-ops__summary-cards">
                         {aggregatedMetricCards.map(item => (
                           <div key={item.label} className="feedback-dashboard__stat">
-                            <span>{item.label}</span>
                             <strong>{item.display}</strong>
-                            <small>{item.sub}</small>
+                            <div className="feedback-dashboard__stat-meta">
+                              <span>{item.label}</span>
+                              <small>{item.sub}</small>
+                            </div>
                           </div>
                         ))}
                       </div>

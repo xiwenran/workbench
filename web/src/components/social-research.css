@@ -385,7 +385,7 @@
 .ops-feedback__pagination > div { display:flex; gap:8px; }
 
 /* 运营数据看板区：严格沿用全站 --t-page-gutter (24px) 左右基准线与统一上下间距 */
-.ops-feedback { padding: 8px var(--t-page-gutter) 32px; gap: var(--t-section-gap); }
+.ops-feedback { padding: 12px var(--t-page-gutter) 24px; gap: var(--t-section-gap); }
 .ops-feedback__analytics { padding: 0; background: transparent; }
 .ops-feedback__filters .workbench-select { width: 100%; }
 .ops-feedback__filters label,

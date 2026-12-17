@@ -155,7 +155,8 @@ test("运营数据按账号数据、店铺数据与选题监控三页签展示�
     await act(async () => tabs[2]!.click());
     assert.equal(radarRead.mock.calls.length, 1);
     assert.ok(host.querySelector(".topic-radar"));
-    assert.match(host.textContent ?? "", /每日 08:30 自动/);
+    assert.match(host.querySelector(".topic-radar__status")?.getAttribute("title") ?? "", /每日 08:30 自动/);
+    assert.equal(host.querySelector(".topic-radar__hot"), null);
     assert.match(host.textContent ?? "", /课件PPT/);
     assert.match(host.textContent ?? "", /做PPT的底层逻辑/);
     assert.match(host.textContent ?? "", /2026-10-29/);

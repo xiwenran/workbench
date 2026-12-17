@@ -118,7 +118,7 @@
 :root .skill-modal__text { color: var(--l2); font-size: 13px; line-height: 1.7; white-space: pre-wrap; max-height: 50vh; overflow-y: auto; }
 :root .skill-row .native-skills-panel__tag { height: auto; padding: 0; background: transparent; color: var(--l3); font-size: 12px; white-space: nowrap; }
 /* 动画效果：分类条与网格铺在浅中性画布上，AI 助手走右侧独立分栏，卡片区零遮挡 */
-:root .skills-page .animation-gallery { flex: 1 1 auto; min-height: 0; max-height: none; padding: 8px var(--t-page-gutter) 0; gap: 6px; border: 0; background: transparent; }
+:root .skills-page .animation-gallery { flex: 1 1 auto; min-height: 0; max-height: none; padding: 12px var(--t-page-gutter) 0; gap: 8px; border: 0; background: transparent; }
 :root .skills-page .animation-gallery__scroll { margin-top: 6px; padding-bottom: 24px; scrollbar-width: none; }
 :root .skills-page .animation-gallery__scroll::-webkit-scrollbar { display: none; }
 :root .skills-page .third-party-skills__body { position: relative; height: 100%; }

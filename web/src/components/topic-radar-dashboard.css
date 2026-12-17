@@ -8,7 +8,7 @@
   overflow-x: hidden;
   overscroll-behavior: contain;
   background: var(--t-bg-canvas);
-  padding: 8px var(--t-page-gutter) 32px;
+  padding: 12px var(--t-page-gutter) 24px;
   box-sizing: border-box;
 }
 
@@ -21,20 +21,18 @@
   box-sizing: border-box;
 }
 
-/* 顶部两行控制区 */
+/* 顶部单行控制区：赛道 + 平台合并一行，左右齐边 */
 .topic-radar__header {
-  display: grid;
-  gap: 10px;
+  display: block;
   min-width: 0;
 }
 
-.topic-radar__header-top,
-.topic-radar__header-sub {
+.topic-radar__header-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 14px;
+  gap: 8px 12px;
   min-width: 0;
 }
 
@@ -47,13 +45,7 @@
   min-width: 0;
 }
 
-.topic-radar__schedule {
-  font-size: 12px;
-  color: var(--t-text-tertiary);
-  white-space: nowrap;
-}
-
-/* 分段控制器（赛道 / 排序） */
+/* 分段控制器（赛道 / 平台 / 排序）：统一沉稳墨黑选中，零浮雕阴影 */
 .topic-radar__seg {
   display: inline-flex;
   flex-wrap: nowrap;
@@ -68,8 +60,9 @@
   gap: 2px;
 }
 
-.topic-radar__seg--tracks {
-  height: 34px;
+.topic-radar__seg--tracks,
+.topic-radar__seg--platforms {
+  height: 32px;
 }
 
 .topic-radar button.topic-radar__seg-btn,
@@ -81,19 +74,22 @@
   padding: 0 11px;
   border-radius: 6px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--t-font-12);
+  font-weight: var(--t-weight-medium);
   line-height: 26px;
   color: var(--t-text-secondary);
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  box-shadow: none;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
-.topic-radar .topic-radar__seg--tracks button {
-  height: 28px;
-  padding: 0 13px;
-  font-size: 12.5px;
-  line-height: 28px;
+.topic-radar .topic-radar__seg--tracks button,
+.topic-radar .topic-radar__seg--platforms button {
+  height: 26px;
+  padding: 0 11px;
+  font-size: var(--t-font-12);
+  line-height: 26px;
 }
 
 .topic-radar .topic-radar__seg button:hover:not(.is-active),
@@ -104,10 +100,10 @@
 
 .topic-radar .topic-radar__seg button.is-active,
 .topic-radar-modal .topic-radar__seg button.is-active {
-  background: var(--t-bg-raised);
-  color: var(--t-text-primary);
-  font-weight: 600;
-  box-shadow: var(--sh1);
+  background: var(--t-accent);
+  color: var(--t-text-on-accent);
+  font-weight: var(--t-weight-medium);
+  box-shadow: none;
 }
 
 /* 平台筛选胶囊 */

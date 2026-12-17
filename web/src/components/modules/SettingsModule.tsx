@@ -395,12 +395,12 @@ section === "project" ? (
               type="button"
               className={`studio-settings-nav__item${active ? " is-active" : ""}`}
               aria-current={active ? "page" : undefined}
+              title={desc}
               onClick={() => handleNavSelect(item.id)}
             >
               <SettingsNavIcon kind={(item.id === 'publishing' || item.id === 'publish-feishu' ? 'zhifa' : item.id === 'agent' ? 'skills' : item.id) as Exclude<SettingsNavSection, "github" | "lark" | "publishing" | "publish-feishu" | "agent">} />
               <span className="studio-settings-nav__text">
                 <span className="studio-settings-nav__name">{item.name}</span>
-                <span className="studio-settings-nav__desc">{desc}</span>
               </span>
               {item.id === "ai" && (
                 <span className={`studio-settings-nav__dot${(draftLlmReady || draftImageReady) ? " is-on" : ""}`} />

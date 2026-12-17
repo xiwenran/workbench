@@ -483,7 +483,6 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
   const top5 = (activeTrack.top5 ?? []).filter(
     work => platform === 'all' || work.platform === platform,
   );
-  const hotItems = snapshot?.hotTopics?.items ?? [];
 
   return (
     <div className="topic-radar-page">
@@ -491,7 +490,7 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
         {error && <p className="topic-radar__error" role="alert">{error}</p>}
 
         <header className="topic-radar__header">
-          <div className="topic-radar__header-top">
+          <div className="topic-radar__header-row">
             <div className="topic-radar__header-left">
               <div className="topic-radar__seg topic-radar__seg--tracks" role="tablist" aria-label="赛道切换">
                 {trackEntries.map(([id, track]) => (
@@ -512,10 +511,27 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
                 ))}
               </div>
 
+              <div className="topic-radar__seg topic-radar__seg--platforms" role="group" aria-label="平台筛选">
+                {['all', ...trackPlatforms].map(item => (
+                  <button
+                    key={item}
+                    type="button"
+                    className={platform === item ? 'is-active' : ''}
+                    aria-pressed={platform === item}
+                    onClick={() => setPlatform(item)}
+                  >
+                    {item === 'all' ? '全部平台' : platformLabel(item)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="topic-radar__actions">
               <button
                 type="button"
                 className={`topic-radar__status${hasIssue ? ' is-clickable is-warn' : ''}`}
                 aria-expanded={hasIssue ? errorsExpanded : undefined}
+                title={`${refreshing ? '正在更新双赛道数据' : `更新于 ${updatedText}`} · ${scheduleText}`}
                 onClick={() => {
                   if (hasIssue) setErrorsExpanded(open => !open);
                 }}
@@ -531,18 +547,16 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
                 />
                 <span>
                   {refreshing
-                    ? '正在更新双赛道数据…'
+                    ? '采集中…'
                     : hasIssue
-                      ? `更新于 ${updatedText} · 含 ${issueCount} 项异常`
-                      : `更新于 ${updatedText} · 正常`}
+                      ? `${issueCount} 项异常`
+                      : updatedText.replace(/^\d{4}-/, '')}
                 </span>
                 {hasIssue && !refreshing && (
                   <span className="topic-radar__status-toggle">{errorsExpanded ? '收起' : '详情'}</span>
                 )}
               </button>
-            </div>
 
-            <div className="topic-radar__actions">
               <button
                 type="button"
                 className="topic-radar__btn"
@@ -559,23 +573,6 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
                 {refreshing ? '采集中…' : '立即刷新'}
               </button>
             </div>
-          </div>
-
-          <div className="topic-radar__header-sub">
-            <div className="topic-radar__chips" role="group" aria-label="平台筛选">
-              {['all', ...trackPlatforms].map(item => (
-                <button
-                  key={item}
-                  type="button"
-                  className={`topic-radar__chip${platform === item ? ' is-active' : ''}`}
-                  aria-pressed={platform === item}
-                  onClick={() => setPlatform(item)}
-                >
-                  {item === 'all' ? '全部平台' : platformLabel(item)}
-                </button>
-              ))}
-            </div>
-            <span className="topic-radar__schedule">{scheduleText}</span>
           </div>
         </header>
 
@@ -782,44 +779,6 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
             )}
           </div>
         </section>
-
-        {hotItems.length > 0 && (
-          <details className="topic-radar__hot">
-            <summary>
-              <span className="topic-radar__hot-title">
-                抖音当日热榜速览
-                <small>{hotItems.length} 条 · 随本轮采集附带</small>
-              </span>
-              <span className="topic-radar__hot-caret">展开 / 收起</span>
-            </summary>
-            <div className="topic-radar__hot-grid">
-              {hotItems.slice(0, 14).map(item => (
-                <div key={item.id ?? `${item.rank}-${item.title}`} className="topic-radar__hot-item">
-                  <span className={`topic-radar__hot-rank${item.rank <= 3 ? ' is-top' : ''}`}>
-                    {String(item.rank).padStart(2, '0')}
-                  </span>
-                  {item.url ? (
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      title={item.title}
-                      onClick={event => {
-                        event.preventDefault();
-                        openExternalUrl(item.url!);
-                      }}
-                    >
-                      {item.title}
-                    </a>
-                  ) : (
-                    <span className="topic-radar__hot-text" title={item.title}>{item.title}</span>
-                  )}
-                  <span className="topic-radar__hot-val">{compact(item.hot)}</span>
-                </div>
-              ))}
-            </div>
-          </details>
-        )}
 
         {modalScope && (
           <TopicRadarWorksModal

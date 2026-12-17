@@ -334,9 +334,7 @@
 .settings-service-card details, .wechat-settings__card details,
 .echo-rule-panel__card details { border-top: 0; }
 
-/* 选中项沿用现有状态标记，纯白与投影表达层级。 */
-.rj-nav button[aria-current="page"], .research-nav__items button.is-active,
-.rj-workspace button[aria-pressed="true"],
+/* 选中项沿用现有状态标记，沉稳层级由 ui-primitives.css 统一收口。 */
 .rj-workspace .rj-template-list button[aria-selected="true"],
 .rj-workspace .rj-template-list button[aria-selected="true"]:hover,
 .rj-workspace .rj-template-list button[aria-selected="true"]:focus-visible,
@@ -345,10 +343,9 @@
 .zhifa-module .zf-nav-list > button.selected,
 .zhifa-module .zf-nav-list > button.selected:hover,
 .publishing-workspace__nav button[aria-current="page"],
-.history-workspace__filters button.is-active,
 .history-workspace .history-row.is-selected {
-  color: var(--l1); background: var(--t-bg-raised);
-  box-shadow: var(--sh3);
+  color: var(--t-text-primary); background: var(--t-accent-tint-strong);
+  box-shadow: none;
 }
 .zhifa-module .zf-nav-list > button.selected span:last-child { color: var(--t-accent-text); }
 .zhifa-module { --zf-app-bg: var(--t-bg-subtle); --zf-side: var(--t-bg-rail); }
@@ -409,18 +406,18 @@
 :root :is(.studio-settings-tabs button, .knowledge-settings__tabs button,
   .zf-topic-tabs button, .zhifa-settings .zf-settings-tabs button)::after { content: none; }
 
-/* 顶部标签栏不再套用大选项白卡片柔光环；仅保留侧栏与列表项选中层次。 */
-:root :is(.studio-settings-nav__item.is-active, .conversation__nav-thread:has(.is-active),
+/* 侧栏与列表项选中态（设置中栏由 ui-primitives.css 统一收口为极简微墨灰） */
+:root :is(.conversation__nav-thread:has(.is-active),
   .conversation__nav-project-toggle.is-current, .native-workflow__references article.is-selected,
   .native-workflow__preview-pages > div.is-selected, .cc-tool-card.is-active,
   .rj-template-list button[aria-selected="true"], .zf-nav-list > button.selected, .history-row.is-selected),
-:root :is(.studio-settings-nav__item.is-active, .conversation__nav-thread:has(.is-active),
+:root :is(.conversation__nav-thread:has(.is-active),
   .conversation__nav-project-toggle.is-current, .native-workflow__references article.is-selected,
   .rj-template-list button[aria-selected="true"]):hover {
   position: relative; border: 0; border-radius: 10px; background: var(--t-bg-raised);
   color: var(--l1); box-shadow: var(--sh3); transform: none;
 }
-:root :is(.studio-settings-nav__item.is-active, .conversation__nav-thread:has(.is-active),
+:root :is(.conversation__nav-thread:has(.is-active),
   .conversation__nav-project-toggle.is-current, .native-workflow__references article.is-selected,
   .native-workflow__preview-pages > div.is-selected, .cc-tool-card.is-active,
   .rj-template-list button[aria-selected="true"], .zf-nav-list > button.selected, .history-row.is-selected)::after {
@@ -780,7 +777,7 @@ html:root .conversation__nav [class].conversation__nav-project-toggle.is-current
 :root .zhifa-module .zf-primary-rail { background: transparent; box-shadow: none; border-radius: 0; }
 
 /* ===== 设置、创作记录、发布排期的列表条目：按原型实测（条目左右各 12、间距 6，设置项高 50，记录项高 78，排期项高 40） ===== */
-:root .studio-settings-nav__item { min-height: 50px; height: 50px; margin: 0 12px; padding: 0 12px; }
+/* 设置页中栏尺寸与选中态统一由 ui-primitives.css 收口 */
 :root .history-workspace .history-row, :root .history-row { min-height: 78px; margin: 0 12px 8px; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--shc); }
 :root .zhifa-module .zf-nav-list { gap: 6px; margin: 16px 12px 0; }
 :root .zhifa-module .zf-nav-list > button { min-height: 40px; height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: rgba(255,255,255,.7); box-shadow: var(--shc); justify-content: space-between; }
@@ -1494,8 +1491,7 @@ html.reduce-motion .conversation__nav .conversation__chevron::before { transitio
 :root .conversation__empty-title--gradient, :root .conversation__empty h2.conversation__empty-title--gradient { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: var(--t-text-primary, #1C1C1E); opacity: 1; }
 /* 设置页中栏图标与主导航一致：默认浅灰线性，选中态墨黑 */
 :root .settings-nav-icon { background: transparent !important; color: #5C616B !important; box-shadow: none !important; }
-:root .studio-settings-nav__item.is-active .settings-nav-icon { background: var(--t-accent-tint) !important; color: var(--t-accent-solid) !important; }
-:root .studio-settings-nav__item.is-active { color: #1C1C1E; font-weight: 600; }
+:root .studio-settings-nav__item.is-active { color: var(--t-text-primary); font-weight: 600; }
 
 /* ===== 2026-11-05 全局黑白审查：窗口底、左导航、图标、主按钮阴影（接近 Grok 的平面黑白；中栏白卡片与选中柔光环按此前决定保留，只是已去色） ===== */
 :root {
@@ -1549,117 +1545,10 @@ html.reduce-motion .conversation__nav .conversation__chevron::before { transitio
   content: none;
 }
 
-/* 设置页项目列表：单层行，去掉灰托盘+内白卡双层嵌套 */
-:root .project-selector--flat .project-selector__list {
-  background: transparent !important;
-  border-radius: 0;
-  padding: 0;
-  gap: 0;
-  box-shadow: none;
-  border-top: 1px solid rgba(0,0,0,.08);
-}
-:root .project-selector--flat .project-selector__item {
-  background: transparent !important;
-  border: 0 !important;
-  border-bottom: 1px solid rgba(0,0,0,.06) !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  padding: 12px 4px;
-}
-:root .project-selector--flat .project-selector__item:hover {
-  background: transparent !important;
-  border-color: transparent !important;
-  border-bottom-color: rgba(0,0,0,.06) !important;
-  box-shadow: none !important;
-}
-:root .project-selector--flat .project-selector__item.is-active {
-  /* 当前态只靠「当前」徽章，不再铺整行浅灰底（避免看起来像第二块） */
-  background: transparent !important;
-  border-color: transparent !important;
-  border-bottom-color: rgba(0,0,0,.06) !important;
-  box-shadow: none !important;
-}
-:root .project-selector--flat .project-selector__item:last-child {
-  border-bottom: 0 !important;
-}
-:root .studio-settings-main__body {
-  background: #FFFFFF;
-}
-:root .studio-settings-main__header,
-:root .studio-settings-footer {
-  background: #F7F7F7 !important;
-}
-
-/* 设置区通用白卡片 */
-:root :is(.sc, .settings-service-card, .echo-rule-panel__card, .wechat-settings__card,
-  .knowledge-settings > section, .rj-settings .settings-card, .zhifa-settings .zf-settings-card,
-  .xhs-product-settings .settings-card, .native-skills-panel__card, .archived-conversations,
-  .preset-manager__item) {
-  background: #FFFFFF;
-  border: var(--wb-card-border);
-  box-shadow: var(--wb-card-shadow);
-}
-
-/* 兜底：任何仍写在壳层的 radial/linear 带色相背景，不再生效于主壳 */
+/* 设置页项目列表与通用设置卡统一由 ui-primitives.css 维护无框柔影规范。 */
 html body .app-shell-v2 {
-  background-image: none !important;
-  background-color: #FFFFFF !important;
-}
-
-/* ===== 2026-11-05 card shadow flatten =====
-   用户反馈：设置·项目卡「小红书笔记」大柔影发虚发脏。
-   列表白卡片改为 1px 中性边框 + 极轻投影；同步收轻 --shc/--shch。 */
-:root {
-  --shc: 0 1px 2px rgba(0,0,0,.04);
-  --shch: 0 1px 3px rgba(0,0,0,.06);
-  --wb-card-shadow: 0 1px 2px rgba(0,0,0,.03);
-  --wb-card-border: 1px solid rgba(0,0,0,.08);
-}
-:root .conversation__nav--sample .conversation__nav-thread,
-:root :is(.sc, .settings-service-card, .echo-rule-panel__card, .wechat-settings__card,
-  .knowledge-settings > section, .rj-settings .settings-card, .zhifa-settings .zf-settings-card,
-  .xhs-product-settings .settings-card, .native-skills-panel__card, .archived-conversations,
-  .preset-manager__item) {
-  border: var(--wb-card-border);
-  box-shadow: var(--wb-card-shadow);
-}
-/* 项目平铺项保持单层行，不被通用卡片阴影规则盖回去 */
-:root .project-selector--flat .project-selector__item {
-  border: 0 !important;
-  border-bottom: 1px solid rgba(0,0,0,.06) !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-}
-:root .project-selector--flat .project-selector__item:last-child {
-  border-bottom: 0 !important;
-}
-:root .conversation__nav--sample .conversation__nav-thread:has(.is-active),
-:root .conversation__nav--sample .conversation__nav-thread:has(.is-active):hover {
-  border-color: rgba(0,0,0,.12);
-  box-shadow: 0 1px 2px rgba(0,0,0,.04);
-}
-
-/* ===== 2026-11-05 project list single-layer =====
-   用户澄清：红框难看是「灰托盘+白内卡」两层块，不是阴影轻重。
-   只保留「项目文件夹」这一层白面板，列表项为细分隔线行。 */
-:root .studio-settings-main__body > .project-selector--flat,
-:root .project-selector.project-selector--flat {
-  background: #FFFFFF;
-  border: 1px solid rgba(0,0,0,.08);
-  border-radius: 14px;
-  box-shadow: none;
-  padding: 18px 20px 12px;
-}
-:root .project-selector--flat .project-selector__header {
-  margin-bottom: 4px;
-  padding-inline: 4px;
-}
-:root .project-selector--flat .project-selector__group-label {
-  padding-inline: 4px;
-  font-size: 15px;
-  font-weight: 600;
-  color: #1C1C1E;
+  background-image: none;
+  background-color: var(--t-bg-app);
 }
 
 /* ===== 2026-11-29 左栏模块图标：苹果设置风格彩色圆角方块＋白色线条图标（黑白主界面唯一上色处） ===== */

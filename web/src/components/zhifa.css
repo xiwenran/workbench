@@ -241,7 +241,7 @@
 .zhifa-module--unified .zf-card-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; }
 .zhifa-module--unified .zf-card-head h3 { margin:0; font-size:var(--t-font-14); font-weight:600; }
 .zhifa-module--unified .zf-card-badge { font-size:var(--t-font-12); color:var(--t-text-secondary); font-variant-numeric:tabular-nums; }
-:root .zhifa-module--unified .zf-overview-scroll { overflow:hidden; padding:12px var(--t-page-gutter) 20px; background:var(--t-bg-canvas); }
+:root .zhifa-module--unified .zf-overview-scroll { overflow:hidden; padding:12px var(--t-page-gutter) 24px; background:var(--t-bg-canvas); }
 .zhifa-module--unified .zf-dashboard { margin:0; gap:var(--t-section-gap); flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
 .zhifa-module--unified .zf-dashboard__cards { grid-template-columns:repeat(4, minmax(0, 1fr)); gap:var(--t-card-gap); margin-bottom:0; flex:none; }
 .zhifa-module--unified .zf-dashboard__cards .feedback-dashboard__stat { padding:18px 18px 16px; gap:10px; background:var(--t-bg-raised); border:0; box-shadow:var(--t-shadow-surface); }
