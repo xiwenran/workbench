@@ -158,6 +158,10 @@ def main():
     shutil.rmtree(renderer / "assets")
     shutil.copytree(web_dist / "assets", renderer / "assets")
     shutil.copy2(web_dist / "index.html", renderer / "index.html")
+    if (web_dist / "workflow-previews").is_dir():
+        if (renderer / "workflow-previews").exists():
+            shutil.rmtree(renderer / "workflow-previews")
+        shutil.copytree(web_dist / "workflow-previews", renderer / "workflow-previews")
     brand_icns = repo / "web/public/branding/app-icon.icns"
     if brand_icns.is_file():
         shutil.copy2(brand_icns, candidate / resources_rel / "app-icon.icns")
@@ -190,19 +194,38 @@ def main():
         dst_file = agent_skills_dst / dst_rel
         dst_file.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(repo / src_rel, dst_file)
-    cua_src = repo / "vendor/computer-use/0.37.0/prepared/computer-use/darwin-arm64"
-    cua_dst = candidate / resources_rel / "computer-use/darwin-arm64"
-    if (cua_src / "bin/cua-driver").is_file() and not (cua_dst / "bin/cua-driver").is_file():
-        cua_dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(cua_src, cua_dst)
-        subprocess.run(
-            ["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", str(cua_dst / "bin/cua-driver")],
-            check=True,
-        )
+    # 清理已下线重资产运行时（电脑操作、浏览器操作、独立手绘/IP视频渲染栈、微信分享扩展）
+    for obsolete in (
+        candidate / resources_rel / "computer-use",
+        candidate / resources_rel / "browser-automation",
+        candidate / resources_rel / "video/python-packages",
+        candidate / resources_rel / "video/controlled-render.mjs",
+        candidate / resources_rel / "vendor/video",
+        candidate / resources_rel / "tools",
+        candidate / resources_rel / "node_modules",
+        candidate / "Contents/PlugIns/ShareWorkbench.appex",
+    ):
+        if obsolete.is_dir():
+            shutil.rmtree(obsolete)
+        elif obsolete.is_file() or obsolete.is_symlink():
+            obsolete.unlink()
+    plugins_dir = candidate / "Contents/PlugIns"
+    if plugins_dir.is_dir() and not any(plugins_dir.iterdir()):
+        plugins_dir.rmdir()
+    cleaned_manifest = {
+        k: v
+        for k, v in old_manifest.items()
+        if k not in ("browserAutomation", "computerUse", "mobileDouyin", "wechatShare", "videoRenderer")
+    }
+    previews_dir = renderer / "workflow-previews"
+    if previews_dir.is_dir():
+        preview_files = [p for p in previews_dir.iterdir() if p.is_file()]
+        cleaned_manifest["previewCount"] = len(preview_files)
+        cleaned_manifest["previewBytes"] = sum(p.stat().st_size for p in preview_files)
     (candidate / manifest_rel).write_text(
         json.dumps(
             {
-                **old_manifest,
+                **cleaned_manifest,
                 "version": new_version,
                 "sourceModified": False,
                 "agentSkills": ["workbench-notes", "workbench-publish", "topic-radar"],
