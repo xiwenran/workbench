@@ -13,7 +13,7 @@ export const SIDEBAR_MODULES = {
 
 export type SidebarModule = keyof typeof SIDEBAR_MODULES;
 
-/** 对外开放且可在侧栏显示/隐藏的模块清单（不含已下线的抖音草稿与仅自用的视频 UI）。 */
+/** 对外开放且可在侧栏显示/隐藏的模块清单（不含已下线的抖音草稿、创作记录与仅自用的视频 UI）。 */
 export const VISIBLE_SIDEBAR_MODULES: readonly SidebarModule[] = [
   "content-creation",
   "rongjing",
@@ -21,7 +21,6 @@ export const VISIBLE_SIDEBAR_MODULES: readonly SidebarModule[] = [
   "products",
   "research",
   "knowledge",
-  "history",
   "skills"
 ] as const;
 

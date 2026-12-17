@@ -13,7 +13,6 @@ import type {
 } from "@core/types.js";
 import { SIDEBAR_MODULES, type SidebarModule } from "@core/sidebar-navigation.js";
 import type { BootstrapState, ProjectGroup, WorkspaceDirectory } from "./shared/contracts.js";
-import type { VisualArtifactGroup } from "@core/artifact-store.js";
 import type { SettingsSection } from "./lib/helpers.js";
 import {
   defaultImageProviderLabel,
@@ -32,7 +31,7 @@ import {
 } from "./lib/presets.js";
 import { getWorkbenchApi, waitForWorkbenchApi } from "./lib/workbench-api.js";
 import { conversationApi, OPEN_LINKED_CONVERSATION } from "./lib/conversation-api.js";
-import { projectContentApi, type OpenedHistoryDraft } from "./lib/project-content-api.js";
+import type { OpenedHistoryDraft } from "./lib/project-content-api.js";
 import { isTauriRuntime } from "./lib/tauri-bridge.js";
 import { useCodexAccount } from "./lib/use-codex-account.js";
 import { aiProviderApi } from './lib/ai-provider-client.js';
@@ -53,7 +52,6 @@ import { ModuleIcon } from "./components/ModuleIcon.js";
 const SettingsModule = lazy(() => import("./components/modules/SettingsModule.js").then(m => ({ default: m.SettingsModule })));
 const RongjingModule = lazy(() => import("./components/modules/RongjingModule.js").then(m => ({ default: m.RongjingModule })));
 const ZhifaModule = lazy(() => import("./components/modules/ZhifaModule.js").then(m => ({ default: m.ZhifaModule })));
-const HistoryModule = lazy(() => import("./components/modules/HistoryModule.js").then(m => ({ default: m.HistoryModule })));
 const KnowledgeContentModule = lazy(() => import("./components/modules/KnowledgeContentModule.js").then(m => ({ default: m.KnowledgeContentModule })));
 const SkillsModule = lazy(() => import("./components/modules/SkillsModule.js").then(m => ({ default: m.SkillsModule })));
 const SocialResearchModule = lazy(() => import("./components/modules/SocialResearchModule.js").then(m => ({ default: m.SocialResearchModule })));
@@ -62,7 +60,6 @@ import "./components/xiaohongshu-product.css";
 import "./components/social-research.css";
 import "./conversation.css";
 import "./components/ConversationTimeline.css";
-import "./history.css";
 import "./settings.css";
 import "./components/rongjing.css";
 import "./components/zhifa.css";
@@ -79,7 +76,7 @@ const SIDEBAR_GROUPS = [
   [["content-creation", "visual"], ["rongjing", "collage"]],
   [["zhifa", "clock"]],
   [["products", "products"], ["research", "research"]],
-  [["knowledge", "knowledge"], ["history", "history"], ["skills", "skills"]]
+  [["knowledge", "knowledge"], ["skills", "skills"]]
 ] as const satisfies ReadonlyArray<ReadonlyArray<readonly [SidebarModule, Parameters<typeof ModuleIcon>[0]["kind"]]>>;
 const MODULE_ORDER: string[] = ["conversation", ...SIDEBAR_GROUPS.flatMap(group => group.map(([id]) => id)), "settings"];
 
@@ -92,8 +89,7 @@ type AppModule =
   | "conversation"
   | "skills"
   | "knowledge"
-  | "content-creation"   // 内容做图
-  | "history";           // 历史记录
+  | "content-creation";   // 内容做图
 
 type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic" | "slides";
 
@@ -179,7 +175,6 @@ export function App() {
     products: () => openIntegration("products"),
     research: () => { setResearchVisited(true); setActiveModule("research"); },
     knowledge: () => setActiveModule("knowledge"),
-    history: () => setActiveModule("history"),
     skills: () => setActiveModule("skills")
   };
   const [conversationSourcePath, setConversationSourcePath] = useState("");
@@ -362,45 +357,6 @@ export function App() {
     setHistoryRecordId("");
     setHistoryPptxPath("");
     setSelectedProjectId(id);
-  }
-
-  function openVisualHistory(item: VisualArtifactGroup & { projectId?: string }) {
-    const projectId = item.projectId ?? item.edit?.projectId;
-    const kind = CONTENT_CREATION_TOOLS.find((tool) => tool.skillName === item.skillName)?.kind;
-    if (!kind) return;
-    const historyProject = [...(bootstrap?.projects ?? []), ...Object.values(bootstrap?.businessWorkspaces ?? {})].find((project) => project.id === projectId && project.status !== "missing");
-    if (!historyProject) { setError("原项目不可用，请先恢复项目目录。"); return; }
-    const creationDirectory = business.creation.bootstrap?.settings.projectRoot;
-    if (!creationDirectory) { setError("内容创作保存位置尚未准备，请刷新工作台。"); return; }
-    setWorkflowHistory({ requestId: crypto.randomUUID(), tool: kind, cwd: creationDirectory,
-      text: [item.edit?.sourceText, item.edit?.extraRequirements, "继续编辑所附历史成品；在消息中补充具体修改要求。"].filter(Boolean).join("\n\n"),
-      dimensions: item.edit?.dimensions, aspectRatio: item.edit?.aspectRatio,
-      attachments: [...item.imagePaths.map((path) => ({ type: "localImage" as const, path, name: path.split(/[\\/]/).at(-1) || "历史图片" })), ...item.pptxPaths.map((path) => ({ type: "mention" as const, path, name: path.split(/[\\/]/).at(-1) || "历史幻灯片" }))] });
-    ++previewRequestId.current;
-    pinnedHistory.current = { projectId, skillName: item.skillName };
-    setVisualKind(kind);
-    setActiveModule("content-creation");
-    setVisualImagePaths(item.imagePaths);
-    setVisualImagePath(item.imagePaths[0] ?? "");
-    setVisualPromptPreview("");
-    setHistoryRecordId(item.id);
-    setHistoryPptxPath(item.pptxPaths[0] ?? "");
-    if (item.edit) {
-      setCatalogDimensionsBulk(item.skillName, item.edit.dimensions);
-      setCatalogAspectRatio(item.skillName, item.edit.aspectRatio);
-      setSourceMode(item.edit.sourceMode);
-      setRestoredSourceText(item.edit.sourceMode === "project" ? item.edit.sourceText : null);
-      setPasteText(item.edit.sourceMode === "paste" ? item.edit.sourceText : "");
-      setHistoryNotice("");
-      setHistoryExtraRequirements(item.edit.extraRequirements);
-    } else {
-      clearCatalogDimensions(item.skillName);
-      setRestoredSourceText(null);
-      setPasteText("");
-      setSourceMode("project");
-      setHistoryNotice("这条旧记录未保存原内容和参数，请重新选择内容与样式后再生成。");
-      setHistoryExtraRequirements("");
-    }
   }
 
   // Settings
@@ -1157,33 +1113,6 @@ export function App() {
         {knowledgeVisited && <div className="main-stage__content" hidden={activeModule !== 'knowledge'} style={{ display: activeModule === 'knowledge' ? undefined : 'none' }}><KnowledgeContentModule pipelineDraft={pipelineKnowledgeDraft} onPipelineDraftConsumed={requestId => setPipelineKnowledgeDraft(current => current?.requestId === requestId ? null : current)} onReviewPipelineTopic={value => setPipelineKnowledgeDraft(value)} bootstrap={business.knowledge.bootstrap} workspaceDirectories={business.knowledge.workspaceDirectories} selectedProjectId={business.knowledge.projectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === 'knowledge'} onSelectProject={keepBusinessWorkspace} /></div>}
         <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "rongjing", "zhifa", "research", "products", "knowledge"].includes(activeModule) ? "none" : undefined }}>
           {activeModule === "skills" && <SkillsModule bootstrap={business.creation.bootstrap} workspaceDirectories={business.creation.workspaceDirectories} selectedProjectId={business.creation.projectId} skillConfigurationRevision={skillConfigurationRevision} onSkillConfigurationChanged={() => setSkillConfigurationRevision((value) => value + 1)} />}
-
-          {/* 历史记录（P4-6 第二单，做实） */}
-          {activeModule === "history" && (
-            <HistoryModule
-              bootstrap={bootstrap}
-              selectedProjectId={selectedProjectId}
-              onShowToast={showToast}
-              onError={(msg) => setError(humanizeErrorMessage(msg))}
-              onContinueEditing={openVisualHistory}
-              onContinueContentEditing={async (item) => {
-                if (isTauriRuntime()) {
-                  const requestId = crypto.randomUUID();
-                  const result = await projectContentApi.continueEditing(item, requestId);
-                  if (!result.thread?.cwd || !result.thread.id || typeof result.draftState?.draft !== "string") throw new Error("原成品会话未准备完成。");
-                  setConversationSourcePath("");
-                  setOpenConversation({ requestId, threadId: result.thread.id, cwd: result.thread.cwd, draftState: result.draftState });
-                  setActiveModule("conversation");
-                  return;
-                }
-                const source = [...bootstrap.projects, ...Object.values(bootstrap.businessWorkspaces ?? {})].find(project => project.id === item.projectId && project.status !== "missing");
-                if (!source) { setError("这份成品的保存目录暂不可用，请先恢复目录。"); return; }
-                setOpenConversation({ requestId: crypto.randomUUID(), threadId: "", cwd: source.path });
-                setConversationSourcePath(item.path);
-                setActiveModule("conversation");
-              }}
-            />
-          )}
 
           {/* 设置 */}
           {activeModule === "settings" && (
