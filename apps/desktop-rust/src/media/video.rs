@@ -8,8 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-pub mod handdraw;
-pub(crate) mod material;
 pub(crate) mod pages;
 pub(crate) mod embed;
 

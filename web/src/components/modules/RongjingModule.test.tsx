@@ -543,3 +543,36 @@ test("视频保留逐行模板；停止当前任务后不启动下一行", async
     assert.equal(cancelled, true); assert.equal(calls.length, 3, "取消后未启动第2行");
   } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); }
 });
+
+test("批量删除保留多选，单项失败时继续处理其余项并强制刷新列表且关闭确认窗", async () => {
+  const original = { ...workbenchApi };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  let store = ["t1", "t2", "t3"].map(key => ({ key, name: `模板-${key}`, category: "桌面显示器", templateType: "screen" as const, points: [[0,0],[9,0],[9,9],[0,9]], outputWidth: 0, outputHeight: 0, width: 10, height: 10, backgroundUrl: `/fixture/${key}.png` }));
+  const trashed: string[] = [];
+  workbenchApi.getRongjingWorkspace = async () => ({ available: true, capabilities: rongjingCapabilities, templates: store });
+  workbenchApi.trashRongjingTemplate = async key => {
+    trashed.push(key);
+    if (key === "t2") throw new Error("模板不存在或已被移除");
+    store = store.filter(item => item.key !== key);
+    return { ok: true };
+  };
+  const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"), root = createRoot(host);
+  const click = async (label: string, global = false) => { const button = [...(global ? document : host).querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === label)!; assert.ok(button, label); await act(async () => button.click()); };
+  try {
+    await act(async () => root.render(<RongjingModule projectId="fixture" onOpenSettings={() => undefined} />));
+    const items = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="模板库"] button')];
+    await act(async () => items[0]!.click());
+    const shiftClick = Object.assign(new window.Event("click", { bubbles: true }), { shiftKey: true });
+    await act(async () => { items[2]!.dispatchEvent(shiftClick); });
+    await click("批量删除");
+    await click("删除所选（3）", true);
+    await click("确认移除", true);
+    assert.deepEqual(trashed, ["t1", "t2", "t3"]);
+    assert.equal(document.querySelector('[aria-label="确认删除模板"]'), null, "完成后应强制关闭确认窗");
+    assert.match(host.textContent ?? "", /已移除 2 个模板/);
+    assert.match(host.textContent ?? "", /1 个模板移除失败/);
+    assert.equal(host.querySelectorAll('[aria-label="模板库"] button').length, 1, "列表已刷新为仅剩失败项");
+  } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); }
+});

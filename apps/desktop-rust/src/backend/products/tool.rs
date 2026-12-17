@@ -339,9 +339,6 @@ fn prepare_directory(
     guard()?;
     let server = backend.engine.server()?;
     let turn = server.owned_turn(thread).ok_or("原会话回合已结束")?;
-    if !backend.wechat_binding.desktop_turn(thread, &turn.id) {
-        return Err("请在桌面会话准备目录清单".into());
-    }
     let action = match request {
         DirectoryRequest { batch_id: Some(batch), source_path: None, remote_directory: None, expected_account_id: None, .. } =>
             json!({"phase":"status","projectId":project,"batchId":batch}),
@@ -434,9 +431,6 @@ fn run(
                 guard()?;
                 let server = backend.engine.server()?;
                 if let Some(turn) = server.owned_turn(thread) {
-                    if !backend.wechat_binding.desktop_turn(thread, &turn.id) {
-                        return Err("网盘直接上传请在桌面会话中执行。".into());
-                    }
                     let current = || {
                         guard()?;
                         if server.owned_turn(thread).is_none_or(|active| active.id != turn.id) {

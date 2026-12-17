@@ -9,10 +9,6 @@ mod research_material;
 mod conversations;
 mod file_identity;
 mod media;
-#[cfg(target_os = "macos")]
-mod mobile_control;
-#[cfg(target_os = "macos")]
-mod mobile_ui;
 mod model_choice;
 mod native_commands;
 mod native_window;
@@ -31,21 +27,6 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_none() {
         return candidate::launch(None);
-    }
-    #[cfg(target_os = "macos")]
-    if args.next_if(|arg| arg == "--wechat-import-background").is_some() {
-        if args.next().is_some() {
-            return Err("微信分享后台启动参数无效".into());
-        }
-        return candidate::launch_wechat_background();
-    }
-    #[cfg(target_os = "macos")]
-    if args.next_if(|arg| arg == "--mobile-ui-reader").is_some() {
-        return mobile_ui::command(args);
-    }
-    #[cfg(target_os = "macos")]
-    if args.next_if(|arg| arg == "--mobile-control").is_some() {
-        return mobile_control::command(args);
     }
     if args.next_if(|arg| arg == "--check-bundle").is_some() {
         let profile = args.next().map(PathBuf::from).ok_or("用法：--check-bundle <独立试验配置目录>")?;
@@ -69,12 +50,6 @@ fn run() -> Result<(), Box<dyn Error>> {
     if args.next_if(|arg| arg == "--prepare-visual-previews").is_some() {
         return visual_previews::command(args);
     }
-    if args.next_if(|arg| arg == "--assemble-video").is_some() {
-        return media::video::assemble_command(args);
-    }
-    if args.next_if(|arg| arg == "--render-handdraw").is_some() {
-        return media::video::handdraw::render_command(args);
-    }
     if args.next_if(|arg| arg == "--mcp-baidu-netdisk").is_some() {
         return backend::netdisk_mcp_bridge::command(args);
     }
@@ -82,7 +57,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         return backend::netdisk_upload_cli::command(args);
     }
     Err(
-        "请选择 --native、--check-window、--check-codex、--compose-screen、--prepare-visual-previews、--assemble-video、--render-handdraw、--mcp-baidu-netdisk 或 --netdisk-upload".into(),
+        "请选择 --native、--check-window、--check-codex、--compose-screen、--prepare-visual-previews、--mcp-baidu-netdisk 或 --netdisk-upload".into(),
     )
 }
 

@@ -3,13 +3,9 @@ import { constants } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stageWechatShare } from './stage-wechat-share.mjs';
 import { stageWechatRuntime } from './stage-wechat-runtime.mjs';
-import { stageBrowserAutomation } from './stage-browser-automation.mjs';
 import { stageYouTubeRuntime } from './stage-youtube-runtime.mjs';
 import { stageLegacyEcho } from './stage-legacy-echo.mjs';
-import { stageControlledVideo } from './stage-controlled-video.mjs';
-import { verifyComputerUseRuntime } from '../../scripts/prepare-computer-use-runtime.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const desktop = path.join(root, 'apps/desktop-rust');
@@ -44,14 +40,7 @@ const sourceModified = execFileSync('git', ['status', '--porcelain', '--untracke
   'apps/desktop-rust', 'web/src', 'web/index.html', 'web/vite.config.ts', 'vendor/codex/manifest.json', 'web/public/branding',
   'resources/product-workspace/skills',
   'resources/agent-skills', 'scripts/workbench-notes.mjs', 'scripts/workbench-publish.mjs',
-  'resources/mobile-douyin', 'apps/wechat-share',
-  'packages/core/src/vendor/wechat', 'scripts/prepare-browser-automation-runtime.mjs',
-  'packages/core/src/browser-automation-service.ts', 'packages/core/src/browser-automation-runtime.ts',
-  'packages/core/src/browser-automation-transport.ts', 'packages/core/src/browser-automation-types.ts',
   'resources/echo-hook-sources', 'packages/core/src/echo-hook-package.ts', 'packages/core/src/echo-hook-runner.py',
-  'scripts/video', 'vendor/video', 'tools/material-video', 'scripts/prepare-video-runtime.mjs',
-  'packages/core/src/video-*.ts',
-  'scripts/prepare-wechat-chat-share.mjs',
   'packages/core/src/social-research/youtube-runtime-pins.json'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
 const version = `v${config.version} (${sourceCommit})`;
 const engine = JSON.parse(await readFile(await bundledFile(`vendor/codex/${target}/codex-package.json`), 'utf8'));
@@ -69,8 +58,7 @@ const video = await readFile(videoMarker, 'utf8').then(JSON.parse, error => {
 const availableVideo = video?.available === true && video.target === target;
 const binary = name => `bin/${name}${mac ? '' : '.exe'}`;
 const videoFiles = [
-  binary('ffmpeg'), binary('ffprobe'), 'vendor/video/fonts/NotoSansSC-Regular.ttf',
-  ...['ip-hand', 'ip-anchor', 'identity', 'style'].map(name => `tools/handdraw-production/assets/${name}.png`),
+  binary('ffmpeg'), binary('ffprobe'),
 ];
 const candidate = { version, target, sourceModified, codex: codex.version, video: availableVideo, signing: mac ? 'ad-hoc' : 'unsigned' };
 
@@ -236,45 +224,24 @@ try {
     await copy(path.join(root, 'vendor/codex', name), path.join(resources, 'vendor/codex', name));
   }
   candidate.wechatRuntime = await stageWechatRuntime(resources, target);
-  candidate.browserAutomation = await stageBrowserAutomation(root, resources);
-  const cuaCandidates = [
-    path.join(sourceRoot, 'computer-use', target),
-    path.join(root, 'vendor/computer-use/0.37.0/prepared/computer-use', target),
-  ];
-  for (const cuaSource of cuaCandidates) {
-    const stat = await lstat(cuaSource).catch(() => null);
-    if (!stat?.isDirectory()) continue;
-    const cuaManifest = await verifyComputerUseRuntime(cuaSource, target);
-    const cuaDest = path.join(resources, 'computer-use', target);
-    await copyTree(cuaSource, cuaDest);
-    if (mac) {
-      execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--timestamp=none', path.join(cuaDest, 'bin/cua-driver')], { stdio: 'inherit' });
-    }
-    candidate.computerUse = { version: cuaManifest.version, target };
-    break;
-  }
   await copyTree(path.join(root, 'resources/echo-hook-sources'), path.join(resources, 'echo/hook-sources'));
-  if (mac) {
-    candidate.mobileDouyin = true;
-    if (production) {
-      await stageLegacyEcho(mediaRoot, resources);
-      candidate.wechatShare = await stageWechatShare({
-        sourceRoot: root, work: path.join(stage, 'wechat-share-work'), bundle,
-        bundleId: bundleIdentifier, revision: sourceCommit,
-      });
-    }
+  if (mac && production) {
+    await stageLegacyEcho(mediaRoot, resources);
   }
-  if (availableVideo && mac && production) {
-    candidate.videoRenderer = await stageControlledVideo(root, resources, mediaRoot);
-  } else if (availableVideo) {
+  if (availableVideo) {
     const included = {};
     for (const name of videoFiles) {
-      if (!/^[a-f0-9]{64}$/.test(video.files?.[name] ?? '')) throw new Error(`视频资源清单缺项：${name}`);
+      if (!/^[a-f0-9]{64}$/.test(video.files?.[name] ?? '')) throw new Error(`媒体工具清单缺项：${name}`);
       await copy(await bundledFile(name, mediaRoot), path.join(resources, name));
       included[name] = video.files[name];
     }
-    await copy(await bundledFile(`${videoFiles[2]}.OFL.txt`, mediaRoot), path.join(resources, `${videoFiles[2]}.OFL.txt`));
-    await mkdir(path.join(resources, 'video'));
+    await mkdir(path.join(resources, 'video'), { recursive: true });
+    for (const license of ['video/ffmpeg-LICENSE.txt', 'video/ffprobe-LICENSE.txt']) {
+      const src = path.join(mediaRoot, license);
+      if ((await lstat(src).catch(() => null))?.isFile()) {
+        await copy(src, path.join(resources, license));
+      }
+    }
     const marker = JSON.stringify({ ...video, files: included }, null, 2);
     await writeFile(path.join(resources, 'video/runtime-manifest.json'), marker, { flag: 'wx' });
   }

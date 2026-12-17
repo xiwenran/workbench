@@ -16,21 +16,24 @@ import { KnowledgeSettings } from "../KnowledgeSettings.js";
 import { ConversationDataSettings } from "../ConversationDataSettings.js";
 import { GitHubRepositoryPanel } from "../GitHubRepositoryPanel.js";
 import { LarkConnectionPanel } from "../LarkConnectionPanel.js";
-import { WechatSettings } from "../WechatSettings.js";
 import { RongjingSettings } from "../RongjingSettings.js";
 import { ZhifaSettings } from "../ZhifaSettings.js";
 import { XiaohongshuProductSettings } from "../XiaohongshuProductSettings.js";
 import { conversationApi } from "../../lib/conversation-api.js";
 import { SettingsNavIcon } from "../SettingsNavIcon.js";
-import { ComputerUseSettings } from "../ComputerUseSettings.js";
-import { BrowserAutomationSettings } from "../BrowserAutomationSettings.js";
 import { AgentGuideSettings } from "../AgentGuideSettings.js";
 import { SettingsCard, SettingsSwitch } from "../SettingsKit.js";
 import { ZhifaBackupPanel } from "../ZhifaBackupPanel.js";
 import type { PublishingConversationProps } from '../PublishingConversation.js';
 
 /** 设置页中列的三个分区：「项目管理」是本模块专属的虚拟分区；「AI 服务」合并了 llm + image 两个 SettingsSection */
-type SettingsNavSection = "project" | "sidebar" | "workspace" | "ai" | "presets" | "knowledge" | "github" | "lark" | "data" | "connections" | "wechat" | "rongjing" | "zhifa" | "publishing" | "products" | "computer" | "browser" | "agent" | "about";
+type SettingsNavSection = "project" | "sidebar" | "workspace" | "ai" | "presets" | "knowledge" | "github" | "lark" | "data" | "connections" | "rongjing" | "zhifa" | "publishing" | "publish-feishu" | "products" | "agent" | "about";
+
+const PUBLISH_SERVER_NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
+  { id: "publishing", name: "蚁小二与账号", desc: "连接凭据与账号授权映射" },
+  { id: "publish-feishu", name: "飞书发布表格", desc: "飞书应用与排期数据表" },
+  { id: "zhifa", name: "排期与主机", desc: "发布主机开关与扫描间隔" },
+];
 
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "ai", name: "账号与额度", desc: "模型、额度与外观" },
@@ -40,10 +43,7 @@ const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
   { id: "knowledge", name: "知识库", desc: "连接、授权与规则来源" },
   { id: "publishing", name: "发布账号", desc: "蚁小二账号与商品店铺" },
   { id: "connections", name: "外部连接", desc: "GitHub、飞书、网盘、蚁小二" },
-  { id: "wechat", name: "微信", desc: "绑定与会话" },
   { id: "rongjing", name: "合成与排期", desc: "合成默认值、模板与扫描间隔" },
-  { id: "computer", name: "电脑操作", desc: "允许 AI 操作本机应用" },
-  { id: "browser", name: "浏览器操作", desc: "连接 Chrome 中选定的网页" },
   { id: "agent", name: "Agent 接入", desc: "外部 AI 指引与内置能力" },
   { id: "about", name: "关于工作台", desc: "名称、保存位置与版本" },
 ];
@@ -119,7 +119,8 @@ export function SettingsModule(props: {
   // 中列选中的分区：默认停在「项目管理」，避免项目选择又跑回页顶。
   // 只有外部显式跳转（如「去配置 AI 连接」按钮改了 props.activeSection）才跟着切换，
   // 组件挂载时的初始 activeSection 不覆盖默认的「项目管理」。
-  const [navSection, setNavSection] = useState<SettingsNavSection>(props.preparationRequest ? "workspace" : props.initialIntegration ?? (props.initialKnowledge ? "knowledge" : props.bootstrap?.managedCodex && props.activeSection === "llm" ? "ai" : "project"));
+  const publishServerMode = props.bootstrap?.publishServerMode === true;
+  const [navSection, setNavSection] = useState<SettingsNavSection>(publishServerMode ? (props.initialIntegration === "zhifa" ? "zhifa" : "publishing") : (props.preparationRequest ? "workspace" : props.initialIntegration ?? (props.initialKnowledge ? "knowledge" : props.bootstrap?.managedCodex && props.activeSection === "llm" ? "ai" : "project")));
   const [guideOpen, setGuideOpen] = useState(false);
   const [publishingTab, setPublishingTab] = useState(props.initialIntegration === "products" ? "shop" : "accounts");
   const [connectionTab, setConnectionTab] = useState("github");
@@ -129,7 +130,7 @@ export function SettingsModule(props: {
   const [directoryError, setDirectoryError] = useState("");
   const [rongjingCacheRevision, setRongjingCacheRevision] = useState(0);
   useEffect(() => {
-    if (navSection !== "project") return;
+    if (publishServerMode || navSection !== "project") return;
     let active = true;
     void Promise.all([conversationApi.list(undefined, undefined, false, { archived: false }), conversationApi.preferences()])
       .then(([recent, preferences]) => {
@@ -169,9 +170,10 @@ export function SettingsModule(props: {
   const draftLlmReady = managed ? props.accountStatus?.state === "ready" && !props.accountDisconnected && validPreference(props.accountStatus ?? null) : providerReady(props.settingsDraft.providers[0] ?? null);
   const draftImageReady = managed ? props.accountStatus?.state === "ready" && !props.accountDisconnected && props.accountStatus.imageGeneration === "available" : imageProviderReady(props.selectedImageProvider);
 
-  const shownSection = MERGED_INTO[navSection] ?? navSection;
-  const shownGroup = SECTION_GROUPS[shownSection] ?? [shownSection];
-  const activeItem = NAV_ITEMS.find((item) => item.id === shownSection) ?? NAV_ITEMS[0]!;
+  const visibleNavItems = publishServerMode ? PUBLISH_SERVER_NAV_ITEMS : NAV_ITEMS;
+  const shownSection = publishServerMode ? (visibleNavItems.some(item => item.id === navSection) ? navSection : "publishing") : (MERGED_INTO[navSection] ?? navSection);
+  const shownGroup = publishServerMode ? [shownSection] : (SECTION_GROUPS[shownSection] ?? [shownSection]);
+  const activeItem = visibleNavItems.find((item) => item.id === shownSection) ?? visibleNavItems[0]!;
 
   function navItemDesc(id: SettingsNavSection, fallback: string): string {
     if (id === "project") return currentProjectName || "未选择项目";
@@ -220,16 +222,16 @@ section === "project" ? (
             </SettingsCard>
           ) : section === "publishing" ? (
             <div className="settings-page-stack">
-              <div className="studio-settings-tabs" role="tablist" aria-label="发布账号设置">{[["accounts", "蚁小二账号"], ["connection", "连接设置"], ["shop", "商品店铺"], ["feishu", "商品资料"]].map(([value, label]) => <button type="button" role="tab" key={value} aria-selected={publishingTab === value} className={publishingTab === value ? "is-active" : ""} onClick={() => setPublishingTab(value!)}>{label}</button>)}</div>
+              <div className="studio-settings-tabs" role="tablist" aria-label="发布账号设置">{(publishServerMode ? [["accounts", "蚁小二账号"], ["connection", "连接设置"]] : [["accounts", "蚁小二账号"], ["connection", "连接设置"], ["shop", "商品店铺"], ["feishu", "商品资料"]]).map(([value, label]) => <button type="button" role="tab" key={value} aria-selected={publishingTab === value} className={publishingTab === value ? "is-active" : ""} onClick={() => setPublishingTab(value!)}>{label}</button>)}</div>
               <div hidden={publishingTab !== "accounts"}><ZhifaSettings projectId={integrationProjectId || null} part="accounts" /></div>
               <div hidden={publishingTab !== "connection"}><ZhifaSettings projectId={integrationProjectId || null} part="yixiaoer" /></div>
-              <div hidden={publishingTab !== "shop"}><XiaohongshuProductSettings part="shop" /></div>
-              <div hidden={publishingTab !== "feishu"}><XiaohongshuProductSettings part="feishu" /></div>
+              {!publishServerMode && <div hidden={publishingTab !== "shop"}><XiaohongshuProductSettings part="shop" /></div>}
+              {!publishServerMode && <div hidden={publishingTab !== "feishu"}><XiaohongshuProductSettings part="feishu" /></div>}
             </div>
+          ) : section === "publish-feishu" ? (
+            <ZhifaSettings projectId={integrationProjectId || null} part="feishu" />
           ) : section === "zhifa" ? (
             <ZhifaSettings projectId={integrationProjectId || null} part="schedule" />
-          ) : section === "wechat" ? (
-            <WechatSettings />
           ) : section === "knowledge" ? (
             <KnowledgeSettings />
           ) : section === "data" ? (
@@ -255,10 +257,6 @@ section === "project" ? (
                 
               </aside>, document.body)}
             </div>
-          ) : section === "computer" ? (
-            <ComputerUseSettings />
-          ) : section === "browser" ? (
-            <BrowserAutomationSettings />
           ) : section === "agent" ? (
             <AgentGuideSettings />
           ) : section === "github" ? (
@@ -388,7 +386,7 @@ section === "project" ? (
     <div className="studio-settings-shell">
       {/* 中列：设置分区列表，样式对齐内容做图页左列工具项 */}
       <nav className="studio-settings-nav">
-        {NAV_ITEMS.filter(item => item.id !== "sidebar" || sidebar).map((item) => {
+        {visibleNavItems.filter(item => item.id !== "sidebar" || sidebar).map((item) => {
           const active = shownSection === item.id;
           const desc = navItemDesc(item.id, item.desc);
           return (
@@ -399,7 +397,7 @@ section === "project" ? (
               aria-current={active ? "page" : undefined}
               onClick={() => handleNavSelect(item.id)}
             >
-              <SettingsNavIcon kind={(item.id === 'publishing' ? 'zhifa' : item.id === 'agent' ? 'skills' : item.id) as Exclude<SettingsNavSection, "github" | "lark" | "publishing" | "agent">} />
+              <SettingsNavIcon kind={(item.id === 'publishing' || item.id === 'publish-feishu' ? 'zhifa' : item.id === 'agent' ? 'skills' : item.id) as Exclude<SettingsNavSection, "github" | "lark" | "publishing" | "publish-feishu" | "agent">} />
               <span className="studio-settings-nav__text">
                 <span className="studio-settings-nav__name">{item.name}</span>
                 <span className="studio-settings-nav__desc">{desc}</span>

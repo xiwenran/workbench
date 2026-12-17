@@ -126,3 +126,32 @@ test('发布账号设置隐藏比特入口，打开设置不请求既有比特�
     hook.deregister();
   }
 });
+
+test("无头发布模式设置仅显示发布相关三个分组，隐藏商品与桌面设置", async () => {
+  const hook = registerHooks({ load(url, context, next) { return url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : next(url, context); } });
+  const { window } = parseHTML('<html><body><div id="root"></div></body></html>');
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:", hostname: "localhost", port: "3722" } });
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const original = { get: workbenchApi.getZhifaSettings, accounts: workbenchApi.listZhifaAccounts };
+  const settings = await new IntegrationSettingsService(new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), "zhifa-publish-mode-")) })).read("zhifa");
+  workbenchApi.getZhifaSettings = async () => settings;
+  workbenchApi.listZhifaAccounts = async () => ({ accounts: [], authorization: { xiaohongshu: [], douyin: [] } });
+  const { SettingsModule } = await import("./SettingsModule.js");
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById('root')!);
+  const project = { id: 'publishing-fixed', name: '发布管理', path: '/publishing', status: 'active' };
+  const props = {
+    selectedProjectId: '', activeSection: 'workspace', workspaceDirectories: [], settingsDraft: EMPTY_SETTINGS,
+    bootstrap: { publishServerMode: true, hostLabel: 'cloud-oracle', managedCodex: false, settings: EMPTY_SETTINGS, projects: [project], businessWorkspaces: { publishing: project }, tasks: [], groups: [] }
+  } as unknown as React.ComponentProps<typeof SettingsModule>;
+  try {
+    await act(async () => root.render(<SettingsModule {...props} />));
+    assert.deepEqual([...document.querySelectorAll('.studio-settings-nav__name')].map(item => item.textContent), ['蚁小二与账号', '飞书发布表格', '排期与主机']);
+    assert.deepEqual([...document.querySelectorAll('[aria-label="发布账号设置"] [role="tab"]')].map(item => item.textContent), ['蚁小二账号', '连接设置']);
+  } finally {
+    await act(async () => root.unmount());
+    workbenchApi.getZhifaSettings = original.get; workbenchApi.listZhifaAccounts = original.accounts;
+    hook.deregister();
+  }
+});

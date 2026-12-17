@@ -14,6 +14,8 @@ import type { SkillRunProgress, WorkbenchSkill } from "@core/skill-types.js";
 
 export interface BootstrapState {
   managedCodex?: boolean;
+  publishServerMode?: boolean;
+  hostLabel?: string;
   imageCapability?: "unverified" | "supported" | "unsupported";
   settings: AppSettings;
   environment: EnvironmentSnapshot;

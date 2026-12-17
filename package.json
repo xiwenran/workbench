@@ -7,34 +7,16 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "server",
     "web"
   ],
   "scripts": {
     "test": "node scripts/test.mjs",
     "check": "tsc -p tsconfig.json --noEmit",
-    "dev:server": "NODE_USE_ENV_PROXY=1 node --import tsx server/src/index.ts",
-    "start:server": "NO_OPEN=0 node --import tsx server/src/index.ts",
     "dev:web": "npm run dev --workspace=web",
     "build:web": "npm run build --workspace=web",
-    "start": "npm run start:app",
-    "start:app": "node scripts/start-app.mjs",
-    "check:desktop": "tsc -p apps/desktop/tsconfig.json --noEmit",
-    "test:desktop": "node --import tsx --test apps/desktop/tests/*.test.ts && node --test scripts/package-desktop.test.mjs",
-    "build:desktop": "npm run build:web && node scripts/build-desktop.mjs",
-    "dev:desktop": "electron apps/desktop/dist/package",
-    "package:desktop:mac": "npm run build:desktop && node scripts/package-desktop.mjs darwin",
-    "package:desktop:win": "npm run build:web && node scripts/build-desktop.mjs win32 x64 && node scripts/package-desktop.mjs win32 x64",
-    "package:desktop:production:mac": "npm run build:web && node scripts/build-desktop.mjs --channel=production && node scripts/package-desktop.mjs darwin --channel=production",
-    "package:desktop:production:win": "npm run build:web && node scripts/build-desktop.mjs win32 x64 --channel=production && node scripts/package-desktop.mjs win32 x64 --channel=production",
     "package:desktop:win:installer": "node apps/desktop-rust/build-windows-installer.mjs",
-    "share:desktop": "node scripts/share-desktop.mjs",
-    "release:desktop": "node scripts/release-desktop.mjs",
     "prepare:codex:mac": "node scripts/prepare-codex-runtime.mjs darwin arm64",
-    "prepare:codex:win": "node scripts/prepare-codex-runtime.mjs win32 x64",
-    "build:desktop:protected": "node scripts/build-desktop.mjs --protected",
-    "package:desktop:protected": "node scripts/package-desktop.mjs --protected",
-    "check:desktop:protected": "node scripts/check-protected.mjs"
+    "prepare:codex:win": "node scripts/prepare-codex-runtime.mjs win32 x64"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

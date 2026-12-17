@@ -184,11 +184,6 @@ fn read_installed_state(app_data: &Path) -> Option<InstalledOverlay> {
 
 fn blocking_tasks(backend: &Backend) -> Vec<String> {
     let mut tasks = Vec::new();
-    if let Ok(guard) = backend.video_tasks.lock() {
-        if !guard.is_empty() {
-            tasks.push(format!("视频渲染任务（{} 项）", guard.len()));
-        }
-    }
     if let Ok(guard) = backend.product_upload_targets.lock() {
         if !guard.is_empty() {
             tasks.push(format!("商品/网盘上传任务（{} 项）", guard.len()));

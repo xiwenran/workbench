@@ -218,7 +218,7 @@ fn independent_staging(
 
 #[cfg(target_os = "macos")]
 fn recycle_plan(plan: &Plan, app_data: &Path) -> Result<Value, Box<dyn Error>> {
-    use crate::backend::mobile_douyin::cleanup::{file_reference, resolved_path, system_recycle};
+    use crate::backend::fs_cleanup::{file_reference, resolved_path, system_recycle};
     use crate::file_identity::rename_relative_noclobber;
     use cap_std::fs::{DirBuilder, DirBuilderExt};
 

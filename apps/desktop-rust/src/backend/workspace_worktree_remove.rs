@@ -358,7 +358,7 @@ fn recovery_root(anchor: &Path) -> Result<(Dir, PathBuf), Box<dyn Error>> {
 
 #[cfg(target_os = "macos")]
 fn recycle(path: &Path, identity: &Identity) -> Result<String, Box<dyn Error>> {
-    use crate::backend::mobile_douyin::cleanup::{
+    use crate::backend::fs_cleanup::{
         recycle_reference, resolved_path, system_recycle,
     };
     objc2::rc::autoreleasepool(|_| {

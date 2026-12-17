@@ -624,7 +624,7 @@ pub(super) fn execute(
             let music_root=ensure_directory(&backend.engine.app_data,"rongjing")?;
             let track=music::read(&music_root,&id)?;
             let (root,name)=track.location();
-            return super::videos::scoped_media(root,name,track.mime,preview_range);
+            return super::media_stream::scoped_media(root,name,track.mime,preview_range);
         }
         Action::ExportBackup => {
             let _guard=backend.rongjing.registration.lock().map_err(|_|"融景模板当前不可用")?;
@@ -634,7 +634,7 @@ pub(super) fn execute(
         }
         Action::BackupContent(id) => {
             let file=backup::open_download(&root,&id)?;
-            let mut content=super::videos::open_media(file,"application/zip",preview_range)?;
+            let mut content=super::media_stream::open_media(file,"application/zip",preview_range)?;
             let disposition=format!("attachment; filename=\"tuyan-rongjing-{id}.zip\"").parse()
                 .map_err(|_|"备份归档编号无效")?;
             content.headers_mut().insert(header::CONTENT_DISPOSITION,disposition);
@@ -965,7 +965,7 @@ pub(super) fn execute(
             let visuals=root.join("visuals");
             if result["kind"]=="video" && file.extension().and_then(|ext|ext.to_str()).is_some_and(|ext|ext.eq_ignore_ascii_case("mp4")) {
                 let path=file.strip_prefix(&visuals).map_err(|_|"翻页视频不属于当前成品目录")?;
-                return super::videos::scoped_mp4(&visuals,&path.to_string_lossy().replace('\\',"/"),preview_range);
+                return super::media_stream::scoped_mp4(&visuals,&path.to_string_lossy().replace('\\',"/"),preview_range);
             }
             return image_response(file, &visuals);
         }
@@ -1107,8 +1107,57 @@ fn template_from_info(root: &Path, key: &str, info: Value) -> Result<Template, S
     })
 }
 
+fn read_template_for_trash(dir: &Dir, name: &str, limit: u64) -> Result<(crate::file_identity::Identity, Vec<u8>), String> {
+    use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+    use cap_std::fs::OpenOptions;
+    use std::io::Read;
+
+    let open_regular = || -> Result<std::fs::File, String> {
+        let mut options = OpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        let file = dir
+            .open_with(name, &options)
+            .map_err(|err| match err.kind() {
+                ErrorKind::NotFound => "模板不存在或已被移除".to_owned(),
+                ErrorKind::PermissionDenied => "模板文件无读取权限".to_owned(),
+                _ => format!("模板文件无法读取：{err}"),
+            })?
+            .into_std();
+        let meta = file.metadata().map_err(|_| "模板文件状态无法核对")?;
+        let id = identify(&file).map_err(|_| "模板身份无法核对")?;
+        if !meta.is_file() || id.links == 0 || !(1..=limit).contains(&meta.len()) {
+            return Err("模板记录格式或大小无效".into());
+        }
+        Ok(file)
+    };
+
+    let file = open_regular()?;
+    let initial = file.metadata().map_err(|_| "模板文件状态无法核对")?;
+    let identity = identify(&file).map_err(|_| "模板身份无法核对")?;
+    let mut bytes = Vec::with_capacity(initial.len() as usize);
+    (&file)
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| format!("模板文件读取失败：{err}"))?;
+    let after = file.metadata().map_err(|_| "模板文件状态无法核对")?;
+    let current = open_regular()?;
+    if bytes.len() as u64 != initial.len()
+        || after.len() != initial.len()
+        || initial.modified().ok() != after.modified().ok()
+        || identify(&current).ok().as_ref() != Some(&identity)
+    {
+        return Err("模板文件在读取时发生变化".into());
+    }
+    Ok((identity, bytes))
+}
+
 fn trash_template(state: &State, root: &Path, key: &str, input: &Value) -> Result<(), String> {
-    use super::products::{ambient, child, directory_current, ensure_dir, metadata, read_limited};
+    use super::products::{ambient, child, directory_current, ensure_dir};
 
     if input["confirm"] != true || input["expectedKey"] != key {
         return Err("请确认要移除的单个模板".into());
@@ -1126,19 +1175,14 @@ fn trash_template(state: &State, root: &Path, key: &str, input: &Value) -> Resul
     let source_path = root.join("templates");
     directory_current(&source_path, &source)?;
     let limit = MAX_TEMPLATE_RECORD as u64;
-    let record = |dir: &Dir| -> Result<_, String> {
-        let file = metadata(dir, &name, limit)?;
-        let identity = identify(&file).map_err(|_| "模板身份无法核对")?;
-        Ok((identity, read_limited(dir, &name, limit)?))
-    };
+    let record = |dir: &Dir| read_template_for_trash(dir, &name, limit);
     let expected = record(&source)?;
-    let info: Value = serde_json::from_slice(&expected.1).map_err(|_| "模板记录损坏")?;
-    let saved = template_from_info(root, key, info)?;
-    if input
-        .get("expectedRevision")
-        .is_some_and(|revision| revision != &saved.revision())
-    {
-        return Err("模板已更新，请重新打开后再移除".into());
+    if let Some(expected_revision) = input.get("expectedRevision") {
+        let info: Value = serde_json::from_slice(&expected.1).map_err(|_| "模板记录损坏")?;
+        let saved = template_from_info(root, key, info)?;
+        if expected_revision != &saved.revision() {
+            return Err("模板已更新，请重新打开后再移除".into());
+        }
     }
 
     let jobs = state.jobs.lock().map_err(|_| "任务状态不可用")?;
@@ -1149,7 +1193,7 @@ fn trash_template(state: &State, root: &Path, key: &str, input: &Value) -> Resul
         for selected in &task.template_keys {
             let same_file = || -> Option<_> {
                 let name = template_filename(selected).ok()?;
-                identify(&metadata(&source, &name, limit).ok()?).ok()
+                read_template_for_trash(&source, &name, limit).ok().map(|(id, _)| id)
             };
             if selected == key || same_file().as_ref() == Some(&expected.0) {
                 return Err("模板正在用于导出，请等待任务结束后再移除".into());
@@ -1243,7 +1287,28 @@ fn rongjing_template_trash_moves_one_confirmed_record_and_preserves_background()
         .unwrap()
         .path();
     assert_eq!(fs::read_to_string(trash.join(filename)).unwrap(), original);
-    assert!(trash_template(&state, &root, key, &input).is_err());
+    let duplicate_err = trash_template(&state, &root, key, &input).unwrap_err();
+    assert!(
+        duplicate_err.contains("模板不存在"),
+        "重复移除应提示模板不存在，实际：{duplicate_err}"
+    );
+    assert!(!duplicate_err.contains("商品资料"));
+
+    // 缺少背景图且未传 expectedRevision 的损坏模板也允许被移入回收区
+    let broken_key = "缺背景坏模板";
+    fs::write(
+        directory.join(format!("{broken_key}.json")),
+        serde_json::to_vec(&json!({"name":broken_key,"category":"测试","template_type":"screen","background_path":"/nonexistent/bg.png","screen_points":[[0,0],[1,0],[1,1],[0,1]]})).unwrap(),
+    )
+    .unwrap();
+    trash_template(
+        &state,
+        &root,
+        broken_key,
+        &json!({"confirm":true,"expectedKey":broken_key}),
+    )
+    .unwrap();
+    assert!(!directory.join(format!("{broken_key}.json")).exists());
 }
 
 fn uploaded_background(root: &Path, id: &str) -> Result<(PathBuf, PathBuf), String> {
@@ -1408,7 +1473,7 @@ fn media_preview_response(bytes: Vec<u8>, mime:&'static str, range: Option<&str>
     let size = bytes.len();
     let (status, body, content_range) = match range {
         None => (StatusCode::OK, bytes, None),
-        Some(value) => match super::videos::byte_range(value, size as u64) {
+        Some(value) => match super::media_stream::byte_range(value, size as u64) {
             Ok((start, end)) => (
                 StatusCode::PARTIAL_CONTENT,
                 bytes.slice(start as usize..=end as usize),

@@ -55,17 +55,20 @@ if [[ ! -f "$REPO_ROOT/web/dist/index.html" ]]; then
 fi
 
 if (( WEB_ONLY )); then
-  echo "=== 仅同步最新前端产物 web/dist 至 $TARGET（约 3 秒） ==="
-  (cd "$REPO_ROOT/web/dist" && COPYFILE_DISABLE=1 tar -czf - .) | ssh "${SSH_OPTS[@]}" "$TARGET" \
+  echo "=== 仅同步精简发布端前端产物 web/dist 至 $TARGET（约 3 MB） ==="
+  (cd "$REPO_ROOT/web/dist" && COPYFILE_DISABLE=1 tar -czf - --exclude='./workflow-previews' --exclude='./visual-ui' --exclude='./animation-effects' .) | ssh "${SSH_OPTS[@]}" "$TARGET" \
     'set -euo pipefail; U="$(id -un)"; G="$(id -gn)"; sudo install -d -o "$U" -g "$G" /opt/workbench-publish/web-dist; find /opt/workbench-publish/web-dist -mindepth 1 -delete; tar -xzf - -C /opt/workbench-publish/web-dist; sudo chmod -R a+rX /opt/workbench-publish/web-dist'
   echo "前端更新完成，请在浏览器按 Command+R 刷新。"
   exit 0
 fi
 
-echo "=== [1/2] 打包并传输最新源码与前端产物至 $TARGET ==="
+echo "=== [1/2] 打包并传输最新源码与精简发布前端产物至 $TARGET ==="
 (
   cd "$REPO_ROOT"
   COPYFILE_DISABLE=1 tar -czf - \
+    --exclude='web/dist/workflow-previews' \
+    --exclude='web/dist/visual-ui' \
+    --exclude='web/dist/animation-effects' \
     apps/desktop-rust/Cargo.toml \
     apps/desktop-rust/Cargo.lock \
     apps/desktop-rust/build.rs \

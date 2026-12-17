@@ -387,35 +387,6 @@ pub async fn workbench_workspace_git_action(
 }
 
 #[tauri::command]
-pub async fn workbench_configure_wechat_receiver(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-    enabled: bool,
-) -> Result<Option<Value>, String> {
-    verify_origin(&window, &origin)?;
-    if !cfg!(target_os = "macos") {
-        return Err("微信系统分享接收适用于 macOS".into());
-    }
-    if enabled {
-        let decision = rfd::AsyncMessageDialog::new()
-            .set_parent(&window)
-            .set_title("开启微信聊天接收")
-            .set_description("之后主动从微信分享的聊天文件将保存到工作台接收目录。分析功能接入后，这些文件会交给内置 Codex 分析，并使用相应额度。")
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show()
-            .await;
-        if decision != rfd::MessageDialogResult::Yes {
-            return Ok(None);
-        }
-    }
-    let action = host.lock().map_err(|_| "工作台服务暂不可用")?
-        .as_ref().ok_or("工作台服务已停止")?.wechat_receiver_action(enabled);
-    tauri::async_runtime::spawn_blocking(action).await
-        .map_err(|_| "微信接收设置未保存")?.map(Some)
-}
-
-#[tauri::command]
 pub async fn workbench_restore_github_backup(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,
@@ -939,31 +910,6 @@ pub async fn workbench_register_knowledge(
 }
 
 #[tauri::command]
-pub async fn workbench_pick_mobile_note(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-    project: String,
-    directory:bool,
-)->Result<Option<Value>,String>{
-    verify_origin(&window,&origin)?;
-    if !cfg!(target_os="macos"){return Err("抖音草稿适用于 macOS。".into());}
-    if !crate::conversations::is_thread_id(&project){return Err("原手机工作区编号无效".into());}
-    let picker=rfd::AsyncFileDialog::new().set_parent(&window);
-    let selected=if directory{
-        picker.set_title("选择从 0 编号的独立抖音套图目录").pick_folder().await.map(|folder|vec![folder])
-    }else{
-        picker.set_title("选择抖音草稿图片").add_filter("图片",&["png","jpg","jpeg"]).pick_files().await
-    };
-    let Some(files)=selected else{return Ok(None);};
-    verify_origin(&window,&origin)?;
-    let paths=files.iter().map(|file|file.path().to_owned()).collect();
-    let run=host.lock().map_err(|_|"工作台服务暂不可用")?.as_ref()
-        .ok_or("工作台服务已停止")?.accept_mobile_note(project,paths,directory);
-    tauri::async_runtime::spawn_blocking(run).await.map_err(|_|"抖音草稿素材登记失败")?.map(Some)
-}
-
-#[tauri::command]
 pub(crate) async fn workbench_save_sketch(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,
@@ -1300,53 +1246,6 @@ fn verify_origin(window: &WebviewWindow, origin: &TrustedOrigin) -> Result<(), S
         return Err("当前窗口不能访问文件选择器".into());
     }
     Ok(())
-}
-
-#[tauri::command]
-pub async fn workbench_computer_use_status(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-) -> Result<Value, String> {
-    verify_origin(&window, &origin)?;
-    let action = {
-        let guard = host.lock().map_err(|_| "服务状态不可用")?;
-        let server = guard.as_ref().ok_or("工作台服务未就绪")?;
-        server.computer_use_status_action()
-    };
-    tauri::async_runtime::spawn_blocking(action)
-        .await
-        .map_err(|_| "无法读取电脑操作状态")?
-}
-
-#[tauri::command]
-pub async fn workbench_computer_use_set_enabled(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-    enabled: bool,
-) -> Result<Value, String> {
-    verify_origin(&window, &origin)?;
-    let action = {
-        let guard = host.lock().map_err(|_| "服务状态不可用")?;
-        let server = guard.as_ref().ok_or("工作台服务未就绪")?;
-        server.computer_use_set_enabled_action(enabled)
-    };
-    tauri::async_runtime::spawn_blocking(action)
-        .await
-        .map_err(|_| "无法更新电脑操作开关")?
-}
-
-#[tauri::command]
-pub async fn workbench_computer_use_open_permissions(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    kind: String,
-) -> Result<(), String> {
-    verify_origin(&window, &origin)?;
-    tauri::async_runtime::spawn_blocking(move || crate::backend::computer_use::open_permissions(&kind))
-        .await
-        .map_err(|_| "无法打开权限设置")?
 }
 
 #[tauri::command]

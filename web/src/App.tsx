@@ -38,9 +38,7 @@ import { useCodexAccount } from "./lib/use-codex-account.js";
 import { aiProviderApi } from './lib/ai-provider-client.js';
 import type { AiProvidersSnapshot } from '@core/ai-provider-types.js';
 import { validPreference } from "./lib/codex-account-api.js";
-import { WechatChatImportNotice } from './components/WechatChatImportNotice.js';
 import { CONTENT_CREATION_TOOLS } from "./components/modules/ContentCreationModule.js";
-import type { PublishPlatform } from "./components/modules/PublishToolsModule.js";
 import { ConversationModule } from "./components/modules/ConversationModule.js";
 import { NativeWorkflowModule, type WorkflowHistoryHandoff } from "./components/modules/NativeWorkflowModule.js";
 import "./animation-effects.css";
@@ -55,10 +53,7 @@ import { ModuleIcon } from "./components/ModuleIcon.js";
 const SettingsModule = lazy(() => import("./components/modules/SettingsModule.js").then(m => ({ default: m.SettingsModule })));
 const RongjingModule = lazy(() => import("./components/modules/RongjingModule.js").then(m => ({ default: m.RongjingModule })));
 const ZhifaModule = lazy(() => import("./components/modules/ZhifaModule.js").then(m => ({ default: m.ZhifaModule })));
-const ImportModule = lazy(() => import("./components/modules/ImportModule.js").then(m => ({ default: m.ImportModule })));
 const HistoryModule = lazy(() => import("./components/modules/HistoryModule.js").then(m => ({ default: m.HistoryModule })));
-const PublishToolsModule = lazy(() => import("./components/modules/PublishToolsModule.js").then(m => ({ default: m.PublishToolsModule })));
-const AiImageModule = lazy(() => import("./components/modules/AiImageModule.js").then(m => ({ default: m.AiImageModule })));
 const KnowledgeContentModule = lazy(() => import("./components/modules/KnowledgeContentModule.js").then(m => ({ default: m.KnowledgeContentModule })));
 const SkillsModule = lazy(() => import("./components/modules/SkillsModule.js").then(m => ({ default: m.SkillsModule })));
 const SocialResearchModule = lazy(() => import("./components/modules/SocialResearchModule.js").then(m => ({ default: m.SocialResearchModule })));
@@ -97,11 +92,8 @@ type AppModule =
   | "conversation"
   | "skills"
   | "knowledge"
-  | "ingest"             // 内容导入（补齐 P4-5 误删的入口）
-  | "content-creation"   // 内容做图（新）
-  | "history"            // 历史记录（新，P4-6 第二单）
-  | "ai-image"           // AI 出图
-  | "publish-tools";     // 发布（占位）
+  | "content-creation"   // 内容做图
+  | "history";           // 历史记录
 
 type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic" | "slides";
 
@@ -111,6 +103,7 @@ export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
   const [workspaceDirectories, setWorkspaceDirectories] = useState<WorkspaceDirectory[]>([]);
   const managedCodex = bootstrap?.managedCodex === true;
+  const publishServerMode = bootstrap?.publishServerMode === true;
   const codexAccount = useCodexAccount(managedCodex);
   const [aiProviders,setAiProviders]=useState<AiProvidersSnapshot|null>(null);
   const [aiProvidersDisconnected,setAiProvidersDisconnected]=useState(false);
@@ -268,7 +261,7 @@ export function App() {
       setVisualKind(nextTool);
     }
   }
-  const [publishPlatform, setPublishPlatform] = useState<PublishPlatform>("xiaohongshu");
+  // Publish platform removed (dead placeholder)
   const [visualProviderId, setVisualProviderId] = useState("");
   const [visualImagePath, setVisualImagePath] = useState("");
   const [visualImagePaths, setVisualImagePaths] = useState<string[]>([]);
@@ -540,7 +533,10 @@ export function App() {
         setLoading(true);
         const next = await refreshBootstrap();
         if (!active) return;
-        if (!next.settings.projectRoot) {
+        if (next.publishServerMode === true) {
+          setVisitedIntegrations(current => ({ ...current, zhifa: true }));
+          setActiveModule("zhifa");
+        } else if (!next.settings.projectRoot) {
           setActiveModule("settings");
         }
       } catch (cause) {
@@ -952,6 +948,102 @@ export function App() {
 
   // ── 渲染 ────────────────────────────────────────────────────────
 
+  if (publishServerMode) {
+    const publishTitle = bootstrap.hostLabel ? `发布主机 · ${bootstrap.hostLabel}` : "发布主机";
+    return (
+      <div className="app-shell-v2">
+        <nav className="nav-rail" aria-label="发布主机导航">
+          <div className="nav-rail__toolbar"><strong>{publishTitle}</strong></div>
+          <div className="nav-rail__groups">
+            <p className="nav-rail__section-label">云端发布</p>
+            <div className="nav-rail__group">
+              <button
+                type="button"
+                className={`nav-rail__group-btn${activeModule === "zhifa" ? " is-active" : ""}`}
+                onClick={() => openIntegration("zhifa")}
+              >
+                <ModuleIcon kind="clock" />
+                <span className="nav-rail__group-label">{SIDEBAR_MODULES.zhifa}</span>
+              </button>
+            </div>
+          </div>
+          <div className="nav-rail__footer">
+            <button
+              type="button"
+              className={`nav-rail__group-btn nav-rail__settings-btn${activeModule === "settings" ? " is-active" : ""}`}
+              onClick={() => { setIntegrationSettingsRequested("publishing"); setActiveModule("settings"); }}
+              title="发布设置"
+            >
+              <ModuleIcon kind="settings" />
+              <span className="nav-rail__group-label">发布设置</span>
+            </button>
+          </div>
+        </nav>
+        <main className="main-stage">
+          {toast && <div className="toast-message">{toast}</div>}
+          {busyLabel && <div className="busy-banner">{busyLabel}</div>}
+          {error && (
+            <div className="error-banner">
+              <span>{error}</span>
+              <button className="error-dismiss" onClick={() => setError("")}>✕</button>
+            </div>
+          )}
+          <Suspense fallback={null}>
+            <div className="main-stage__content" hidden={activeModule !== "zhifa"} style={{ display: activeModule === "zhifa" ? undefined : "none" }}>
+              <ZhifaModule
+                projectId={business.publishing.projectId || null}
+                onOpenLegacySettings={() => { setIntegrationSettingsRequested("zhifa"); setActiveModule("settings"); }}
+                onOpenSettings={() => { setIntegrationSettingsRequested("publishing"); setActiveModule("settings"); }}
+              />
+            </div>
+            {activeModule === "settings" && (
+              <div className="main-stage__content" key="publish-settings">
+                <SettingsModule
+                  initialIntegration={integrationSettingsRequested}
+                  onRefreshAccount={async () => undefined}
+                  bootstrap={bootstrap}
+                  selectedProjectId={selectedProjectId}
+                  selectedCwd={selectedCwd}
+                  newProjectName={newProjectName}
+                  onSelectProject={handleSelectProjectFolder}
+                  onNewProjectNameChange={setNewProjectName}
+                  onCreateProject={() => undefined}
+                  onRemoveProject={() => undefined}
+                  workspaceDirectories={[]}
+                  onAddWorkspaceDirectory={() => undefined}
+                  onRemoveWorkspaceDirectory={() => undefined}
+                  onDeleteProject={() => undefined}
+                  onManageProject={() => undefined}
+                  settingsDraft={settingsDraft}
+                  activeSection={activeSettingsSection}
+                  selectedImageProvider={null}
+                  settingsTestPrompt=""
+                  settingsTestImagePath=""
+                  onSectionChange={setActiveSettingsSection}
+                  onSettingsChange={setSettingsDraft}
+                  onPickProjectDirectory={async () => undefined}
+                  onApplyProviderPreset={() => undefined}
+                  onApplyImageProviderPreset={() => undefined}
+                  onProviderChange={() => undefined}
+                  onImageProviderChange={() => undefined}
+                  onAddProvider={() => undefined}
+                  onAddImageProvider={() => undefined}
+                  onRemoveProvider={() => undefined}
+                  onRemoveImageProvider={() => undefined}
+                  onSaveSettings={() => undefined}
+                  onSettingsTestPromptChange={() => undefined}
+                  onGenerateSettingsTestImage={() => undefined}
+                  onOpenImageSettings={() => undefined}
+                  onOpenLlmSettings={() => undefined}
+                />
+              </div>
+            )}
+          </Suspense>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <RuntimeComponentsProvider onOpenSettings={() => { setPreparationRequest(crypto.randomUUID()); setActiveSettingsSection("workspace"); setActiveModule("settings"); }}><div className="app-shell-v2">
       {/* ── 左侧导航 ── */}
@@ -1032,7 +1124,6 @@ export function App() {
         {bootstrap.businessWorkspaceError && activeModule !== "conversation" && <p className="research-notice" role="alert">业务资料暂不可用：{bootstrap.businessWorkspaceError}。AI 会话仍可使用。</p>}
         {/* 全局提示 */}
         {toast && <div className="toast-message">{toast}</div>}
-        <WechatChatImportNotice onOpen={(threadId, cwd) => { setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd }); setActiveModule('conversation'); }} />
         {managedCodex && <ConversationRecovery onOpen={(threadId, cwd) => {
           setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd });
           setActiveModule("conversation");
@@ -1045,7 +1136,7 @@ export function App() {
           </div>
         )}
 
-          {managedCodex && !accountPending && ["conversation", "content-creation", "ai-image"].includes(activeModule) &&
+          {managedCodex && !accountPending && ["conversation", "content-creation"].includes(activeModule) &&
             !remoteTextReady && (
               <div role="status" className="studio-settings-status">
                 <span>{defaultDeepSeek ? '请在 AI 服务中配置并测试 DeepSeek 连接。本地工具仍可使用。' : codexAccount.disconnected ? "账号连接中断，请刷新状态。" : codexAccount.status?.state === "ready" ? "请先选择模型和思考强度，再使用 AI。" : accountNeedsLogin ? "请先登录 ChatGPT，再使用 AI。本地工具仍可使用。" : codexAccount.status?.error || "账号状态暂不可用，请刷新状态。"}</span>
@@ -1066,26 +1157,6 @@ export function App() {
         {knowledgeVisited && <div className="main-stage__content" hidden={activeModule !== 'knowledge'} style={{ display: activeModule === 'knowledge' ? undefined : 'none' }}><KnowledgeContentModule pipelineDraft={pipelineKnowledgeDraft} onPipelineDraftConsumed={requestId => setPipelineKnowledgeDraft(current => current?.requestId === requestId ? null : current)} onReviewPipelineTopic={value => setPipelineKnowledgeDraft(value)} bootstrap={business.knowledge.bootstrap} workspaceDirectories={business.knowledge.workspaceDirectories} selectedProjectId={business.knowledge.projectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === 'knowledge'} onSelectProject={keepBusinessWorkspace} /></div>}
         <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "rongjing", "zhifa", "research", "products", "knowledge"].includes(activeModule) ? "none" : undefined }}>
           {activeModule === "skills" && <SkillsModule bootstrap={business.creation.bootstrap} workspaceDirectories={business.creation.workspaceDirectories} selectedProjectId={business.creation.projectId} skillConfigurationRevision={skillConfigurationRevision} onSkillConfigurationChanged={() => setSkillConfigurationRevision((value) => value + 1)} />}
-
-          {/* 内容导入：补齐 P4-5 误删的入口 */}
-          {activeModule === "ingest" && (
-            <ImportModule
-              bootstrap={bootstrap}
-              selectedProjectId={selectedProjectId}
-              onShowToast={showToast}
-              onError={(msg) => setError(humanizeErrorMessage(msg))}
-              onBusyChange={setBusyLabel}
-              onImported={() => {
-                pinnedHistory.current = null;
-                setRestoredSourceText(null);
-                setSourceMode("project");
-                setHistoryNotice("");
-                setHistoryRecordId("");
-                setHistoryPptxPath("");
-                void hydrateProjectPreview(selectedProjectId, bootstrap);
-              }}
-            />
-          )}
 
           {/* 历史记录（P4-6 第二单，做实） */}
           {activeModule === "history" && (
@@ -1111,28 +1182,6 @@ export function App() {
                 setConversationSourcePath(item.path);
                 setActiveModule("conversation");
               }}
-            />
-          )}
-
-          {/* AI 出图：纯 prompt，不读取项目文章 */}
-          {activeModule === "ai-image" && (
-            <AiImageModule
-              bootstrap={bootstrap}
-              selectedProjectId={selectedProjectId}
-              onShowToast={showToast}
-              onError={(msg) => setError(humanizeErrorMessage(msg))}
-              onBusyChange={setBusyLabel}
-            />
-          )}
-
-          {/* 发布（P4-4，做实） */}
-          {activeModule === "publish-tools" && (
-            <PublishToolsModule
-              bootstrap={bootstrap}
-              activeKind={publishPlatform}
-              selectedProjectId={selectedProjectId}
-              onShowToast={showToast}
-              onError={(msg) => setError(humanizeErrorMessage(msg))}
             />
           )}
 

@@ -41,8 +41,6 @@ mod knowledge;
 pub(crate) mod knowledge_sync;
 pub(crate) mod collaboration;
 pub(crate) mod knowledge_initialize;
-pub(crate) mod browser_automation;
-pub(crate) mod computer_use;
 pub(crate) mod knowledge_ingest;
 pub(crate) mod knowledge_intake;
 mod knowledge_save;
@@ -53,8 +51,9 @@ mod updates;
 mod products;
 pub(crate) use products::netdisk_mcp_bridge;
 pub(crate) use products::netdisk_upload_cli;
-pub(crate) mod mobile_douyin;
-pub(crate) use mobile_douyin::conversation::spec as mobile_tool_spec;
+#[cfg(target_os = "macos")]
+pub(crate) mod fs_cleanup;
+mod media_stream;
 pub(crate) use products::{compatible_sku_snapshot, SkuValue};
 pub(crate) use products::draft_delivery_digest;
 pub(crate) use products::product_price_fen;
@@ -65,9 +64,6 @@ mod publishing;
 mod publishing_cli;
 pub(crate) use publishing::{BitBrowserSettingsAction, FeishuSettingsAction, YixiaoerSettingsAction};
 mod rongjing;
-mod videos;
-mod wechat_chat_import;
-mod wechat_binding;
 mod workspace_environment;
 
 const LAUNCH_TTL: Duration = Duration::from_secs(30);
@@ -188,12 +184,9 @@ struct Backend {
     clipboard_root: Result<crate::conversations::clipboard_file::Root, String>,
     workspace: Workspace,
     production: bool,
-    browser_automation: Arc<browser_automation::BrowserAutomation>,
     confirmed_requests: Arc<AtomicU8>,
     native_mutation: Mutex<()>,
     product_settings: Mutex<()>,
-    mobile_notes: Mutex<()>,
-    mobile_run: Mutex<Option<String>>,
     product_sharing: Mutex<()>,
     product_prices: Mutex<()>,
     product_upload_targets: Arc<Mutex<std::collections::HashMap<String,Option<String>>>>,
@@ -203,7 +196,6 @@ struct Backend {
     selected_images: crate::conversations::preview::SelectedImages,
     queues: turn_queue::Queues,
     visual_pending: Mutex<std::collections::HashSet<(String, String)>>,
-    video_tasks: Mutex<std::collections::HashMap<(String, String), Arc<AtomicBool>>>,
     research_pending: Mutex<Option<ActiveResearch>>,
     feedback_previews: Mutex<research_feedback::Pending>,
     feedback_remote: Mutex<research_feedback::RemotePending>,
@@ -218,9 +210,6 @@ struct Backend {
     knowledge_attachment_previews: Mutex<crate::workspace::knowledge::attachments::Previews>,
     github: Mutex<github::State>,
     workspace_git_mutation: Mutex<()>,
-    wechat_scan: Mutex<()>,
-    wechat_binding: wechat_binding::WechatBinding,
-    wechat_scan_error: Mutex<Option<String>>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
     publishing_bitbrowser: publishing::BitBrowserSettings,
     publishing_scan: publishing::ScheduleScanState,
@@ -467,28 +456,6 @@ impl Server {
         }
     }
 
-    pub(crate) fn wechat_receiver_action(&self, enabled: bool) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
-        let backend = Arc::clone(&self.backend);
-        move || {
-            let _guard = backend.wechat_scan.try_lock().map_err(|_| "正在检查微信接收目录")?;
-            wechat_chat_import::configure(&backend.engine.app_data, &backend.engine.home, backend.production, enabled)
-                .map_err(|error| error.to_string())
-        }
-    }
-
-    pub(crate) fn computer_use_status_action(&self) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
-        let backend = Arc::clone(&self.backend);
-        move || Ok(computer_use::status(&backend.engine))
-    }
-
-    pub(crate) fn computer_use_set_enabled_action(&self, enabled: bool) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
-        let backend = Arc::clone(&self.backend);
-        move || {
-            let _guard = backend.native_mutation.lock().map_err(|_| "电脑操作状态锁不可用")?;
-            computer_use::set_enabled(&backend.engine, enabled)
-        }
-    }
-
     pub(crate) fn github_restore_action(
         &self,
         id: String,
@@ -551,13 +518,9 @@ impl Server {
             clipboard_root: crate::conversations::clipboard_file::Root::open(&engine.app_data)
                 .map_err(|error| format!("剪贴板附件目录暂不可用：{error}")),
             production,
-            browser_automation: Arc::new(browser_automation::BrowserAutomation::new(engine.runtime.resources(), &engine.app_data, production)),
             confirmed_requests: Arc::clone(&confirmed_requests),
             native_mutation: Mutex::new(()),
-            video_tasks: Default::default(),
             product_settings: Mutex::new(()),
-            mobile_notes: Mutex::new(()),
-            mobile_run: Mutex::new(None),
             product_sharing: Mutex::new(()),
             product_prices: Mutex::new(()),
             product_upload_targets: Default::default(),
@@ -581,9 +544,6 @@ impl Server {
             knowledge_attachment_previews: Mutex::new(Default::default()),
             github: Mutex::new(Default::default()),
             workspace_git_mutation: Mutex::new(()),
-            wechat_scan: Mutex::new(()),
-            wechat_binding: wechat_binding::WechatBinding::new(),
-            wechat_scan_error: Mutex::new(None),
             publishing_feishu: Mutex::new(Default::default()),
             publishing_bitbrowser: Default::default(),
             publishing_scan: Default::default(),
@@ -609,16 +569,9 @@ impl Server {
             tokio::net::TcpListener::from_std(socket)?
         };
         let (stop, mut stopped) = oneshot::channel();
-        if production {
-            let app = Arc::clone(&backend);
-            runtime.spawn_blocking(move || wechat_binding::restore(&app));
-        }
         let scheduler = publishing::start_schedule(&backend)?;
         backend.publishing_scheduler.set(scheduler)
             .map_err(|_| std::io::Error::other("发布调度已启动"))?;
-        if cfg!(target_os = "macos") && production {
-            runtime.spawn(wechat_chat_import::receive_in_background(Arc::clone(&backend)));
-        }
         runtime.spawn(research_feedback::run_feedback_scheduler(Arc::clone(&backend)));
         #[cfg(target_os = "macos")]
         if let Some(channel) = channel {
@@ -782,13 +735,6 @@ impl Server {
         let backend = Arc::clone(&self.backend);
         move || products::settings::apply(&backend, &project, action)
     }
-
-    pub(crate) fn accept_mobile_note(
-        &self,project:String,paths:Vec<PathBuf>,directory:bool,
-    )->impl FnOnce()->Result<Value,String>+Send+'static {
-        let backend=Arc::clone(&self.backend);
-        move || mobile_douyin::add_from_picker(&backend,project,paths,directory)
-    }
 }
 
 fn check_workspace_git_session(engine: &Engine, id: &str, cwd: &std::path::Path) -> Result<(), String> {
@@ -807,7 +753,6 @@ fn check_workspace_git_session(engine: &Engine, id: &str, cwd: &std::path::Path)
 impl Drop for Server {
     fn drop(&mut self) {
         self.closing.store(true, Ordering::Release);
-        self.backend.wechat_binding.shutdown();
         if let Ok(active) = self.backend.research_pending.lock() {
             if let Some(active) = active.as_ref() {
                 let _ = active.control.stop();
@@ -855,15 +800,6 @@ async fn route(
     } else if (path == "/api" || path.starts_with("/api/")) && !credentials.verify_session(headers)
     {
         error(StatusCode::UNAUTHORIZED, "工作台会话未授权")
-    } else if request.uri().query().is_none() && ((method == Method::PUT && path == "/api/browser-automation/config")
-        || (method == Method::POST && path == "/api/browser-automation/control")) {
-        let config = method == Method::PUT;
-        let browser = Arc::clone(&backend.browser_automation);
-        settings_operation(request.into_body(), move |input| {
-            if config && browser_automation::valid_config(&input) { browser.configure(&input) }
-            else if !config && browser_automation::valid_control(&input) { browser.control(&input) }
-            else { Err("浏览器操作参数无效".into()) }
-        }).await
     } else if method == Method::POST && matches!(path, "/api/knowledge/initialize/plan" | "/api/knowledge/initialize/create") {
         knowledge_initialize::handle(backend.clone(), request).await
     } else if let Some((thread, action)) = collaboration_route(path) {
@@ -878,11 +814,6 @@ async fn route(
         knowledge_save::handle(backend.clone(), request).await
     } else if path.starts_with("/api/knowledge/ingest/") {
         knowledge_ingest::handle(backend.clone(), request).await
-    } else if method == Method::POST && matches!(path, "/api/wechat/refresh" | "/api/wechat/login" | "/api/wechat/login-poll"
-        | "/api/wechat/disconnect" | "/api/wechat/connect" | "/api/wechat/cancel-pending") && request.uri().query().is_none() {
-        let action = path.trim_start_matches("/api/wechat/").to_owned();
-        let app = Arc::clone(&backend);
-        settings_operation(request.into_body(), move |input| wechat_binding::action(&app, &action, &input)).await
     } else if let Some(thread) = publishing::import_route(method, path) {
         publishing::handle_conversation_import(backend.clone(), thread.to_owned(), method.clone(), request.into_body()).await
     } else if let Some(thread) = publishing::approval_route(method, path) {
@@ -958,24 +889,8 @@ async fn route(
         project_initialization::handle(backend.clone(), project.to_owned(), action, request.into_body()).await
     } else if workspace_environment::route(method, path) {
         workspace_environment::handle(backend.clone(), request.uri()).await
-    } else if method == Method::GET && path == "/api/wechat-chat-import/status" && request.uri().query().is_none() {
-        state_json(backend.clone(), |backend| {
-            let mut status = wechat_chat_import::status(&backend.engine.app_data, &backend.engine.home, backend.production)?;
-            let failure = backend.wechat_scan_error.lock().map_err(|_| "微信接收状态暂不可读取")?;
-            if status["enabled"] == true && status["receiverError"].is_null() {
-                if let Some(error) = failure.as_ref() { status["receiverError"] = json!(error); }
-            }
-            Ok(status)
-        }).await
-    } else if method == Method::POST && path == "/api/wechat-chat-import/scan" && request.uri().query().is_none() {
-        state_json(backend.clone(), |backend| {
-            let _scan = backend.wechat_scan.try_lock().map_err(|_| "正在检查接收目录")?;
-            wechat_chat_import::scan(&backend.engine.app_data, &backend.engine.home, backend.production)
-        }).await
     } else if let Some(action) = rongjing::route(method, path) {
         rongjing::handle(backend.clone(), action, request).await
-    } else if let Some(action) = videos::route(method, path) {
-        videos::handle(backend.clone(), action, request).await
     } else if let Some(action) = research_topics::route(method, path) {
         research_topics::handle(backend.clone(), action, request.into_body()).await
     } else if let Some(action) = agent_guide::route(method, request.uri()) {
@@ -1083,8 +998,6 @@ async fn route(
         publishing::schedule_scan_latest(backend.clone(), project).await
     } else if let Some(action) = products::route(method, request.uri()) {
         products::handle(backend.clone(), action, request).await
-    } else if let Some(action) = mobile_douyin::route(method,request.uri()) {
-        mobile_douyin::handle(backend.clone(),action,request).await
     } else if method == Method::GET && matches!(path, "/api/knowledge/libraries" | "/api/knowledge/usage-rules" | "/api/knowledge/directory" | "/api/knowledge/read" | "/api/knowledge/search" | "/api/knowledge/resolve" | "/api/knowledge/asset" | "/api/knowledge/editor/draft" | "/api/knowledge/attachments/download") {
         knowledge::handle(backend.clone(), request.uri()).await
     } else if method == Method::PUT && path == "/api/knowledge/usage-rules" {
@@ -1256,16 +1169,6 @@ async fn route(
             }
             (&Method::GET, "/api/echo/hooks/status") => {
                 native_state(backend.clone(), crate::conversations::echo_hooks::status).await
-            }
-            (&Method::GET, "/api/browser-automation/status") => {
-                let browser = Arc::clone(&backend.browser_automation);
-                native_state(backend.clone(), move |_| browser.status()).await
-            }
-            (&Method::GET, "/api/wechat/status") => {
-                match backend.wechat_binding.status(&backend.engine, backend.production) {
-                    Ok(status) => json_response(StatusCode::OK, status),
-                    Err(message) => error(StatusCode::SERVICE_UNAVAILABLE, &message),
-                }
             }
             (&Method::PATCH, "/api/settings/sidebar-navigation") => {
                 match Limited::new(request.into_body(), 1024).collect().await {
@@ -1587,17 +1490,7 @@ async fn route(
                     let mut history = crate::conversations::read(&backend.engine, &backend.workspace, &id, query)?;
                     if older { return Ok(history); }
                     history["turnQueue"] = turn_queue::snapshot(&backend, &id)?;
-                    if history["link"]["chatAnalysis"].is_object() && history["link"]["rustWechatAnalysis"].is_null() {
-                        let verified = crate::conversations::wechat::legacy_proof(&backend.engine.app_data, &history["link"], &id)
-                            .and_then(|proof| {
-                                if history["thread"]["cwd"] == history["link"]["cwd"] { Ok(proof) }
-                                else { Err("旧微信分析会话的原生目录不符".into()) }
-                            });
-                        match verified {
-                            Ok(_) => history["legacyWechatTextOnly"] = true.into(),
-                            Err(message) => history["legacySendUnavailable"] = message.into(),
-                        }
-                    } else if history["link"].is_object() && history["link"]["rustReadOnly"] != true && history["link"]["rustWorkspaceWrite"].is_null() {
+                    if history["link"].is_object() && history["link"]["rustReadOnly"] != true && history["link"]["rustWorkspaceWrite"].is_null() {
                         match crate::conversations::legacy_send::offer(&backend.engine, &backend.workspace, &history["thread"], &history["link"]) {
                             Ok(policy) => history["legacySendPolicy"] = policy.summary(),
                             Err(message) => history["legacySendUnavailable"] = message.into(),
@@ -1867,13 +1760,12 @@ async fn sending_request(
                 if input.get("legacyPolicy").is_none() {
                     publishing::bind_conversation_tool(&backend, &thread)?;
                     products::bind_conversation_tool(&backend, &thread, input["workingMode"] == "plan")?;
-                    mobile_douyin::conversation::bind(&backend, &thread)?;
                     research_conversation::bind(&backend, &thread)?;
                 }
                 let mut response = crate::conversations::sending::desktop_turn(&backend.engine, &backend.workspace,
                     &thread, &input, &backend.closing,
                     &|server, id, project, key, writable| products::bind_legacy_conversation_tool(&backend, server, id, project, key, writable),
-                    &|server, legacy, read_only| browser_automation::bind(&backend, server, &thread, legacy, read_only))?;
+                    &|_, _, _| Ok(false))?;
                 if input["submissionId"].as_str().is_some_and(|id| backend.queues.confirm_submission(&thread, id).is_err()) {
                     response["warning"] = "消息已发送，排队回执未能更新".into();
                 }
@@ -3133,17 +3025,6 @@ mod tests {
                 "title":"离线选题","createdAt":"2026-11-29T01:00:00Z","status":"complete","message":"测试资料",
                 "warnings":[],"items":[{"title":"可用选题","text":"隔离样本正文","author":"样本作者","comments":[]}]
             })).unwrap();
-            let topics = decode(call("GET", &format!("/api/videos/topics?projectId={video_project}"), &headers, ""));
-            assert_eq!(topics["items"][0]["title"], "可用选题", "{topics}");
-            assert_eq!(topics["items"][0]["hasText"], true);
-            let response = call("POST", "/api/videos", &headers, &json!({"projectId":video_project,"title":"离线视频"}).to_string());
-            assert!(response.starts_with("HTTP/1.1 201"), "{response}");
-            let draft: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
-            let add_source = format!("/api/videos/{}/topic", draft["id"].as_str().unwrap());
-            let input = json!({"projectId":video_project,"revision":draft["revision"],"jobId":radar_job,"index":0}).to_string();
-            let updated = decode(call("POST", &add_source, &headers, &input));
-            assert!(updated["sources"][0]["text"].as_str().unwrap().ends_with("隔离样本正文"));
-            assert!(call("POST", &add_source, &headers, &input).starts_with("HTTP/1.1 409"));
             let usage_rules = "/api/knowledge/usage-rules?source=obsidian";
             assert_eq!(decode(call("GET", usage_rules, &headers, ""))["rules"], "");
             let rule = json!({"source":"obsidian","rules":"隔离样本知识库使用说明"});
@@ -3174,8 +3055,6 @@ mod tests {
                 assert_eq!(lint["summary"]["link_count"], 1);
                 assert!(!lint.to_string().contains("越界"));
             }
-            let usage_path = format!("/api/videos/{}/usage?projectId={video_project}", draft["id"].as_str().unwrap());
-            assert_eq!(decode(call("GET", &usage_path, &headers, ""))["threads"], json!([]));
             let control = |action, input: Value| call(
                 "POST", &format!("/api/zhifa/scheduler/{action}"), &headers, &input.to_string(),
             );
@@ -3284,24 +3163,6 @@ mod tests {
                 assert_eq!(job["phase"], expected);
             }
             assert!(!data.join("zhifa/publish-facts/publish-attempts").exists());
-        }
-        if let Some(fixture) = std::env::var_os("WORKBENCH_TEST_VIDEO_FIXTURE") {
-            videos::tests::check_workspace(
-                &call_bytes,
-                &headers,
-                &fetched["businessWorkspaces"]["video"],
-                created["project"]["id"].as_str().unwrap(),
-                PathBuf::from(fixture),
-            );
-            if video_wasm.is_some() {
-                let driver = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("renderer/tests/video-dom.mjs");
-                let output = std::process::Command::new("node")
-                    .arg(driver).arg(&origin).arg(cookie)
-                    .arg(fetched["businessWorkspaces"]["video"]["id"].as_str().unwrap())
-                    .output().unwrap();
-                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-                print!("{}", String::from_utf8_lossy(&output.stdout));
-            }
         }
         if let Some(fixture) = std::env::var_os("WORKBENCH_TEST_RONGJING_EXPORT") {
             let project = created["project"]["id"].as_str().unwrap();

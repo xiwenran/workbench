@@ -93,7 +93,6 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
             crate::native_commands::workbench_cancel_snapshot_selection,
             crate::native_commands::workbench_save_snapshot,
             crate::native_commands::workbench_save_sketch,
-            crate::native_commands::workbench_pick_mobile_note,
             crate::native_commands::workbench_pick_rongjing_batch_output,
             crate::native_commands::workbench_rongjing_batch_output,
             crate::native_commands::workbench_start_rongjing_batch,
@@ -101,7 +100,6 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
             crate::native_commands::workbench_export_document_pages,
             crate::native_commands::workbench_stop_document_run,
             crate::native_commands::workbench_confirm_github_backup,
-            crate::native_commands::workbench_configure_wechat_receiver,
             crate::native_commands::workbench_workspace_git_action,
             crate::native_commands::workbench_open_workspace_directory,
             crate::native_commands::workbench_reveal_history_file,
@@ -123,9 +121,6 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
             crate::native_commands::workbench_pick_knowledge_sync_source,
             crate::native_commands::workbench_confirm_collaboration,
             crate::native_commands::workbench_register_knowledge,
-            crate::native_commands::workbench_computer_use_status,
-            crate::native_commands::workbench_computer_use_set_enabled,
-            crate::native_commands::workbench_computer_use_open_permissions,
             crate::native_commands::workbench_path_exists,
             crate::native_commands::workbench_select_input
         ])

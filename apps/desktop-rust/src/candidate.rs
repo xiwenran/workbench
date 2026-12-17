@@ -14,11 +14,6 @@ pub(crate) fn launch(check_profile: Option<PathBuf>) -> Result<(), Box<dyn Error
     launch_bundle(check_profile, false)
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn launch_wechat_background() -> Result<(), Box<dyn Error>> {
-    launch_bundle(None, true)
-}
-
 fn launch_bundle(check_profile: Option<PathBuf>, share_background: bool) -> Result<(), Box<dyn Error>> {
     let exe = std::env::current_exe()?;
     let resources = bundled_resources(&exe, cfg!(target_os = "macos"))?;

@@ -242,9 +242,7 @@ fn create_resolved(engine: &Engine, cwd: &Path, project: Option<&str>, history_s
         json!({"cwd":cwd,"approvalPolicy":access.approval(),"approvalsReviewer":access.reviewer(),
             "sandbox":"read-only","historyMode":"legacy","config":{"features.goals":false}})
     };
-    let mut tools = Vec::new();
-    if mobile_tool { tools.push(crate::backend::mobile_tool_spec()); }
-    if !tools.is_empty() { input["dynamicTools"] = json!(tools); }
+    let _ = mobile_tool;
     if write {
         input["config"]["features.request_permissions_tool"] = true.into();
     }
@@ -463,11 +461,7 @@ fn send_turn(
     {
         return Err("接续主控沿用已核实的模型和权限，当前只接收直接文本消息".into());
     }
-    let legacy_wechat = links.get(id)
-        .filter(|link| text_reply && link["chatAnalysis"].is_object() && !super::wechat::restricted(link))
-        .and_then(|link| super::wechat::legacy_proof(&engine.app_data, link, id).ok());
-    let chat_analysis = text_reply && (legacy_wechat.is_some()
-        || links.get(id).is_some_and(super::wechat::restricted));
+    let chat_analysis = false;
     // Steering reuses the currently owned native turn. An old eligible link
     // does not need to reopen the turn or replace its already bound policy.
     let legacy_steer = |link: &Value| steer && legacy.is_none()
@@ -664,8 +658,6 @@ fn send_turn(
                 bind_browser.is_some() && policy.product(writable).is_some_and(|(_, write)| write))?);
             legacy_product = policy.product(writable).map(|(project, writable)| (project.to_owned(), writable));
             verify_legacy_policy(engine, legacy.workspace, id, policy.key())?;
-        } else if chat_analysis {
-            super::wechat::prepare_followup(&server, id, link, &thread, legacy_wechat.as_ref())?;
         } else if ingest {
             if execution.as_ref().and_then(|choice| choice["model"].as_str()).is_some_and(|model| {
                 crate::backend::ai_providers::is_deepseek_model(model) != (link["provider"] == "deepseek")
@@ -755,11 +747,6 @@ fn send_turn(
         let workspace = workspace.ok_or("当前任务无法引用项目正文")?;
         let text = crate::workspace::history::project_reference::text(workspace, link, item)?;
         native_input.push(json!({"type":"text","text":text,"text_elements":[]}));
-    }
-    if let Some(proof) = &legacy_wechat {
-        if super::wechat::legacy_proof(&engine.app_data, link, id).as_ref().ok() != Some(proof) {
-            return Err("旧微信分析会话的回执或目录已变化".into());
-        }
     }
     if let Some(path) = &receipt {
         write_json(path, &json!({"digest":digest})).map_err(|error| error.to_string())?;

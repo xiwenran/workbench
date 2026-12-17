@@ -435,7 +435,7 @@ fn drain(
                     &backend.closing,
                     legacy_key,
                     &|server, id, project, key, writable| super::products::bind_legacy_conversation_tool(backend, server, id, project, key, writable),
-                    &|server, legacy, read_only| super::browser_automation::bind(backend, server, thread, legacy, read_only),
+                    &|_, _, _| Ok(false),
                 )
             }),
             Err(message) => Err(message),
