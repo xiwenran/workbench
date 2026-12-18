@@ -36,11 +36,11 @@
   transform: scale(.98);
 }
 
-/* 分段控件滑块：180ms 平滑跟随，有滑块时选中项自身不再铺底 */
+/* 分段控件滑块：180ms 平滑跟随，与全站墨黑实心白字选中规范一致 */
 .has-wb-slider { position: relative; isolation: isolate; }
 .wb-slider {
   position: absolute; top: 0; left: 0; z-index: -1; border-radius: 7px; pointer-events: none;
-  background: var(--t-bg-raised, #fff); box-shadow: 0 1px 2px rgba(0,0,0,.10);
+  background: var(--t-accent); box-shadow: none;
   transition: transform 180ms var(--m-ease), width 180ms var(--m-ease), height 180ms var(--m-ease);
 }
 :root .has-wb-slider.has-wb-slider > :is(.is-active, .active, .selected, [aria-selected="true"], [aria-pressed="true"], [aria-current="page"]):is(*, :hover) {

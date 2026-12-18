@@ -38,7 +38,7 @@ export function FeedbackDashboard({ analysis, disabled, onOpen }: { analysis: An
         </div>
         <div className="feedback-dashboard__charts">
           <FeedbackTopics rows={rows} metric={metric} label={metricLabel(metric,group.platform)} disabled={disabled} onOpen={onOpen}/>
-          <section className="feedback-dashboard__chart" aria-label="发布数量趋势">
+          <section className="feedback-dashboard__chart feedback-dashboard__chart--equal" aria-label="发布数量趋势">
             <div className="feedback-dashboard__heading"><h4>发布数量</h4><span className="feedback-dashboard__chip">{trend.stepDays === 1 ? '按日' : `每 ${trend.stepDays} 天`} · 北京时间</span></div>
             {trend.points.length ? <>
               <div className="feedback-dashboard__columns" role="list" aria-label={`${labels[group.platform]}发布数量`}>
@@ -50,10 +50,14 @@ export function FeedbackDashboard({ analysis, disabled, onOpen }: { analysis: An
             </> : <p className="feedback-dashboard__empty">暂无发布时间数据</p>}
             {trend.unknown > 0 && <small className="feedback-dashboard__note">未计入 · {trend.unknown} 篇无发布时间</small>}
           </section>
-          <section className="feedback-dashboard__chart" aria-label="优秀作品">
+          <section className="feedback-dashboard__chart feedback-dashboard__chart--equal" aria-label="优秀作品">
             <div className="feedback-dashboard__heading"><h4>优秀作品</h4><span className="feedback-dashboard__chip">Top 5 · {metricLabel(metric, group.platform)}</span></div>
-            {ranked.length ? <ol className="feedback-dashboard__bars">{ranked.map(row => <li key={row.publication.id}>
-              <button disabled={disabled} onClick={() => onOpen(row.publication.id)} title={row.publication.title}>{row.publication.title}</button><strong>{format(row.selectedMetric!.value, row.selectedMetric!.exact)}</strong>
+            {ranked.length ? <ol className="feedback-dashboard__bars feedback-dashboard__bars--ranked">{ranked.map((row, idx) => <li key={row.publication.id}>
+              <button disabled={disabled} onClick={() => onOpen(row.publication.id)} title={row.publication.title}>
+                <span className={`feedback-topics__rank${idx < 3 ? ' is-top' : ''}`}>{idx + 1}</span>
+                <span className="feedback-dashboard__bar-label">{row.publication.title}</span>
+              </button>
+              <strong>{format(row.selectedMetric!.value, row.selectedMetric!.exact)}</strong>
               <Bar value={row.selectedMetric!.value} max={max}/>
             </li>)}</ol> : <p className="feedback-dashboard__empty">暂无{metricLabel(metric, group.platform)}数据</p>}
           </section>

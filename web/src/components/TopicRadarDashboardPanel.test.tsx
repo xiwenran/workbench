@@ -172,8 +172,12 @@ test("选题监控看板支持赛道切换、平台筛选、排序切换、代�
     assert.match(host.textContent ?? "", /2026-10-29/);
     assert.match(host.textContent ?? "", /阅读 \/ 综合热度 8,000/);
     // 切换到个人 IP 赛道，展示视频号平台与对应选题
-    const ipTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(b => b.textContent === "个人 IP")!;
-    await act(async () => ipTab.click());
+    const trackTrigger = host.querySelector<HTMLButtonElement>('button[aria-label="赛道切换"]')!;
+    assert.ok(trackTrigger);
+    await act(async () => trackTrigger.click());
+    const ipOption = document.querySelector<HTMLButtonElement>('[role="dialog"][aria-label="选择赛道切换"] [role="option"][data-value="ip"]')!;
+    assert.ok(ipOption);
+    await act(async () => ipOption.click());
     assert.match(host.textContent ?? "", /918/);
     assert.match(host.textContent ?? "", /视频号/);
     assert.match(host.textContent ?? "", /豆包一键生成交互课件/);

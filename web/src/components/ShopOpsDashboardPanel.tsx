@@ -449,130 +449,36 @@ export function ShopOpsDashboardPanel({
                 </div>
 
                 <div className="feedback-dashboard__charts">
-                  <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="店铺成交与商品规格">
-                    <div className="feedback-dashboard__heading">
-                      <h4>店铺成交排行与 Top 规格</h4>
-                      <span className="feedback-dashboard__chip">
-                        {windowMode === "7d" ? "近 7 日净成交" : "全量净成交"}
-                        {totals.dateRangeText ? ` · ${totals.dateRangeText}` : ""}
-                      </span>
-                    </div>
-                    <div className="feedback-topics__layout">
-                      <div className="feedback-topics__list">
-                        <ol className="feedback-dashboard__bars">
-                          {rankedShops.map(item => {
-                            const active = effectiveDetailShop === item.shop;
-                            return (
-                              <li key={item.shop}>
-                                <button
-                                  type="button"
-                                  aria-pressed={active}
-                                  onClick={() => {
-                                    if (selectedShop === "all") {
-                                      setActiveShopDetail(current => (current === item.shop ? "all" : item.shop));
-                                    }
-                                  }}
-                                >
-                                  {item.shop}
-                                  <small>
-                                    {integer(item.orders)} 单
-                                    {item.refundOrders > 0 ? ` · 退 ${item.refundOrders} 单` : ""}
-                                  </small>
-                                </button>
-                                <strong>{money(item.amount)}</strong>
-                                <Bar value={item.amount} max={maxShopAmount} />
-                              </li>
-                            );
-                          })}
-                        </ol>
-                      </div>
-                      <div className="shop-ops__sku-pane">
-                        <div className="feedback-dashboard__heading">
-                          <h4>
-                            {effectiveDetailShop === "all"
-                              ? "全部店铺 · Top 成交商品规格"
-                              : `${effectiveDetailShop} · Top 成交商品规格`}
-                          </h4>
-                          {selectedShop === "all" && effectiveDetailShop !== "all" && (
-                            <button
-                              type="button"
-                              className="ghost-button shop-ops__reset-detail"
-                              onClick={() => setActiveShopDetail("all")}
-                            >
-                              查看全部店铺
-                            </button>
-                          )}
-                        </div>
-                        {topSkus.length ? (
-                          <ul className="feedback-topics__works">
-                            {topSkus.map((sku, idx) => (
-                              <li key={`${sku.shop ?? ""}:${sku.label}:${idx}`}>
-                                <span>{sku.label}</span>
-                                <strong>{money(sku.amount)}</strong>
-                                <small>
-                                  {sku.shop ? `${sku.shop} · ` : ""}
-                                  {integer(sku.orders)} 单 · {integer(sku.qty)} 件
-                                </small>
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="research-muted">当前范围暂无成交规格明细。</p>
-                        )}
-                      </div>
-                    </div>
-                  </section>
-
-                  {aggregatedMetricCards.length > 0 && (
-                    <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="千帆经营卡片">
-                      <div className="feedback-dashboard__heading">
-                        <h4>{effectiveDetailShop === "all" ? "经营指标汇总" : `${effectiveDetailShop} · 经营指标`}</h4>
-                        <span>千帆数据中心核心指标（近 7 天）</span>
-                      </div>
-                      <div className="feedback-dashboard__cards shop-ops__summary-cards">
-                        {aggregatedMetricCards.map(item => (
-                          <div key={item.label} className="feedback-dashboard__stat">
-                            <strong>{item.display}</strong>
-                            <div className="feedback-dashboard__stat-meta">
-                              <span>{item.label}</span>
-                              <small>{item.sub}</small>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  )}
-
                   {productCardRows.length > 0 && (
-                    <section className="feedback-dashboard__chart" aria-label="商品卡报表">
+                    <section className="feedback-dashboard__chart feedback-dashboard__chart--equal shop-ops__report-card" aria-label="商品卡报表">
                       <div className="feedback-dashboard__heading">
                         <h4>商品卡报表</h4>
-                        <span>曝光、点击与支付转化</span>
+                        <span className="feedback-dashboard__chip">曝光、点击与支付转化</span>
                       </div>
                       <div className="research-table-scroll ops-feedback__bounded-table">
-                        <table aria-label="商品卡指标表">
+                        <table className="shop-ops__compact-table" aria-label="商品卡指标表">
                           <thead>
                             <tr>
                               <th>店铺</th>
-                              <th>曝光人数</th>
-                              <th>点击人数</th>
-                              <th>点击率</th>
-                              <th>点击支付率</th>
-                              <th>支付金额</th>
+                              <th className="is-num">曝光人数</th>
+                              <th className="is-num">点击人数</th>
+                              <th className="is-num">点击率</th>
+                              <th className="is-num">点击支付率</th>
+                              <th className="is-num">支付金额</th>
                             </tr>
                           </thead>
                           <tbody>
                             {productCardRows.map(({ shop, report }) => (
                               <tr key={shop}>
                                 <td>
-                                  {shop}
+                                  <span className="shop-ops__shop-cell">{shop}</span>
                                   {report.period && <small>{report.period}</small>}
                                 </td>
-                                <td>{integer(report.exposure_users)}</td>
-                                <td>{integer(report.click_users)}</td>
-                                <td>{pct(report.ctr)}</td>
-                                <td>{pct(report.pay_rate)}</td>
-                                <td>
+                                <td className="is-num">{integer(report.exposure_users)}</td>
+                                <td className="is-num">{integer(report.click_users)}</td>
+                                <td className="is-num">{pct(report.ctr)}</td>
+                                <td className="is-num">{pct(report.pay_rate)}</td>
+                                <td className="is-num">
                                   <strong>{money(report.pay_amount)}</strong>
                                   <small>{integer(report.pay_users)} 人</small>
                                 </td>
@@ -585,35 +491,35 @@ export function ShopOpsDashboardPanel({
                   )}
 
                   {searchOverviewRows.length > 0 && (
-                    <section className="feedback-dashboard__chart" aria-label="搜索总览">
+                    <section className="feedback-dashboard__chart feedback-dashboard__chart--equal shop-ops__report-card" aria-label="搜索总览">
                       <div className="feedback-dashboard__heading">
                         <h4>搜索总览</h4>
-                        <span>搜索成交占比与转化</span>
+                        <span className="feedback-dashboard__chip">搜索成交占比与转化</span>
                       </div>
                       <div className="research-table-scroll ops-feedback__bounded-table">
-                        <table aria-label="搜索总览指标表">
+                        <table className="shop-ops__compact-table" aria-label="搜索总览指标表">
                           <thead>
                             <tr>
                               <th>店铺</th>
-                              <th>搜索支付</th>
-                              <th>支付占比</th>
-                              <th>点击人数</th>
-                              <th>点击率</th>
-                              <th>支付转化</th>
+                              <th className="is-num">搜索支付</th>
+                              <th className="is-num">支付占比</th>
+                              <th className="is-num">点击人数</th>
+                              <th className="is-num">点击率</th>
+                              <th className="is-num">支付转化</th>
                             </tr>
                           </thead>
                           <tbody>
                             {searchOverviewRows.map(({ shop, report }) => (
                               <tr key={shop}>
-                                <td>{shop}</td>
-                                <td>
+                                <td><span className="shop-ops__shop-cell">{shop}</span></td>
+                                <td className="is-num">
                                   <strong>{money(report.pay_amount)}</strong>
                                   <small>{integer(report.pay_orders)} 单</small>
                                 </td>
-                                <td>{pct(report.pay_amount_share)}</td>
-                                <td>{integer(report.click_users)}</td>
-                                <td>{pct(report.click_rate)}</td>
-                                <td>{pct(report.pay_rate)}</td>
+                                <td className="is-num">{pct(report.pay_amount_share)}</td>
+                                <td className="is-num">{integer(report.click_users)}</td>
+                                <td className="is-num">{pct(report.click_rate)}</td>
+                                <td className="is-num">{pct(report.pay_rate)}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -621,6 +527,119 @@ export function ShopOpsDashboardPanel({
                       </div>
                     </section>
                   )}
+
+                  <section className="feedback-dashboard__chart feedback-dashboard__wide feedback-master-detail shop-ops__master-detail" aria-label="店铺成交与商品规格">
+                    <div className="feedback-master-detail__side">
+                      <div className="feedback-master-detail__head">
+                        <div className="feedback-master-detail__title">
+                          <h4>店铺成交排行</h4>
+                          <span className="feedback-master-detail__sub">
+                            {windowMode === "7d" ? "近 7 日净成交" : "全量净成交"}
+                            {totals.dateRangeText ? ` · ${totals.dateRangeText}` : ""}
+                          </span>
+                        </div>
+                        {selectedShop === "all" && effectiveDetailShop !== "all" && (
+                          <button
+                            type="button"
+                            className="ghost-button shop-ops__reset-detail"
+                            onClick={() => setActiveShopDetail("all")}
+                          >
+                            全部店铺
+                          </button>
+                        )}
+                      </div>
+                      <div className="feedback-topics__list feedback-master-detail__list">
+                        <ol className="feedback-dashboard__bars">
+                          {rankedShops.map((item, idx) => {
+                            const active = effectiveDetailShop === item.shop;
+                            return (
+                              <li key={item.shop} className={active ? "is-active" : undefined}>
+                                <button
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => {
+                                    if (selectedShop === "all") {
+                                      setActiveShopDetail(current => (current === item.shop ? "all" : item.shop));
+                                    }
+                                  }}
+                                >
+                                  <span className="feedback-master-detail__row-title">
+                                    <span className="feedback-master-detail__index">{String(idx + 1).padStart(2, "0")}</span>
+                                    <span className="feedback-master-detail__name">{item.shop}</span>
+                                  </span>
+                                  <small>
+                                    {integer(item.orders)} 单
+                                    {item.refundOrders > 0 ? ` · 退 ${item.refundOrders} 单` : ""}
+                                  </small>
+                                </button>
+                                <strong>{money(item.amount)}</strong>
+                                <Bar value={item.amount} max={maxShopAmount} />
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      </div>
+                    </div>
+
+                    <div className="feedback-master-detail__main shop-ops__sku-pane">
+                      {aggregatedMetricCards.length > 0 && (
+                        <div className="shop-ops__inline-metrics" aria-label="千帆经营卡片">
+                          <div className="feedback-master-detail__head">
+                            <div className="feedback-master-detail__title">
+                              <h4>{effectiveDetailShop === "all" ? "经营指标汇总" : `${effectiveDetailShop} · 经营指标`}</h4>
+                              <span className="feedback-master-detail__sub">千帆数据中心核心指标 · 近 7 天</span>
+                            </div>
+                          </div>
+                          <div className="shop-ops__metric-strip">
+                            {aggregatedMetricCards.map(item => (
+                              <div key={item.label} className="shop-ops__metric-tile">
+                                <strong>{item.display}</strong>
+                                <div className="shop-ops__metric-meta">
+                                  <span>{item.label}</span>
+                                  <small>{item.sub}</small>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="shop-ops__sku-block">
+                        <div className="feedback-master-detail__head">
+                          <div className="feedback-master-detail__title">
+                            <h4>
+                              {effectiveDetailShop === "all"
+                                ? "全部店铺 · Top 成交商品规格"
+                                : `${effectiveDetailShop} · Top 成交商品规格`}
+                            </h4>
+                          </div>
+                          <span className="feedback-dashboard__chip">Top {Math.min(topSkus.length, 5)} · 净成交</span>
+                        </div>
+                        {topSkus.length ? (
+                          <ul className="feedback-topics__works feedback-topics__works--lined shop-ops__sku-list">
+                            {topSkus.slice(0, 5).map((sku, idx) => (
+                              <li key={`${sku.shop ?? ""}:${sku.label}:${idx}`}>
+                                <span className={`feedback-topics__rank${idx < 3 ? " is-top" : ""}`}>{idx + 1}</span>
+                                <div className="feedback-topics__work-body">
+                                  <span className="shop-ops__sku-name" title={sku.label}>{sku.label}</span>
+                                  <small>
+                                    {sku.shop ? `${sku.shop} · ` : ""}
+                                    {integer(sku.orders)} 单 · {integer(sku.qty)} 件
+                                  </small>
+                                </div>
+                                <div className="feedback-topics__work-metric">
+                                  <strong>{money(sku.amount)}</strong>
+                                  <span>成交额</span>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="research-muted">当前范围暂无成交规格明细。</p>
+                        )}
+                      </div>
+                    </div>
+                  </section>
 
                   {searchWords.length > 0 && (
                     <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="搜索词明细">

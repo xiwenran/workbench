@@ -125,27 +125,45 @@ function FeedbackAnalytics({ view, projectId, onSaved }: { view: OperationsFeedb
     {!analysis ? <p role="alert">{analysisError}</p> : <>
       {dashboard!.excludedUnknownPublishedAt>0&&<p className="research-muted">日期筛选已排除 {dashboard!.excludedUnknownPublishedAt} 篇发布时间未知的作品。</p>}
       {dashboard && <FeedbackDashboard analysis={dashboard} disabled={saving} onOpen={id=>{filter('keyword','');openPublication(id);}}/>}
-      <div className="ops-feedback__list-heading"><h3>作品明细</h3><div>
-        <input aria-label="统计标题关键字" value={filters.keyword} disabled={saving} onChange={event=>filter('keyword',event.target.value)} placeholder="搜索作品标题、选题或编号"/>
-        <WorkbenchSelect label="统计排序" value={filters.sort} disabled={saving} options={[{value:'desc',label:'从高到低'},{value:'asc',label:'从低到高'}]} onChange={value=>filter('sort',value as 'asc'|'desc')}/>
-      </div></div>
-      <div className="ops-feedback__pagination" aria-label="统计分页"><span>共 {analysis.rows.length} 篇 · 第 {currentPage}／{pageCount} 页 · 每页 30 篇</span><div><button className="ghost-button" disabled={saving||currentPage<=1} onClick={()=>setPage(currentPage-1)}>上一页</button><button className="ghost-button" disabled={saving||currentPage>=pageCount} onClick={()=>setPage(currentPage+1)}>下一页</button></div></div>
-      <div ref={listScroll} className="research-table-scroll ops-feedback__bounded-table"><table aria-label="单篇统计列表"><thead><tr><th>作品</th><th>平台与账号</th><th>{selectedLabel}</th><th>可比增长</th><th>发布时间</th><th>数据来源</th></tr></thead><tbody>{pageRows.map(row=><tr key={row.publication.id}><td><button className="ghost-button ops-feedback__post-link" disabled={saving} onClick={()=>openPublication(row.publication.id)}>{row.publication.title}</button><small>{row.publication.topic||'未标记选题'}</small></td><td>{platformLabels[row.platform]} · {row.account.name}<small>{analyticsMetricLabel(filters.metric,row.platform)}</small></td><td>{metric(row.selectedMetric)}</td><td>{row.growth===null?<small>{row.growthReason||'数据不足，暂不比较'}</small>:`${row.growth>=0?'+':''}${numberLabel(row.growth)}`}</td><td>{row.publication.publishedAt?beijingDate(row.publication.publishedAt):'发布时间未知'}</td><td><details className="ops-feedback__source"><summary>数据详情</summary><small>作品编号：{row.publication.platformPostId}</small><small>来源：{row.current?.source.fileName||'尚未采集'}</small><small>取得：{beijingDate(row.sourceObservedAt)}</small><small>平台更新：{row.sourceUpdatedAt===null?'未提供':beijingDate(row.sourceUpdatedAt)}</small></details></td></tr>)}</tbody></table>{!analysis.rows.length&&<p className="research-muted">没有符合条件的作品。可调整筛选，或先登记作品、导入反馈。</p>}</div>
-      {selected && <section ref={detailRef} className="ops-feedback__analytics-detail" aria-label="单篇统计详情"><div className="ops-feedback__detail-head"><h4>{selected.publication.title} · {analyticsMetricLabel(filters.metric,selected.platform)}历史变化</h4><button type="button" className="ghost-button" onClick={()=>setSelectedId('')}>收起</button></div>
-        <FeedbackHistoryChart row={selected} metric={filters.metric} label={analyticsMetricLabel(filters.metric,selected.platform)}/>
-        <p>最新累计：{metric(selected.selectedMetric)} · 可比增长：{selected.growth===null?selected.growthReason||'数据不足':`${selected.growth>=0?'+':''}${numberLabel(selected.growth)}`}</p>
-        <div className="research-table-scroll ops-feedback__bounded-table"><table aria-label="累计历史序列"><thead><tr><th>采集时间</th><th>{analyticsMetricLabel(filters.metric,selected.platform)}</th><th>来源</th><th>本地保存时间</th></tr></thead><tbody>{selected.historySeries.map(snapshot=><tr key={snapshot.id}><td>{beijingDate(snapshot.observedAt)}</td><td>{metric(snapshot.metrics[filters.metric])}</td><td>{snapshot.source.fileName}</td><td>{beijingDate(snapshot.importedAt)}</td></tr>)}</tbody></table>{!selected.historySeries.length&&<p className="research-muted">尚无累计记录。</p>}</div>
-        <details><summary>期间历史（单独查看）</summary>{selected.publication.history.filter(snapshot=>snapshot.basis==='period').map(snapshot=><p key={snapshot.id}>{beijingDate(snapshot.periodStart)} 至 {beijingDate(snapshot.periodEnd)}：{metric(snapshot.metrics[filters.metric])}<small>采集：{beijingDate(snapshot.observedAt)} · {snapshot.source.fileName}</small></p>)}</details>
-        <form className="ops-feedback__form" aria-label="编辑作品信息" onSubmit={event=>void saveMetadata(event)}>
-          <label>选题标签<input aria-label="编辑作品选题" value={draftTopic} disabled={saving} maxLength={100} onChange={event=>setDraftTopic(event.target.value)}/><small>可修改 AI 归类结果；清空即为未标记选题。</small></label>
-          <label>发布时间（北京时间）<input type="datetime-local" aria-label="编辑作品发布时间" value={draftPublishedAt} disabled={saving} onChange={event=>setDraftPublishedAt(event.target.value)}/><small>按北京时间保存，清空表示发布时间未知。</small></label>
-          <button className="primary-button" disabled={saving||!changed}>{saving?'正在保存…':'保存作品信息'}</button>
-          {saveError&&<p className="ops-feedback__wide" role="alert">{saveError}</p>}{saveNotice&&<p className="ops-feedback__wide" role="status">{saveNotice}</p>}
-        </form>
-      </section>}
-      <div className="ops-feedback__group-heading"><h4>分组比较</h4><WorkbenchSelect label="统计分组" value={groupBy} disabled={saving} options={[{value:'accounts',label:'按账号'},{value:'topics',label:'按选题'},{value:'publishDates',label:'按发布日期'},{value:'publishHours',label:'按发布时段'}]} onChange={value=>setGroupBy(value as AnalyticsGroup)}/></div>
-      {groupStats(grouped,'分组统计表')}
-      <p className="research-muted">纳入样本的采集时间：{observed.length?`${beijingDate(observed[0])} 至 ${beijingDate(observed[observed.length-1])}`:'尚无累计采集记录'}。日期与时段按北京时间划分；发布时间未知、未标记选题单独列出。</p>
+      <section className="feedback-dashboard__chart ops-feedback__section-card" aria-label="作品明细区">
+        <div className="ops-feedback__list-heading">
+          <div className="ops-feedback__list-title">
+            <h3>作品明细</h3>
+            <span className="ops-feedback__pagination" aria-label="统计分页">
+              <span>共 {analysis.rows.length} 篇 · 第 {currentPage}／{pageCount} 页 · 每页 30 篇</span>
+            </span>
+          </div>
+          <div className="ops-feedback__list-tools">
+            <input aria-label="统计标题关键字" value={filters.keyword} disabled={saving} onChange={event=>filter('keyword',event.target.value)} placeholder="搜索标题、选题或编号"/>
+            <WorkbenchSelect label="统计排序" value={filters.sort} disabled={saving} options={[{value:'desc',label:'从高到低'},{value:'asc',label:'从低到高'}]} onChange={value=>filter('sort',value as 'asc'|'desc')}/>
+            <div className="ops-feedback__pager-btns">
+              <button type="button" className="ghost-button" disabled={saving||currentPage<=1} onClick={()=>setPage(currentPage-1)}>上一页</button>
+              <button type="button" className="ghost-button" disabled={saving||currentPage>=pageCount} onClick={()=>setPage(currentPage+1)}>下一页</button>
+            </div>
+          </div>
+        </div>
+        <div ref={listScroll} className="research-table-scroll ops-feedback__bounded-table"><table aria-label="单篇统计列表"><thead><tr><th>作品</th><th>平台与账号</th><th className="is-num">{selectedLabel}</th><th className="is-num">可比增长</th><th>发布时间</th><th>数据来源</th></tr></thead><tbody>{pageRows.map(row=><tr key={row.publication.id}><td><button className="ghost-button ops-feedback__post-link" disabled={saving} onClick={()=>openPublication(row.publication.id)}>{row.publication.title}</button><small>{row.publication.topic||'未标记选题'}</small></td><td>{platformLabels[row.platform]} · {row.account.name}<small>{analyticsMetricLabel(filters.metric,row.platform)}</small></td><td className="is-num">{metric(row.selectedMetric)}</td><td className="is-num">{row.growth===null?<small>{row.growthReason||'数据不足，暂不比较'}</small>:`${row.growth>=0?'+':''}${numberLabel(row.growth)}`}</td><td>{row.publication.publishedAt?beijingDate(row.publication.publishedAt):'发布时间未知'}</td><td><details className="ops-feedback__source"><summary>数据详情</summary><small>作品编号：{row.publication.platformPostId}</small><small>来源：{row.current?.source.fileName||'尚未采集'}</small><small>取得：{beijingDate(row.sourceObservedAt)}</small><small>平台更新：{row.sourceUpdatedAt===null?'未提供':beijingDate(row.sourceUpdatedAt)}</small></details></td></tr>)}</tbody></table>{!analysis.rows.length&&<p className="research-muted">没有符合条件的作品。可调整筛选，或先登记作品、导入反馈。</p>}</div>
+        {selected && <section ref={detailRef} className="ops-feedback__analytics-detail" aria-label="单篇统计详情"><div className="ops-feedback__detail-head"><h4>{selected.publication.title} · {analyticsMetricLabel(filters.metric,selected.platform)}历史变化</h4><button type="button" className="ghost-button" onClick={()=>setSelectedId('')}>收起</button></div>
+          <FeedbackHistoryChart row={selected} metric={filters.metric} label={analyticsMetricLabel(filters.metric,selected.platform)}/>
+          <p>最新累计：{metric(selected.selectedMetric)} · 可比增长：{selected.growth===null?selected.growthReason||'数据不足':`${selected.growth>=0?'+':''}${numberLabel(selected.growth)}`}</p>
+          <div className="research-table-scroll ops-feedback__bounded-table"><table aria-label="累计历史序列"><thead><tr><th>采集时间</th><th>{analyticsMetricLabel(filters.metric,selected.platform)}</th><th>来源</th><th>本地保存时间</th></tr></thead><tbody>{selected.historySeries.map(snapshot=><tr key={snapshot.id}><td>{beijingDate(snapshot.observedAt)}</td><td>{metric(snapshot.metrics[filters.metric])}</td><td>{snapshot.source.fileName}</td><td>{beijingDate(snapshot.importedAt)}</td></tr>)}</tbody></table>{!selected.historySeries.length&&<p className="research-muted">尚无累计记录。</p>}</div>
+          <details><summary>期间历史（单独查看）</summary>{selected.publication.history.filter(snapshot=>snapshot.basis==='period').map(snapshot=><p key={snapshot.id}>{beijingDate(snapshot.periodStart)} 至 {beijingDate(snapshot.periodEnd)}：{metric(snapshot.metrics[filters.metric])}<small>采集：{beijingDate(snapshot.observedAt)} · {snapshot.source.fileName}</small></p>)}</details>
+          <form className="ops-feedback__form" aria-label="编辑作品信息" onSubmit={event=>void saveMetadata(event)}>
+            <label>选题标签<input aria-label="编辑作品选题" value={draftTopic} disabled={saving} maxLength={100} onChange={event=>setDraftTopic(event.target.value)}/><small>可修改 AI 归类结果；清空即为未标记选题。</small></label>
+            <label>发布时间（北京时间）<input type="datetime-local" aria-label="编辑作品发布时间" value={draftPublishedAt} disabled={saving} onChange={event=>setDraftPublishedAt(event.target.value)}/><small>按北京时间保存，清空表示发布时间未知。</small></label>
+            <button className="primary-button" disabled={saving||!changed}>{saving?'正在保存…':'保存作品信息'}</button>
+            {saveError&&<p className="ops-feedback__wide" role="alert">{saveError}</p>}{saveNotice&&<p className="ops-feedback__wide" role="status">{saveNotice}</p>}
+          </form>
+        </section>}
+      </section>
+      <section className="feedback-dashboard__chart ops-feedback__section-card" aria-label="分组比较区">
+        <div className="ops-feedback__group-heading">
+          <h4>分组比较</h4>
+          <WorkbenchSelect label="统计分组" value={groupBy} disabled={saving} options={[{value:'accounts',label:'按账号'},{value:'topics',label:'按选题'},{value:'publishDates',label:'按发布日期'},{value:'publishHours',label:'按发布时段'}]} onChange={value=>setGroupBy(value as AnalyticsGroup)}/>
+        </div>
+        {groupStats(grouped,'分组统计表')}
+        <p className="research-muted ops-feedback__footnote">纳入样本的采集时间：{observed.length?`${beijingDate(observed[0])} 至 ${beijingDate(observed[observed.length-1])}`:'尚无累计采集记录'}。日期与时段按北京时间划分；发布时间未知、未标记选题单独列出。</p>
+      </section>
     </>}
   </section>;
 }

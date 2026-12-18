@@ -727,42 +727,13 @@ html:root .conversation__nav.conversation__nav--sample .conversation__more:hover
   box-shadow: none;
 }
 
-/* 全站顶部标签栏（运营数据 / 图文合成 / 扩展技能 / 设置内页 / 发布排期）：统一为无底线胶囊分段切换 */
-:root .research-topbar,
-:root .skills-page__tabs {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--t-space-4);
-  flex: none;
-  background: var(--t-bg-canvas);
-  box-shadow: none;
-}
-
-:root .rj-workspace > .rj-nav {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  width: fit-content;
-  height: 34px;
-  margin: 9px var(--t-page-gutter);
-  padding: 3px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--t-bg-sunken);
-  box-shadow: none;
-}
-
+/* 二级胶囊切换（设置页 / 知识库设置 / 发布排期）：浅灰槽 + 墨黑实心白字 */
 :root :is(
-  .research-topbar__tabs,
-  .skills-page__tabs .studio-settings-tabs,
   .studio-settings-tabs,
   .settings-account-switch,
   .knowledge-settings__tabs,
   .zf-topic-tabs,
   .zhifa-settings .zf-settings-tabs,
-  .rj-seg,
-  .zf-seg,
   .segmented
 ) {
   display: inline-flex;
@@ -779,22 +750,18 @@ html:root .conversation__nav.conversation__nav--sample .conversation__more:hover
 }
 
 :root :is(
-  .research-topbar__tabs button,
-  .rj-workspace > .rj-nav > button:not(.rj-settings-link),
-  .skills-page__tabs .studio-settings-tabs button,
   .studio-settings-tabs button,
   .settings-account-switch button,
   .knowledge-settings__tabs button,
   .zf-topic-tabs button,
   .zhifa-settings .zf-settings-tabs button,
-  .rj-seg button,
-  .zf-seg button,
   .segmented button
 ) {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  text-align: center;
   height: 28px;
   min-height: 28px;
   margin: 0;
@@ -811,35 +778,25 @@ html:root .conversation__nav.conversation__nav--sample .conversation__more:hover
 }
 
 :root :is(
-  .research-topbar__tabs button,
-  .rj-workspace > .rj-nav > button:not(.rj-settings-link),
-  .skills-page__tabs .studio-settings-tabs button,
   .studio-settings-tabs button,
   .settings-account-switch button,
   .knowledge-settings__tabs button,
   .zf-topic-tabs button,
   .zhifa-settings .zf-settings-tabs button,
-  .rj-seg button,
-  .zf-seg button,
   .segmented button
-):hover:not(:disabled):not(.is-active):not([aria-current="page"]):not([aria-pressed="true"]):not([aria-selected="true"]):not(.active) {
+):hover:not(:disabled):not(.is-active):not([aria-pressed="true"]):not([aria-selected="true"]):not(.active) {
   background: var(--t-bg-hover);
   color: var(--t-text-primary);
   box-shadow: none;
 }
 
 :root :is(
-  .research-topbar__tabs button.is-active,
-  .rj-workspace > .rj-nav > button[aria-current="page"],
-  .skills-page__tabs .studio-settings-tabs button.is-active,
   .studio-settings-tabs button.is-active,
   .settings-account-switch button.is-active,
   .knowledge-settings__tabs button.is-active,
   .knowledge-settings__tabs button[aria-selected="true"],
   .zf-topic-tabs button.active,
   .zhifa-settings .zf-settings-tabs button.active,
-  .rj-seg button[aria-pressed="true"],
-  .zf-seg button[aria-pressed="true"],
   .segmented button.active
 ) {
   background: var(--t-accent);
@@ -849,16 +806,232 @@ html:root .conversation__nav.conversation__nav--sample .conversation__more:hover
 }
 
 :root :is(
-  .research-topbar__tabs button.is-active,
-  .rj-workspace > .rj-nav > button[aria-current="page"],
-  .skills-page__tabs .studio-settings-tabs button.is-active,
-  .studio-settings-tabs button.is-active,
-  .settings-account-switch button.is-active,
   .knowledge-settings__tabs button.is-active,
   .zf-topic-tabs button.active,
   .zhifa-settings .zf-settings-tabs button.active
 )::after {
   content: none;
+}
+
+/* 全站一级模块顶栏（运营数据 / 图文合成 / 扩展技能）：统一纯白通栏 + 1px 极淡底线 + 简洁底线文字页签，与画布二级筛选拉开层级 */
+:root .research-topbar,
+:root .skills-page__tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--t-space-4);
+  flex: none;
+  height: var(--t-topbar-height);
+  min-height: var(--t-topbar-height);
+  padding: 0 var(--t-page-gutter);
+  background: var(--t-bg-raised);
+  border-bottom: 1px solid var(--t-line-hairline);
+  box-shadow: none;
+  box-sizing: border-box;
+}
+
+:root .rj-workspace > .rj-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: var(--t-topbar-height);
+  min-height: var(--t-topbar-height);
+  margin: 0;
+  padding: 0 var(--t-page-gutter);
+  border: 0;
+  border-bottom: 1px solid var(--t-line-hairline);
+  border-radius: 0;
+  background: var(--t-bg-raised);
+  box-shadow: none;
+  box-sizing: border-box;
+}
+
+:root .rj-workspace .rj-page {
+  margin-top: 0;
+}
+
+:root :is(
+  .research-topbar__tabs,
+  .skills-page__tabs .studio-settings-tabs
+) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+:root :is(
+  .research-topbar__tabs button,
+  .rj-workspace > .rj-nav > button:not(.rj-settings-link),
+  .skills-page__tabs .studio-settings-tabs button
+) {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--t-text-secondary);
+  font-size: var(--t-font-13);
+  font-weight: var(--t-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+:root :is(
+  .research-topbar__tabs button,
+  .rj-workspace > .rj-nav > button:not(.rj-settings-link),
+  .skills-page__tabs .studio-settings-tabs button
+):hover:not(:disabled):not(.is-active):not([aria-current="page"]) {
+  background: transparent;
+  color: var(--t-text-primary);
+  box-shadow: none;
+}
+
+:root :is(
+  .research-topbar__tabs button.is-active,
+  .rj-workspace > .rj-nav > button[aria-current="page"],
+  .skills-page__tabs .studio-settings-tabs button.is-active
+) {
+  background: transparent;
+  color: var(--t-text-primary);
+  font-weight: var(--t-weight-semibold);
+  box-shadow: none;
+}
+
+:root :is(
+  .research-topbar__tabs button.is-active,
+  .rj-workspace > .rj-nav > button[aria-current="page"],
+  .skills-page__tabs .studio-settings-tabs button.is-active
+)::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--t-accent);
+}
+
+/* 参数栏 / 表单等分分段控件（与 motion.ts 滑块同源，统一墨黑底 + 居中白字 + 等分不裁切） */
+:root :is(
+  .rj-workspace .rj-seg,
+  .rj-workspace .rj-modes,
+  .workbench-modal .publishing-workspace__seg,
+  .rj-seg,
+  .rj-modes,
+  .zf-seg,
+  .publishing-workspace__seg
+) {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--t-bg-sunken);
+  box-shadow: none;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+:root .rj-workspace .rj-canvas-seg {
+  width: auto;
+  flex: none;
+}
+
+:root .rj-workspace .rj-seg--inline {
+  width: 160px;
+  flex: none;
+}
+
+:root :is(
+  .rj-workspace .rj-seg button,
+  .rj-workspace .rj-modes button,
+  .workbench-modal .publishing-workspace__seg button,
+  .rj-seg button,
+  .rj-modes button,
+  .zf-seg button,
+  .publishing-workspace__seg button
+) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--t-text-secondary);
+  font-size: var(--t-font-12);
+  font-weight: var(--t-weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+:root .rj-workspace .rj-canvas-seg button {
+  padding: 0 12px;
+}
+
+:root :is(
+  .rj-workspace .rj-seg button,
+  .rj-workspace .rj-modes button,
+  .workbench-modal .publishing-workspace__seg button,
+  .rj-seg button,
+  .rj-modes button,
+  .zf-seg button,
+  .publishing-workspace__seg button
+):hover:not(:disabled):not([aria-pressed="true"]):not([aria-selected="true"]):not(.is-active):not(.active) {
+  background: var(--t-bg-hover);
+  color: var(--t-text-primary);
+  box-shadow: none;
+}
+
+:root :is(
+  .rj-workspace .rj-seg button[aria-pressed="true"],
+  .rj-workspace .rj-modes button[aria-pressed="true"],
+  .workbench-modal .publishing-workspace__seg button[aria-pressed="true"],
+  .rj-seg button[aria-pressed="true"],
+  .rj-modes button[aria-pressed="true"],
+  .zf-seg button[aria-pressed="true"],
+  .zf-seg button[aria-selected="true"],
+  .publishing-workspace__seg button[aria-pressed="true"]
+) {
+  background: var(--t-accent);
+  color: var(--t-text-on-accent);
+  font-weight: var(--t-weight-medium);
+  box-shadow: none;
 }
 
 /* 筛选胶囊（动效库分组、历史筛选）统一轻柔样式 */

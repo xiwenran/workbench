@@ -6,6 +6,7 @@ import {
 } from '../lib/social-research-api.js';
 import { workbenchApi } from '../lib/workbench-api.js';
 import { WorkbenchModal } from './WorkbenchModal.js';
+import { WorkbenchSelect } from './WorkbenchSelect.js';
 
 type TopicSortKey = 'median' | 'count';
 type WorksSortKey = 'interaction' | 'date';
@@ -490,42 +491,28 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
         {error && <p className="topic-radar__error" role="alert">{error}</p>}
 
         <header className="topic-radar__header">
-          <div className="topic-radar__header-row">
-            <div className="topic-radar__header-left">
-              <div className="topic-radar__seg topic-radar__seg--tracks" role="tablist" aria-label="赛道切换">
-                {trackEntries.map(([id, track]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={id === trackId}
-                    className={id === trackId ? 'is-active' : ''}
-                    onClick={() => {
-                      setTrackId(id);
-                      setPlatform('all');
-                      setSelectedTopic(null);
-                    }}
-                  >
-                    {track.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="topic-radar__seg topic-radar__seg--platforms" role="group" aria-label="平台筛选">
-                {['all', ...trackPlatforms].map(item => (
-                  <button
-                    key={item}
-                    type="button"
-                    className={platform === item ? 'is-active' : ''}
-                    aria-pressed={platform === item}
-                    onClick={() => setPlatform(item)}
-                  >
-                    {item === 'all' ? '全部平台' : platformLabel(item)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
+          <div className="topic-radar__filters">
+            <WorkbenchSelect
+              label="赛道切换"
+              value={trackId}
+              disabled={!trackEntries.length}
+              options={trackEntries.map(([id, track]) => ({ value: id, label: track.label }))}
+              onChange={value => {
+                setTrackId(value);
+                setPlatform('all');
+                setSelectedTopic(null);
+              }}
+            />
+            <WorkbenchSelect
+              label="平台筛选"
+              value={platform}
+              disabled={!trackPlatforms.length}
+              options={[
+                { value: 'all', label: '全部平台' },
+                ...trackPlatforms.map(item => ({ value: item, label: platformLabel(item) })),
+              ]}
+              onChange={value => setPlatform(value)}
+            />
             <div className="topic-radar__actions">
               <button
                 type="button"
@@ -549,7 +536,7 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
                   {refreshing
                     ? '采集中…'
                     : hasIssue
-                      ? `${issueCount} 项异常`
+                      ? `含 ${issueCount} 项异常`
                       : updatedText.replace(/^\d{4}-/, '')}
                 </span>
                 {hasIssue && !refreshing && (
@@ -560,13 +547,6 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
               <button
                 type="button"
                 className="topic-radar__btn"
-                onClick={() => setModalScope({ topic: null })}
-              >
-                查看全部作品
-              </button>
-              <button
-                type="button"
-                className="topic-radar__btn topic-radar__btn--primary"
                 disabled={refreshing || snapshot?.scriptAvailable === false}
                 onClick={() => void handleRefresh()}
               >
@@ -760,8 +740,17 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
 
           <div className="topic-radar__panel">
             <div className="topic-radar__panel-head">
-              <h3>高互动代表作 Top 5</h3>
-              <span className="topic-radar__panel-meta">互动 = 赞 + 藏×2 + 评×3 + 转×2</span>
+              <div className="topic-radar__pane-title">
+                <h3>高互动代表作 Top 5</h3>
+                <span className="topic-radar__panel-meta">互动 = 赞 + 藏×2 + 评×3 + 转×2</span>
+              </div>
+              <button
+                type="button"
+                className="topic-radar__btn topic-radar__btn--sm"
+                onClick={() => setModalScope({ topic: null })}
+              >
+                查看全部作品
+              </button>
             </div>
             {top5.length ? (
               <div className="topic-radar__works">

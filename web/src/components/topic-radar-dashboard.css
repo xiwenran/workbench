@@ -21,10 +21,23 @@
   box-sizing: border-box;
 }
 
-/* 顶部单行控制区：赛道 + 平台合并一行，左右齐边 */
+/* 顶部统一柔影白片筛选栏（与账号数据 / 店铺数据顶部筛选语法完全一致，去除黑块堆叠） */
 .topic-radar__header {
   display: block;
   min-width: 0;
+}
+
+.topic-radar__filters {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) auto;
+  gap: var(--t-card-gap);
+  align-items: center;
+  min-width: 0;
+}
+
+.topic-radar__filters .workbench-select {
+  width: 100%;
+  min-height: 36px;
 }
 
 .topic-radar__header-row {
@@ -39,10 +52,21 @@
 .topic-radar__header-left,
 .topic-radar__actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.topic-radar__filters .topic-radar__btn {
+  height: 36px;
+  padding: 0 14px;
+}
+
+@media (max-width: 820px) {
+  .topic-radar__filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* 分段控制器（赛道 / 平台 / 排序）：统一沉稳墨黑选中，零浮雕阴影 */
@@ -365,18 +389,18 @@
 .topic-radar__topics-pane {
   border-right: 0;
   background: var(--t-bg-sidebar);
-  padding: 20px 16px 16px;
+  padding: 20px 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
 }
 
 .topic-radar__detail-pane {
-  padding: 18px 20px 16px;
+  padding: 20px 22px 18px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
   min-width: 0;
 }
 
@@ -388,6 +412,11 @@
   align-items: center;
   gap: 10px 14px;
   flex-wrap: wrap;
+}
+
+.topic-radar__pane-head,
+.topic-radar__drilldown-head {
+  min-height: 42px;
 }
 
 .topic-radar__pane-title,
