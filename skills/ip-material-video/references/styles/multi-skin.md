@@ -38,10 +38,10 @@
 3. **严禁下半幅/中段死白空洞**：3:4 与 16:9 主体撑满核心黄金区（`68%–82%`），对比卡与清单卡自然配底部双指标或结论条稳住重心。
 4. **开头与章节禁堆干瘪小正文**：A 池开头优先痛点道具卡、真机聚光灯聚焦、居中实机浮标或单主体首屏；B 池章节走 Apple 发布会单句大字定音（绝不堆 3–4 段散文）。
 
-## 四、A/B/C/D 四池双画幅积木速查（38 个现役，自由组合绝不绑定）
+## 四、A/B/C/D/E 五池双画幅积木速查（共 47 个内置拍型，以 `lint_flow.py` `BUILTIN_KINDS` 为唯一真源，自由组合绝不绑定）
 
-- **A 池 · 开场钩子（8）**：`prop-pain-card`（痛点道具卡）、`spotlight-focus`（真机聚光灯）、`hero-stage`（官网单主体首屏）、`phone-float-hero`（居中实机浮标）、`big-stat-hook`（大数证据）、`watermark-opener`（安全右侧竖排水印）、`dual-shot-hook`（双图对比冲击）、`inline-switch`（兼容保留，禁跨片连撞）。
-- **B 池 · 章节重置（6）**：`keynote-pause`（发布会单句大字 + 进度点）、`chapter-num-left`（大序号左置）、`keyword-zoom`（关键词渐变放大）、`divider-verdict`（色条分界翻转）、`question-flip`（反问翻出答案）、`contrast-beat`（明暗反差切章）。
+- **A 池 · 开场钩子（9）**：`soundwave-opener`（炭黑动态声场）、`prop-pain-card`（痛点道具卡）、`spotlight-focus`（真机聚光灯）、`hero-stage`（官网单主体首屏）、`phone-float-hero`（居中实机浮标）、`big-stat-hook`（大数证据）、`watermark-opener`（安全右侧竖排水印）、`dual-shot-hook`（双图对比冲击）、`inline-switch`（兼容保留，禁跨片连撞）。
+- **B 池 · 章节重置（7）**：`band-contrast`（黑白交替条带）、`keynote-pause`（发布会单句大字 + 进度点）、`chapter-num-left`（大序号左置）、`keyword-zoom`（关键词渐变放大）、`divider-verdict`（色条分界翻转）、`question-flip`（反问翻出答案）、`contrast-beat`（明暗反差切章）。
 - **C 池 · 正文拆解（18）**：`bento-showcase`（Bento 便当宫格）、`cyber-dashboard`（轻赛博仪表盘）、`steps-split`（官网左选右切）、`metrics-matrix`（官网数据矩阵）、`annotate-doc`（文档批注拆解）、`cards-rail`（横向重点卡推进）、`pitfall-compare`（踩坑 vs 实操 + 收益卡），以及向下兼容的 11 个原内置正文拍型（`crop-callout` / `media-zoom` / `multi-media` / `split-compare` / `metric-tick` / `ui-press` / `flow-relay` / `media-hero` / `left-anchor` / `spotlight-list` / `before-after`）。
 - **D 池 · 收尾定音（6）**：`checklist-close`（清单 + 落点条）、`verdict-stamp`（金句数字盖章）、`outcome-gallery`（成品总览 Bento）、`gain-summary`（收益终局对照）、`cheatsheet-card`（一页速查卡）、`minimal-signoff`（极净落版）。
 - **E 池 · 拟物微交互加法插件（6，`scripts/pools/pool_e_interactive.js`）**：全部严格继承 7 套皮肤 3 色与抖音美好体 / 苹果同色系渐变字，支持 3:4 & 16:9 双画幅与小人自动避让：

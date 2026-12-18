@@ -876,7 +876,10 @@
       } else if (beat.kind === 'custom') {
         // 自由扩展槽位：支持 custom-snippets 隐喻道具、144 动画图库组件或任意定制 HTML/SVG 片段
         if (beat.css) {
-          const styleId = 'ks-custom-css-' + (beat.snippet || beat.id || idx);
+          const styleKey = beat.pageFile
+            ? ('beat-' + (beat.id || idx))
+            : (beat.snippet || ('beat-' + (beat.id || idx)));
+          const styleId = 'ks-custom-css-' + styleKey;
           if (!document.getElementById(styleId)) {
             const st = document.createElement('style');
             st.id = styleId;
@@ -1554,26 +1557,20 @@
       if (node.annoInstance && typeof node.annoInstance.update === 'function') {
         node.annoInstance.update(stageT, local, beatDur);
       }
-      // 舞台级持续生命力引擎（消灭 1 秒入场后死停）：克制微推 + 重点字苹果渐变缓慢流光 + 图片 Ken Burns 慢推
+      // 舞台级持续微动（默认关闭全局画布/图片持续放大，让卡片入场后稳重落位；仅保留重点字克制渐变流光，显式 ambientPush:true 才启用单层微推）
       if (!beat.staticLock && beatDur > 0.6) {
         const lifeU = clamp(local / Math.max(0.8, beatDur), 0, 1);
         const gradPos = (lifeU * 100).toFixed(1);
         node.el.querySelectorAll('.ks-grad-text').forEach(gt => {
           gt.style.backgroundPosition = `${gradPos}% 50%`;
         });
-        if (beat.kind !== 'crop-callout' && beat.kind !== 'media-hero') {
-          const camScale = lerp(1.0, 1.022, lifeU);
-          const camY = lerp(0, -5.0, lifeU);
-          node.inner.style.transform = `translate3d(0, ${camY.toFixed(2)}px, 0) scale(${camScale.toFixed(4)})`;
+        const selfZoomKind = beat.kind === 'crop-callout' || beat.kind === 'media-zoom' || beat.kind === 'media-hero';
+        if (beat.ambientPush === true && !selfZoomKind) {
+          const camScale = lerp(1.0, 1.015, lifeU);
+          node.inner.style.transform = `translate3d(0, 0, 0) scale(${camScale.toFixed(4)})`;
           node.inner.style.transformOrigin = '50% 48%';
-        }
-        if (beat.kind !== 'crop-callout' && beat.kind !== 'media-zoom' && beat.kind !== 'media-hero') {
-          const imgScale = lerp(1.0, 1.055, lifeU);
-          node.inner.querySelectorAll('img').forEach(img => {
-            if (img.classList.contains('avatar-pose') || img.dataset.noKenburns === '1') return;
-            img.style.transform = `scale(${imgScale.toFixed(4)})`;
-            img.style.transformOrigin = '50% 45%';
-          });
+        } else if (!selfZoomKind) {
+          node.inner.style.transform = 'none';
         }
       }
     }
@@ -1872,6 +1869,10 @@
               const stAt = b.start + Number(st.at || 0);
               if (t0 <= stAt + 0.72 && t1 >= stAt) maxPx = Math.max(maxPx, 24);
             });
+          }
+        } else if (b.kind === 'video-clip') {
+          if (t0 <= b.end && t1 >= b.start) {
+            maxPx = Math.max(maxPx, 18);
           }
         } else if (KIND_REGISTRY.has(b.kind) || b.kind === 'custom') {
           // 补齐 A/B/C/D/E 五池与 custom-snippets 入场段及交互段位移感知

@@ -5,7 +5,7 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
 
 # IP 视频（多皮肤＋苹果多色渐变唯一真源 ＋ 五池双画幅引擎）
 
-本 Skill 是 IP 视频的**唯一主入口**，**有旁白/原声讲解与无旁白纯配乐视觉片双模式通用**。现役唯一真相源链路为：**`assets/skins/skins.json`（7 套皮肤＋7 行苹果原厂多色渐变，派生至 `scripts/skins.js`） ＋ `keynote_stage.js` 舞台内核与 `scripts/pools/` 五池双画幅积木 ＋ `annotations.js` 动态矢量标注层 ＋ `avatar_rig.js` 同舞台无框小人挂件 ＋ `cover_gen.py` 独立 3:4 纯色封面器 ＋ `build_video.py` 总控 ＋ `lint_flow.py` / `stills_sheet.py` / `freezedetect` 三重门禁 ＋ `render_fast.py` / `sfx_mixer.py`**。
+本 Skill 是 IP 视频的**第 3 层制片与渲染执行引擎**（与第 2 层文案及电影分镜导演 `~/IP内容实操/skills/ip-video-storyboard` 职责分离），**纯视觉踩点（BGM＋拟音）、操作因果流与有旁白叙事三模式通用**。现役唯一真相源链路为：**`assets/skins/skins.json`（7 套皮肤＋7 行苹果原厂多色渐变，派生至 `scripts/skins.js`） ＋ `keynote_stage.js` 舞台内核（模块化五池 48 个双画幅积木、外部独立单镜 `custom(pageFile)` `frame(t)` 画布、`video-clip(#t=in,out)` 原片切片混排） ＋ `annotations.js` 动态矢量标注层 ＋ `avatar_rig.js` 同舞台无框小人挂件 ＋ `cover_gen.py` 独立 3:4 纯色封面器 ＋ `build_video.py` 总控 ＋ `lint_flow.py` / `stills_sheet.py`（支持 `--range` 区间密集抽帧与底部声波条） / `freezedetect` 三重门禁 ＋ `render_fast.py` / `sfx_mixer.py`（含无旁白双轨混音与连发防机枪递减）**。
 
 ## 风格包路由
 
@@ -19,33 +19,33 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
 
 1. **前置体检 ＋ 策略卡与真实素材搜集**
    - **分级体检（缺件即停）**：开工前可先跑 `python3 <本Skill>/scripts/build_video.py doctor` 核对核心必选与按需可选模块状态（`render` 入口也会自动按本次启用项体检，绝不误卡无旁白/无小人出片）。
-   - **读取策略卡与语感样本库（防切口、风控与 AI 腔跑偏）**：先用 `capture.py read-current` 读取全局通用包装与风控底线（`~/Obsidian/PersonalWiki/认知/哲科性/商业认知演进与个人业务分析框架.md` 的 `common-strategy` 区）以及对应项目现行策略交接卡（如 `~/Obsidian/PersonalWiki/方案/内容产品/AI内容IP定位-确定版.md` 的 `strategy-card` 区）；起草口播与画面文案前，同步读取 `~/Obsidian/PersonalWiki/规范/写作方法论.md`（真人语感样本库与语感指纹），并锁定**目标用户具体处境卡**（具体给谁看、此刻正卡在什么动作、最怕踩什么坑）。
+   - **读取策略卡与语感样本库（防切口、风控与 AI 腔跑偏）**：先用 `capture.py read-current` 读取全局通用包装与风控底线（`~/Obsidian/PersonalWiki/认知/哲科性/商业认知演进与个人业务分析框架.md` 的 `common-strategy` 区）以及对应项目现行策略交接卡（如 `~/Obsidian/PersonalWiki/方案/内容产品/AI内容IP定位-确定版.md` 的 `strategy-card` 区）；涉及画面文案或画外音时，同步读取 `~/Obsidian/PersonalWiki/规范/写作方法论.md`（真人语感样本库与语感指纹），并锁定**目标用户具体处境卡**（具体给谁看、此刻正卡在什么动作、最怕踩什么坑）。
    - **真实素材优先搜集**：按选题大纲先去官网、GitHub、文档页及本机已有成片搜集高清界面图、演示视频/GIF 与实测画面。
-   - **双画幅与双声画模式**：默认 **`1080×1440`（3:4 竖屏）**，横屏教程切 **`1920×1080`（16:9 横屏）**；有旁白一律**默认直接使用西里本人克隆音色（MiniMax `speech-2.8-turbo`）**，无需每次询问原声还是克隆（全账号线与全题材通用，含商业变现线、教师类内容等；仅当用户主动提出录原声或新增/切换其他音色时才改；AI 克隆配音须整篇连贯且付费前先报价获批），按画幅默认走唯一真源 `assets/voice-presets.json` 两档音色与语速（**长视频 `16:9` 用 `--profile longform` B 档、短视频 `3:4` 用 `--profile short` C 档**，`build_video.py` 混音自动识别匹配），无旁白纯配乐片不强塞字幕。
+   - **双画幅与三档声音模式（无画外音开箱即出，绝不默认强套朗读）**：默认 **`1080×1440`（3:4 竖屏）**，横屏教程切 **`1920×1080`（16:9 横屏）**；**无画外音模式**（纯视觉踩点 / 零人声操作流）开箱直出**纯材质动作拟音轨**（无需强找 BGM，可选传 `--bgm` 叠加配乐，不塞底栏字幕、自动关小人）；**仅当 `brief.md` 明确选用画外音时**按账号线路由（显式覆盖始终生效）：**长期个人 IP 线（西里Talk）**使用西里本人克隆音色（MiniMax `speech-2.8-turbo`，支持 `<#0.9#>` 停顿气口标签，付费前先报价获批），按画幅走唯一真源 `assets/voice-presets.json` 暖声档（`16:9` 用 `longform` B 档、`3:4` 用 `short` C 档）；**商业变现线（西里同学 / 教师课件类）**使用曼波讲故事音色（`~/Echo/scripts/colab/manbo_tts.py`，强制按句切短 `≤ 65 字/段` 或 `--auto-split` 防长段飘音，下载后核对相对基频诊断告警），混音固定走 `manbo` 透亮原味档（通过 `plan.voiceProfile: "manbo"`、`brief.md` frontmatter `voice_profile: manbo` 或 `--voice-profile manbo` 显式路由，禁止给曼波套男声暖声 EQ）。
 
-2. **动工前锁死「视觉母题 3 选 1 ＋ 四锚点开工卡」（防均值模板撞车）**
-   - 写 `plan.json` 前，先填写 [templates/production-brief.md](templates/production-brief.md) 顶部的 **12 行视觉母题与四锚点开工卡**：
-     1. **本片唯一视觉母题（3 选 1，源自历史 `onetake-motion` `810207b9` 复原并结合方案拍板 ≤3 选）**：句内活组件贯穿 / 真图大比例聚焦推拉 / 单组件因果连跳（不限前 15 秒，全片按素材性质自由分流）；
-     2. **账号线与同舞台小人策略**：传入 `--brief ../brief.md --avatar auto` 时，**「个人 IP / 西里Talk」默认自动开启同舞台小人**（约 55%–65% 陪伴出场，满屏精细演示拍暂隐），**「商业变现线」默认关闭**保持账号隔离；
-     3. **选用基准样板锚点**：从 `templates/presets/` 选 1 份最贴题的真样板 JSON（`preset-pitfall-compare.json` / `preset-tool-demo.json` / `preset-opinion-ip.json`）起步，拒绝空手脑补；
-     4. **本片绝对禁区**：3:4 竖屏严禁把 16:9 横图缩成 `media-zoom + contain` 居中邮票，必须改用 `crop-callout` 局部聚焦裁切或 `cover` 满宽展示。
-   - **双轨分镜前置对齐**：写分镜前先按 [references/production.md](references/production.md) §3.5 区分「页眉提炼轨（默认极速落稳）」与「口播同步轨（强绑 `lineTriggers`）」，并为镜内关键零件标注 `triggerWord` 传 `--words` 编排。
+2. **承接定稿导演分镜单 `brief.md`（不跳过分镜盲写 JSON、不硬套固定样板）**
+   - 写 `plan.json` 前，优先读取第 2 层 `ip-video-storyboard` 定稿的 `video-projects/{选题}-{画幅}-{YYYYMMDD}/brief.md`（若用户直接跳入本 Skill 且尚无 `brief.md`，先按 [templates/production-brief.md](templates/production-brief.md) 锁定驱动模式与逐镜导演分镜表，不在分镜未定时盲写 JSON）：
+     1. **自由开放分镜（解绑死样板）**：`templates/presets/` 下的 JSON **仅作底层语法与字段格式参考，严禁要求模型必选其一当镜头结构模板套用**；让内容与电影景别决定画面；
+     2. **账号线与同舞台小人策略**：传入 `--brief ../brief.md --avatar auto` 时，**有旁白的「个人 IP / 西里Talk」默认自动开启同舞台小人**（约 55%–65% 陪伴出场，满屏精细演示拍与 `video-clip` 暂隐），**无旁白纯视觉模式与「商业变现线」均自动关闭小人**（防无音轨闭嘴死站与账号串味）；
+     3. **本片绝对禁区**：3:4 竖屏严禁把 16:9 横图缩成 `media-zoom + contain` 居中邮票，必须改用 `crop-callout`（`focusSteps` 多焦区连续推拉）或 `cover` 满宽展示；长镜内相邻动作及距拍尾静止间隔 `≤ 3.5s`。
+   - **双轨分镜前置对齐（仅含画外音时）**：写分镜前先按 [references/production.md](references/production.md) §3.5 区分「页眉提炼轨（默认极速落稳）」与「人声同步轨（强绑 `lineTriggers`）」，并为镜内关键零件标注 `triggerWord` 传 `--words` 编排。
 
-3. **按三级视觉素材落位 ＋ 12 种无框拍型与 144 动效轮换**
-   - **① 真实一手素材（首选）**：官网图/录屏、产品页、脱敏真机界面；横图走 `crop-callout`（支持 `focusRect` 单焦区或 `focusSteps: [{at, focusRect, calloutLabel}]` 多焦区平滑接力），竖图/方图走 `media-zoom`（单拍 `> 4.5s` 自动持续微推）或 `multi-media`；需划蓝选字或圈注时用 macOS 原生 Vision OCR 提取坐标。
-   - **② 模块化 A/B/C/D/E 五池 44 积木 ＋ 动态标注层 ＋ SVG 隐喻道具**：从 `scripts/pools/` 五池自由混搭（绝不绑定）：A 池 8 个新开头（如 `prop-pain-card` / `spotlight-focus` / `hero-stage` / `phone-float-hero`）、B 池 6 个发布会级章节重置（如 `keynote-pause` / `chapter-num-left`）、C 池 18 个正文（含 `bento-showcase` / `cyber-dashboard` / `steps-split` / `metrics-matrix` / `annotate-doc` / `pitfall-compare` 及既有 11 拍型）、D 池 6 个干脆收尾（如 `checklist-close` / `verdict-stamp`）、E 池 6 个拟物微交互插件（`social-proof-counter` / `terminal-command` / `code-debug-card` / `notebook-shield` / `phone-switches` / `curve-thermostat`）。支持可选 `cardElevation: "paper"` 纸艺柔影、`subtitleStyle: "soft"` 轻字幕、`morph-carry` 上推让位；`kind: "custom"` 可直调 `templates/custom-snippets/` 3 个皮肤自适应 SVG 隐喻道具（`snippet-retro-crash` / `snippet-badge-peel` / `snippet-stack-compare`）或 144 动效库；`build_video.py render --montage` 可选拼装 6–8 秒开场高能快剪预告（默认关闭）。非苹果大众皮肤可自由叠加 `annotations`（手绘圈选/荧光笔/箭头/印章）与 `mascotBubble` 小人情绪气泡。
+3. **按三级视觉素材落位 ＋ 五池 48 个拍型、自由 `pageFile` 画布与 `video-clip` 原片混排**
+   - **① 真实一手素材与原生视频切片（首选）**：官网图/录屏、产品页、脱敏真机界面或 `demo-showcase` 教程剧场；横图走 `crop-callout`（支持 `focusRect` 单焦区或 `focusSteps: [{at, focusRect, calloutLabel}]` 多焦区平滑接力），竖图/方图走 `media-zoom` 或 `multi-media`；真实 `.mp4` 录屏或官网原片片段直走 **`kind: "video-clip"`**（支持 `"video": "../assets/demo.mp4#t=1.5,5.5"` 与 `"speed": 1.0`，零手工切文件、同舞台支持双层切页与手绘标注）；需划蓝选字或圈注时用 macOS 原生 Vision OCR 提取坐标。
+   - **② 模块化 A/B/C/D/E 五池内置积木（共 48 个，以 `lint_flow.py` `BUILTIN_KINDS` 为唯一真源）＋ 独立单镜自由画布 `custom(pageFile)` ＋ 动态标注层**：从 `scripts/pools/` 五池按镜头意图选配：A 池 9 个开头、B 池 7 个发布会级无框章节重置、C 池 19 个正文（含 `video-clip` / `bento-showcase` / `cyber-dashboard` / `steps-split` / `metrics-matrix` / `annotate-doc` / `pitfall-compare` 等）、D 池 6 个干脆收尾、E 池 6 个拟物微交互插件及兼容 `seal`。现成拍型装不下的创意镜头，直接写 **`"kind": "custom", "pageFile": "./shots/s03.html"`**（按确定性 `frame(t, inner, beat, ctx)` 铁律编写独立 HTML/SVG/Canvas 单镜页，或调用 `templates/custom-snippets/` 3 个 SVG 隐喻道具与 144 动效库）；`build_video.py render --montage` 可选拼装 6–8 秒开场高能快剪预告（默认关闭）。非极简黑白皮肤可自由叠加 `annotations`（手绘圈选/荧光笔/箭头/印章，`mono-minimal` 需显式 `forceAnnotations: true`）与 `mascotBubble` 小人情绪气泡。
    - **③ 独立 3:4 视频封面**：统一走 `python3 <本Skill>/scripts/build_video.py cover --spec cover.json --out ./video/cover-3x4.png`，代码级锁定「纯色大字禁渐变、零底部字幕条、零手绘小人、零眉标、两行严格上短下长」。
    - **④ 6 种双层自然切页 ＋ 防抢跑**：`ribbon-slide`、`iris-open`、`mask-wipe`、`morph-carry`、`camera-pan`、`zoom-through`（限 1 次）相邻禁重；镜内微动效基于切页完成 65% 后的 `stageT` 阶梯展开。
 
 4. **两步总控出样 ＋ 双闸门校验 ＋ 独立盲审（先 1 后 N）**
    - **Step A · 配音词级对齐（有旁白时）**：
      `python3 <本Skill>/scripts/build_video.py prep --audio narration.mp3 --out-dir ./video`
-   - **Step B · 全片联系表预检 ＋ 短样真机验货（同一份 `plan.json`）**：
+   - **Step B · 全片联系表预检 ＋ 短样真机验货 ＋ 强制停等用户批准（同一份 `plan.json`）**：
      - 联系表先过双闸门：`python3 <本Skill>/scripts/build_video.py render --plan plan.json --out-dir ./video --audio narration.wav --brief ../brief.md --avatar auto --sheet-only`
-     - `lint_flow.py`（静态闸门）自动拦住：未知拍型（硬阻断，禁退化 `seal`）、相邻撞切页、相邻撞拍型、单拍型超上限、超长无多段推进静态拍（普通 `> 3.8s`、停顿拍 `> 2.5s`）、3:4 横图邮票、单屏超 3 组、字幕重合 ≥60%、跨片撞皮肤/撞开头；
-     - `stills_sheet.py`（运行态闸门）基于 `window.__inspect(t)` 自动验真并签发：采样帧数、核验内容块数、小人现身帧数、0 越界 / 0 压字幕 / 0 压小人（含标注层与小人气泡）；短样/正片出片后由 `build_video.py` 自动跑 `ffmpeg freezedetect` 死停门禁（草稿 `n=0.002:d=1.8`、精渲 `n=0.001:d=1.8`）；
-     - **打破「自己查自己」独立盲审与二审闭环**：联系表生成后，交付前调起干净只读 `research` 子代理（或独立审查会话），**仅喂「选题目标 ＋ 联系表 `sheet-*.png` ＋ 6 项硬伤清单」**（不传创作辩护理由），专挑撞型、蚂蚁字、压小人、字幕重复与表单单调感；**凡有阻断级返修，修完必须用 `send_message` 将终版联系表发回原盲审子代理二审通过后才可精渲**。
-     - **两段式切会话与先 1 后 N**：选题、母本与高清素材搜集验收在会话 1 落盘即止；进入配音、编排与渲染时另开 0K 新会话。同日多选题先磨透第 1 条（出 15–28s `--draft` 短样验收后再全片精渲）；换配乐走 `build_video.py remux-audio` 1 秒无损换轨。
+     - `lint_flow.py`（静态闸门）自动拦住：未知拍型（硬阻断，禁退化 `seal`）、相邻撞切页、相邻撞拍型、相邻两拍近义文案复读（bigram 重合 ≥ 40%，章节引入拍后接正文放宽至 55%）、相邻两拍撞同一张图片、单拍型超上限、超长无多段推进静态拍（普通 `> 4.5s`、停顿拍 `> 2.5s`）、3:4 横图邮票、单屏超 3 组、字幕重合 ≥60%、跨片撞皮肤/撞开头；并对单图复用 > 2 次或真图占比 < 35% 发出警告；
+     - `stills_sheet.py`（运行态闸门）基于 `window.__inspect(t)` 自动验真并签发：采样帧数、核验内容块数、小人现身帧数、0 越界 / 0 压字幕 / 0 压小人（含标注层与小人气泡；支持 `--range 2.0-5.5 --audio mix.wav` 或 `build_video.py render --sheet-range 2.0-5.5` 导出区间密集动作帧＋底部声波卡点对齐条）；短样/正片出片后由 `build_video.py` 自动跑 `ffmpeg freezedetect` 死停门禁（草稿 `n=0.002:d=5.0`、精渲 `n=0.001:d=5.0`，高于 4.5s 静态拍上限，专抓异常渲染卡死或超长无推进死镜）；
+     - **打破「自己查自己」独立盲审与二审闭环**：联系表生成后，交付前调起干净只读 `research` 子代理（或独立审查会话），**喂入「选题目标 ＋ 联系表 `sheet-*.png` ＋ 分镜标题与素材摘要表 ＋ 6 项硬伤清单」**（不传创作辩护理由），专挑撞型、跨页语义复读、素材撞车、蚂蚁字、压小人、字幕重复与表单单调感；**凡有阻断级返修，修完必须用 `send_message` 将终版联系表发回原盲审子代理二审通过后再进入短样/精渲**。
+     - **代码级审样闸门（不可跳过）**：盲审通过后，出 `--sample 20 --draft`（15–20s）有声短样并将「联系表 ＋ 短样 MP4」推送右侧预览栏，**必须停下来等待用户明确回复确认**；`build_video.py render` 全片精渲已加代码硬拦，**必须存在已生成样片并显式传入 `--approved-by-user` 才能解锁全片精渲**。
+     - **两段式切会话与目录边界**：选题、母本与原始高清素材（`imagegen/{YYYY-MM-DD}-{选题名}/assets/`）在会话 1 落盘即止；进入配音、编排与渲染时另开 0K 新会话，视频工程统一落在 `video-projects/{选题名}-{画幅}-{YYYYMMDD}/`。换配乐走 `build_video.py remux-audio` 1 秒无损换轨。
 
 5. **交付归档 ＋ 收尾复利沉淀**
    - 逐镜抽帧核验无压字、无穿帮后，交付 MP4、`subtitles.srt`、对应画幅封面图、`发布文案.txt` 及同题贴图组，并默认同步归档到 `~/Downloads/{YYYY-MM-DD}-{选题名}/`。
@@ -53,9 +53,9 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
 
 ## 底线闸门
 
-- **关键视觉节点绝对禁降级（命中即停汇报）**：凡影响画面视觉效果、动效活性与素材真实性的关键节点，**严禁静默降级或绕过**——模板/特效/多色渐变/SVG 道具/标注层报错时禁止退回普通白底卡或 `seal`；`freezedetect` 检出死停禁止调松阈值放行；缺高清图、横图裁糊或配图数量/内容不符口播时禁止拿错图凑数；严禁偷懒默认选蓝皮肤；严禁以「校验 0 报错」掩盖表单感或小人违和。仅放行零像素损耗的底层工程容错（如多并发渲染卡死自动切 `--workers 1`、同音色整篇配音网络重试，且交付报告须注明）。
+- **关键视觉节点绝对禁降级（命中即停汇报）**：凡影响画面视觉效果、动效活性与素材真实性的关键节点，**严禁静默降级或绕过**——模板/特效/多色渐变/SVG 道具/标注层报错时禁止退回普通白底卡或 `seal`；`freezedetect`（5.0s 防卡死死停线）检出异常死停禁止调松阈值或靠全局画布硬放大蒙混放行；禁止未经用户审样确认偷加 `--approved-by-user` 跳过短样；缺高清图、横图裁糊或配图数量/内容不符分镜设定时禁止拿错图凑数；严禁偷懒默认选蓝皮肤；严禁以「校验 0 报错」掩盖表单感或小人违和。仅放行零像素损耗的底层工程容错（如多并发渲染卡死自动切 `--workers 1`、同音色配音网络重试，且交付报告须注明）。
 - **纯净无框 ＋ 3 原则防失控**：零顶部细条、零 `01 / xxx` 眉标角标、零实线外框、全片圆角胶囊最多 1 镜；单屏核心重点 ≤ 3 组、相邻两拍禁同内置拍型、3:4 竖屏禁横图居中缩邮票。
 - **三重门禁职责清晰**：`lint_flow.py` 签发静态结构、拍型合法性与素材比例回执；越界、压字幕、压小人与标注层碰撞认 `stills_sheet.py` 运行态实测回执；画面死停认 `ffmpeg freezedetect` 实测回执。
 - **防字糊与禁 Base64**：可读细节 DOM 严禁 3D 倾斜与底叠 `<canvas>`，非激活拍严格 `display: none`；图片一律用本地路径，严禁 Base64 内联。
-- **结尾干脆收束（去 AI 互动套路）**：讲完核心落点直接收束，口播、尾镜画面与发布文案**默认禁止硬塞「评论区说说 XXX / 评论区告诉我」类互动尾句**（仅用户明确要求时写）。
-- **声音与来源诚实**：有旁白默认直接使用西里本人克隆音色（MiniMax `speech-2.8-turbo`），无需每次询问原声还是克隆（全账号与全题材通用，仅当用户主动提出录原声或新增/切换其他音色时才改），统一走 `sfx_mixer.py` 混音（**默认纯配音＋皮肤派生音效无 BGM**，仅显式传 `--bgm` 时混入配乐；特殊拟音走 `sfx_forge.py` 现场生成并在拍内写 `custom:<名>`，缺件硬阻断）；密钥与私人音色编号不入工程；真实截图、录屏与 AI 图分别标注，如实汇报已验与未验范围。
+- **结尾干脆收束（去 AI 互动套路）**：讲完核心落点直接收束，画外音、尾镜画面与发布文案**默认禁止硬塞「评论区说说 XXX / 评论区告诉我」类互动尾句**（仅用户明确要求时写）。
+- **声音与来源诚实**：无画外音模式默认直出皮肤派生与动作拟音 SFX（可选传 `--bgm` 混配乐）；仅当启用画外音时按账号线路由（个人 IP 线用西里克隆音色 MiniMax `speech-2.8-turbo` + `short/longform` 暖声档；商业变现线用曼波讲故事 `manbo_tts.py` 短段 `≤65字` + `manbo` 透亮原味档；用户主动指定其他音色按指定执行），统一走 `sfx_mixer.py` 混入拟音 SFX（内置同类高频连发阶梯递减防机枪感；有画外音**默认纯人声＋拟音无 BGM**，仅显式传 `--bgm` 时混入配乐；特殊拟音走 `sfx_forge.py` 现场生成并在拍内写 `custom:<名>`，缺件硬阻断）；密钥与私人音色编号不入工程；真实截图、录屏与 AI 图分别标注，如实汇报已验与未验范围。

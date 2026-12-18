@@ -12,10 +12,14 @@ import asyncio
 import io
 import json
 import math
+import shutil
+import subprocess
 import sys
 import time
+import wave
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageDraw
 from playwright.async_api import async_playwright
 
@@ -84,6 +88,36 @@ def pick_default_times(
     return [chosen[i] for i in idxs]
 
 
+def _load_audio_mono_16k(audio_path: Path) -> tuple[np.ndarray, int]:
+    """读取任意音频为 16kHz 单声道归一化 [-1, 1] 浮点数组（优先 ffmpeg 内存管道，零临时文件）。"""
+    ffmpeg = None
+    for cand in (
+        "/Applications/工作台.app/Contents/Resources/app/resources/bin/ffmpeg",
+        "/Applications/工作台.app/Contents/Resources/bin/ffmpeg",
+    ):
+        if Path(cand).is_file():
+            ffmpeg = cand
+            break
+    if ffmpeg is None:
+        ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is not None:
+        res = subprocess.run(
+            [ffmpeg, "-v", "error", "-i", str(audio_path), "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"],
+            capture_output=True,
+            check=True,
+        )
+        samples = np.frombuffer(res.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+        return samples, 16000
+    with wave.open(str(audio_path), "rb") as wf:
+        sr = wf.getframerate()
+        ch = wf.getnchannels()
+        raw = wf.readframes(wf.getnframes())
+    arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if ch > 1:
+        arr = arr.reshape(-1, ch).mean(axis=1)
+    return arr, sr
+
+
 def save_sheet_page(
     page_tiles: list[tuple[float, Image.Image, list[str]]],
     aspect: str,
@@ -91,14 +125,19 @@ def save_sheet_page(
     h: int,
     cols: int,
     out_path: Path,
+    *,
+    audio_samples: tuple[np.ndarray, int] | None = None,
+    time_window: tuple[float, float] | None = None,
 ) -> None:
     tile_w = 420 if aspect == "3:4" else 560
     tile_h = round(tile_w * h / w)
     header_h = 34
     pad = 16
     rows = math.ceil(len(page_tiles) / cols)
+    wave_panel_h = 136 if audio_samples is not None and page_tiles else 0
     sheet_w = cols * tile_w + (cols + 1) * pad
-    sheet_h = rows * (tile_h + header_h) + (rows + 1) * pad
+    grid_h = rows * (tile_h + header_h) + (rows + 1) * pad
+    sheet_h = grid_h + (wave_panel_h + pad if wave_panel_h else 0)
 
     sheet = Image.new("RGB", (sheet_w, sheet_h), (12, 15, 22))
     draw = ImageDraw.Draw(sheet)
@@ -112,7 +151,63 @@ def save_sheet_page(
         tag_color = (244, 63, 94) if warns else (16, 185, 129)
         draw.rectangle([x, y, x + tile_w, y + header_h - 2], fill=(22, 27, 38))
         status_txt = f"WARN({len(warns)})" if warns else "OK"
-        draw.text((x + 12, y + 9), f"t = {sec:05.2f}s   [{status_txt}]", fill=tag_color)
+        draw.text((x + 12, y + 9), f"#{idx + 1}  t = {sec:05.2f}s   [{status_txt}]", fill=tag_color)
+
+    if wave_panel_h and audio_samples is not None:
+        samples, sr = audio_samples
+        total_audio_dur = max(0.05, samples.size / max(1, sr))
+        t_secs = [t for t, _, _ in page_tiles]
+        if time_window is not None:
+            w_start, w_end = time_window
+        else:
+            w_start = max(0.0, min(t_secs) - 0.35)
+            w_end = min(total_audio_dur, max(max(t_secs) + 0.35, w_start + 0.5))
+        if w_end <= w_start:
+            w_end = w_start + 1.0
+
+        px0, px1 = pad, sheet_w - pad
+        py0, py1 = grid_h, grid_h + wave_panel_h
+        draw.rectangle([px0, py0, px1, py1], fill=(20, 25, 36), outline=(45, 55, 76), width=1)
+        draw.text(
+            (px0 + 14, py0 + 8),
+            f"AUDIO WAVEFORM & BEAT ALIGNMENT   [{w_start:.2f}s  ->  {w_end:.2f}s]",
+            fill=(148, 163, 184),
+        )
+        inner_x0, inner_x1 = px0 + 18, px1 - 18
+        inner_w = max(40, inner_x1 - inner_x0)
+        mid_y = py0 + 78
+        half_amp_h = 42
+        draw.line([(inner_x0, mid_y), (inner_x1, mid_y)], fill=(51, 65, 85), width=1)
+
+        n_bars = min(360, inner_w // 3)
+        s_idx0 = max(0, int(round(w_start * sr)))
+        s_idx1 = min(samples.size, int(round(w_end * sr)))
+        seg = samples[s_idx0:s_idx1] if s_idx1 > s_idx0 else np.zeros(160, dtype=np.float32)
+        global_peak = float(np.percentile(np.abs(seg), 99.2)) if seg.size else 1.0
+        global_peak = max(0.04, global_peak)
+
+        for bi in range(n_bars):
+            u0 = bi / n_bars
+            u1 = (bi + 1) / n_bars
+            i0 = int(u0 * seg.size)
+            i1 = max(i0 + 1, int(u1 * seg.size))
+            chunk = seg[i0:i1]
+            pk = float(np.max(np.abs(chunk))) if chunk.size else 0.0
+            norm_pk = min(1.0, pk / global_peak)
+            bh = max(1, int(round(norm_pk * half_amp_h)))
+            bx = int(round(inner_x0 + (u0 + 0.5 / n_bars) * inner_w))
+            # 强瞬态波峰高亮琥珀金，常规音轨青翠色，直观对齐卡点
+            bcol = (251, 191, 36) if norm_pk >= 0.78 else (56, 189, 248)
+            draw.line([(bx, mid_y - bh), (bx, mid_y + bh)], fill=bcol, width=2)
+
+        for idx, (sec, _, warns) in enumerate(page_tiles):
+            if sec < w_start - 1e-3 or sec > w_end + 1e-3:
+                continue
+            ratio = (sec - w_start) / max(1e-6, w_end - w_start)
+            cx = int(round(inner_x0 + min(1.0, max(0.0, ratio)) * inner_w))
+            ccol = (244, 63, 94) if warns else (16, 185, 129)
+            draw.line([(cx, py0 + 28), (cx, py1 - 10)], fill=ccol, width=2)
+            draw.text((cx + 4, py0 + 28 + (idx % 2) * 14), f"#{idx + 1}", fill=(248, 250, 252))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out_path, optimize=True)
@@ -126,6 +221,8 @@ async def capture_sheet(
     cols: int,
     per_page: int = 9,
     max_dur: float | None = None,
+    audio_samples: tuple[np.ndarray, int] | None = None,
+    time_window: tuple[float, float] | None = None,
 ) -> dict:
     aspect = plan.get("aspect", "3:4")
     w, h = ASPECT_DIMENSIONS.get(aspect, (1080, 1440))
@@ -203,14 +300,20 @@ async def capture_sheet(
     # 按每页最多 per_page 帧分页拼装，确保每张联系表字迹清晰可读
     saved_pages: list[str] = []
     if len(tiles) <= per_page:
-        save_sheet_page(tiles, aspect, w, h, cols, out_path)
+        save_sheet_page(
+            tiles, aspect, w, h, cols, out_path,
+            audio_samples=audio_samples, time_window=time_window,
+        )
         saved_pages.append(str(out_path))
     else:
         page_total = math.ceil(len(tiles) / per_page)
         for pi in range(page_total):
             chunk = tiles[pi * per_page : (pi + 1) * per_page]
             page_path = out_path.with_name(f"{out_path.stem}-p{pi + 1}{out_path.suffix}")
-            save_sheet_page(chunk, aspect, w, h, cols, page_path)
+            save_sheet_page(
+                chunk, aspect, w, h, cols, page_path,
+                audio_samples=audio_samples, time_window=None,
+            )
             saved_pages.append(str(page_path))
 
     return {
@@ -270,16 +373,40 @@ def main() -> int:
     ap.add_argument("--cols", type=int, default=3, help="联系表列数（默认 3）")
     ap.add_argument("--include-transitions", action="store_true", help="额外抽取切页中间过渡帧（排查切页穿帮时启用）")
     ap.add_argument("--motion-probe", default=None, help="动效起演 4 连帧核验：传拍 ID 逗号列表或 all（自动设 4 列展示）")
+    ap.add_argument("--range", dest="time_range", default=None, help="OpenFilm 式区间密集动作抽帧：如 2.0-5.5（均匀抽取连续动作帧核验卡点与律动）")
+    ap.add_argument("--audio", default=None, help="可选：传入配音或混音音频（在联系表底部叠画真实声波包络与抽帧时刻竖线对齐标尺）")
     args = ap.parse_args()
 
-    plan_path = Path(args.plan)
+    plan_path = Path(args.plan).expanduser().resolve()
+    out_path = Path(args.out).expanduser().resolve()
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    if any(b.get("kind") == "custom" and b.get("snippet") and not b.get("html") for b in (plan.get("beats") or [])):
+    needs_hydrate = any(
+        (b.get("kind") == "custom" and (b.get("snippet") or b.get("pageFile")) and not b.get("html"))
+        or (b.get("kind") == "video-clip" and not b.get("_vclipFrames"))
+        for b in (plan.get("beats") or [])
+    )
+    if needs_hydrate:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from build_video import hydrate_custom_snippets  # type: ignore
+        from build_video import normalize_plan_media_uris, prepare_video_clips  # type: ignore
 
-        plan = hydrate_custom_snippets(plan, plan_dir=plan_path.parent)
-    if args.motion_probe:
+        plan = normalize_plan_media_uris(plan, plan_path.parent)
+        prepare_video_clips(plan, plan_path.parent, out_path.parent, target_fps=15)
+
+    time_window: tuple[float, float] | None = None
+    if args.time_range:
+        sep = "-" if "-" in args.time_range else ","
+        parts = [x.strip() for x in args.time_range.split(sep, 1)]
+        if len(parts) != 2 or not parts[0] or not parts[1]:
+            raise ValueError(f"--range 格式须为 '起始秒-结束秒'（如 2.0-5.5），当前：{args.time_range}")
+        r0, r1 = float(parts[0]), float(parts[1])
+        if r0 < 0 or r1 <= r0:
+            raise ValueError(f"--range 区间无效：start={r0}, end={r1}（须 0 <= start < end）")
+        n_frames = max(2, int(args.count or 9))
+        times = [round(r0 + (r1 - r0) * i / (n_frames - 1), 2) for i in range(n_frames)]
+        cols = args.cols
+        per_page = max(args.per_page, n_frames)
+        time_window = (r0, r1)
+    elif args.motion_probe:
         times = pick_motion_probe_times(plan, args.motion_probe, max_dur=args.max_dur)
         cols = 4
         per_page = max(args.per_page, 12)
@@ -292,7 +419,27 @@ def main() -> int:
         cols = args.cols
         per_page = args.per_page
 
-    res = asyncio.run(capture_sheet(Path(args.html), plan, times, Path(args.out), cols, per_page=per_page, max_dur=args.max_dur))
+    audio_samples: tuple[np.ndarray, int] | None = None
+    if args.audio:
+        ap_path = Path(args.audio).expanduser().resolve()
+        if not ap_path.is_file():
+            print(f"❌ --audio 指定的音频文件不存在：{ap_path}", file=sys.stderr)
+            return 1
+        audio_samples = _load_audio_mono_16k(ap_path)
+
+    res = asyncio.run(
+        capture_sheet(
+            Path(args.html),
+            plan,
+            times,
+            out_path,
+            cols,
+            per_page=per_page,
+            max_dur=args.max_dur,
+            audio_samples=audio_samples,
+            time_window=time_window,
+        )
+    )
     pages_str = " / ".join(res["pages"])
     print(f"联系表已生成：{pages_str}（共 {res['frames']} 帧 / {len(res['pages'])} 页，耗时 {res['elapsed_sec']}s）")
     if res["warnings"]:

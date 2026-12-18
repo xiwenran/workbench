@@ -6,10 +6,9 @@
 
 ## 1. 原声、时间轴与项目目录
 
-- 有旁白/旁白讲解时，**默认直接使用西里本人克隆音色（MiniMax `speech-2.8-turbo`）**，无需每次询问原声还是克隆（全账号线与全题材通用，含商业变现线、教师类内容等；仅当用户主动提出录原声或新增/切换其他音色时才改），锁定实测时间轴、不改写定稿、不伪造秒数；无旁白纯配乐视觉片直接按音乐与视觉节奏编排，不强塞字幕。
-- **双档音色与语速预设（唯一真源 `assets/voice-presets.json`）**：`narration.mjs` 与 `sfx_mixer.py` 共同读取同一预设表——**长视频 `16:9` 默认用 `--profile longform`（B 档，舒缓稳重暖声）**，**短视频 `3:4` 默认用 `--profile short`（C 档，利落微降调暖声）**；同稿切换档位 100% 复用 `1.0x` 缓存不重复扣费，支持口播稿大段间插 `<#0.4#>` / `<#0.3#>` 呼吸停顿标签。`build_video.py render / remux-audio` 默认 `--voice-profile auto` 按画幅自动匹配对应暖声润色，亦支持显式传 `longform` / `short` / `legacy`。
-- 需要 AI 配音时，必须整篇或按大段连贯生成，**严禁拆成几十句孤立调 TTS API 硬拼接**；收费配音先报费用并获明确批准。
-- 每个新选题建独立目录，先填 [templates/production-brief.md](../templates/production-brief.md) 的「视觉母题与四锚点开工卡」，再克隆 `templates/presets/` 中的对应真样板 JSON 起步。
+- 有旁白/旁白讲解时，按账号线默认分流（显式指定随时覆盖）：**长期个人 IP 线（西里Talk）**默认使用西里本人克隆音色（MiniMax `speech-2.8-turbo`，整篇/大段连贯生成，收费前先报价获批）；**商业变现线（西里同学 / 教师课件类）**默认使用曼波讲故事音色（`~/Echo/scripts/colab/manbo_tts.py`，强制单段 `≤ 65 字` 或 `--auto-split` 按标点切短，下载后核对脚本输出的相对基频诊断告警）。均须锁定实测时间轴、不改写定稿、不伪造秒数；无旁白纯配乐视觉片直接按音乐与视觉节奏编排，不强塞字幕。
+- **多档音色润色预设（唯一真源 `assets/voice-presets.json`）**：`narration.mjs`、`build_video.py` 与 `sfx_mixer.py` 共同读取同一预设表，CLI 选项自动从此 JSON 派生——**西里音色长视频 `16:9` 用 `longform`（B 档，舒缓稳重暖声）**、**短视频 `3:4` 用 `short`（C 档，利落微降调暖声）**；**曼波及清亮女声/故事音色统一用 `manbo`（M 档，1.0x 原速透亮原味，禁用男声 170Hz 增厚与 1.1k/3k 削亮）**。`build_video.py render / remux-audio` 优先级：`--voice-profile <显式>` > `plan.voiceProfile` > `brief.md` frontmatter `voice_profile:` > 按画幅兜底 `longform`/`short`。
+- 每个新选题原始素材落在 `~/IP内容实操/imagegen/{YYYY-MM-DD}-{选题名}/assets/`，视频渲染工程建在 `~/IP内容实操/video-projects/{选题名}-{画幅}-{YYYYMMDD}/`，先填 [templates/production-brief.md](../templates/production-brief.md) 的「视觉母题与四锚点开工卡」，再参考 `templates/presets/` 起步。
 
 ## 2. 三轨视觉生产与 Vision OCR 实测坐标
 
@@ -34,17 +33,17 @@
   - `3:4`（`1080×1440`，默认）：左右安全边 `≥64px`，底部短字幕 `bottom: 84px`（`35px`），主体下沿留白 `≥180px`（带小人拍自动抬升让位）；
   - `16:9`（`1920×1080`，横屏教程）：左右安全边 `≥80px`，底部短字幕 `bottom: 88px`（`42px`），主体下沿留白 `≥180px`。
 - **双闸门强制过检（分工不混写）**：
-  1. **静态闸门 `lint_flow.py`**：校验切页与拍型防重、单一拍型上限、3:4 横图邮票（位图 Pillow ＋ SVG `viewBox` 分流解析）、单屏组数、独立本地素材数与字幕 ≥60% 重合自动隐藏（`--fix`），输出静态正向计数回执。
+  1. **静态闸门 `lint_flow.py`**：校验切页与拍型防重、相邻两拍近义文案复读拦截、相邻两拍撞图拦截、单一拍型上限、静态拍上限 `≤ 4.5s`（停顿拍 `≤ 2.5s`）、3:4 横图邮票（位图 Pillow ＋ SVG `viewBox` 分流解析）、单屏组数、独立本地素材数与字幕 ≥60% 重合自动隐藏（`--fix`），并对单图复用 > 2 次及真图占比 < 35% 发出警告，输出静态正向计数回执。
   2. **运行态闸门 `stills_sheet.py`（`window.__inspect`）**：2 秒导出每页 ≤9 帧的分页联系表，实测 DOM 渲染边界并签发「采样帧数 / 内容块数 / 小人帧数 / 0 越界 / 0 压字幕 / 0 压小人」正向回执。
-- **独立盲审（打破自己查自己）**：联系表通过机检后，将「选题目标 ＋ `sheet-*.png` ＋ 6 项硬伤清单」交给干净只读子代理（或独立审查会话）冷眼复核，不喂创作过程的辩护理由。
+- **独立盲审（打破自己查自己）**：联系表通过机检后，将「选题目标 ＋ `sheet-*.png` ＋ 分镜标题与素材摘要表 ＋ 6 项硬伤清单」交给干净只读子代理（或独立审查会话）冷眼复核，专查跨页语义复读、素材撞车与视觉硬伤，不喂创作过程的辩护理由。
 
-## 3.5 双轨分镜与音画同步编排铁律（唯一真源）
+## 3.5 双轨分镜与音画同步编排铁律（仅含画外音模式适用）
 
-规划 `plan.json` 前必须先读真实 `words.json`（含 MiniMax 扁平词表与 `mlx_whisper` 嵌套词表），严禁脱离口播把旧式 PPT 静态总结页硬贴逐字蹦字：
+含画外音模式下规划 `plan.json` 前必须先读真实 `words.json`（含 MiniMax 扁平词表与 `mlx_whisper` 嵌套词表），严禁脱离人声时间轴把旧式 PPT 静态总结页硬贴逐字蹦字：
 
 1. **严格划分标题双轨（门禁硬拦）**
    - **轨道 1 · 页眉提炼轨（标题 ≠ 嘴里原话，默认 `mask-rise`）**：标题在 `≤0.24s` 内干脆落稳当视觉页眉，无词表时不对高亮词自动微弹；仅当声明 `beat.highlightTrigger` 时，在嘴里念到该关键词的真实帧对 `.ks-t-hi` 触发一次扫色与轻弹。
-   - **轨道 2 · 口播同步轨（标题 = 嘴里原话，`chunk-pop` / `type-cursor` / `slam-scale`）**：有旁白模式下**必须声明与标题行数等长且同文的 `lineTriggers`**（无旁白纯配乐片方可显式 `allowUnsyncedTitle: true`），由 `build_video.py --words` 默认自动执行**音频静音槽声学上升沿校准**（消除 MiniMax/ASR 句首吞静音抢跑并同步校准底栏字幕），再输出逐字 `charMap` 驱动前端逐词块精准对齐真实语速。
+   - **轨道 2 · 人声同步轨（标题 = 嘴里原话，`chunk-pop` / `type-cursor` / `slam-scale`）**：有画外音模式下**必须声明与标题行数等长且同文的 `lineTriggers`**（无画外音片可显式 `allowUnsyncedTitle: true`），由 `build_video.py --words` 默认自动执行**音频静音槽声学上升沿校准**（消除 MiniMax/ASR 句首吞静音抢跑并同步校准底栏字幕），再输出逐字 `charMap` 驱动前端逐词块精准对齐真实语速。
 2. **镜内零件按词序拆件（绕开切页滞后）**
    - 卡片、指标、红章、列表项挂 `triggerWord`（经声学静音槽校准后默认 `triggerOffset: 0.0`），由 `computeItemDt` 直接走 `local` 轴绕开 `stageDelay` 拖慢，并在 `0.26s` 内纯 2D 利落成型；未挂 `triggerWord` 的默认元素仍走 `stageT` 保留切页 65% 防抢跑。
 3. **晚触发落稳抽帧与切页防遮**
@@ -54,12 +53,12 @@
 
 - **离线词级对齐**：统一走 `build_video.py prep --audio narration.mp3 --out-dir ./video`（优先复用本机 `mlx-whisper` 缓存生成 `words.json` 与精简 `sentences.txt`）。
 - **皮肤派生音色 ＋ 播客暖声润色 ＋ 现场安全生成（禁止手编 SFX 振幅）**：统一调用 `scripts/sfx_mixer.py`（自动按 `--voice-profile` 载入唯一真源 `assets/voice-presets.json` 的播客暖声 EQ 与柔和压缩 ＋ 从唯一真源 `assets/skins/skins.json` 的 `sfxProfile` 自动派生 7 套差异化材质音色 ＋ 14 类语义动作 ＋ 拍点 3 变体 ＋ 三级克制响度 `t1 / t2 / t3`）；遇到特殊镜头需定制拟音时，用 `scripts/sfx_forge.py`（命名底模＋3 个安全钳位旋钮）现场生成到 `./video/custom_sfx/<名>.wav` 并在拍内显式引用 `custom:<名>`，缺件由 `validate_sfx_events()` 硬拦截（`--skip-lint` 不可绕过）。
-- **默认纯配音 ＋ 音效（停用未核许可兜底 BGM）**：有旁白模式默认不垫 BGM，仅当显式传入 `--bgm <曲目>` 时启用第三轨与 FFmpeg `sidechaincompress` 自动退让；无旁白纯视觉模式必须显式传入 `--bgm`；事后给成片补加/更换 BGM 走 `build_video.py remux-audio --video ... --voice ... --events ... --bgm ...` 1 秒无损换轨（禁止只传 `--bgm` 抹掉人声）。
+- **默认零垫乐（停用未核许可兜底 BGM）**：无论无画外音（直出纯材质拟音轨）还是有画外音（纯人声＋拟音），默认均不强制垫 BGM；显式传入 `--bgm <曲目>` 时自动混入配乐（有画外音自动启用 `sidechaincompress` 退让）；事后给成片补加/更换 BGM 走 `build_video.py remux-audio` 1 秒无损换轨。
 
 ## 5. 按素材分流渲染、先 1 后 N 与交付归档
 
 - **极速渲染**：HTML 动画段统一走 `build_video.py render` 串联 `scripts/render_fast.py`（内存管道零磁盘 PNG 读写，默认 2 并发，按 `window.__motion` 位移自动开关快门模糊）；现成官网 MP4 / 长录屏段由工作台 FFmpeg 原生直出拼装。
-- **先 1 后 N 批产纪律**：同日多选题生产时，第 1 条先跑全片 `--sheet-only` 联系表 ＋ 覆盖开头小人与连续核心镜段的 `--sample 28 --draft` 短样，确认质感后再扩全片精渲与推进后续选题。
+- **先审后渲代码硬闸门（先 1 后 N）**：每条视频先跑全片 `--sheet-only` 联系表 ＋ `--sample 20 --draft`（15–20s）有声短样并推右侧预览栏，**必须停等用户明确回复确认**后，再显式传 `--approved-by-user` 解锁全片精渲（未传或目录无样片时 `build_video.py render` 硬拦截）。
 - **交付清单**：最终 MP4、分页联系表、`subtitles.srt`、对应画幅封面图、`发布文案.txt`、素材与音频来源回执，同步归档至 `~/Downloads/{YYYY-MM-DD}-{选题名}/`。
 
 ## 6. 同舞台 PNGTuber 轻量小人挂件（按账号线自动驱动）

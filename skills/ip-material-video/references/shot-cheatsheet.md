@@ -14,7 +14,7 @@
 | `high-energy` | 高能猛进 | `#F06620 → #EEB355 → #164BC5 → #7BAED1` | 效率实测、算力对比、工具提效 |
 | `vivid-chroma` | 神通妙彩 | `#A07AC7 → #8580C7 → #7189BC → #659955` | AI 拆解、提示词与创意工作流 |
 | `focus-me` | 都来看我 | `#398FFE → #7F50F3 → #E6529F → #F66941` | 黑白撞色发布会、核心大结论 |
-| `hey-siri` | 嘿 Siri | `#FD9F59 → #F487A3 → #C488C8 → #81C4FD` | 轻工具实战、亲和口播、生活化避坑 |
+| `hey-siri` | 嘿 Siri | `#FD9F59 → #F487A3 → #C488C8 → #81C4FD` | 轻工具实战、亲和叙事、生活化避坑 |
 | `beauty-shot` | 美美写照 | `#8846AA → #B93886` | 审美对比、内容质感升级 |
 | `cool-breeze` | 超拉风 | `#024F97 → #1D6EB6` | 极简科技蓝单点（避免连片使用） |
 | `ultra-thin` | 极致轻薄 | `#4E5D68 → #647582 → #929FAB` | 克制金属灰、极简复盘 |
@@ -29,14 +29,15 @@
 - **动态矢量标注（`annotations` 数组，单拍加 ≥2 条跨度 ≥1.2s 的 `at` 可使静态拍延展至 6.5s）**：
   - `{"type": "circle" | "highlight" | "arrow" | "stamp" | "callout", "at": 0.6, "x": 52, "y": 42, "w": 30, "h": 12, "text": "必看"}`
 - **无框透明小人情绪气泡**：单拍配 `"mascotBubble": "重点在这！", "mascotBubbleAt": 0.45`（无框融合、零白方盒，仅说话时脚底轻亮微光）。
-- **3 个皮肤自适应 SVG 隐喻道具（`kind: "custom"`）**：
+- **3 个皮肤自适应 SVG 隐喻道具 ＋ OpenFilm 式独立单镜确定性画布（`kind: "custom"`）**：
+  - 独立单镜自由画布：`"kind": "custom", "pageFile": "./shots/s03-orbit.html", "layoutTag": "s03-orbit"`（HTML 内写 `<style>`、`<body>` 与 `<script>function frame(t, inner, beat, ctx) { ... }</script>`，**画面必须只依赖时间 `t`**，静态门禁自动拦截 `Math.random` / `Date.now` / `setInterval`）
   - `"snippet": "snippet-retro-crash"`（复古弹窗第 3 天报错，适合踩坑/闲置扣费/口径失控，配 `props: {titleLine1, titleLine2, dayTarget, windowTitle, errorTitle, errorDesc, buttonText, footerText}`）
   - `"snippet": "snippet-badge-peel"`（工牌撕便利贴，适合揭穿误区露出真实能力）
   - `"snippet": "snippet-stack-compare"`（单页 vs 堆叠高塔，适合零散拼凑 vs 唯一真源对照）
 
 ---
 
-## 三、五池 46 个现役双画幅积木速查（时长红线：静态拍 ≤3.8s｜停顿拍 ≤2.5s｜交互/多段拍 ≤6.5s）
+## 三、五池内置双画幅积木速查（共 48 个，含兼容 `seal`，以 `lint_flow.py` 为准｜时长红线：静态拍 ≤4.5s｜停顿拍 ≤2.5s｜交互/多段拍 ≤6.5s｜多焦区/视频切片 ≤10s）
 
 ### A 池 · 开场钩子（9）
 - `soundwave-opener` ⭐破格无卡开场：`titleLines`, `highlight`, `subline`, `darkStage`(默认 true), `metrics:[{value,label}]`（26–34 根实时律动多色声场光柱＋滚数，支持 ≤6.5s）
@@ -58,7 +59,8 @@
 - `question-flip`：`question`, `answer`, `flipAt`
 - `contrast-beat`：`titleLines`, `highlight`, `subline`（深浅反差瞬切）
 
-### C 池 · 正文拆解（18）
+### C 池 · 正文拆解（19）
+- `video-clip` ⭐原片 `#t=in,out` 零重编混排：`video`（如 `"../assets/demo.mp4#t=1.2,5.2"`，或显式 `clipIn`/`clipOut`）, `speed`(默认 1.0), `fit`(`"cover"`/`"contain"`), `windowTitle`, `titleLines`, `highlight`, `subline`（同舞台原生叠合双层切页与 `annotations` 手绘圈注）
 - `bento-showcase` ⭐暗黑撞色破框 Bento：`titleLines`, `highlight`, `darkHero`(浅底默认 true), `bleedImage`(破框叠影), `hero:{title,desc,highlights,image}`, `cards:[{label,value,desc,filled}]`
 - `metrics-matrix`：`titleLines`, `highlight`, `hero:{label,value,desc}`（自动滚数）, `cards:[{label,value,desc}]`
 - `cyber-dashboard`：`titleLines`, `highlight`, `mainLabel`, `mainValue`（自动滚数）, `bars:[...]`, `progress:{label,value,ratio}`, `heatmap:{label,badge,cells}`
@@ -71,7 +73,7 @@
 ### D 池 · 收尾定音（6）
 - `checklist-close`：`titleLines`, `highlight`, `stamp`, `items:[{title,desc}]`, `takeaway`, `takeawayTag`
 - `verdict-stamp`：`titleLines`, `highlight`, `bigValue`, `quote`, `stamp`
-- `outcome-gallery`：`titleLines`, `highlight`, `shots:[{image,label}]`（图文数须严格对齐口播）
+- `outcome-gallery`：`titleLines`, `highlight`, `shots:[{image,label}]`（图文数须严格对齐分镜文案）
 - `gain-summary`：`titleLines`, `highlight`, `gains:[{label,before,after}]`
 - `cheatsheet-card`：`titleLines`, `highlight`, `rows:[{key,val}]`
 - `minimal-signoff`：`titleLines`, `highlight`, `subline`
@@ -88,16 +90,17 @@
 
 ## 四、文字动力学、2D 入场与词级卡点（规范见 `production.md` §3.5）
 
-- **轨道 1 · 页眉提炼轨**（默认 `titleAnim: "mask-rise"`，≤0.24s 极速落稳、无词表不自嗨微弹）：可选 `highlightTrigger: { triggerWord, triggerOffset }` 在真实口播帧对 `.ks-t-hi` 扫色轻弹；`titleAnim: "none"` 豁免
-- **轨道 2 · 口播同步轨**（`chunk-pop`｜`type-cursor`｜`slam-scale`）：有旁白拍**强制配等长同文 `lineTriggers: [...]`**（按 `words.json` 真实语速走 `local` 轴，缺或不同文门禁硬阻断；仅无旁白可设 `allowUnsyncedTitle: true`）
+- **轨道 1 · 页眉提炼轨**（默认 `titleAnim: "mask-rise"`，≤0.24s 极速落稳、无词表不自嗨微弹）：可选 `highlightTrigger: { triggerWord, triggerOffset }` 在真实人声帧对 `.ks-t-hi` 扫色轻弹；`titleAnim: "none"` 豁免
+- **轨道 2 · 人声同步轨**（`chunk-pop`｜`type-cursor`｜`slam-scale`）：有画外音拍**强制配等长同文 `lineTriggers: [...]`**（按 `words.json` 真实语速走 `local` 轴，缺或不同文门禁硬阻断；无画外音片可设 `allowUnsyncedTitle: true`）
 - **纯 2D 元素入场**（拍级或子项 `enterAnim`，严禁 3D 倾斜，唯一默认耗时 `0.26s`）：`spring-pop`｜`mask-unveil`（卡片默认自顶向下）｜`stamp-slam`（2D 盖章砸落）｜`stroke-grow`（默认 `0.28s`）
-- **词级口播卡点**（子项 `triggerWord` + 默认 `triggerOffset: -0.06` 抢先 2 帧走 `local` 轴绕开 `stageDelay`）：`build_video.py render --words <words.json>`（兼容 MiniMax 扁平数组与 mlx_whisper 嵌套格式，缺文件或缺词失败即停）
-- **4 连帧起演核验**：`stills_sheet.py ... --motion-probe b01a,b01b`（或 `all`）；默认核心帧自动适配晚触发落稳时刻
+- **词级人声卡点**（子项 `triggerWord` + 默认 `triggerOffset: -0.06` 抢先 2 帧走 `local` 轴绕开 `stageDelay`）：`build_video.py render --words <words.json>`（兼容 MiniMax 扁平数组与 mlx_whisper 嵌套格式，缺文件或缺词失败即停）
+- **4 连帧起演与区间声波卡点核验**：`stills_sheet.py ... --motion-probe b01a,b01b`（或 `all`）；卡点与连续动作核验用 `stills_sheet.py ... --range 2.0-5.5 --audio mix.wav`（或 `build_video.py render --sheet-only --sheet-range 2.0-5.5 --bgm ...`），在联系表底部直出真实声波包络与抽帧对齐游标线
 
 ---
 
-## 五、三重门禁速查（命中即停，严禁静默降级）
+## 五、三重门禁 ＋ 审样闸门速查（命中即停，严禁静默降级）
 
-1. **静态门禁**：`lint_flow.py`（未知 `kind` 与非法 `titleAnim`/`enterAnim` 硬报错、普通静态拍 ≤3.8s、停顿拍 ≤2.5s、跨片防连撞 `bright-blue`、字幕查重）。
+1. **静态门禁**：`lint_flow.py`（未知 `kind` 与非法 `titleAnim`/`enterAnim` 硬报错、普通静态拍 ≤4.5s、停顿拍 ≤2.5s、相邻拍近义文案复读 ≥40% 与相邻撞图硬拦截、单图复用 >2 次与真图占比 <35% 警告、跨片防连撞 `bright-blue`、字幕查重）。
 2. **运行态门禁**：`stills_sheet.py`（含 `.ks-anno-layer`、`mascotBubble`、五池最小字号 17px、3:4 小人真实底边线、0 碰撞，支持 `--motion-probe`）。
-3. **死停门禁**：`build_video.py render` 自动执行 `ffmpeg freezedetect`（草稿 `n=0.002:d=1.8`，精渲 `n=0.001:d=1.8`），检出死停自动返回非零阻断。
+3. **死停门禁**：`build_video.py render` 自动执行 `ffmpeg freezedetect`（草稿 `n=0.002:d=5.0`，精渲 `n=0.001:d=5.0`，默认关闭全局画布持续放大，专抓异常渲染卡死或超长无推进死镜），检出异常死停自动返回非零阻断。
+4. **审样硬闸门**：`build_video.py render` 全片精渲默认强制拦截，必须先出 `--sheet-only` / `--sample 20 --draft` 推送用户预览并获确认，再加 `--approved-by-user` 解锁全片精渲。

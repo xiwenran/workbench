@@ -28,7 +28,7 @@ node "$(realpath .agents/skills/ip-material-video)/../../vendor/animation-effect
 
 ## 1. 常用高阶动效参考（全库 144 个按语义自由选用）
 
-| 口播语义 | 推荐动效与效果 | 节奏与搭配 SFX（响度走 `sfx_mixer.py`） |
+| 画面动作意图 | 推荐动效与效果 | 节奏与搭配 SFX（响度走 `sfx_mixer.py`） |
 | --- | --- | --- |
 | **输入指令 / AI 出结果** | `#006 打字机` ＋ `#069 骨架屏` ＋ `#056 Toast 通知` | 打字配 `key_tap`，成品刷出配 `whoosh_crisp`，通知配 `toast_ding` |
 | **旧做法 vs 新做法对比** | `#087 前后对比滑块`（中轴拖动对比）或 `#021 翻转`（3D 翻面） | 滑块配 `slider_glide`，翻面配 `whoosh_crisp` |

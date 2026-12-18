@@ -526,4 +526,111 @@
       });
     },
   });
+
+  // 8. video-clip：原生视频切片混排（支持 OpenFilm 风格 #t=in,out 与倍速，同步 Canvas 绘制零异步掉帧）
+  Stage.registerKind('C', 'video-clip', {
+    build(ctx) {
+      const { beat, el, inner, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderTitleLines, renderBarPill, getSkinTitleFont } = helpers;
+      const tf = getSkinTitleFont(skin);
+      const hasTitle = Boolean((Array.isArray(beat.titleLines) && beat.titleLines.length) || beat.title);
+      const hasSub = Boolean(beat.subline || beat.caption);
+      const padW = isPortrait ? 944 : (hasTitle ? 1620 : 1720);
+      const boxH = isPortrait ? (hasTitle ? 620 : 820) : (hasTitle ? 650 : 820);
+      const frames = Array.isArray(beat._vclipFrames) ? beat._vclipFrames : [];
+      const winTitle = beat.windowTitle || '';
+
+      if (frames.length && typeof Image !== 'undefined') {
+        const preloads = (global.__STAGE_PRELOADS__ = global.__STAGE_PRELOADS__ || []);
+        const imgs = frames.map(uri => {
+          const im = new Image();
+          im.src = uri;
+          if (typeof im.decode === 'function') {
+            preloads.push(im.decode().catch(() => {}));
+          } else {
+            preloads.push(new Promise(res => { im.onload = res; im.onerror = res; }));
+          }
+          return im;
+        });
+        inner.__vclipImages = imgs;
+      } else {
+        inner.__vclipImages = null;
+      }
+
+      const headerBar = winTitle ? `
+        <div style="height:46px; padding:0 22px; background:rgba(15,23,42,0.88); display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid rgba(255,255,255,0.08);">
+          <div style="display:flex; gap:9px; align-items:center;">
+            <span style="width:12px; height:12px; border-radius:50%; background:#FF5F56;"></span>
+            <span style="width:12px; height:12px; border-radius:50%; background:#FFBD2E;"></span>
+            <span style="width:12px; height:12px; border-radius:50%; background:#27C93F;"></span>
+          </div>
+          <span style="font-size:20px; color:#CBD5E1; font-weight:500;">${escapeHtml(winTitle)}</span>
+          <span style="font-size:18px; color:${accent.hex}; font-weight:600;">LIVE</span>
+        </div>` : '';
+
+      const mediaBody = frames.length
+        ? `<canvas data-role="vclip-canvas" width="${padW}" height="${boxH}" style="width:100%; height:${boxH}px; display:block; background:#0F172A;"></canvas>`
+        : (beat.poster
+          ? `<img src="${escapeHtml(beat.poster)}" style="width:100%; height:${boxH}px; object-fit:${beat.fit === 'contain' ? 'contain' : 'cover'}; display:block; background:#0F172A;" />`
+          : `<div style="width:100%; height:${boxH}px; background:#0F172A;"></div>`);
+
+      inner.innerHTML = `
+        <div class="ks-pool-root" style="width:${padW}px; display:flex; flex-direction:column; gap:${isPortrait ? 26 : 22}px;">
+          ${hasTitle ? `<div style="font-family:${tf}; font-size:${isPortrait ? 70 : 62}px; font-weight:700; color:${skin.ink}; text-align:left;">
+            ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
+          </div>` : ''}
+          <div data-role="vclip-box" style="${cardStyle(skin, 'border-radius:36px; overflow:hidden; padding:0;', ctx)}">
+            ${headerBar}
+            ${mediaBody}
+          </div>
+          ${hasSub ? `<div data-role="vclip-sub" style="${cardStyle(skin, 'border-radius:28px; padding:24px 32px; display:flex; align-items:center; gap:16px;', ctx)}">
+            ${renderBarPill(accent.hex, 28)}
+            <span style="font-size:${isPortrait ? 28 : 25}px; color:${skin.ink}; font-weight:500;">${escapeHtml(beat.subline || beat.caption || '')}</span>
+          </div>` : ''}
+        </div>`;
+    },
+    update(ctx) {
+      const { beat, el, inner, local, stageT, helpers } = ctx;
+      const { clamp, lerp, spring } = helpers;
+      const box = el.querySelector('[data-role="vclip-box"]');
+      if (box) {
+        const p = clamp(spring(Math.max(0, stageT), 'snappy'), 0, 1);
+        box.style.opacity = String(clamp(0.35 + p * 0.65, 0, 1).toFixed(3));
+        box.style.transform = `translate3d(0, ${lerp(22, 0, p).toFixed(1)}px, 0) scale(${lerp(0.97, 1.0, p).toFixed(4)})`;
+      }
+      const sub = el.querySelector('[data-role="vclip-sub"]');
+      if (sub) {
+        const ps = clamp(spring(Math.max(0, stageT - 0.18), 'smooth'), 0, 1);
+        sub.style.opacity = String(ps.toFixed(3));
+        sub.style.transform = `translate3d(0, ${lerp(20, 0, ps).toFixed(1)}px, 0)`;
+      }
+      const canvas = el.querySelector('[data-role="vclip-canvas"]');
+      const imgs = inner.__vclipImages;
+      if (canvas && Array.isArray(imgs) && imgs.length) {
+        const fps = Number(beat._vclipFps || 18);
+        const idx = clamp(Math.floor(Math.max(0, local) * fps), 0, imgs.length - 1);
+        const im = imgs[idx];
+        if (im && im.complete && im.naturalWidth > 0) {
+          const cctx = canvas.getContext('2d');
+          const cw = canvas.width;
+          const ch = canvas.height;
+          const iw = im.naturalWidth;
+          const ih = im.naturalHeight;
+          cctx.fillStyle = '#0F172A';
+          cctx.fillRect(0, 0, cw, ch);
+          if (beat.fit === 'contain') {
+            const sc = Math.min(cw / iw, ch / ih);
+            const dw = iw * sc;
+            const dh = ih * sc;
+            cctx.drawImage(im, (cw - dw) * 0.5, (ch - dh) * 0.5, dw, dh);
+          } else {
+            const sc = Math.max(cw / iw, ch / ih);
+            const sw = cw / sc;
+            const sh = ch / sc;
+            cctx.drawImage(im, (iw - sw) * 0.5, (ih - sh) * 0.5, sw, sh, 0, 0, cw, ch);
+          }
+        }
+      }
+    },
+  });
 })(typeof window !== 'undefined' ? window : globalThis);

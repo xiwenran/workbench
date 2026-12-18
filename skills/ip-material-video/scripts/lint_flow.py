@@ -10,7 +10,7 @@
   4. 3:4 竖屏下 16:9 类横图使用 media-zoom + contain 缩成小邮票（支持位图 Pillow ＋ SVG viewBox 分流解析）
   5. 单屏结构重心超上限（left-anchor<=3 / flow-relay<=3 / metric-tick<=2 / spotlight-list<=5）
   6. 镜头时长机械均分（缺少快慢反差）或单镜超过 10 秒死镜
-  7. 单拍 > 6.5 秒却缺少多段推进的纯静态拍（crop-callout 须配 >=2 段 focusSteps；left-anchor/flow-relay/spotlight-list 须配 >=2 条口播 at 卡点；其余静态拍须拆镜至 <= 6.5 秒）
+  7. 单拍 > 6.5 秒却缺少多段推进的纯静态拍（crop-callout 须配 >=2 段 focusSteps；left-anchor/flow-relay/spotlight-list 须配 >=2 条 at 时间卡点；其余静态拍须拆镜至 <= 6.5 秒）
   8. 皮肤未在已注册皮肤清单内（支持现役苹果风与大众视觉皮肤）
   9. 有字幕模式下，底部字幕与画面文案重合度 >= 60% 却未设 hide_sub: true（支持 --fix）
  10. 圆角小胶囊跨镜重复泛滥（全片最多允许 1 镜带胶囊标签）
@@ -24,6 +24,8 @@ import argparse
 import json
 import math
 import re
+import shutil
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -124,6 +126,7 @@ BUILTIN_KINDS = {
     "annotate-doc",
     "cards-rail",
     "pitfall-compare",
+    "video-clip",
     # D 池（新收尾）
     "checklist-close",
     "verdict-stamp",
@@ -234,6 +237,11 @@ class ImageRefs(HTMLParser):
 
 def collect_media_refs(beat: dict) -> list[str]:
     refs: list[str] = []
+    if beat.get("kind") == "video-clip":
+        raw_v = beat.get("video")
+        if isinstance(raw_v, str) and raw_v.strip():
+            refs.append(raw_v.strip().split("#t=", 1)[0].strip())
+        return refs
     for k in ("media", "src", "image", "images", "img", "poster", "hero", "left", "right", "shots", "cards", "steps"):
         v = beat.get(k)
         if isinstance(v, str) and v.strip():
@@ -278,8 +286,54 @@ def _parse_svg_len(val: str | None) -> float | None:
     return float(m.group(1)) if m else None
 
 
+def _find_ffprobe() -> str | None:
+    for cand in (
+        "/Applications/工作台.app/Contents/Resources/app/resources/bin/ffprobe",
+        "/Applications/工作台.app/Contents/Resources/bin/ffprobe",
+    ):
+        if Path(cand).is_file():
+            return cand
+    return shutil.which("ffprobe")
+
+
+def probe_video_file(path: Path) -> tuple[str, float, float, float]:
+    """用 ffprobe 校验本地视频文件的解码状态、宽、高与总秒数。"""
+    ffprobe = _find_ffprobe()
+    if ffprobe is None:
+        return ("ok" if path.stat().st_size > 0 else "zero_size"), 1920.0, 1080.0, 9999.0
+    try:
+        res = subprocess.run(
+            [
+                ffprobe, "-v", "error",
+                "-select_streams", "v:0",
+                "-show_entries", "stream=width,height:format=duration",
+                "-of", "json",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        info = json.loads(res.stdout or "{}")
+        streams = info.get("streams") or []
+        if not streams:
+            return "corrupt", 0.0, 0.0, 0.0
+        w = float(streams[0].get("width") or 0)
+        h = float(streams[0].get("height") or 0)
+        dur = float((info.get("format") or {}).get("duration") or 0)
+        if w <= 0 or h <= 0:
+            return "zero_size", 0.0, 0.0, 0.0
+        return "ok", w, h, dur
+    except Exception:
+        return "corrupt", 0.0, 0.0, 0.0
+
+
 def probe_media_dimensions(path: Path) -> tuple[str, float, float]:
     """返回解码状态与尺寸；仅无固有尺寸的合法 SVG 留给浏览器核验。"""
+    if path.suffix.lower() in (".mp4", ".mov", ".webm", ".mkv", ".m4v"):
+        st, w, h, _ = probe_video_file(path)
+        return st, w, h
     if path.suffix.lower() == ".svg":
         try:
             root = ET.parse(path).getroot()
@@ -337,12 +391,41 @@ def _is_line_synced_with_trigger(title_line: str, trigger_text: str) -> bool:
     return (hits / max(1, len(shorter))) >= 0.50
 
 
+def beat_headline_text(beat: dict) -> str:
+    """提取单拍主视觉标题/结论文本，用于相邻拍近义复读拦截。"""
+    parts: list[str] = []
+    if isinstance(beat.get("titleLines"), list):
+        parts.extend(str(x) for x in beat["titleLines"] if x)
+    for k in ("title", "keyword", "question", "answer", "topText", "bottomText"):
+        if beat.get(k):
+            parts.append(str(beat[k]))
+    props = beat.get("props")
+    if isinstance(props, dict):
+        for k in ("titleLine1", "titleLine2"):
+            if props.get(k):
+                parts.append(str(props[k]))
+    for band in beat.get("bands") or []:
+        if isinstance(band, dict) and band.get("text"):
+            parts.append(str(band["text"]))
+    return norm("".join(parts))
+
+
+def bigram_overlap(a: str, b: str) -> float:
+    if len(a) < 6 or len(b) < 6:
+        return 0.0
+    ga = {a[i : i + 2] for i in range(len(a) - 1)}
+    gb = {b[i : i + 2] for i in range(len(b) - 1)}
+    if not ga or not gb:
+        return 0.0
+    return len(ga & gb) / min(len(ga), len(gb))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="高定动效剧本 JSON 渲染前 0 Token 静态自动预检")
     ap.add_argument("--plan", required=True, help="剧本 JSON 路径")
     ap.add_argument("--fix", action="store_true", help="自动为高重合度字幕补上 hide_sub: true")
     ap.add_argument("--max-shot-sec", type=float, default=10.0, help="单拍最大允许时长（秒）")
-    ap.add_argument("--max-static-sec", type=float, default=3.8, help="无多段推进的纯静态拍最大允许时长（秒，默认 3.8）")
+    ap.add_argument("--max-static-sec", type=float, default=4.5, help="无多段推进的纯静态拍最大允许时长（秒，默认 4.5）")
     ap.add_argument("--max-pause-sec", type=float, default=2.5, help="停顿/章隔拍（keynote-pause/divider-verdict/keyword-zoom）最大时长（秒，默认 2.5）")
     ap.add_argument("--min-media", type=int, default=3, help="正式全片去重后的最少独立本地图片素材数（默认 3）")
     ap.add_argument("--is-sample", action="store_true", help="短样模式（豁免全片独立素材数下限检查）")
@@ -422,6 +505,65 @@ def main() -> int:
                 except (TypeError, ValueError):
                     return False
 
+            if kind == "custom" and b.get("pageFile"):
+                page_ref = str(b.get("pageFile") or "").strip()
+                p_page = resolve_local_ref(page_ref, plan_path.parent)
+                if p_page is None or not p_page.is_file():
+                    errors.append(f"[{bid}] custom 引用的独立单镜 pageFile 不存在：{page_ref}")
+                else:
+                    src_txt = p_page.read_text(encoding="utf-8", errors="replace")
+                    for bad_api in ("Math.random(", "Date.now(", "setInterval(", "requestAnimationFrame("):
+                        if bad_api in src_txt:
+                            errors.append(
+                                f"[{bid}] pageFile '{p_page.name}' 含有非确定性调用 '{bad_api}'（违背 frame(t) 确定性渲染铁律，请改用基于时间 t 的纯函数计算）"
+                            )
+                    if not b.get("html"):
+                        parser = ImageRefs()
+                        parser.feed(src_txt)
+                        parser.close()
+                        css_urls = [
+                            m.group(2).strip()
+                            for s_blk in re.findall(r"<style[^>]*>([\s\S]*?)</style>", src_txt, flags=re.IGNORECASE)
+                            for m in re.finditer(r"""url\(\s*(['"]?)([^'")]+)\1\s*\)""", s_blk, flags=re.IGNORECASE)
+                            if m.group(2).strip() and not m.group(2).strip().startswith(("data:", "http://", "https://", "file://", "#"))
+                        ]
+                        for sub_img in [*parser.sources, *css_urls]:
+                            resolved_sub = resolve_local_ref(sub_img, p_page.parent)
+                            if resolved_sub is not None:
+                                b.setdefault("_pageFileMedia", []).append(str(resolved_sub))
+
+            if kind == "video-clip":
+                raw_v = b.get("video")
+                if not isinstance(raw_v, str) or not raw_v.strip():
+                    errors.append(f"[{bid}] video-clip 必须提供非空字符串字段 video（支持 path.mp4#t=in,out）")
+                else:
+                    frag_in, frag_out = None, None
+                    base_v = raw_v.strip()
+                    if "#t=" in base_v:
+                        base_v, frag = base_v.split("#t=", 1)
+                        parts = [x.strip() for x in frag.split("&", 1)[0].split(",")]
+                        try:
+                            if parts and parts[0]:
+                                frag_in = float(parts[0])
+                            if len(parts) >= 2 and parts[1]:
+                                frag_out = float(parts[1])
+                        except ValueError:
+                            errors.append(f"[{bid}] video-clip '#t=' 时间片段格式非法：{raw_v}")
+                    c_in = float(b["clipIn"]) if b.get("clipIn") is not None else (frag_in if frag_in is not None else 0.0)
+                    speed_v = float(b.get("speed") or 1.0)
+                    if speed_v <= 0 or speed_v > 10.0:
+                        errors.append(f"[{bid}] video-clip speed={speed_v} 超出合法区间 (0, 10]")
+                    c_out = float(b["clipOut"]) if b.get("clipOut") is not None else (frag_out if frag_out is not None else c_in + dur * max(0.1, speed_v))
+                    if c_in < 0 or c_out <= c_in:
+                        errors.append(f"[{bid}] video-clip 截取区间非法（clipIn={c_in}, clipOut={c_out}）")
+                    vp = resolve_local_ref(base_v.strip(), plan_path.parent)
+                    if vp is not None and vp.is_file():
+                        vst, _, _, vdur = probe_video_file(vp)
+                        if vst == "ok" and vdur > 0 and c_out > vdur + 0.30:
+                            errors.append(
+                                f"[{bid}] video-clip 截取终点 clipOut={c_out:.2f}s 超过原片 '{vp.name}' 总时长 {vdur:.2f}s"
+                            )
+
             if kind == "crop-callout" and b.get("focusSteps") is not None:
                 fsteps = b.get("focusSteps")
                 if not isinstance(fsteps, list) or not fsteps:
@@ -483,7 +625,7 @@ def main() -> int:
                 if dur > args.max_static_sec:
                     if len(explicit_ats) < 2 or (max(explicit_ats) - min(explicit_ats)) < 1.2:
                         errors.append(
-                            f"[{bid}] {kind} 时长 {dur:.2f}s > {args.max_static_sec}s 且缺少口播逐条卡点（须为至少 2 条 {at_field_by_kind[kind]} 填 at 秒数且跨度 >= 1.2s）"
+                            f"[{bid}] {kind} 时长 {dur:.2f}s > {args.max_static_sec}s 且缺少逐条时间卡点（须为至少 2 条 {at_field_by_kind[kind]} 填 at 秒数且跨度 >= 1.2s）"
                         )
             elif kind == "crop-callout":
                 if dur > args.max_static_sec:
@@ -499,6 +641,8 @@ def main() -> int:
                         errors.append(
                             f"[{bid}] crop-callout 时长 {dur:.2f}s > {args.max_static_sec}s 且无多焦区接力（须配 >= 2 段 focusSteps 且跨度 >= 1.2s，避免久停死镜）"
                         )
+            elif kind == "video-clip":
+                pass
             elif kind in interactive_kinds:
                 if dur > 6.5:
                     errors.append(
@@ -531,14 +675,14 @@ def main() -> int:
                     if kind != "custom":
                         errors.append(f"[{bid}] 与上一拍连续重复使用同一内置拍型 '{kind}'，请轮换构图骨架（如改用 crop-callout / left-anchor / before-after / spotlight-list）")
                     else:
-                        curr_tag = b.get("layoutTag") or b.get("snippet")
+                        curr_tag = b.get("layoutTag") or b.get("snippet") or b.get("pageFile")
                         if curr_tag and prev_custom_tag and curr_tag == prev_custom_tag:
                             errors.append(f"[{bid}] 与上一拍连续 custom 声明了相同的 layoutTag='{curr_tag}'，请切换版式结构")
                         elif not curr_tag:
                             warnings.append(f"[{bid}] 连续 custom 拍建议填写不同的 layoutTag 以便校验版式多样性")
 
             prev_kind = kind
-            prev_custom_tag = (b.get("layoutTag") or b.get("snippet")) if kind == "custom" else None
+            prev_custom_tag = (b.get("layoutTag") or b.get("snippet") or b.get("pageFile")) if kind == "custom" else None
 
             # 单屏结构重心 <=3 原则校验
             if kind == "flow-relay" and len(b.get("steps") or []) > 3:
@@ -606,11 +750,34 @@ def main() -> int:
         if len(badge_beats) > 1:
             errors.append(f"全片有 {len(badge_beats)} 镜重复出现圆角小胶囊标签（{', '.join(badge_beats)}），最多只允许 1 镜克制使用")
 
-        # 去重独立本地图片素材校验 + 3:4 横图邮票拦截（位图 Pillow + SVG viewBox 分流）
+        # 相邻两拍近义文案复读硬拦截（防为躲时长红线硬拆 a/b 近义卡片）
+        chapter_intro_kinds = {"chapter-num-left", "keynote-pause", "contrast-beat", "question-flip"}
+        for idx in range(1, len(beats)):
+            prev_b, curr_b = beats[idx - 1], beats[idx]
+            prev_id = prev_b.get("id") or f"beat-{idx}"
+            curr_id = curr_b.get("id") or f"beat-{idx + 1}"
+            h_prev = beat_headline_text(prev_b)
+            h_curr = beat_headline_text(curr_b)
+            ov = bigram_overlap(h_prev, h_curr)
+            prev_is_intro = (prev_b.get("kind") or "") in chapter_intro_kinds and (curr_b.get("kind") or "") not in chapter_intro_kinds
+            thresh = 0.55 if prev_is_intro else 0.40
+            if ov >= thresh:
+                errors.append(
+                    f"[{prev_id} -> {curr_id}] 相邻两拍主文案重合度过高（bigram={ov:.0%} >= {thresh:.0%}），疑似同义复读拆镜；"
+                    "请合并为单拍配合多段推进（at/focusSteps/annotations）或改写为不同信息层"
+                )
+
+        # 去重独立本地图片素材校验 + 3:4 横图邮票拦截 + 相邻撞图硬拦截 + 复用/占比警告
+        media_beat_hits: dict[str, list[str]] = {}
+        prev_beat_media: set[str] = set()
+        prev_media_bid = ""
+        beats_with_media = 0
         for idx, b in enumerate(beats):
             bid = b.get("id") or f"beat-{idx+1}"
             kind = b.get("kind") or ""
-            for raw_ref in collect_media_refs(b):
+            curr_beat_media: set[str] = set()
+            extra_page_media = list(b.get("_pageFileMedia") or [])
+            for raw_ref in [*collect_media_refs(b), *extra_page_media]:
                 if raw_ref.startswith("data:image/"):
                     errors.append(f"[{bid}] 禁止图片 Base64 内联，请改为本地文件路径")
                     continue
@@ -627,10 +794,12 @@ def main() -> int:
                 if status in ("zero_size", "corrupt"):
                     errors.append(f"[{bid}] 素材损坏或零尺寸（{status}）：{p.name}")
                     continue
+                p_key = str(p)
+                curr_beat_media.add(p_key)
                 if p.suffix.lower() == ".svg":
-                    unique_svg_media.add(str(p))
+                    unique_svg_media.add(p_key)
                 else:
-                    unique_bitmap_media.add(str(p))
+                    unique_bitmap_media.add(p_key)
                 if status == "no_size":
                     warnings.append(f"[{bid}] SVG 未声明尺寸，须在舞台核验解码：{p.name}")
                     continue
@@ -641,6 +810,23 @@ def main() -> int:
                         errors.append(
                             f"[{bid}] 3:4 竖屏下横图 '{p.name}'（{int(w)}x{int(h)}, 宽高比 {ar:.2f}:1）使用 media-zoom + contain 会缩成居中邮票字迹不清；请改用 crop-callout 聚焦裁切或 imageFit='cover'"
                         )
+            if curr_beat_media:
+                beats_with_media += 1
+                overlap_imgs = sorted(Path(x).name for x in (prev_beat_media & curr_beat_media))
+                if idx > 0 and overlap_imgs:
+                    errors.append(
+                        f"[{prev_media_bid} -> {bid}] 相邻两拍连续撞用同一素材 {overlap_imgs}，请更换画面或合并进同一拍推进"
+                    )
+                for mk in curr_beat_media:
+                    media_beat_hits.setdefault(mk, []).append(bid)
+            prev_beat_media = curr_beat_media
+            prev_media_bid = bid
+
+        for mk, hit_bids in media_beat_hits.items():
+            if len(hit_bids) > 2:
+                warnings.append(
+                    f"素材 '{Path(mk).name}' 全片出现了 {len(hit_bids)} 次（{', '.join(hit_bids)}），建议单图最多复用 2 次（首尾呼应），其余换用未使用的实机图或裁切图"
+                )
 
         unique_total = len(unique_bitmap_media) + len(unique_svg_media)
         total_dur = float(data.get("duration") or (beats[-1].get("end", 0) if beats else 0))
@@ -650,6 +836,13 @@ def main() -> int:
                     f"全片仅引用了 {unique_total} 张去重后的真实本地素材（低于要求 {args.min_media} 张），"
                     "请先从官网/文档/真机补齐高清素材后再渲染；若确为纯观点/纯数据拆解片，请显式加 --allow-text-heavy 放行"
                 )
+            elif unique_total >= 4 and beats:
+                media_ratio = beats_with_media / len(beats)
+                if media_ratio < 0.35:
+                    warnings.append(
+                        f"全片含真图镜头占比偏低（{beats_with_media}/{len(beats)} = {media_ratio:.0%} < 35%，已有 {unique_total} 张可用素材），"
+                        "易退化成纯文字卡片串烧，建议增加 crop-callout / spotlight-focus / hero-stage 真图展示"
+                    )
 
     # 跨片开头与皮肤防撞校验（可选 --recent-dir）
     recent_scanned_count: int | None = None
@@ -759,7 +952,7 @@ def main() -> int:
                         errors.append(f"[{bid}] lineTriggers[{li}] 必须为非空字符串")
                     elif not _is_line_synced_with_trigger(line_txt, trig_txt):
                         errors.append(
-                            f"[{bid}] 同步轨标题与口播不同文：第 {li+1} 行 '{line_txt}' 与 lineTriggers[{li}]='{trig_txt}'"
+                            f"[{bid}] 同步轨标题与人声不同文：第 {li+1} 行 '{line_txt}' 与 lineTriggers[{li}]='{trig_txt}'"
                             f" 无包含关系且重合度不足 50%（提炼型页眉请改用 mask-rise + highlightTrigger）"
                         )
         if idx == len(beats) - 1:

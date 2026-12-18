@@ -30,6 +30,10 @@
       }
 
       const stage = window.IPKeynoteStage.mountStage(document.getElementById('stage'), plan);
+      if (Array.isArray(window.__STAGE_PRELOADS__) && window.__STAGE_PRELOADS__.length) {
+        await Promise.all(window.__STAGE_PRELOADS__);
+      }
+      stage.seek(0);
       window.__ready = true;
 
       if (qs.has('t')) {

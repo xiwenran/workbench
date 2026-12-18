@@ -53,6 +53,27 @@
         "loudnorm": { "I": -16, "TP": -1.5, "LRA": 10 }
       }
     },
+    "manbo": {
+      "label": "曼波讲故事透亮原味（M 档）",
+      "description": "曼波及外部清亮女声/故事音色专用：原速 1.0x、零降调、禁男声低频增厚与中高频削亮，仅 85Hz 去底噪 + 轻柔压缩 + -16 LUFS 响度统一",
+      "tempo": 1,
+      "pitchSemitones": 0,
+      "outputSampleRate": 48000,
+      "recommendedParagraphPauseSec": 0.3,
+      "mixer": {
+        "highpassHz": 85,
+        "eq": [],
+        "highshelf": null,
+        "compressor": {
+          "thresholdDb": -18,
+          "ratio": 1.6,
+          "attackMs": 18,
+          "releaseMs": 150
+        },
+        "voiceGain": 1.2,
+        "loudnorm": { "I": -16, "TP": -1.5, "LRA": 10 }
+      }
+    },
     "legacy": {
       "label": "旧版 1.25x 无润色基线（A 档）",
       "description": "历史兼容与对比基线：1.25x 语速 + 85Hz 高通 + 原版压缩，无 EQ 润色",

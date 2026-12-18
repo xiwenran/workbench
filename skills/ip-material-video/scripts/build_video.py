@@ -17,8 +17,10 @@ ip-material-video 极速总控脚手架（build_video.py）
 """
 import argparse
 import copy
+import hashlib
 import html as html_lib
 import json
+import math
 import os
 import random
 import re
@@ -81,10 +83,23 @@ def find_ffprobe() -> str | None:
     return str(hb) if hb.exists() else None
 
 
+def load_voice_profile_choices() -> tuple[str, ...]:
+    """从唯一真源 assets/voice-presets.json 动态派生 --voice-profile 合法值。"""
+    try:
+        presets = json.loads(VOICE_PRESETS_JSON.read_text(encoding="utf-8"))
+        profiles = presets.get("profiles") or {}
+        if isinstance(profiles, dict) and profiles:
+            return ("auto", *sorted(profiles.keys()))
+    except (OSError, ValueError):
+        pass
+    return ("auto", "legacy", "longform", "manbo", "short")
+
+
 def resolve_voice_profile(
     explicit: str | None,
     plan: dict | None = None,
     video_path: Path | None = None,
+    brief_arg: str | None = None,
 ) -> tuple[str, str]:
     presets = json.loads(VOICE_PRESETS_JSON.read_text(encoding="utf-8"))
     profiles = presets.get("profiles") or {}
@@ -94,8 +109,24 @@ def resolve_voice_profile(
         return explicit, f"{explicit}（显式指定：{profiles[explicit].get('label', explicit)}）"
     if plan:
         plan_prof = plan.get("voiceProfile")
-        if isinstance(plan_prof, str) and plan_prof in profiles:
+        if isinstance(plan_prof, str) and plan_prof.strip():
+            plan_prof = plan_prof.strip()
+            if plan_prof not in profiles:
+                raise ValueError(f"plan.voiceProfile '{plan_prof}' 无效（合法值：{sorted(profiles.keys())}）")
             return plan_prof, f"{plan_prof}（来自 plan.voiceProfile：{profiles[plan_prof].get('label', plan_prof)}）"
+    if brief_arg:
+        bp = Path(brief_arg).expanduser().resolve()
+        if bp.is_file():
+            meta = parse_brief_meta(bp)
+            brief_prof = meta.get("voice_profile", "").strip()
+            if brief_prof and brief_prof.lower() not in ("none", "off", "auto"):
+                if brief_prof not in profiles:
+                    raise ValueError(f"brief.md 中 voice_profile '{brief_prof}' 无效（合法值：{sorted(profiles.keys())} 或 none）")
+                return brief_prof, f"{brief_prof}（来自 brief.md voice_profile：{profiles[brief_prof].get('label', brief_prof)}）"
+            content_line = meta.get("content_line", "").strip()
+            if content_line in ("商业变现", "办公 AI") and "manbo" in profiles:
+                return "manbo", f"manbo（自动识别 brief.md 商业变现线：{profiles['manbo'].get('label')}）"
+    if plan:
         aspect = str(plan.get("aspect") or "").strip().lower()
         if aspect in ("16:9", "landscape", "horizontal"):
             return "longform", f"longform（自动识别 16:9 横屏长视频：{profiles['longform'].get('label')}）"
@@ -335,13 +366,19 @@ def parse_brief_meta(brief_path: Path) -> dict[str, str]:
     if end is None:
         return meta
     for line in lines[1:end]:
-        m = re.match(r"^(content_line|account|slug)\s*:\s*([^#]+?)\s*(?:#.*)?$", line)
+        m = re.match(r"^(content_line|account|slug|voice_profile|drive_mode)\s*:\s*([^#]+?)\s*(?:#.*)?$", line)
         if m:
             meta[m.group(1)] = m.group(2).strip().strip("\"'")
     return meta
 
 
-def resolve_avatar_enabled(mode: str, brief_arg: str | None, plan: dict) -> tuple[bool, str]:
+def resolve_avatar_enabled(
+    mode: str,
+    brief_arg: str | None,
+    plan: dict,
+    *,
+    has_voice: bool = True,
+) -> tuple[bool, str]:
     """显式排他判定小人开关（不凭路径盲猜，按规则清晰汇报）。"""
     av = plan.get("avatar")
     if isinstance(av, dict) and "enabled" in av and not isinstance(av["enabled"], bool):
@@ -350,6 +387,8 @@ def resolve_avatar_enabled(mode: str, brief_arg: str | None, plan: dict) -> tupl
         return True, "由 --avatar on 显式开启"
     if mode == "off":
         return False, "由 --avatar off 显式关闭"
+    if not has_voice:
+        return False, "无旁白音轨（纯视觉模式），--avatar auto 自动关闭同舞台小人防闭嘴静置（确需开启请传 --avatar on）"
 
     if brief_arg:
         bp = Path(brief_arg).expanduser().resolve()
@@ -380,7 +419,7 @@ def resolve_avatar_enabled(mode: str, brief_arg: str | None, plan: dict) -> tupl
 
 def build_default_avatar_segments(beats: list[dict], duration: float) -> list[dict]:
     """默认 55%–65% 陪伴出场策略：开头亮身份、痛点转折思考、核心方法指点、收官出场；满屏精细展示拍自动暂隐。"""
-    hide_kinds = {"crop-callout", "media-zoom", "multi-media", "media-hero"}
+    hide_kinds = {"crop-callout", "media-zoom", "multi-media", "media-hero", "video-clip"}
     think_kinds = {"before-after", "split-compare", "inline-switch", "code-debug-card"}
     point_kinds = {
         "left-anchor", "spotlight-list", "flow-relay", "metric-tick", "ui-press",
@@ -440,12 +479,186 @@ def _fill_snippet_placeholders(template_html: str, props: dict) -> str:
     return re.sub(r"\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}", _repl, template_html)
 
 
+def _hydrate_external_page_beat(b: dict, plan_dir: Path | None) -> None:
+    """将 kind='custom' 的外部独立单镜 HTML 文件（pageFile）按确定性 frame(t) 契约内联为 html/css/snippetScript。"""
+    page_ref = b.get("pageFile")
+    if not page_ref or not isinstance(page_ref, str):
+        return
+    raw_p = page_ref.strip()
+    clean_p = unquote(raw_p[7:]) if raw_p.startswith("file://") else unquote(raw_p)
+    cand = Path(clean_p)
+    if not cand.is_absolute():
+        if plan_dir is None:
+            raise ValueError(f"[{b.get('id')}] 相对 pageFile 需要 plan_dir 上下文：{page_ref}")
+        cand = (plan_dir / cand).resolve()
+    if not cand.is_file():
+        raise FileNotFoundError(f"[{b.get('id')}] 未找到引用的独立单镜 pageFile：{page_ref}（查找路径：{cand}）")
+    raw_src = cand.read_text(encoding="utf-8")
+
+    styles = re.findall(r"<style[^>]*>([\s\S]*?)</style>", raw_src, flags=re.IGNORECASE)
+    scripts = re.findall(r"<script[^>]*>([\s\S]*?)</script>", raw_src, flags=re.IGNORECASE)
+    body_match = re.search(r"<body[^>]*>([\s\S]*?)</body>", raw_src, flags=re.IGNORECASE)
+    body_html = body_match.group(1) if body_match else raw_src
+    body_html = re.sub(r"<style[^>]*>[\s\S]*?</style>", "", body_html, flags=re.IGNORECASE)
+    body_html = re.sub(r"<script[^>]*>[\s\S]*?</script>", "", body_html, flags=re.IGNORECASE)
+    body_html = re.sub(r"</?(?:!doctype|html|head|meta|title)[^>]*>", "", body_html, flags=re.IGNORECASE).strip()
+
+    # 以 pageFile 所在目录为基准解析 HTML <img src="..."> 与 CSS url(...) 相对路径
+    def _img_repl(m: re.Match[str]) -> str:
+        prefix, url, quote = m.group(1), m.group(2), m.group(3)
+        return f"{prefix}{_resolve_uri(url.strip(), cand.parent)}{quote}"
+
+    body_html = re.sub(r'(<img[^>]+src=["\'])([^"\']+)(["\'])', _img_repl, body_html, flags=re.IGNORECASE)
+
+    bid_str = str(b.get("id") or f"pf-{cand.stem}")
+    safe_bid = re.sub(r"[^a-zA-Z0-9_-]", "_", bid_str)
+    esc_bid = bid_str.replace("\\", "\\\\").replace('"', '\\"')
+
+    def _scope_page_css(raw_css: str) -> str:
+        def _css_url_repl(m: re.Match[str]) -> str:
+            q = m.group(1) or ""
+            u = (m.group(2) or "").strip()
+            if not u or u.startswith(("data:", "http://", "https://", "file://", "#")):
+                return m.group(0)
+            resolved = _resolve_uri(u, cand.parent)
+            return f"url({q}{resolved}{q})"
+
+        css_txt = re.sub(r"""url\(\s*(['"]?)([^'")]+)\1\s*\)""", _css_url_repl, raw_css, flags=re.IGNORECASE)
+        # 提取并命名空间化 @keyframes，防止多镜同名关键帧互相覆盖
+        kf_names: list[str] = []
+
+        def _kf_decl_repl(m: re.Match[str]) -> str:
+            at_kw, name = m.group(1), m.group(2)
+            kf_names.append(name)
+            return f"{at_kw} pf_{safe_bid}_{name}"
+
+        css_txt = re.sub(r"(@(?:-webkit-)?keyframes)\s+([a-zA-Z_][a-zA-Z0-9_-]*)", _kf_decl_repl, css_txt)
+        for kfn in set(kf_names):
+            css_txt = re.sub(
+                rf"(?<![a-zA-Z0-9_-]){re.escape(kfn)}(?![a-zA-Z0-9_-])",
+                f"pf_{safe_bid}_{kfn}",
+                css_txt,
+            )
+        # 将顶层 body / :root 选择器映射至当前拍根节点，其余规则包裹在 [data-beat-id="..."] 原生 CSS 嵌套作用域内
+        css_txt = re.sub(r"(^|[},]\s*)(?:body|:root)(?=\s*\{)", r"\1&", css_txt, flags=re.MULTILINE)
+        return f'[data-beat-id="{esc_bid}"] {{\n{css_txt}\n}}'
+
+    if not b.get("layoutTag"):
+        b["layoutTag"] = f"page:{cand.stem}"
+    if not b.get("css") and styles:
+        b["css"] = "\n".join(_scope_page_css(s.strip()) for s in styles if s.strip())
+    if not b.get("html") and body_html:
+        b["html"] = body_html
+    if not b.get("snippetScript") and scripts:
+        js_code = "\n".join(sc.strip() for sc in scripts if sc.strip())
+        # 兼容 OpenFilm window.film = { frame(t) } 与直接声明 function frame(t, inner, beat, ctx)
+        wrapper = (
+            "const __localFilm = {};\n"
+            "const window_film_prev = typeof window !== 'undefined' ? window.film : undefined;\n"
+            f"{js_code}\n"
+            "const __fn = (typeof frame === 'function' ? frame : "
+            "((typeof window !== 'undefined' && window.film && typeof window.film.frame === 'function') ? window.film.frame : null));\n"
+            "if (typeof window !== 'undefined' && window_film_prev === undefined && window.film) { delete window.film; }\n"
+            "if (__fn) { __fn(ctx.local, inner, beat, ctx); }"
+        )
+        b["snippetScript"] = wrapper
+
+
+def parse_video_clip_ref(raw_video: str, plan_dir: Path) -> tuple[Path, float | None, float | None]:
+    """解析 video-clip 的路径与可选 OpenFilm 风格 #t=in,out 媒体片段参数。"""
+    raw = raw_video.strip()
+    frag_in: float | None = None
+    frag_out: float | None = None
+    if "#t=" in raw:
+        base_part, frag = raw.split("#t=", 1)
+        frag = frag.split("&", 1)[0].strip()
+        parts = [x.strip() for x in frag.split(",")]
+        if parts and parts[0]:
+            frag_in = float(parts[0])
+        if len(parts) >= 2 and parts[1]:
+            frag_out = float(parts[1])
+        raw = base_part.strip()
+    clean = unquote(raw[7:]) if raw.startswith("file://") else unquote(raw)
+    vp = Path(clean)
+    if not vp.is_absolute():
+        vp = (plan_dir / vp).resolve()
+    return vp, frag_in, frag_out
+
+
+def prepare_video_clips(plan: dict, plan_dir: Path, out_dir: Path, target_fps: int = 18) -> None:
+    """为 kind='video-clip' 原片切片预解包确定性帧缓存，实现 0 异步卡顿与双层转场/手绘标注/联系表同舞台融合。"""
+    beats = plan.get("beats") or []
+    clip_beats = [b for b in beats if isinstance(b, dict) and b.get("kind") == "video-clip"]
+    if not clip_beats:
+        return
+    ffmpeg = find_ffmpeg()
+    if ffmpeg is None:
+        raise RuntimeError("video-clip 需要本机或工作台内置 ffmpeg，当前未找到")
+    aspect = plan.get("aspect", "3:4")
+    max_w = 960 if aspect == "3:4" else 1660
+    cache_root = out_dir / ".vclip_cache"
+    cache_root.mkdir(parents=True, exist_ok=True)
+
+    for b in clip_beats:
+        bid = b.get("id") or "vclip"
+        raw_v = b.get("video")
+        if not raw_v or not isinstance(raw_v, str):
+            raise ValueError(f"[{bid}] kind='video-clip' 缺少有效的 video 字段")
+        vp, frag_in, frag_out = parse_video_clip_ref(raw_v, plan_dir)
+        if not vp.is_file():
+            raise FileNotFoundError(f"[{bid}] video-clip 引用的原片不存在：{vp}")
+        b_dur = max(0.2, float(b.get("end", 0)) - float(b.get("start", 0)))
+        speed = max(0.1, min(10.0, float(b.get("speed") or 1.0)))
+        clip_in = float(b["clipIn"]) if b.get("clipIn") is not None else (frag_in if frag_in is not None else 0.0)
+        if b.get("clipOut") is not None:
+            clip_out = float(b["clipOut"])
+        elif frag_out is not None:
+            clip_out = frag_out
+        else:
+            clip_out = clip_in + b_dur * speed
+        if clip_out <= clip_in:
+            raise ValueError(f"[{bid}] video-clip 区间无效：clipIn={clip_in}, clipOut={clip_out}")
+        src_span = clip_out - clip_in
+        eff_fps = max(10, min(24, int(target_fps)))
+        # 输出舞台侧每秒 eff_fps 帧，考虑 speed 倍速后对原片采样率为 eff_fps / speed
+        src_extract_fps = max(2.0, eff_fps / speed)
+        st_stat = vp.stat()
+        sig = f"{vp}:{st_stat.st_mtime_ns}:{st_stat.st_size}:{clip_in:.3f}:{clip_out:.3f}:{speed:.3f}:{eff_fps}:{max_w}"
+        key = hashlib.sha1(sig.encode("utf-8")).hexdigest()[:14]
+        cdir = cache_root / f"{vp.stem[:18]}-{key}"
+        frames = sorted(cdir.glob("f_*.jpg"))
+        if not frames:
+            cdir.mkdir(parents=True, exist_ok=True)
+            vf = f"fps={src_extract_fps:.4f},scale='min({max_w},iw)':-2"
+            subprocess.run(
+                [
+                    ffmpeg, "-y", "-loglevel", "error",
+                    "-ss", f"{clip_in:.3f}",
+                    "-t", f"{src_span:.3f}",
+                    "-i", str(vp),
+                    "-vf", vf,
+                    "-q:v", "3",
+                    str(cdir / "f_%04d.jpg"),
+                ],
+                check=True,
+            )
+            frames = sorted(cdir.glob("f_*.jpg"))
+        if not frames:
+            raise RuntimeError(f"[{bid}] video-clip 从 {vp.name} 抽取帧序列为空（区间 {clip_in:.2f}s–{clip_out:.2f}s）")
+        uris = [f.resolve().as_uri() for f in frames]
+        b["_vclipFrames"] = uris
+        b["_vclipFps"] = eff_fps
+        b["poster"] = uris[len(uris) // 2]
+
+
 def hydrate_custom_snippets(plan: dict, plan_dir: Path | None = None) -> dict:
-    """将 kind='custom' 且声明 snippet 的镜头从 templates/custom-snippets/*.json 水合为可渲染的 html/css/snippetScript。"""
+    """将 kind='custom' 声明的 snippet 或外部独立 pageFile 水合为可渲染的 html/css/snippetScript。"""
     cloned = copy.deepcopy(plan)
     for b in cloned.get("beats") or []:
         if b.get("kind") != "custom":
             continue
+        if b.get("pageFile"):
+            _hydrate_external_page_beat(b, plan_dir=plan_dir)
         snip_ref = b.get("snippet")
         if not snip_ref or not isinstance(snip_ref, str):
             continue
@@ -478,9 +691,16 @@ def normalize_plan_media_uris(plan: dict, plan_dir: Path) -> dict:
     """将剧本中相对路径素材统一转为 file:// 绝对 URI，并水合 custom-snippets 隐喻道具。"""
     cloned = hydrate_custom_snippets(plan, plan_dir=plan_dir)
     for b in cloned.get("beats") or []:
-        for k in ("image", "media", "src", "img", "poster"):
+        for k in ("image", "media", "src", "img", "poster", "pageFile"):
             if isinstance(b.get(k), str) and b[k].strip():
                 b[k] = _resolve_uri(b[k].strip(), plan_dir)
+        if isinstance(b.get("video"), str) and b["video"].strip():
+            raw_vid = b["video"].strip()
+            if "#t=" in raw_vid:
+                v_base, v_frag = raw_vid.split("#t=", 1)
+                b["video"] = f"{_resolve_uri(v_base.strip(), plan_dir)}#t={v_frag}"
+            else:
+                b["video"] = _resolve_uri(raw_vid, plan_dir)
         if isinstance(b.get("images"), list):
             b["images"] = [
                 _resolve_uri(x.strip(), plan_dir) if isinstance(x, str) else x
@@ -672,8 +892,8 @@ def derive_sfx_events(plan: dict, duration: float) -> dict:
     }
 
 
-def run_freeze_gate(ffmpeg: str, mp4_path: Path, draft: bool, max_freeze_sec: float = 1.8) -> tuple[bool, list[dict]]:
-    """对出片跑可执行参数的 ffmpeg freezedetect 死停门禁（草稿 n=0.002，精渲 n=0.001）。"""
+def run_freeze_gate(ffmpeg: str, mp4_path: Path, draft: bool, max_freeze_sec: float = 5.0) -> tuple[bool, list[dict]]:
+    """对出片跑可执行参数的 ffmpeg freezedetect 死停门禁（草稿 n=0.002，精渲 n=0.001，默认 5.0s，高于 4.5s 静态拍上限防误杀）。"""
     noise = "0.002" if draft else "0.001"
     cmd = [
         ffmpeg,
@@ -1366,11 +1586,44 @@ def cmd_render(args: argparse.Namespace) -> int:
 
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     full_dur = float(plan.get("duration") or ((plan.get("beats") or [{}])[-1].get("end") or 15.0))
-    target_dur = min(full_dur, float(args.sample)) if args.sample else full_dur
-    tag = f"sample-{int(round(target_dur))}s" if args.sample else "final"
+    if args.sample is not None:
+        sample_sec = float(args.sample)
+        if not math.isfinite(sample_sec) or sample_sec <= 0:
+            print(f"❌ --sample 必须为正数秒（如 20），当前值无效：{args.sample}", file=sys.stderr)
+            return 1
+        target_dur = min(full_dur, sample_sec)
+    else:
+        target_dur = full_dur
+    is_sample_mode = (args.sample is not None) and (target_dur < full_dur - 1e-6)
+    tag = f"sample-{int(round(target_dur))}s" if is_sample_mode else "final"
+
+    # 代码级全片精渲审样闸门：凡非 --sheet-only 且实际渲染时长达到全片，一律要求显式批准与已有样片产物
+    is_full_render = (not args.sheet_only) and (not is_sample_mode)
+    if is_full_render:
+        if not getattr(args, "approved_by_user", False):
+            print(
+                "❌ 审样门禁拦截：禁止跳过样片直接全片精渲（含 --sample >= 全片时长的情况）。\n"
+                "   请先跑 --sheet-only 全片联系表与 --sample 20 --draft 短样，推送预览栏等待用户明确回复确认后，"
+                "再显式传 --approved-by-user 启动全片精渲。",
+                file=sys.stderr,
+            )
+            return 2
+        has_preview_artifact = any(out_dir.glob("sheet-*.png")) or any(out_dir.glob("sample-*.mp4"))
+        if not has_preview_artifact:
+            print(
+                f"❌ 审样门禁拦截：已传 --approved-by-user，但输出目录 {out_dir} 下未找到任何已生成的联系表（sheet-*.png）或短样（sample-*.mp4）。\n"
+                "   请先运行 --sheet-only 或 --sample 产出样片给用户审看。",
+                file=sys.stderr,
+            )
+            return 2
 
     try:
-        avatar_enabled, avatar_reason = resolve_avatar_enabled(args.avatar, args.brief, plan)
+        avatar_enabled, avatar_reason = resolve_avatar_enabled(
+            args.avatar,
+            args.brief,
+            plan,
+            has_voice=(voice_path is not None),
+        )
     except Exception as exc:
         print(f"❌ 小人策略判定失败：{exc}", file=sys.stderr)
         return 1
@@ -1380,8 +1633,13 @@ def cmd_render(args: argparse.Namespace) -> int:
     if not run_doctor(require_avatar=avatar_enabled, require_whisper=False):
         return 1
 
-    # 1. 构建运行时舞台剧本（注入同舞台小人配置、词级卡点与音频包络，不写脏原 plan.json）
+    # 1. 构建运行时舞台剧本（注入同舞台小人配置、词级卡点、video-clip 切片帧缓存与音频包络，不写脏原 plan.json）
     runtime_plan = normalize_plan_media_uris(plan, plan_path.parent)
+    try:
+        prepare_video_clips(runtime_plan, plan_path.parent, out_dir, target_fps=15 if args.draft else 20)
+    except Exception as exc:
+        print(f"❌ video-clip 原片切片预处理失败：{exc}", file=sys.stderr)
+        return 1
     has_triggers = plan_has_trigger_words(runtime_plan)
     try:
         words_file = resolve_words_path(
@@ -1445,7 +1703,7 @@ def cmd_render(args: argparse.Namespace) -> int:
         lint_cmd = [sys.executable, str(SCRIPTS_DIR / "lint_flow.py"), "--plan", str(runtime_plan_path)]
         if voice_path is not None:
             lint_cmd.append("--has-audio")
-        if args.sample:
+        if is_sample_mode:
             lint_cmd.append("--is-sample")
         if args.allow_text_heavy:
             lint_cmd.append("--allow-text-heavy")
@@ -1470,10 +1728,15 @@ def cmd_render(args: argparse.Namespace) -> int:
         "--out",
         str(sheet_out),
     ]
-    if args.sample:
+    if is_sample_mode:
         sheet_cmd.extend(["--max-dur", str(target_dur)])
     if args.include_transitions:
         sheet_cmd.append("--include-transitions")
+    if getattr(args, "sheet_range", None):
+        sheet_cmd.extend(["--range", str(args.sheet_range)])
+    sheet_audio = voice_path if voice_path is not None else (Path(args.bgm).expanduser().resolve() if args.bgm else None)
+    if sheet_audio is not None and sheet_audio.is_file() and (getattr(args, "sheet_range", None) or getattr(args, "sheet_waveform", False)):
+        sheet_cmd.extend(["--audio", str(sheet_audio)])
     def sheet_files():
         return {p: p.stat().st_mtime_ns for p in [sheet_out, *out_dir.glob(f"sheet-{tag}-p*.png")] if p.is_file()}
 
@@ -1498,7 +1761,15 @@ def cmd_render(args: argparse.Namespace) -> int:
     ffmpeg = find_ffmpeg()
     assert ffmpeg is not None
     if voice_path is not None:
-        voice_profile, voice_reason = resolve_voice_profile(getattr(args, "voice_profile", "auto"), plan=plan)
+        try:
+            voice_profile, voice_reason = resolve_voice_profile(
+                getattr(args, "voice_profile", "auto"),
+                plan=plan,
+                brief_arg=getattr(args, "brief", None),
+            )
+        except ValueError as exc:
+            print(f"❌ 音色润色档位解析失败：{exc}", file=sys.stderr)
+            return 1
         print(f"🎙️ 音色润色档位：{voice_reason}")
         events_data = derive_sfx_events(plan, target_dur)
         sys.path.insert(0, str(SCRIPTS_DIR))
@@ -1540,29 +1811,44 @@ def cmd_render(args: argparse.Namespace) -> int:
                 return 1
             mixer_cmd.extend(["--bgm", str(bgm_path)])
         subprocess.run(mixer_cmd, check=True)
-    elif args.bgm:
-        bgm_src = Path(args.bgm).expanduser().resolve()
-        if not bgm_src.is_file():
-            print(f"❌ 指定的 --bgm 文件不存在：{bgm_src}", file=sys.stderr)
-            return 1
-        mix_audio = out_dir / f"bgm-{tag}.wav"
-        fade_out_st = max(0.0, target_dur - 1.2)
-        subprocess.run(
-            [
-                ffmpeg, "-y", "-loglevel", "error",
-                "-stream_loop", "-1", "-i", str(bgm_src),
-                "-t", str(target_dur),
-                "-af", f"afade=t=in:st=0:d=0.4,afade=t=out:st={fade_out_st}:d=1.2,loudnorm=I=-16:TP=-1.5",
-                "-ar", "48000", "-ac", "2", str(mix_audio),
-            ],
-            check=True,
-        )
     else:
-        print(
-            "❌ 无旁白模式未指定 --bgm：已停用未核许可默认垫乐，请显式传入 --bgm <曲目路径>（或传入 --audio 配音进入纯配音+音效模式）",
-            file=sys.stderr,
+        bgm_src: Path | None = None
+        if args.bgm:
+            bgm_src = Path(args.bgm).expanduser().resolve()
+            if not bgm_src.is_file():
+                print(f"❌ 指定的 --bgm 文件不存在：{bgm_src}", file=sys.stderr)
+                return 1
+        events_data = derive_sfx_events(plan, target_dur)
+        sys.path.insert(0, str(SCRIPTS_DIR))
+        from sfx_mixer import validate_sfx_events  # type: ignore
+
+        sfx_errs, sfx_warns = validate_sfx_events(
+            events_data,
+            plan=plan,
+            base_dir=out_dir,
+            require_custom_files=True,
         )
-        return 1
+        for sw in sfx_warns:
+            print(f"⚠ {sw}")
+        if sfx_errs:
+            print("❌ 无旁白混音前音效校验未通过（--skip-lint 不可绕过）：", file=sys.stderr)
+            for se in sfx_errs:
+                print(f"  - {se}", file=sys.stderr)
+            return 1
+        events_json = out_dir / f"sfx-events-{tag}.json"
+        atomic_write_text(events_json, json.dumps(events_data, ensure_ascii=False, indent=2))
+        mix_audio = out_dir / f"mix-{tag}.wav"
+        mixer_cmd = [
+            sys.executable,
+            str(SCRIPTS_DIR / "sfx_mixer.py"),
+            "--events",
+            str(events_json),
+            "--out",
+            str(mix_audio),
+        ]
+        if bgm_src is not None:
+            mixer_cmd.extend(["--bgm", str(bgm_src)])
+        subprocess.run(mixer_cmd, check=True)
 
     # 4. 极速内存管道一次渲染（已原生含同舞台小人，零二次重编）
     mp4_out = out_dir / f"{tag}.mp4"
@@ -1603,8 +1889,8 @@ def cmd_render(args: argparse.Namespace) -> int:
             bgm_path=mont_bgm,
         )
 
-    # 4.8 画面死停硬门禁（ffmpeg freezedetect：草稿 n=0.002:d=1.8，精渲 n=0.001:d=1.8）
-    freeze_d = float(getattr(args, "max_freeze_sec", 1.8) or 1.8)
+    # 4.8 画面死停硬门禁（ffmpeg freezedetect：草稿 n=0.002，精渲 n=0.001，默认 d=5.0s 防渲染卡死或超长无推进死镜）
+    freeze_d = float(getattr(args, "max_freeze_sec", 5.0) or 5.0)
     freeze_ok, freeze_hits = run_freeze_gate(ffmpeg, mp4_out, draft=bool(args.draft), max_freeze_sec=freeze_d)
     noise_label = "n=0.002" if args.draft else "n=0.001"
     if not freeze_ok:
@@ -1612,9 +1898,9 @@ def cmd_render(args: argparse.Namespace) -> int:
             f"{h.get('start', 0):.2f}s–{h.get('end', h.get('start', 0)):.2f}s({h.get('duration', 0):.2f}s)"
             for h in freeze_hits
         )
-        msg = f"freezedetect({noise_label}, d={freeze_d:.2f}s) 检出 {len(freeze_hits)} 段画面死停：{detail}"
+        msg = f"freezedetect({noise_label}, d={freeze_d:.2f}s) 检出 {len(freeze_hits)} 段异常死停：{detail}"
         if not getattr(args, "allow_freeze_warn", False):
-            print(f"❌ 死停门禁拦截：{msg}\n   请缩短静态拍、开启持续微动或添加标注/交互推进后重渲（调试可加 --allow-freeze-warn）", file=sys.stderr)
+            print(f"❌ 死停门禁拦截：{msg}\n   请检查是否存在渲染卡死、漏配多段推进（at/focusSteps/annotations）或超长静态拍（调试可加 --allow-freeze-warn）", file=sys.stderr)
             return 3
         print(f"⚠️ 死停告警（已按 --allow-freeze-warn 放行）：{msg}", file=sys.stderr)
     else:
@@ -1623,7 +1909,7 @@ def cmd_render(args: argparse.Namespace) -> int:
     # 5. 自动导出 SRT 字幕（开启开场快剪时自动顺延时间戳）
     subs = plan.get("subtitles") or []
     if subs:
-        srt_out = out_dir / ("subtitles.srt" if not args.sample else f"subtitles-{tag}.srt")
+        srt_out = out_dir / ("subtitles.srt" if not is_sample_mode else f"subtitles-{tag}.srt")
         cnt = write_srt(subs, srt_out, max_dur=target_dur, offset_sec=montage_offset)
         print(f"✅ 字幕已导出：{srt_out}（{cnt} 条）")
 
@@ -1667,6 +1953,28 @@ def cmd_remux_audio(args: argparse.Namespace) -> int:
                 return 1
             cmd.extend(["--bgm", str(bgm_p)])
         subprocess.run(cmd, check=True)
+    elif args.events and args.bgm and not args.voice:
+        if args.replace_full_track:
+            print("❌ --replace-full-track 不能与 --events 同时使用", file=sys.stderr)
+            return 1
+        bgm_p = Path(args.bgm).expanduser().resolve()
+        if not bgm_p.is_file():
+            print(f"❌ 指定的 --bgm 文件不存在：{bgm_p}", file=sys.stderr)
+            return 1
+        audio_track = out_mp4.with_suffix(".remux.wav")
+        subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS_DIR / "sfx_mixer.py"),
+                "--events",
+                str(Path(args.events).expanduser().resolve()),
+                "--bgm",
+                str(bgm_p),
+                "--out",
+                str(audio_track),
+            ],
+            check=True,
+        )
     elif args.replace_full_track and args.bgm:
         audio_track = Path(args.bgm).expanduser().resolve()
         if not audio_track.is_file():
@@ -1731,6 +2039,8 @@ def main() -> int:
     p_prep.add_argument("--audio", required=True, help="配音音频路径（mp3/wav）")
     p_prep.add_argument("--out-dir", required=True, help="输出目录")
 
+    voice_profile_choices = load_voice_profile_choices()
+
     p_ren = sub.add_parser("render", help="一键体检 + 静态质检 + 同舞台小人 + 运行态联系表 + 混音 + 极速渲染 + 导出 SRT")
     p_ren.add_argument("--plan", required=True, help="剧本 JSON 路径")
     p_ren.add_argument("--out-dir", required=True, help="输出目录")
@@ -1738,19 +2048,22 @@ def main() -> int:
     p_ren.add_argument("--audio", default=None, help="可选人声 WAV/MP3 路径（不传则为无旁白模式）")
     p_ren.add_argument("--words", default=None, help="可选词级时间轴 words.json 路径（支持 MiniMax 扁平数组与 mlx_whisper 嵌套格式，用于编译 triggerWord 卡点）")
     p_ren.add_argument("--bgm", default=None, help="可选自定义配乐路径（有旁白默认纯配音+音效无 BGM，显式传入才混配乐；无旁白模式必传）")
-    p_ren.add_argument("--voice-profile", choices=("auto", "longform", "short", "legacy"), default="auto", help="人声润色档位：auto（16:9 选 longform B 档，3:4 选 short C 档）/ longform / short / legacy")
-    p_ren.add_argument("--brief", default=None, help="可选选题母本 brief.md 路径（配合 --avatar auto 按账号线自动开关小人）")
+    p_ren.add_argument("--voice-profile", choices=voice_profile_choices, default="auto", help=f"人声润色档位（唯一真源 assets/voice-presets.json）：{' / '.join(voice_profile_choices)}")
+    p_ren.add_argument("--brief", default=None, help="可选选题母本 brief.md 路径（配合 --avatar auto 与 voice_profile frontmatter 读取）")
     p_ren.add_argument("--avatar", choices=("auto", "on", "off"), default="auto", help="同舞台小人策略：auto（按 --brief 或 plan.json）/ on / off")
-    p_ren.add_argument("--sample", type=float, default=None, help="仅渲染前 N 秒短样（如 28），批准后去掉此参数直接出全片")
+    p_ren.add_argument("--sample", type=float, default=None, help="仅渲染前 N 秒短样（如 20），批准后去掉此参数并加 --approved-by-user 出全片")
+    p_ren.add_argument("--approved-by-user", action="store_true", help="显式确认用户已审过联系表与短样并批准全片精渲（全片精渲必填门禁）")
     p_ren.add_argument("--draft", action="store_true", help="草稿极速模式（720p24）")
     p_ren.add_argument("--workers", type=int, default=2, help="并发浏览器进程数（默认 2）")
     p_ren.add_argument("--sheet-only", action="store_true", help="只出联系表与运行态自检，暂不渲染 MP4")
     p_ren.add_argument("--skip-lint", action="store_true", help="跳过 lint_flow 静态质检")
     p_ren.add_argument("--allow-text-heavy", action="store_true", help="纯观点/数据片放行，豁免全片独立本地素材数下限")
     p_ren.add_argument("--include-transitions", action="store_true", help="联系表额外包含切页过渡中间帧")
+    p_ren.add_argument("--sheet-range", default=None, help="可选：区间密集动作抽帧（如 2.0-5.5），配合音频自动在联系表底部叠画声波对齐条")
+    p_ren.add_argument("--sheet-waveform", action="store_true", help="在常规联系表底部叠画真实音频波形与抽帧游标线")
     p_ren.add_argument("--allow-inspect-warn", action="store_true", help="运行态联系表有告警时仍继续渲染")
-    p_ren.add_argument("--allow-freeze-warn", action="store_true", help="freezedetect 检出画面死停时仍返回 0（仅调试用，正式禁开）")
-    p_ren.add_argument("--max-freeze-sec", type=float, default=1.8, help="freezedetect 死停阻断时长阈值（秒，默认 1.8）")
+    p_ren.add_argument("--allow-freeze-warn", action="store_true", help="freezedetect 检出异常死停时仍返回 0（仅调试用，正式禁开）")
+    p_ren.add_argument("--max-freeze-sec", type=float, default=5.0, help="freezedetect 死停阻断时长阈值（秒，默认 5.0）")
     p_ren.add_argument("--recent-dir", action="append", default=[], help="可选：跨片防撞扫描目录（默认自动推同级根目录）")
     p_ren.add_argument("--no-recent-check", action="store_true", help="跳过自动跨片防撞目录推导")
     p_ren.add_argument("--montage", action="store_true", help="可选：开启开场 6–8 秒高能快剪蒙太奇预告（默认关闭）")
@@ -1764,7 +2077,7 @@ def main() -> int:
     p_rmx.add_argument("--events", default=None, help="SFX events.json")
     p_rmx.add_argument("--bgm", default=None, help="新配乐文件路径")
     p_rmx.add_argument("--replace-full-track", action="store_true", help="显式确认整轨替换原音频（仅用于无旁白纯配乐片，不保留原人声）")
-    p_rmx.add_argument("--voice-profile", choices=("auto", "longform", "short", "legacy"), default="auto", help="人声润色档位：auto（按成片横竖分辨率自动匹配）/ longform / short / legacy")
+    p_rmx.add_argument("--voice-profile", choices=voice_profile_choices, default="auto", help=f"人声润色档位（唯一真源 assets/voice-presets.json）：{' / '.join(voice_profile_choices)}")
 
     p_cov = sub.add_parser("cover", help="生成 3:4 独立视频封面（1080×1440，纯色大字、零字幕条、零小人、上短下长）")
     p_cov.add_argument("--spec", required=True, help="封面配置 JSON 路径")

@@ -854,17 +854,36 @@ def render_sfx_track(
 
     action_counter: Counter[str] = Counter()
     custom_used: list[str] = []
+    last_t_by_sfx: dict[str, float] = {}
+    streak_by_sfx: dict[str, int] = {}
+    burst_damped_count = 0
 
-    for idx, ev in enumerate(events_data.get("events") or []):
+    raw_events = list(events_data.get("events") or [])
+    indexed_events = sorted(enumerate(raw_events), key=lambda pair: float(pair[1].get("t", 0.0)))
+
+    for idx, ev in indexed_events:
         sfx_name = ev.get("sfx")
         if not sfx_name:
             continue
         tier = ev.get("tier", "t1")
         if tier not in TIER_AMP:
             raise ValueError(f"未知响度档位: {tier}（合法值：t1 / t2 / t3）")
-        amp = TIER_AMP[tier]
+        t_ev = float(ev["t"])
+        sfx_key = str(sfx_name)
+        prev_t = last_t_by_sfx.get(sfx_key)
+        if prev_t is not None and 0.0 <= (t_ev - prev_t) < 0.45:
+            streak = streak_by_sfx.get(sfx_key, 0) + 1
+            streak_by_sfx[sfx_key] = streak
+            burst_decay = max(0.52, 0.84 ** streak)
+            burst_damped_count += 1
+        else:
+            streak = 0
+            streak_by_sfx[sfx_key] = 0
+            burst_decay = 1.0
+        last_t_by_sfx[sfx_key] = t_ev
+        amp = TIER_AMP[tier] * burst_decay
 
-        slug = parse_custom_sfx_name(str(sfx_name))
+        slug = parse_custom_sfx_name(sfx_key)
         if slug is not None:
             wav_path = resolve_custom_sfx_path(slug, base_dir=base_dir)
             if wav_path is None:
@@ -881,13 +900,15 @@ def render_sfx_track(
         elif sfx_name in VALID_SFX:
             variant = ev.get("variant")
             if variant is None:
-                variant = variant_for_beat(ev.get("beat_id"), str(sfx_name), idx)
-            sig = synth_np(str(sfx_name), rng, amp, profile=profile, variant=int(variant))
-            action_counter[str(sfx_name)] += 1
+                variant = variant_for_beat(ev.get("beat_id"), sfx_key, idx)
+            if streak > 0:
+                variant = (int(variant) + streak) % 3
+            sig = synth_np(sfx_key, rng, amp, profile=profile, variant=int(variant))
+            action_counter[sfx_key] += 1
         else:
             raise ValueError(f"未知 SFX 名称: {sfx_name}（合法值：{sorted(VALID_SFX)} 或 custom:<名>）")
 
-        off = int(round(float(ev["t"]) * SR))
+        off = int(round(t_ev * SR))
         if off < 0 or off >= n_total:
             continue
         end_i = min(n_total, off + sig.size)
@@ -901,6 +922,7 @@ def render_sfx_track(
         "profile_label": profile.get("label", "暖纸实体"),
         "seed": seed,
         "placed": sum(action_counter.values()),
+        "burst_damped": burst_damped_count,
         "action_counts": dict(sorted(action_counter.items())),
         "custom_files": custom_used,
     }
@@ -916,9 +938,9 @@ def main() -> int:
         description="IP 视频多皮肤 SFX 混音器（播客暖声润色＋皮肤派生 SFX；默认纯配音＋音效，仅显式传 --bgm 时才混入 BGM 与闪避）"
     )
     ap.add_argument("--events", required=True, help="events.json 路径")
-    ap.add_argument("--voice", required=True, help="连贯人声音频路径")
+    ap.add_argument("--voice", default=None, help="可选：连贯人声音频路径（省略时进入无旁白模式：传 --bgm 为音乐＋拟音，不传 --bgm 为纯材质动作拟音直出）")
     ap.add_argument("--out", required=True, help="输出混音 wav 路径")
-    ap.add_argument("--bgm", default=None, help="可选：显式指定 BGM 文件（不传则纯配音＋音效，绝不自动兜底垫乐）")
+    ap.add_argument("--bgm", default=None, help="可选：显式指定 BGM 文件（不传时不垫乐）")
     ap.add_argument(
         "--voice-profile",
         default=default_profile,
@@ -931,10 +953,28 @@ def main() -> int:
 
     events_path = Path(args.events).expanduser().resolve()
     data = json.loads(events_path.read_text(encoding="utf-8"))
-    voice_path = Path(args.voice).expanduser().resolve()
+    voice_path = Path(args.voice).expanduser().resolve() if args.voice else None
+    if voice_path is not None and not voice_path.is_file():
+        print(f"❌ 指定的人声音频不存在: {voice_path}", file=sys.stderr)
+        return 1
+    bgm_path: Path | None = None
+    if args.bgm:
+        bgm_path = Path(args.bgm).expanduser().resolve()
+        if not bgm_path.is_file():
+            print(f"❌ 指定的 BGM 不存在: {bgm_path}", file=sys.stderr)
+            return 1
+    if voice_path is None and bgm_path is None:
+        if not data.get("duration"):
+            print("❌ 无旁白纯拟音模式（未传 --voice 与 --bgm）时，events.json 必须包含 duration 字段", file=sys.stderr)
+            return 1
+        duration = float(data["duration"])
+    else:
+        ref_audio = voice_path if voice_path is not None else bgm_path
+        assert ref_audio is not None
+        duration = float(data.get("duration") or probe_duration(ref_audio))
+
     out_path = Path(args.out).expanduser().resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    duration = float(data.get("duration") or probe_duration(voice_path))
 
     errs, warns = validate_sfx_events(data, base_dir=events_path.parent, require_custom_files=True)
     for w in warns:
@@ -944,13 +984,6 @@ def main() -> int:
         for e in errs:
             print(f"  - {e}", file=sys.stderr)
         return 1
-
-    bgm_path: Path | None = None
-    if args.bgm:
-        bgm_path = Path(args.bgm).expanduser().resolve()
-        if not bgm_path.is_file():
-            print(f"❌ 指定的 BGM 不存在: {bgm_path}", file=sys.stderr)
-            return 1
 
     sfx_mono, receipt = render_sfx_track(
         data,
@@ -963,45 +996,76 @@ def main() -> int:
     sfx_tmp = out_path.with_suffix(".sfx.wav")
     write_stereo_wav(sfx_tmp, sfx_mono, stereo_spread=True)
 
-    voice_chain, ln = build_voice_chain(args.voice_profile, duration)
-    if bgm_path is not None:
-        fade_out_st = max(0.0, duration - 1.5)
+    if voice_path is not None:
+        voice_chain, ln = build_voice_chain(args.voice_profile, duration)
+        if bgm_path is not None:
+            fade_out_st = max(0.0, duration - 1.5)
+            fc = (
+                f"[0:a]{voice_chain},asplit=2[vo][vo_sc];"
+                f"[1:a]aloop=loop=-1:size=4000000,atrim=0:{duration},asetpts=PTS-STARTPTS,"
+                f"volume=0.17,afade=t=in:st=0:d=0.6,afade=t=out:st={fade_out_st}:d=1.4[bgm];"
+                f"[bgm][vo_sc]sidechaincompress=threshold=0.024:ratio=6:attack=18:release=260[bgm_d];"
+                f"[vo][bgm_d][2:a]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,"
+                f"loudnorm=I={ln['I']}:TP={ln['TP']}:LRA={ln['LRA']}[out]"
+            )
+            cmd = [
+                FFMPEG, "-y", "-v", "error",
+                "-i", str(voice_path), "-i", str(bgm_path), "-i", str(sfx_tmp),
+                "-filter_complex", fc, "-map", "[out]",
+                "-t", str(duration), "-ar", str(SR), "-ac", "2", str(out_path),
+            ]
+            bgm_status = f"开启({bgm_path.name})"
+        else:
+            # 默认干净两路滤镜：人声润色 + 多皮肤 SFX（零隐式垫乐）
+            fc = (
+                f"[0:a]{voice_chain}[vo];"
+                f"[vo][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+                f"loudnorm=I={ln['I']}:TP={ln['TP']}:LRA={ln['LRA']}[out]"
+            )
+            cmd = [
+                FFMPEG, "-y", "-v", "error",
+                "-i", str(voice_path), "-i", str(sfx_tmp),
+                "-filter_complex", fc, "-map", "[out]",
+                "-t", str(duration), "-ar", str(SR), "-ac", "2", str(out_path),
+            ]
+            bgm_status = "关闭(纯配音+音效)"
+        voice_label = args.voice_profile
+    elif bgm_path is not None:
+        # 无旁白纯视觉踩点模式（含配乐）：BGM 主音乐轨 + 皮肤派生与动作拟音 SFX 双轨混音（-14 LUFS 在线视频响度）
+        fade_out_st = max(0.0, duration - 1.3)
         fc = (
-            f"[0:a]{voice_chain},asplit=2[vo][vo_sc];"
-            f"[1:a]aloop=loop=-1:size=4000000,atrim=0:{duration},asetpts=PTS-STARTPTS,"
-            f"volume=0.17,afade=t=in:st=0:d=0.6,afade=t=out:st={fade_out_st}:d=1.4[bgm];"
-            f"[bgm][vo_sc]sidechaincompress=threshold=0.024:ratio=6:attack=18:release=260[bgm_d];"
-            f"[vo][bgm_d][2:a]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,"
-            f"loudnorm=I={ln['I']}:TP={ln['TP']}:LRA={ln['LRA']}[out]"
+            f"[0:a]aloop=loop=-1:size=4000000,atrim=0:{duration},asetpts=PTS-STARTPTS,"
+            f"volume=0.68,afade=t=in:st=0:d=0.45,afade=t=out:st={fade_out_st}:d=1.3[bgm];"
+            f"[1:a]volume=1.15[sfx];"
+            f"[bgm][sfx]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+            f"loudnorm=I=-14.0:TP=-1.5:LRA=9.0[out]"
         )
         cmd = [
             FFMPEG, "-y", "-v", "error",
-            "-i", str(voice_path), "-i", str(bgm_path), "-i", str(sfx_tmp),
+            "-i", str(bgm_path), "-i", str(sfx_tmp),
             "-filter_complex", fc, "-map", "[out]",
             "-t", str(duration), "-ar", str(SR), "-ac", "2", str(out_path),
         ]
-        bgm_status = f"开启({bgm_path.name})"
+        bgm_status = f"纯视觉主轨({bgm_path.name})+拟音"
+        voice_label = "none(纯视觉)"
     else:
-        # 默认干净两路滤镜：人声润色 + 多皮肤 SFX（零隐式垫乐）
-        fc = (
-            f"[0:a]{voice_chain}[vo];"
-            f"[vo][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
-            f"loudnorm=I={ln['I']}:TP={ln['TP']}:LRA={ln['LRA']}[out]"
-        )
+        # 无旁白零 BGM 纯材质动作拟音直出模式：严禁跑积分 loudnorm（防稀疏拟音被暴力放大炸麦），采用定值清脆增益＋峰值安全限幅
         cmd = [
             FFMPEG, "-y", "-v", "error",
-            "-i", str(voice_path), "-i", str(sfx_tmp),
-            "-filter_complex", fc, "-map", "[out]",
+            "-i", str(sfx_tmp),
+            "-af", "volume=1.35,alimiter=limit=0.89:attack=5:release=50",
             "-t", str(duration), "-ar", str(SR), "-ac", "2", str(out_path),
         ]
-        bgm_status = "关闭(纯配音+音效)"
+        bgm_status = "关闭(纯材质拟音直出)"
+        voice_label = "none(纯视觉纯拟音)"
 
     subprocess.run(cmd, check=True)
     act_str = ", ".join(f"{k}×{v}" for k, v in receipt["action_counts"].items()) or "无"
     cust_str = ", ".join(receipt["custom_files"]) if receipt["custom_files"] else "无"
+    damped_str = f"｜连发防机枪递减={receipt['burst_damped']}次" if receipt.get("burst_damped") else ""
     print(
-        f"OK: {out_path} ({duration:.2f}s)｜人声={args.voice_profile}｜音色={receipt['profile_id']}({receipt['profile_label']})｜"
-        f"种子={receipt['seed']}｜动作({receipt['placed']}个): {act_str}｜自定义={cust_str}｜BGM={bgm_status}"
+        f"OK: {out_path} ({duration:.2f}s)｜人声={voice_label}｜音色={receipt['profile_id']}({receipt['profile_label']})｜"
+        f"种子={receipt['seed']}｜动作({receipt['placed']}个): {act_str}{damped_str}｜自定义={cust_str}｜BGM={bgm_status}"
     )
     return 0
 
