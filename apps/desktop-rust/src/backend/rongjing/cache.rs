@@ -112,7 +112,7 @@ pub(crate) fn sweep_startup_scratch(backend: &crate::backend::Backend) {
             backend.workspace.registered_business_with_identity("rongjing", &id)
         {
             if let Some(p) = proj["path"].as_str().map(Path::new) {
-                sweep_workspace_containers(p, expected_id, &["visuals", "exports"], days, None, now_sys);
+                sweep_rongjing_visuals_scratch(p, expected_id, days, now_sys);
             }
         }
     }
@@ -122,11 +122,89 @@ pub(crate) fn sweep_startup_scratch(backend: &crate::backend::Backend) {
         {
             if let Some(p) = proj["path"].as_str().map(Path::new) {
                 let shop_days = days.min(3).max(1);
-                sweep_workspace_containers(p, expected_id, &["tmp"], shop_days, None, now_sys);
+                sweep_workspace_containers(p, expected_id, &["tmp"], shop_days, None, &HashSet::new(), now_sys);
                 sweep_workspace_root_prefixed(p, expected_id, "runs-term-", shop_days, now_sys);
             }
         }
     }
+}
+
+fn collect_undelivered_visual_batches(proj_dir: &Dir) -> Option<HashSet<String>> {
+    let mut protected = HashSet::new();
+    let rongjing_meta = match proj_dir.open_dir_nofollow(".rongjing") {
+        Ok(d) => d,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Some(protected),
+        Err(_) => return None,
+    };
+    let history = match rongjing_meta.open_dir_nofollow("job-history") {
+        Ok(d) => d,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Some(protected),
+        Err(_) => return None,
+    };
+    let entries = history.entries().ok()?;
+    for item in entries {
+        let entry = item.ok()?;
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else { continue };
+        if !name.ends_with(".json") {
+            continue;
+        }
+        if entry.file_type().map_or(true, |ft| ft.is_symlink() || !ft.is_file()) {
+            return None;
+        }
+        let bytes = read_limited(&history, name, PLAN_CAP).ok()?;
+        let row: Value = serde_json::from_slice(&bytes).ok()?;
+        let externally_delivered = row["status"] == "completed"
+            && row["outputDirectory"].as_str().is_some_and(|s| !s.is_empty());
+        if externally_delivered {
+            continue;
+        }
+        if let Some(results) = row["results"].as_array() {
+            for res in results {
+                for field in ["imagePath", "projectImagePath"] {
+                    if let Some(rel) = res.get(field).and_then(Value::as_str) {
+                        let norm = rel.replace('\\', "/");
+                        if let Some(rest) = norm.strip_prefix("visuals/") {
+                            let top = rest.split('/').next().unwrap_or("");
+                            if !top.is_empty() {
+                                protected.insert(top.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(protected)
+}
+
+fn sweep_rongjing_visuals_scratch(
+    project_path: &Path,
+    expected_project_id: (u64, u64),
+    days: u64,
+    now_sys: std::time::SystemTime,
+) {
+    let Ok(proj_dir) = ambient(project_path) else { return };
+    let Ok(proj_file) = proj_dir.try_clone().map(|d| d.into_std_file()) else { return };
+    let Ok(actual_id) = identify(&proj_file) else { return };
+    if (actual_id.device, actual_id.inode) != expected_project_id
+        || directory_current(project_path, &proj_dir).is_err()
+    {
+        return;
+    }
+    let Some(protected_batches) = collect_undelivered_visual_batches(&proj_dir) else {
+        // job-history 读取异常时保守停止（Fail-Closed），绝不误删未交付的项目内唯一成品
+        return;
+    };
+    sweep_workspace_containers(
+        project_path,
+        expected_project_id,
+        &["visuals"],
+        days,
+        None,
+        &protected_batches,
+        now_sys,
+    );
 }
 
 fn sweep_workspace_containers(
@@ -135,6 +213,7 @@ fn sweep_workspace_containers(
     containers: &[&str],
     days: u64,
     prefix_filter: Option<&str>,
+    protected_names: &HashSet<String>,
     now_sys: std::time::SystemTime,
 ) {
     let Ok(proj_dir) = ambient(project_path) else { return };
@@ -152,7 +231,7 @@ fn sweep_workspace_containers(
         if directory_current(&container_path, &container).is_err() {
             continue;
         }
-        sweep_children_in_dir(&container, max_age, prefix_filter, now_sys);
+        sweep_children_in_dir(&container, max_age, prefix_filter, protected_names, now_sys);
     }
 }
 
@@ -172,7 +251,7 @@ fn sweep_workspace_root_prefixed(
         return;
     }
     let max_age = std::time::Duration::from_secs(days.saturating_mul(86_400));
-    sweep_children_in_dir(&proj_dir, max_age, Some(prefix), now_sys);
+    sweep_children_in_dir(&proj_dir, max_age, Some(prefix), &HashSet::new(), now_sys);
 }
 
 fn allowed_scratch_file(name: &str) -> bool {
@@ -296,6 +375,7 @@ fn sweep_children_in_dir(
     container: &Dir,
     max_age: std::time::Duration,
     prefix_filter: Option<&str>,
+    protected_names: &HashSet<String>,
     now_sys: std::time::SystemTime,
 ) {
     let Some(cutoff) = now_sys.checked_sub(max_age) else { return };
@@ -304,7 +384,12 @@ fn sweep_children_in_dir(
         let Ok(entry) = item else { continue };
         let fname = entry.file_name();
         let Some(name) = fname.to_str() else { continue };
-        if name.starts_with('.') || name == "project.json" || name == "商品" || name == "店铺窗口.json" {
+        if name.starts_with('.')
+            || name == "project.json"
+            || name == "商品"
+            || name == "店铺窗口.json"
+            || protected_names.contains(name)
+        {
             continue;
         }
         if let Some(prefix) = prefix_filter {
@@ -1038,21 +1123,53 @@ fn rongjing_cache_preview_and_commit_only_clean_confirmed_unchanged_previews() {
 
     // Verify managed business scratch sweep cleans expired batches in visuals/exports/tmp/runs-term-* while protecting project.json & 商品/
     let proj_dir = root.join("biz_rongjing");
-    std::fs::create_dir_all(proj_dir.join("visuals/old-batch")).unwrap();
+    std::fs::create_dir_all(proj_dir.join("visuals/old-delivered-batch")).unwrap();
+    std::fs::create_dir_all(proj_dir.join("visuals/old-undelivered-gui-batch")).unwrap();
     std::fs::create_dir_all(proj_dir.join("visuals/fresh-batch")).unwrap();
+    std::fs::create_dir_all(proj_dir.join("exports/user-export")).unwrap();
+    std::fs::create_dir_all(proj_dir.join(".rongjing/job-history")).unwrap();
     std::fs::write(proj_dir.join("project.json"), "{}").unwrap();
-    let old_img = proj_dir.join("visuals/old-batch/1.jpg");
+    let old_img = proj_dir.join("visuals/old-delivered-batch/1.jpg");
+    let old_gui_img = proj_dir.join("visuals/old-undelivered-gui-batch/1.jpg");
+    let old_export = proj_dir.join("exports/user-export/1.jpg");
     std::fs::write(&old_img, b"jpeg").unwrap();
+    std::fs::write(&old_gui_img, b"gui-only").unwrap();
+    std::fs::write(&old_export, b"exported").unwrap();
     std::fs::write(proj_dir.join("visuals/fresh-batch/1.jpg"), b"fresh").unwrap();
+    std::fs::write(
+        proj_dir.join(".rongjing/job-history/11111111-1111-4111-8111-111111111111.json"),
+        json!({
+            "status": "completed",
+            "outputDirectory": "/tmp/external-out",
+            "results": [{"projectImagePath": "visuals/old-delivered-batch/1.jpg", "imagePath": "1.jpg"}]
+        }).to_string(),
+    ).unwrap();
+    std::fs::write(
+        proj_dir.join(".rongjing/job-history/22222222-2222-4222-8222-222222222222.json"),
+        json!({
+            "status": "completed",
+            "outputDirectory": null,
+            "results": [{"imagePath": "visuals/old-undelivered-gui-batch/1.jpg"}]
+        }).to_string(),
+    ).unwrap();
     let ten_days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 86_400);
-    File::options().write(true).open(&old_img).unwrap().set_times(std::fs::FileTimes::new().set_modified(ten_days_ago)).unwrap();
-    File::options().read(true).open(proj_dir.join("visuals/old-batch")).unwrap().set_times(std::fs::FileTimes::new().set_modified(ten_days_ago)).ok();
+    for f in [&old_img, &old_gui_img, &old_export] {
+        File::options().write(true).open(f).unwrap().set_times(std::fs::FileTimes::new().set_modified(ten_days_ago)).unwrap();
+    }
+    for d in [
+        proj_dir.join("visuals/old-delivered-batch"),
+        proj_dir.join("visuals/old-undelivered-gui-batch"),
+        proj_dir.join("exports/user-export"),
+    ] {
+        File::options().read(true).open(d).unwrap().set_times(std::fs::FileTimes::new().set_modified(ten_days_ago)).ok();
+    }
     let pid = identify(&File::open(&proj_dir).unwrap()).unwrap();
-    // Pass future time (+11 days) so old-batch (and dir mtime) is > 7 days expired, while we refresh fresh-batch to future
     let future_now = std::time::SystemTime::now() + std::time::Duration::from_secs(11 * 86_400);
     File::options().write(true).open(proj_dir.join("visuals/fresh-batch/1.jpg")).unwrap().set_times(std::fs::FileTimes::new().set_modified(future_now)).unwrap();
-    sweep_workspace_containers(&proj_dir, (pid.device, pid.inode), &["visuals"], 7, None, future_now);
-    assert!(!proj_dir.join("visuals/old-batch").exists());
+    sweep_rongjing_visuals_scratch(&proj_dir, (pid.device, pid.inode), 7, future_now);
+    assert!(!proj_dir.join("visuals/old-delivered-batch").exists(), "externally delivered redundant visuals copy should be cleaned");
+    assert!(old_gui_img.is_file(), "undelivered GUI job-history visuals must be protected");
+    assert!(old_export.is_file(), "exports directory must not be silently auto-deleted");
     assert!(proj_dir.join("visuals/fresh-batch/1.jpg").is_file());
     assert!(proj_dir.join("visuals").is_dir());
     assert!(proj_dir.join("project.json").is_file());

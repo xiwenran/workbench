@@ -601,8 +601,68 @@ fn sweep_orphan_asset_sets(
     removed
 }
 
+fn collect_protected_feishu_material_records(publishing: &Dir) -> Option<std::collections::HashSet<String>> {
+    let mut protected = std::collections::HashSet::new();
+    match publishing.symlink_metadata("workspace.json") {
+        Ok(meta) => {
+            if !meta.is_file() || meta.len() > 16 * 1024 * 1024 {
+                return None;
+            }
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => return Some(protected),
+        Err(_) => return None,
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true).follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NONBLOCK);
+    }
+    let mut file = publishing.open_with("workspace.json", &opts).ok()?.into_std();
+    let mut raw = String::new();
+    if std::io::Read::read_to_string(&mut (&mut file).take(16 * 1024 * 1024 + 1), &mut raw).is_err()
+        || raw.len() > 16 * 1024 * 1024
+    {
+        return None;
+    }
+    let doc: Value = serde_json::from_str(&raw).ok()?;
+    let tasks = doc.get("tasks")?.as_array()?;
+    for task in tasks {
+        if task.get("status").and_then(Value::as_str) == Some("published") {
+            continue;
+        }
+        for ptr in ["/recordId", "/feishu/recordId", "/record/recordId"] {
+            if let Some(rid) = task.pointer(ptr).and_then(Value::as_str) {
+                if super::valid_record_id(rid) {
+                    protected.insert(rid.to_owned());
+                }
+            }
+        }
+        let serialized = task.to_string();
+        for marker in ["feishu-materials/", "feishu-materials\\\\"] {
+            let mut rest = serialized.as_str();
+            while let Some(idx) = rest.find(marker) {
+                rest = &rest[idx + marker.len()..];
+                let end = rest
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                    .unwrap_or(rest.len());
+                let candidate = &rest[..end];
+                if super::valid_record_id(candidate) {
+                    protected.insert(candidate.to_owned());
+                }
+            }
+        }
+    }
+    Some(protected)
+}
+
 fn sweep_old_feishu_materials(project: &Dir, now_epoch_sec: i64) {
     let Ok(publishing) = project.open_dir_nofollow(".publishing") else { return };
+    let Some(protected_records) = collect_protected_feishu_material_records(&publishing) else {
+        // workspace.json 存在但无法安全解析时保守跳过清理（Fail-Closed）
+        return;
+    };
     let Ok(fm_dir) = publishing.open_dir_nofollow("feishu-materials") else { return };
     let Ok(entries) = fm_dir.entries() else { return };
     let cutoff = std::time::UNIX_EPOCH
@@ -611,7 +671,7 @@ fn sweep_old_feishu_materials(project: &Dir, now_epoch_sec: i64) {
         let Ok(entry) = item else { continue };
         let fname = entry.file_name();
         let Some(name) = fname.to_str() else { continue };
-        if name.starts_with('.') || !super::valid_record_id(name) {
+        if name.starts_with('.') || !super::valid_record_id(name) || protected_records.contains(name) {
             continue;
         }
         let Ok(ft) = entry.file_type() else { continue };
@@ -1620,4 +1680,33 @@ fn sweep_terminal_preparations_cleans_cancelled_completed_tombstoned_and_protect
     assert!(plan_file(&store.dir, &project_id, &cancelled_id).unwrap().unwrap().materials_cleaned);
     assert!(!plan_file(&store.dir, &project_id, &protected_id).unwrap().unwrap().materials_cleaned);
     assert!(!plan_file(&store.dir, &project_id, &future_id).unwrap().unwrap().materials_cleaned);
+
+    // 6. Verify feishu-materials protects records referenced by non-published tasks in workspace.json
+    let pub_dir = root.join(".publishing");
+    let fm_queued = pub_dir.join("feishu-materials/recQueued123");
+    let fm_published = pub_dir.join("feishu-materials/recPublished456");
+    std::fs::create_dir_all(&fm_queued).unwrap();
+    std::fs::create_dir_all(&fm_published).unwrap();
+    let f_q = fm_queued.join("1.png");
+    let f_p = fm_published.join("1.png");
+    std::fs::write(&f_q, b"q").unwrap();
+    std::fs::write(&f_p, b"p").unwrap();
+    let old_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs((now_sec - 40 * 86_400) as u64);
+    for target in [&f_q, &f_p] {
+        std::fs::File::options().write(true).open(target).unwrap().set_times(std::fs::FileTimes::new().set_modified(old_time)).unwrap();
+    }
+    std::fs::File::options().read(true).open(&fm_queued).unwrap().set_times(std::fs::FileTimes::new().set_modified(old_time)).ok();
+    std::fs::File::options().read(true).open(&fm_published).unwrap().set_times(std::fs::FileTimes::new().set_modified(old_time)).ok();
+    std::fs::write(
+        pub_dir.join("workspace.json"),
+        json!({
+            "tasks": [
+                {"status": "queued", "images": ["/abs/.publishing/feishu-materials/recQueued123/1.png"]},
+                {"status": "published", "images": ["/abs/.publishing/feishu-materials/recPublished456/1.png"]}
+            ]
+        }).to_string(),
+    ).unwrap();
+    sweep_old_feishu_materials(&project, now_sec);
+    assert!(f_q.is_file(), "non-published task material in workspace.json must be preserved");
+    assert!(!fm_published.exists(), "published-only old feishu-materials cache should be cleaned");
 }
