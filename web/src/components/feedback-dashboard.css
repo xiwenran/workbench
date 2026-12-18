@@ -417,6 +417,123 @@
   text-overflow: ellipsis;
 }
 
+/* 账号对比 + 趋势对比紧凑双栏卡（左窄 32% 账号对比，右宽 68% 变化趋势/互动分布） */
+.feedback-compare-card {
+  grid-template-columns: minmax(248px, 32%) minmax(0, 1fr);
+}
+.feedback-compare-card__accounts {
+  margin: 0;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.feedback-compare-card__accounts li {
+  margin-bottom: 10px;
+}
+.feedback-compare-card__accounts li:last-child {
+  margin-bottom: 0;
+}
+.feedback-compare-card__plot {
+  max-height: 210px;
+  margin-bottom: 0;
+}
+.feedback-compare-card__table {
+  max-height: 210px;
+}
+.feedback-dashboard__all-btn {
+  height: 27px;
+  min-height: 27px;
+  padding: 0 10px;
+  font-size: var(--t-font-12);
+  white-space: nowrap;
+}
+.workbench-modal:has(.ops-feedback__works-modal) {
+  width: min(1040px, calc(100vw - 48px));
+  max-width: min(1040px, calc(100vw - 48px));
+}
+.ops-feedback__works-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  font-size: var(--t-font-13);
+  color: var(--t-text-primary);
+}
+.ops-feedback__works-modal .ops-feedback__list-heading {
+  margin-bottom: 4px;
+}
+.ops-feedback__works-modal .ops-feedback__list-tools > input {
+  width: 220px;
+  min-width: 160px;
+  min-height: var(--t-control-height);
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--t-radius-sm);
+  background: var(--t-bg-canvas);
+  color: var(--t-text-primary);
+  font: inherit;
+}
+.ops-feedback__works-modal table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.ops-feedback__works-modal th,
+.ops-feedback__works-modal td {
+  padding: 10px;
+  border-bottom: 1px solid var(--t-line-hairline);
+  vertical-align: top;
+}
+.ops-feedback__works-modal th {
+  font-size: var(--t-font-12);
+  font-weight: var(--t-weight-medium);
+  color: var(--t-text-secondary);
+}
+.ops-feedback__works-modal small {
+  display: block;
+  color: var(--t-text-tertiary);
+  font-size: var(--t-font-11);
+  line-height: 1.5;
+}
+.ops-feedback__works-modal .ops-feedback__post-link {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  height: auto;
+  min-height: 0;
+  font-weight: var(--t-weight-medium);
+  color: var(--t-text-primary);
+  text-align: left;
+}
+.ops-feedback__works-modal .ops-feedback__post-link:hover {
+  background: transparent;
+  box-shadow: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ops-feedback__works-modal th.is-num,
+.ops-feedback__works-modal td.is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ops-feedback__works-modal .ops-feedback__source {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.ops-feedback__works-modal .ops-feedback__source summary {
+  cursor: pointer;
+  font-weight: var(--t-weight-regular);
+  white-space: nowrap;
+}
+.shop-ops__summary-strip {
+  padding: 18px 20px;
+}
+.shop-ops__summary-strip .feedback-dashboard__heading {
+  margin-bottom: 12px;
+}
+
 /* 优秀作品 Top 5 带序号对齐 */
 .feedback-dashboard__bars--ranked li > button {
   display: inline-flex;

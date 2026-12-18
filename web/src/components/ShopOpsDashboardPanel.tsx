@@ -446,6 +446,24 @@ export function ShopOpsDashboardPanel({
                       </div>
                     </div>
                   )}
+                  {(() => {
+                    const missing = 2 - (totals.hasProductCard ? 1 : 0) - (totals.hasSearchOverview ? 1 : 0);
+                    if (missing <= 0) return null;
+                    const preferred = ["商品点击人数", "支付转化率", "支付金额", "支付订单数", "退款率(支付时间)"];
+                    const extras = preferred
+                      .map(name => aggregatedMetricCards.find(item => item.label === name))
+                      .filter((item): item is (typeof aggregatedMetricCards)[number] => Boolean(item))
+                      .slice(0, missing);
+                    return extras.map(item => (
+                      <div key={`kpi-${item.label}`} className="feedback-dashboard__stat">
+                        <strong className="feedback-dashboard__value">{item.display}</strong>
+                        <div className="feedback-dashboard__stat-meta">
+                          <span>{item.label}</span>
+                          <small>{item.sub}</small>
+                        </div>
+                      </div>
+                    ));
+                  })()}
                 </div>
 
                 <div className="feedback-dashboard__charts">
@@ -582,64 +600,62 @@ export function ShopOpsDashboardPanel({
                     </div>
 
                     <div className="feedback-master-detail__main shop-ops__sku-pane">
-                      {aggregatedMetricCards.length > 0 && (
-                        <div className="shop-ops__inline-metrics" aria-label="千帆经营卡片">
-                          <div className="feedback-master-detail__head">
-                            <div className="feedback-master-detail__title">
-                              <h4>{effectiveDetailShop === "all" ? "经营指标汇总" : `${effectiveDetailShop} · 经营指标`}</h4>
-                              <span className="feedback-master-detail__sub">千帆数据中心核心指标 · 近 7 天</span>
-                            </div>
-                          </div>
-                          <div className="shop-ops__metric-strip">
-                            {aggregatedMetricCards.map(item => (
-                              <div key={item.label} className="shop-ops__metric-tile">
-                                <strong>{item.display}</strong>
-                                <div className="shop-ops__metric-meta">
-                                  <span>{item.label}</span>
-                                  <small>{item.sub}</small>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
+                      <div className="feedback-master-detail__head">
+                        <div className="feedback-master-detail__title">
+                          <h4>
+                            {effectiveDetailShop === "all"
+                              ? "全部店铺 · Top 成交商品规格"
+                              : `${effectiveDetailShop} · Top 成交商品规格`}
+                          </h4>
+                          <span className="feedback-master-detail__sub">
+                            {windowMode === "7d" ? "近 7 日净成交排行" : "全量净成交排行"} · Top {Math.min(topSkus.length, 5)}
+                          </span>
                         </div>
-                      )}
-
-                      <div className="shop-ops__sku-block">
-                        <div className="feedback-master-detail__head">
-                          <div className="feedback-master-detail__title">
-                            <h4>
-                              {effectiveDetailShop === "all"
-                                ? "全部店铺 · Top 成交商品规格"
-                                : `${effectiveDetailShop} · Top 成交商品规格`}
-                            </h4>
-                          </div>
-                          <span className="feedback-dashboard__chip">Top {Math.min(topSkus.length, 5)} · 净成交</span>
-                        </div>
-                        {topSkus.length ? (
-                          <ul className="feedback-topics__works feedback-topics__works--lined shop-ops__sku-list">
-                            {topSkus.slice(0, 5).map((sku, idx) => (
-                              <li key={`${sku.shop ?? ""}:${sku.label}:${idx}`}>
-                                <span className={`feedback-topics__rank${idx < 3 ? " is-top" : ""}`}>{idx + 1}</span>
-                                <div className="feedback-topics__work-body">
-                                  <span className="shop-ops__sku-name" title={sku.label}>{sku.label}</span>
-                                  <small>
-                                    {sku.shop ? `${sku.shop} · ` : ""}
-                                    {integer(sku.orders)} 单 · {integer(sku.qty)} 件
-                                  </small>
-                                </div>
-                                <div className="feedback-topics__work-metric">
-                                  <strong>{money(sku.amount)}</strong>
-                                  <span>成交额</span>
-                                </div>
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="research-muted">当前范围暂无成交规格明细。</p>
-                        )}
                       </div>
+                      {topSkus.length ? (
+                        <ul className="feedback-topics__works feedback-topics__works--lined shop-ops__sku-list">
+                          {topSkus.slice(0, 5).map((sku, idx) => (
+                            <li key={`${sku.shop ?? ""}:${sku.label}:${idx}`}>
+                              <span className={`feedback-topics__rank${idx < 3 ? " is-top" : ""}`}>{idx + 1}</span>
+                              <div className="feedback-topics__work-body">
+                                <span className="shop-ops__sku-name" title={sku.label}>{sku.label}</span>
+                                <small>
+                                  {sku.shop ? `${sku.shop} · ` : ""}
+                                  {integer(sku.orders)} 单 · {integer(sku.qty)} 件
+                                </small>
+                              </div>
+                              <div className="feedback-topics__work-metric">
+                                <strong>{money(sku.amount)}</strong>
+                                <span>成交额</span>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="research-muted">当前范围暂无成交规格明细。</p>
+                      )}
                     </div>
                   </section>
+
+                  {aggregatedMetricCards.length > 0 && (
+                    <section className="feedback-dashboard__chart feedback-dashboard__wide shop-ops__summary-strip" aria-label="千帆经营卡片">
+                      <div className="feedback-dashboard__heading">
+                        <h4>{effectiveDetailShop === "all" ? "经营指标汇总" : `${effectiveDetailShop} · 经营指标`}</h4>
+                        <span className="feedback-dashboard__chip">千帆数据中心核心指标 · 近 7 天</span>
+                      </div>
+                      <div className="shop-ops__metric-strip">
+                        {aggregatedMetricCards.map(item => (
+                          <div key={item.label} className="shop-ops__metric-tile">
+                            <strong>{item.display}</strong>
+                            <div className="shop-ops__metric-meta">
+                              <span>{item.label}</span>
+                              <small>{item.sub}</small>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
 
                   {searchWords.length > 0 && (
                     <section className="feedback-dashboard__chart feedback-dashboard__wide" aria-label="搜索词明细">

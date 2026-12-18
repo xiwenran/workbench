@@ -29,14 +29,14 @@ async function mount(projectId = 'owned') {
   // 与 SocialResearchModule 实际挂载一致：切换项目会卸载旧面板。
   const render = async (id: string) => act(async () => root.render(<OperationsFeedbackPanel key={id} projectId={id} />));
   await render(projectId);
-  const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === text)!;
+  const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === text)!;
   const input = async (label: string, value: string) => {
-    const field = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    const field = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
     field.type = field.getAttribute('type') || 'text';
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value); field.dispatchEvent(new window.Event('input', { bubbles: true })); });
   };
   const upload = async (name = '反馈.csv') => {
-    const field = host.querySelector<HTMLInputElement>('input[aria-label="反馈数据文件"]')!;
+    const field = document.querySelector<HTMLInputElement>('input[aria-label="反馈数据文件"]')!;
     Object.defineProperty(field, 'files', { configurable: true, value: [{ name, size: 20, text: async () => name.endsWith('.json') ? '[{"id":"100","likes":0}]' : 'id,likes\n100,0' }] });
     await act(async () => field.dispatchEvent(new window.Event('change', { bubbles: true })));
   };
@@ -142,22 +142,29 @@ async function selectAccounts(ui: Awaited<ReturnType<typeof mount>>, labels: str
   }
   await act(async()=>[...dialog.querySelectorAll('button')].find(button=>button.textContent==='应用筛选')!.click());
 }
-async function selectAnalytics(ui: Awaited<ReturnType<typeof mount>>, label: string, value: string) {
-  await act(async()=>ui.host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
+async function selectAnalytics(_ui: Awaited<ReturnType<typeof mount>>, label: string, value: string) {
+  await act(async()=>document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
   const option=document.querySelector<HTMLButtonElement>(`[role="dialog"][aria-label="选择${label}"] [role="option"][data-value="${value}"]`)!;
   assert.ok(option,`${label} option ${value}`);
   await act(async()=>option.click());
 }
-const analyticsTitles = (host: HTMLElement) => [...host.querySelectorAll('[aria-label="单篇统计列表"] tbody tr td:first-child button')].map(node=>node.textContent);
+async function openWorksModal(ui: Awaited<ReturnType<typeof mount>>) {
+  if (!document.querySelector('[aria-label="单篇统计列表"]')) {
+    await act(async () => ui.button('查看全部作品').click());
+  }
+}
+const analyticsTitles = (_host: HTMLElement) => [...document.querySelectorAll('[aria-label="单篇统计列表"] tbody tr td:first-child button')].map(node=>node.textContent);
 
-test('账号可多选、全选和清空，筛选同步作用到单篇统计列表', async context => {
+test('账号可多选、全选和清空，筛选同步作用到弹窗内的单篇统计列表', async context => {
   context.mock.method(api,'view',async()=>analyticsFixture());
   const ui=await mount();
   try {
     await selectAccounts(ui,['本人测试号','抖音测试号']);
     const trigger=ui.host.querySelector<HTMLButtonElement>('button[aria-label="统计账号"]')!;
     assert.equal(trigger.textContent,'已选 2 个账号');
+    await openWorksModal(ui);
     assert.deepEqual(analyticsTitles(ui.host),['AI检索案例','AI抖音案例','手写工作流','未补充时间作品']);
+    await act(async()=>document.querySelector<HTMLButtonElement>('[role="dialog"][aria-label="作品明细"] [aria-label="关闭弹窗"]')!.click());
     for (const action of ['全选','清空选择']) {
       await act(async()=>trigger.click());
       const dialog = document.querySelector('[aria-label="选择统计账号"]')!;
@@ -165,12 +172,14 @@ test('账号可多选、全选和清空，筛选同步作用到单篇统计列�
       await act(async()=>choose(action).click());
       await act(async()=>choose('应用筛选').click());
       assert.equal(trigger.textContent, action==='全选'?'已选 3 个账号':'全部账号');
+      await openWorksModal(ui);
       assert.equal(analyticsTitles(ui.host).length,5);
+      await act(async()=>document.querySelector<HTMLButtonElement>('[role="dialog"][aria-label="作品明细"] [aria-label="关闭弹窗"]')!.click());
     }
   } finally { await act(async()=>ui.root.unmount()); }
 });
 
-test('账号数据看板保持纯只读，不再展示顶部状态提示、读取平台历史与指标覆盖统计表', async context => {
+test('账号数据看板保持纯只读，不再展示顶部状态提示、读取平台历史、分组比较与指标覆盖统计表', async context => {
   context.mock.method(api,'view',async()=>analyticsFixture());
   const ui=await mount();
   try {
@@ -178,6 +187,7 @@ test('账号数据看板保持纯只读，不再展示顶部状态提示、读�
     assert.equal(ui.host.querySelector('.ops-feedback__status'), null);
     assert.equal(ui.host.querySelector('.ops-feedback__coverage'), null);
     assert.equal(ui.host.querySelector('[aria-label="平台账号趋势"]'), null);
+    assert.equal(ui.host.querySelector('[aria-label="分组统计表"]'), null);
     assert.equal(ui.button('重试 AI 归类'), undefined);
     assert.equal(ui.button('读取平台历史'), undefined);
     assert.equal(ui.host.querySelector('[aria-label="选题分组方式"]'), null);
@@ -185,7 +195,7 @@ test('账号数据看板保持纯只读，不再展示顶部状态提示、读�
   } finally { await act(async()=>ui.root.unmount()); }
 });
 
-test('看板按平台展示图表，账号筛选同步概况、排名与作品明细，标题搜索只影响明细', async context => {
+test('看板按平台展示图表，账号筛选同步概况、排名与弹窗明细，标题搜索只影响明细', async context => {
   context.mock.method(api,'view',async()=>analyticsFixture());
   const ui=await mount();
   try {
@@ -195,15 +205,18 @@ test('看板按平台展示图表，账号筛选同步概况、排名与作品�
     assert.equal(dashboard.querySelectorAll('[data-platform]').length,1);
     assert.match(dashboard.textContent!,/AI抖音案例/);
     assert.doesNotMatch(dashboard.textContent!,/AI检索案例/);
-    assert.deepEqual(analyticsTitles(ui.host),['AI抖音案例']);
-    await ui.input('统计标题关键字','不存在');
-    assert.equal(analyticsTitles(ui.host).length,0);
-    assert.match(dashboard.textContent!,/AI抖音案例/);
     assert.ok(dashboard.querySelector('[aria-label="发布数量趋势"]'));
     assert.ok(dashboard.querySelector('[aria-label="选题运营"]'));
     assert.ok(dashboard.querySelector('[aria-label="账号对比"]'));
     assert.match(dashboard.querySelector('[aria-label="表现趋势"]')!.textContent!,/历史数据不足/);
+    const scatterTab = [...dashboard.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(b => b.textContent === '互动分布')!;
+    await act(async()=>scatterTab.click());
     assert.ok(dashboard.querySelector('[aria-label="内容表现散点图"]'));
+    await openWorksModal(ui);
+    assert.deepEqual(analyticsTitles(ui.host),['AI抖音案例']);
+    await ui.input('统计标题关键字','不存在');
+    assert.equal(analyticsTitles(ui.host).length,0);
+    assert.match(dashboard.textContent!,/AI抖音案例/);
   } finally { await act(async()=>ui.root.unmount()); }
 });
 
@@ -211,6 +224,7 @@ test('统计默认按单篇浏览量倒序，指标切换、账号选题与标�
   context.mock.method(api,'view',async()=>analyticsFixture());
   const ui=await mount();
   try {
+    await openWorksModal(ui);
     assert.deepEqual(analyticsTitles(ui.host),['AI检索案例','AI抖音案例','X浏览案例','手写工作流','未补充时间作品']);
     const dashboard=ui.host.querySelector('[aria-label="运营看板"]')!.textContent!;
     assert.match(dashboard,/浏览量/);assert.match(dashboard,/播放量/);assert.match(dashboard,/约 250/);
@@ -232,22 +246,17 @@ test('统计默认按单篇浏览量倒序，指标切换、账号选题与标�
   } finally {await act(async()=>ui.root.unmount());}
 });
 
-test('统计提供选题、发布日期和时段分组，未知单列，非法日期不会崩溃或静默忽略', async context=>{
+test('日期筛选排除未知发布时间作品，非法日期不会崩溃或静默忽略', async context=>{
   context.mock.method(api,'view',async()=>analyticsFixture());
   const ui=await mount();
   try {
-    await selectAnalytics(ui,'统计分组','topics');
-    assert.match(ui.host.querySelector('[aria-label="分组统计表"]')!.textContent!,/未标记选题/);
-    await selectAnalytics(ui,'统计分组','publishDates');
-    assert.match(ui.host.querySelector('[aria-label="分组统计表"]')!.textContent!,/2026-10-20/);
-    assert.match(ui.host.querySelector('[aria-label="分组统计表"]')!.textContent!,/未知/);
-    await selectAnalytics(ui,'统计分组','publishHours');
-    assert.match(ui.host.querySelector('[aria-label="分组统计表"]')!.textContent!,/09/);
+    await selectAnalytics(ui,'统计时间范围','custom');
     await ui.input('统计发布起始日','2026-10-22');
     await ui.input('统计发布结束日','2026-10-20');
-    assert.equal(ui.host.querySelector('[aria-label="单篇统计列表"]'),null);
+    assert.equal(document.querySelector('[aria-label="单篇统计列表"]'),null);
     assert.match(ui.host.querySelector('[aria-label="统计分析"]')!.textContent!,/开始|起始/);
     await ui.input('统计发布起始日','2026-10-20');
+    await openWorksModal(ui);
     assert.deepEqual(analyticsTitles(ui.host),['AI检索案例','AI抖音案例']);
     assert.match(ui.host.querySelector('[aria-label="统计分析"]')!.textContent!,/排除 1 篇发布时间未知/);
   } finally {await act(async()=>ui.root.unmount());}
@@ -261,17 +270,17 @@ test('单篇统计历史随指标切换，累计与期间分开，元信息北�
   const ui=await mount();
   try {
     await act(async()=>ui.button('AI检索案例').click());
-    assert.match(ui.host.querySelector('[aria-label="单篇统计详情"]')!.textContent!,/最新累计：200 · 可比增长：\+100/);
-    assert.equal(ui.host.querySelectorAll('[aria-label="累计历史序列"] tbody tr').length,2);
+    assert.match(document.querySelector('[aria-label="单篇统计详情"]')!.textContent!,/最新累计：200 · 可比增长：\+100/);
+    assert.equal(document.querySelectorAll('[aria-label="累计历史序列"] tbody tr').length,2);
     await selectAnalytics(ui,'统计指标','likes');
-    assert.match(ui.host.querySelector('[aria-label="单篇统计详情"]')!.textContent!,/最新累计：10 · 可比增长：\+8/);
-    assert.match(ui.host.querySelector('[aria-label="单篇统计详情"]')!.textContent!,/期间历史/);
+    assert.match(document.querySelector('[aria-label="单篇统计详情"]')!.textContent!,/最新累计：10 · 可比增长：\+8/);
+    assert.match(document.querySelector('[aria-label="单篇统计详情"]')!.textContent!,/期间历史/);
     await ui.input('编辑作品选题','');
     await ui.input('编辑作品发布时间','2026-10-24T09:30');
-    await act(async()=>ui.host.querySelector('[aria-label="编辑作品信息"]')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+    await act(async()=>document.querySelector('[aria-label="编辑作品信息"]')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
     assert.deepEqual(updates,[{project:'owned',id:'a',input:{topic:'',publishedAt:'2026-10-24T01:30:00.000Z'}}]);
     assert.ok(reads>=2);
-    assert.match(ui.host.querySelector('[aria-label="单篇统计列表"]')!.textContent!,/未标记选题/);
+    assert.match(document.querySelector('[aria-label="单篇统计列表"]')!.textContent!,/未标记选题/);
   } finally {await act(async()=>ui.root.unmount());}
 });
 
@@ -290,7 +299,7 @@ test('旧项目迟到的作品信息保存不会刷新或污染新项目统计',
   const ui=await mount();
   try {
     await act(async()=>ui.button('AI检索案例').click());await ui.input('编辑作品选题','新选题');
-    await act(async()=>ui.host.querySelector('[aria-label="编辑作品信息"]')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+    await act(async()=>document.querySelector('[aria-label="编辑作品信息"]')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
     await ui.render('other');const before=reads.length;
     await act(async()=>release(analyticsFixture().publications[0]));
     assert.equal(reads.length,before);
@@ -299,7 +308,7 @@ test('旧项目迟到的作品信息保存不会刷新或污染新项目统计',
   } finally {await act(async()=>ui.root.unmount());}
 });
 
-test('271篇作品按30篇分页，翻页不遗漏，筛选和切指标回第一页，旧概览默认折叠',async context=>{
+test('271篇作品在弹窗内按30篇分页，翻页不遗漏，筛选和切指标回第一页',async context=>{
   const base=analyticsFixture(),template=base.publications[0];
   const publications=Array.from({length:271},(_,index)=>{
     const id=`bulk-${index+1}`,snapshot={...template.latest!,id:`snapshot-${index+1}`,publicationId:id,metrics:{...template.latest!.metrics,views:{value:index+1,raw:String(index+1),exact:true,status:'available' as const}}};
@@ -309,22 +318,23 @@ test('271篇作品按30篇分页，翻页不遗漏，筛选和切指标回第一
   const ui=await mount();
   try {
     assert.equal(ui.host.querySelector('[aria-label="账号数据总览"]'),null);
-    assert.match(ui.host.querySelector('[aria-label="统计分页"]')!.textContent!,/共 271 篇 · 第 1／10 页 · 每页 30 篇/);
+    await openWorksModal(ui);
+    assert.match(document.querySelector('[aria-label="统计分页"]')!.textContent!,/共 271 篇 · 第 1／10 页 · 每页 30 篇/);
     assert.equal(analyticsTitles(ui.host).length,30);assert.equal(analyticsTitles(ui.host)[0],'批量作品271');
     assert.equal(ui.button('上一页').disabled,true);
     const seen=new Set(analyticsTitles(ui.host));
-    const scroll=ui.host.querySelector<HTMLElement>('[aria-label="单篇统计列表"]')!.parentElement!;scroll.scrollTop=200;
+    const scroll=document.querySelector<HTMLElement>('[aria-label="单篇统计列表"]')!.parentElement!;scroll.scrollTop=200;
     await act(async()=>ui.button('下一页').click());
     assert.equal(scroll.scrollTop,0);assert.equal(analyticsTitles(ui.host)[0],'批量作品241');
     analyticsTitles(ui.host).forEach(title=>seen.add(title));
     while(!ui.button('下一页').disabled){await act(async()=>ui.button('下一页').click());analyticsTitles(ui.host).forEach(title=>seen.add(title));}
     assert.equal(seen.size,271);assert.deepEqual(analyticsTitles(ui.host),['批量作品001']);
-    assert.match(ui.host.querySelector('[aria-label="统计分页"]')!.textContent!,/第 10／10 页/);
+    assert.match(document.querySelector('[aria-label="统计分页"]')!.textContent!,/第 10／10 页/);
     await selectAnalytics(ui,'统计指标','likes');
-    assert.match(ui.host.querySelector('[aria-label="统计分页"]')!.textContent!,/第 1／10 页/);assert.equal(analyticsTitles(ui.host).length,30);
+    assert.match(document.querySelector('[aria-label="统计分页"]')!.textContent!,/第 1／10 页/);assert.equal(analyticsTitles(ui.host).length,30);
     await act(async()=>ui.button('下一页').click());
     await ui.input('统计标题关键字','批量作品001');
-    assert.match(ui.host.querySelector('[aria-label="统计分页"]')!.textContent!,/共 1 篇 · 第 1／1 页/);
+    assert.match(document.querySelector('[aria-label="统计分页"]')!.textContent!,/共 1 篇 · 第 1／1 页/);
     assert.deepEqual(analyticsTitles(ui.host),['批量作品001']);assert.equal(ui.button('下一页').disabled,true);
   } finally {await act(async()=>ui.root.unmount());}
 });

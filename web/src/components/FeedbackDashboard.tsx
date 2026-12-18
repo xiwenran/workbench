@@ -12,7 +12,7 @@ function Bar({ value, max }: { value: number | null; max: number }) {
   return <span className="feedback-dashboard__track" aria-hidden="true"><span style={{ width: `${value === null || max === 0 ? 0 : value / max * 100}%` }}/></span>;
 }
 
-export function FeedbackDashboard({ analysis, disabled, onOpen }: { analysis: Analysis; disabled: boolean; onOpen: (id: string) => void }) {
+export function FeedbackDashboard({ analysis, disabled, onOpen, onOpenAllWorks }: { analysis: Analysis; disabled: boolean; onOpen: (id: string) => void; onOpenAllWorks?: () => void }) {
   const metric = analysis.filtersNormalized.metric;
   return <div className="feedback-dashboard" aria-label="运营看板">
     {!analysis.rows.length && <p className="feedback-dashboard__empty">当前范围没有作品，请调整账号或发布日期。</p>}
@@ -51,7 +51,17 @@ export function FeedbackDashboard({ analysis, disabled, onOpen }: { analysis: An
             {trend.unknown > 0 && <small className="feedback-dashboard__note">未计入 · {trend.unknown} 篇无发布时间</small>}
           </section>
           <section className="feedback-dashboard__chart feedback-dashboard__chart--equal" aria-label="优秀作品">
-            <div className="feedback-dashboard__heading"><h4>优秀作品</h4><span className="feedback-dashboard__chip">Top 5 · {metricLabel(metric, group.platform)}</span></div>
+            <div className="feedback-dashboard__heading">
+              <h4>优秀作品</h4>
+              <div className="feedback-dashboard__heading-tools">
+                <span className="feedback-dashboard__chip">Top 5 · {metricLabel(metric, group.platform)}</span>
+                {onOpenAllWorks && (
+                  <button type="button" className="ghost-button feedback-dashboard__all-btn" disabled={disabled} onClick={onOpenAllWorks}>
+                    查看全部作品
+                  </button>
+                )}
+              </div>
+            </div>
             {ranked.length ? <ol className="feedback-dashboard__bars feedback-dashboard__bars--ranked">{ranked.map((row, idx) => <li key={row.publication.id}>
               <button disabled={disabled} onClick={() => onOpen(row.publication.id)} title={row.publication.title}>
                 <span className={`feedback-topics__rank${idx < 3 ? ' is-top' : ''}`}>{idx + 1}</span>
