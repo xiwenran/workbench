@@ -269,3 +269,217 @@ fn verify_note(folder: &Dir, note: &CopyNote<'_>) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub(in crate::backend::publishing) fn sweep_upload_copies(
+    owner: &ProjectAnchor,
+    project: &str,
+    now_sys: std::time::SystemTime,
+) {
+    let ttl_hours = std::env::var("WORKBENCH_COPY_RECYCLE_TTL_HOURS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(|h| h.min(720))
+        .unwrap_or(24);
+    sweep_copy_recycle_buckets(owner, project, ttl_hours, now_sys);
+    sweep_stale_uploading_and_empty_imports(owner, project, now_sys);
+}
+
+fn sweep_copy_recycle_buckets(
+    owner: &ProjectAnchor,
+    project: &str,
+    ttl_hours: u64,
+    now_sys: std::time::SystemTime,
+) {
+    let Some(cutoff) = now_sys.checked_sub(std::time::Duration::from_secs(ttl_hours * 3600)) else {
+        return;
+    };
+    let Ok(Some(runtime)) = registry(owner, false) else { return };
+    let Ok(Some(collection)) = open_child(&runtime, COLLECTION, false) else { return };
+    let Ok(jobs) = collection.entries() else { return };
+    for job_entry in jobs {
+        let Ok(je) = job_entry else { continue };
+        let jf = je.file_name();
+        let Some(job_id) = jf.to_str().filter(|id| crate::conversations::is_thread_id(id)) else {
+            continue;
+        };
+        let Ok(Some(archive)) = open_child(&collection, job_id, false) else { continue };
+        let Ok(slots) = archive.entries() else { continue };
+        for slot_entry in slots {
+            let Ok(se) = slot_entry else { continue };
+            let sf = se.file_name();
+            let Some(slot) = sf.to_str().filter(|id| crate::conversations::is_thread_id(id)) else {
+                continue;
+            };
+            let Ok(Some(bucket)) = open_child(&archive, slot, false) else { continue };
+            let Ok(meta) = bucket.symlink_metadata("source.json") else { continue };
+            if ttl_hours > 0 && meta.modified().map_or(true, |m| m.into_std() >= cutoff) {
+                continue;
+            }
+            let Ok(Some(note_dir)) = open_child(&bucket, "note", false) else { continue };
+            let Ok(Some(bytes)) = read_scoped_bytes(&bucket, "source.json", RECORD_LIMIT) else {
+                continue;
+            };
+            let Ok(receipt) = serde_json::from_slice::<Value>(&bytes) else { continue };
+            if receipt["projectId"] != project {
+                continue;
+            }
+            let Ok(expected_id) = serde_json::from_value::<Identity>(receipt["directory"].clone()) else {
+                continue;
+            };
+            if dir_identity(&note_dir).ok().as_ref() != Some(&expected_id) {
+                continue;
+            }
+            let Ok(files) = serde_json::from_value::<Vec<Receipt>>(receipt["files"].clone()) else {
+                continue;
+            };
+            let expected_by_leaf: std::collections::HashMap<&str, &Receipt> = files
+                .iter()
+                .filter_map(|r| r.path.rsplit_once('/').map(|(_, leaf)| (leaf, r)))
+                .collect();
+            let Ok(entries) = note_dir.entries() else { continue };
+            let mut to_remove = Vec::new();
+            let mut all_verified = true;
+            for item in entries {
+                let Ok(it) = item else { all_verified = false; break };
+                let Ok(name) = it.file_name().into_string() else { all_verified = false; break };
+                let Some(exp) = expected_by_leaf.get(name.as_str()) else {
+                    all_verified = false;
+                    break;
+                };
+                let check = Receipt {
+                    path: name.clone(),
+                    bytes: exp.bytes,
+                    sha256: exp.sha256.clone(),
+                };
+                if !verified(&note_dir, &check).unwrap_or(false) {
+                    all_verified = false;
+                    break;
+                }
+                to_remove.push(name);
+            }
+            if !all_verified {
+                continue;
+            }
+            let mut removed_all = true;
+            for name in to_remove {
+                if note_dir.remove_file(&name).is_err() {
+                    removed_all = false;
+                }
+            }
+            drop(note_dir);
+            if removed_all {
+                let _ = bucket.remove_dir("note");
+            }
+        }
+    }
+}
+
+fn sweep_stale_uploading_and_empty_imports(
+    owner: &ProjectAnchor,
+    project: &str,
+    now_sys: std::time::SystemTime,
+) {
+    let Some(cutoff) = now_sys.checked_sub(std::time::Duration::from_secs(24 * 3600)) else {
+        return;
+    };
+    let Ok(project_dir) = owner.open_directory() else { return };
+    let Ok(Some(imports)) = open_child(&project_dir, super::IMPORTS, false) else { return };
+    let Ok(entries) = imports.entries() else { return };
+    for item in entries {
+        let Ok(entry) = item else { continue };
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else { continue };
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() || !ft.is_dir() {
+            continue;
+        }
+        if let Some(uid) = name.strip_prefix(".uploading-") {
+            if !crate::conversations::is_thread_id(uid) {
+                continue;
+            }
+            let Ok(meta) = imports.symlink_metadata(name) else { continue };
+            if meta.modified().map_or(true, |m| m.into_std() >= cutoff) {
+                continue;
+            }
+            if let Ok(Some(sub)) = open_child(&imports, name, false) {
+                if purge_stale_tree(&sub, cutoff) {
+                    drop(sub);
+                    let _ = imports.remove_dir(name);
+                }
+            }
+        } else if crate::conversations::is_thread_id(name) {
+            if let Ok(upload) = OpenUpload::load(owner, project, name) {
+                if upload.sealed
+                    && !upload.state.files.is_empty()
+                    && upload.state.files.iter().all(|f| {
+                        upload.state.released_notes.iter().any(|rel| {
+                            f.path.strip_prefix(rel).is_some_and(|t| t.starts_with('/'))
+                        })
+                    })
+                {
+                    if let Ok(Some(sub)) = open_child(&imports, name, false) {
+                        let empty = prune_only_empty_dirs(&sub);
+                        drop(sub);
+                        if empty {
+                            let _ = imports.remove_dir(name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn purge_stale_tree(dir: &Dir, cutoff: std::time::SystemTime) -> bool {
+    let Ok(entries) = dir.entries() else { return false };
+    let mut ok = true;
+    for item in entries {
+        let Ok(entry) = item else { return false };
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else { return false };
+        let Ok(ft) = entry.file_type() else { return false };
+        if ft.is_symlink() {
+            return false;
+        }
+        if ft.is_dir() {
+            let Ok(Some(sub)) = open_child(dir, name, false) else { return false };
+            let sub_ok = purge_stale_tree(&sub, cutoff);
+            drop(sub);
+            if !sub_ok || dir.remove_dir(name).is_err() {
+                ok = false;
+            }
+        } else if ft.is_file() {
+            let Ok(meta) = dir.symlink_metadata(name) else { return false };
+            if meta.modified().map_or(true, |m| m.into_std() >= cutoff) {
+                return false;
+            }
+            if dir.remove_file(name).is_err() {
+                ok = false;
+            }
+        } else {
+            return false;
+        }
+    }
+    ok
+}
+
+fn prune_only_empty_dirs(dir: &Dir) -> bool {
+    let Ok(entries) = dir.entries() else { return false };
+    let mut all_empty = true;
+    for item in entries {
+        let Ok(entry) = item else { return false };
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else { return false };
+        let Ok(ft) = entry.file_type() else { return false };
+        if ft.is_symlink() || !ft.is_dir() {
+            return false;
+        }
+        let Ok(Some(sub)) = open_child(dir, name, false) else { return false };
+        let child_empty = prune_only_empty_dirs(&sub);
+        drop(sub);
+        if !child_empty || dir.remove_dir(name).is_err() {
+            all_empty = false;
+        }
+    }
+    all_empty
+}

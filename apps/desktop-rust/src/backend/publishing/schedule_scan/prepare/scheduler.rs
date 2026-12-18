@@ -1,6 +1,6 @@
 use super::{
     body_json,
-    materials::{clean_published_materials, conversation_download},
+    materials::{clean_published_materials, conversation_download, sweep_terminal_preparations},
     receipts::{scheduled_receipt, ReceiptAction},
     respond,
     submission::{retry_original, schedule_preview, submit, submit_scheduled, Submit},
@@ -664,6 +664,7 @@ pub(in crate::backend) fn start(backend: &Arc<Backend>) -> std::io::Result<std::
         .spawn(move || {
             let mut previous_error = None;
             let mut consecutive_followups = 0;
+            let mut last_storage_sweep_ms: i64 = 0;
             while let Some(backend) = app.upgrade() {
                 if backend.closing.load(Ordering::Acquire) {
                     break;
@@ -692,10 +693,77 @@ pub(in crate::backend) fn start(backend: &Arc<Backend>) -> std::io::Result<std::
                 } else {
                     consecutive_followups = 0;
                 }
+                if !worked {
+                    maybe_sweep_publishing_storage(&backend, &mut last_storage_sweep_ms);
+                }
                 drop(backend);
                 std::thread::park_timeout(std::time::Duration::from_secs(sleep_secs));
             }
         })
+}
+
+fn maybe_sweep_publishing_storage(backend: &Backend, last_sweep_ms: &mut i64) {
+    const SWEEP_INTERVAL_MS: i64 = 6 * 3600 * 1000;
+    let now = now_ms();
+    if *last_sweep_ms > 0 && now.saturating_sub(*last_sweep_ms) < SWEEP_INTERVAL_MS {
+        return;
+    }
+    *last_sweep_ms = now;
+    if backend.closing.load(Ordering::Acquire) {
+        return;
+    }
+    let Ok(Some(project_id)) = backend.workspace.registered_business_id("publishing") else {
+        return;
+    };
+    let mut protected_plan_ids = std::collections::HashSet::<String>::new();
+    let mut non_completed_plan_ids = std::collections::HashSet::<String>::new();
+    let mut seen_completed_plan_ids = std::collections::HashSet::<String>::new();
+    if backend.engine.app_data.join(QUEUE).exists() {
+        let Ok((_, queue)) = read_queue(&backend.engine.app_data) else {
+            // 队列存在但暂时不可读时保守停止本轮回收，避免漏掉保护项
+            return;
+        };
+        for job in queue.jobs.values() {
+            if job.approval.project_id != project_id {
+                continue;
+            }
+            if job.phase.active_slot() || job.phase == Phase::Review {
+                protected_plan_ids.insert(job.approval.id.clone());
+            }
+            if job.phase == Phase::Completed {
+                seen_completed_plan_ids.insert(job.approval.id.clone());
+            } else {
+                non_completed_plan_ids.insert(job.approval.id.clone());
+            }
+        }
+    }
+    let completed_plan_ids: std::collections::HashSet<String> = seen_completed_plan_ids
+        .difference(&non_completed_plan_ids)
+        .cloned()
+        .collect();
+    let Ok(anchor) = ProjectAnchor::open(backend, &project_id) else {
+        return;
+    };
+    let Ok(dir) = anchor.open_directory() else {
+        return;
+    };
+    let guard = || super::verify_scope(backend, &anchor, &project_id);
+    let _ = sweep_terminal_preparations(
+        &dir,
+        &project_id,
+        &protected_plan_ids,
+        &completed_plan_ids,
+        now / 1000,
+        guard,
+    );
+    #[cfg(feature = "desktop")]
+    if backend.publishing_import_jobs.hold_idle().is_ok() {
+        crate::backend::publishing::sources::sweep_upload_copies(
+            &anchor,
+            &project_id,
+            std::time::SystemTime::now(),
+        );
+    }
 }
 
 fn compute_sleep_secs(queue: &Queue, now: i64) -> u64 {

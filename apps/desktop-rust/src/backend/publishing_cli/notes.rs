@@ -784,7 +784,12 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
             .join(format!("{}.json", started["id"].as_str().unwrap()));
         let history: Value = serde_json::from_slice(&fs::read(persisted).unwrap()).unwrap();
         assert_eq!(history["outputIdentity"], finished["outputIdentity"]);
-        assert!(finished["results"][0]["projectImagePath"].as_str().is_some());
+        assert_eq!(finished["projectVisualsCleaned"], json!(true));
+        let project_copy_rel = finished["results"][0]["projectImagePath"].as_str().unwrap();
+        assert!(!Path::new(project["path"].as_str().unwrap()).join(project_copy_rel).exists());
+        let from_job = call("notes:preview", json!({"kind":"dewatermark","source":{"artifactId":finished["results"][0]["artifactId"],"imageIndex":0},"strength":"low"}), None).await.unwrap();
+        let original = call("notes:preview-file", json!({"previewId":from_job["previewId"],"variant":"original"}), None).await.unwrap();
+        assert_eq!(decode_preview(original).dimensions(), (100,132));
         let modified = fs::metadata(&exported).unwrap().modified().unwrap();
         let mut replaced = fs::read(&file).unwrap();
         replaced[0] ^= 1;
@@ -792,9 +797,7 @@ fn publishing_notes_cli_runs_image_workflow_in_registered_root() {
         fs::File::options().write(true).open(&exported).unwrap()
             .set_times(fs::FileTimes::new().set_modified(modified)).unwrap();
         assert!(call("notes:export", requested, None).await.unwrap_err().contains("已变化"));
-        let from_job = call("notes:preview", json!({"kind":"dewatermark","source":{"artifactId":finished["results"][0]["artifactId"],"imageIndex":0},"strength":"low"}), None).await.unwrap();
-        let original = call("notes:preview-file", json!({"previewId":from_job["previewId"],"variant":"original"}), None).await.unwrap();
-        assert_eq!(decode_preview(original).dimensions(), (100,132));
+        assert!(call("notes:preview", json!({"kind":"dewatermark","source":{"artifactId":finished["results"][0]["artifactId"],"imageIndex":0},"strength":"low"}), None).await.is_err());
     });
 }
 

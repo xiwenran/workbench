@@ -434,6 +434,13 @@ fn backup_preferences(settings:&Value)->Result<Value,Box<dyn Error>>{
 }
 
 fn cache_preferences(cache: &Value) -> Result<Value, String> {
+    if cache.is_null()
+        || cache
+            .as_object()
+            .is_some_and(|obj| !obj.contains_key("autoCleanup") && !obj.contains_key("retentionDays"))
+    {
+        return Ok(json!({"autoCleanup": true, "retentionDays": 7}));
+    }
     let auto = cache.get("autoCleanup").map_or(Some(false), Value::as_bool)
         .ok_or("融景缓存选项无效")?;
     let configured_days = cache.get("retentionDays");

@@ -102,7 +102,7 @@ impl Workspace {
         Ok(self.registered_business_with_identity(key, id)?.map(|(project, _)| project))
     }
 
-    pub(super) fn registered_business_with_identity(
+    pub(crate) fn registered_business_with_identity(
         &self,
         key: &str,
         id: &str,

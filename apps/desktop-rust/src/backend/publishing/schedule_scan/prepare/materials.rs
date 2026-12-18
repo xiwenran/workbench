@@ -353,6 +353,322 @@ fn valid_asset_file(name: &str) -> bool {
     })
 }
 
+pub(super) fn sweep_terminal_preparations(
+    project: &Dir,
+    project_id: &str,
+    protected_plan_ids: &std::collections::HashSet<String>,
+    completed_plan_ids: &std::collections::HashSet<String>,
+    now_epoch_sec: i64,
+    guard: impl Fn() -> Result<(), String>,
+) -> Result<usize, String> {
+    sweep_old_feishu_materials(project, now_epoch_sec);
+    let Some(store) = Store::open(project, false)? else {
+        return Ok(0);
+    };
+    let Ok(_lock) = store.lock() else {
+        return Ok(0);
+    };
+    guard()?;
+    store.current()?;
+    let plans = super::read_files(&store.dir, project_id)?;
+    let mut referenced_sets = std::collections::HashSet::<String>::new();
+    let mut latest_active_by_scope = std::collections::HashMap::<String, (i64, String)>::new();
+    for p in &plans {
+        if let Some(m) = &p.materials {
+            referenced_sets.insert(m.set.clone());
+        }
+        if p.phase != Phase::Cancelled {
+            let ts = parse_rfc3339_sec(&p.created_at).unwrap_or(0);
+            for r in &p.rows {
+                let entry = latest_active_by_scope
+                    .entry(r.scope_hash.clone())
+                    .or_insert_with(|| (ts, p.id.clone()));
+                if (ts, &p.id) > (entry.0, &entry.1) {
+                    *entry = (ts, p.id.clone());
+                }
+            }
+        }
+    }
+
+    let mut cleaned_count = 0usize;
+    for mut plan in plans {
+        if protected_plan_ids.contains(&plan.id) {
+            continue;
+        }
+        let Some(set_name) = plan.materials.as_ref().map(|m| m.set.clone()) else {
+            continue;
+        };
+        if !valid_asset_set(&set_name) {
+            continue;
+        }
+        let dir_exists = store
+            .dir
+            .symlink_metadata(&set_name)
+            .is_ok_and(|m| m.is_dir());
+        if plan.materials_cleaned && !dir_exists {
+            continue;
+        }
+
+        let cancelled_expired = plan.phase == Phase::Cancelled
+            && plan
+                .cancelled_at
+                .as_deref()
+                .or(Some(plan.created_at.as_str()))
+                .and_then(parse_rfc3339_sec)
+                .is_some_and(|ts| now_epoch_sec.saturating_sub(ts) >= 86_400);
+
+        let superseded_auto = is_automatic(&plan)
+            && plan.phase != Phase::Cancelled
+            && !plan.rows.is_empty()
+            && plan.rows.iter().all(|r| {
+                latest_active_by_scope
+                    .get(&r.scope_hash)
+                    .is_some_and(|(_, newest_id)| newest_id != &plan.id)
+            });
+
+        let past_due_terminal = !plan.rows.is_empty()
+            && plan.rows.iter().all(|r| {
+                parse_rfc3339_sec(&r.publish_time)
+                    .is_some_and(|pt| now_epoch_sec.saturating_sub(pt) >= 7 * 86_400)
+            });
+
+        let eligible = plan.materials_cleaned
+            || completed_plan_ids.contains(&plan.id)
+            || cancelled_expired
+            || superseded_auto
+            || past_due_terminal;
+        if !eligible {
+            continue;
+        }
+
+        if plan
+            .materials
+            .as_ref()
+            .is_none_or(|m| m.rows.iter().any(|e| e.files.iter().any(|a| !valid_asset_file(&a.file))))
+        {
+            continue;
+        }
+
+        if !plan.materials_cleaned {
+            plan.materials_cleaned = true;
+            if store.write(&plan, true, &guard).is_err() {
+                continue;
+            }
+        }
+        if dir_exists {
+            if let Some(manifest) = plan.materials.as_ref() {
+                if purge_manifest_set(&store, manifest, &guard).is_ok() {
+                    cleaned_count += 1;
+                }
+            }
+        }
+    }
+
+    cleaned_count += sweep_orphan_asset_sets(&store, &referenced_sets, now_epoch_sec);
+    Ok(cleaned_count)
+}
+
+fn parse_rfc3339_sec(raw: &str) -> Option<i64> {
+    time::OffsetDateTime::parse(raw.trim(), &time::format_description::well_known::Rfc3339)
+        .ok()
+        .map(|dt| dt.unix_timestamp())
+}
+
+fn purge_manifest_set(
+    store: &Store<'_>,
+    manifest: &Manifest,
+    guard: &impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    let dir = match store.dir.open_dir_nofollow(&manifest.set) {
+        Ok(dir) => dir,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err("待清理素材目录不可读取".into()),
+    };
+    let original = dir
+        .try_clone()
+        .and_then(|d| identify(&d.into_std_file()))
+        .map_err(|_| "待清理素材目录无法核对")?;
+    guard()?;
+    store.current()?;
+    let mut retained = false;
+    for row in &manifest.rows {
+        for asset in &row.files {
+            match dir.symlink_metadata(&asset.file) {
+                Ok(info) if info.is_file() && check_hash(&dir, asset).is_ok() => {
+                    if let Err(err) = dir.remove_file(&asset.file) {
+                        retained |= err.kind() != ErrorKind::NotFound;
+                    }
+                }
+                Err(err) if err.kind() == ErrorKind::NotFound => (),
+                _ => retained = true,
+            }
+        }
+    }
+    let reopened = store
+        .dir
+        .open_dir_nofollow(&manifest.set)
+        .map_err(|_| "待清理素材目录已变化")?;
+    let current = reopened
+        .try_clone()
+        .and_then(|d| identify(&d.into_std_file()))
+        .map_err(|_| "待清理素材目录无法核对")?;
+    if current.device != original.device || current.inode != original.inode {
+        return Err("待清理素材目录已变化".into());
+    }
+    drop(reopened);
+    drop(dir);
+    match store.dir.remove_dir(&manifest.set) {
+        Ok(()) => (),
+        Err(err) if matches!(err.kind(), ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound) => (),
+        Err(_) => retained = true,
+    }
+    if retained {
+        return Err("部分登记素材已变化或无法清理".into());
+    }
+    Ok(())
+}
+
+fn sweep_orphan_asset_sets(
+    store: &Store<'_>,
+    referenced_sets: &std::collections::HashSet<String>,
+    now_epoch_sec: i64,
+) -> usize {
+    let Ok(entries) = store.dir.entries() else {
+        return 0;
+    };
+    let cutoff = std::time::UNIX_EPOCH
+        + std::time::Duration::from_secs(now_epoch_sec.saturating_sub(86_400).max(0) as u64);
+    let mut removed = 0usize;
+    for item in entries {
+        let Ok(entry) = item else { continue };
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else { continue };
+        if !valid_asset_set(name) || referenced_sets.contains(name) {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() || !ft.is_dir() {
+            continue;
+        }
+        let Ok(meta) = store.dir.symlink_metadata(name) else { continue };
+        let Ok(mtime) = meta.modified().map(|t| t.into_std()) else { continue };
+        if mtime >= cutoff {
+            continue;
+        }
+        let Ok(sub) = store.dir.open_dir_nofollow(name) else { continue };
+        let Ok(sub_entries) = sub.entries() else { continue };
+        let mut names_to_del = Vec::new();
+        let mut safe = true;
+        for sub_item in sub_entries {
+            let Ok(se) = sub_item else { safe = false; break };
+            let sf = se.file_name();
+            let Some(sn) = sf.to_str() else { safe = false; break };
+            let Ok(sft) = se.file_type() else { safe = false; break };
+            if sft.is_symlink() || !sft.is_file() || !(valid_asset_file(sn) || sn.ends_with(".part")) {
+                safe = false;
+                break;
+            }
+            let mut opts = OpenOptions::new();
+            opts.read(true).follow(FollowSymlinks::No);
+            #[cfg(unix)]
+            {
+                use cap_std::fs::OpenOptionsExt;
+                opts.custom_flags(libc::O_NONBLOCK);
+            }
+            let Ok(f) = sub.open_with(sn, &opts) else { safe = false; break };
+            if identify(&f.into_std()).map_or(true, |id| id.links != 1) {
+                safe = false;
+                break;
+            }
+            names_to_del.push(sn.to_owned());
+        }
+        if !safe {
+            continue;
+        }
+        let mut all_del = true;
+        for sn in names_to_del {
+            if let Err(err) = sub.remove_file(&sn) {
+                if err.kind() != ErrorKind::NotFound {
+                    all_del = false;
+                }
+            }
+        }
+        drop(sub);
+        if all_del && store.dir.remove_dir(name).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+fn sweep_old_feishu_materials(project: &Dir, now_epoch_sec: i64) {
+    let Ok(publishing) = project.open_dir_nofollow(".publishing") else { return };
+    let Ok(fm_dir) = publishing.open_dir_nofollow("feishu-materials") else { return };
+    let Ok(entries) = fm_dir.entries() else { return };
+    let cutoff = std::time::UNIX_EPOCH
+        + std::time::Duration::from_secs(now_epoch_sec.saturating_sub(7 * 86_400).max(0) as u64);
+    for item in entries {
+        let Ok(entry) = item else { continue };
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else { continue };
+        if name.starts_with('.') || !super::valid_record_id(name) {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() || !ft.is_dir() {
+            continue;
+        }
+        let Ok(meta) = fm_dir.symlink_metadata(name) else { continue };
+        if meta.modified().map_or(true, |m| m.into_std() >= cutoff) {
+            continue;
+        }
+        let Ok(sub) = fm_dir.open_dir_nofollow(name) else { continue };
+        let Ok(sub_entries) = sub.entries() else { continue };
+        let mut files = Vec::new();
+        let mut safe = true;
+        for se_res in sub_entries {
+            let Ok(se) = se_res else { safe = false; break };
+            let sf = se.file_name();
+            let Some(sn) = sf.to_str() else { safe = false; break };
+            let Ok(sft) = se.file_type() else { safe = false; break };
+            if sft.is_symlink() || !sft.is_file() {
+                safe = false;
+                break;
+            }
+            if sub.symlink_metadata(sn).and_then(|m| m.modified()).map_or(true, |m| m.into_std() >= cutoff) {
+                safe = false;
+                break;
+            }
+            let mut opts = OpenOptions::new();
+            opts.read(true).follow(FollowSymlinks::No);
+            #[cfg(unix)]
+            {
+                use cap_std::fs::OpenOptionsExt;
+                opts.custom_flags(libc::O_NONBLOCK);
+            }
+            let Ok(f) = sub.open_with(sn, &opts) else { safe = false; break };
+            if identify(&f.into_std()).map_or(true, |id| id.links != 1) {
+                safe = false;
+                break;
+            }
+            files.push(sn.to_owned());
+        }
+        if !safe {
+            continue;
+        }
+        let mut all_del = true;
+        for sn in files {
+            if sub.remove_file(&sn).is_err() {
+                all_del = false;
+            }
+        }
+        drop(sub);
+        if all_del {
+            let _ = fm_dir.remove_dir(name);
+        }
+    }
+}
+
 pub(super) fn clean_published_materials(
     project: &Dir,
     approval: &Submit,
@@ -1216,4 +1532,92 @@ fn video_manifest_validation_enforces_size_mime_and_optional_cover() {
     assert!(bad_cover
         .video_summary(Platform::Xiaohongshu, "rec-video")
         .is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn sweep_terminal_preparations_cleans_cancelled_completed_tombstoned_and_protects_review_or_active() {
+    use super::{scheduler::discovery::preparation_id, Key};
+    use sha2::{Digest, Sha256};
+    use std::collections::HashSet;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(fixture.path()).unwrap();
+    let project = Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap();
+    let store = Store::open(&project, true).unwrap().unwrap();
+    let project_id = Uuid::new_v4().to_string();
+
+    let make_plan = |rec_suffix: &str, automatic: bool, rows: usize, phase: &str, cancelled_at: Option<&str>, pub_time: &str, tombstoned: bool| -> (String, String) {
+        let first = Key { platform: "xiaohongshu".into(), record_id: format!("rec-{rec_suffix}-1") };
+        let scope = "a".repeat(64);
+        let fingerprint = "b".repeat(64);
+        let id = if automatic {
+            preparation_id(&project_id, &first, &scope, &fingerprint, None)
+        } else {
+            Uuid::new_v4().to_string()
+        };
+        let set = format!("assets-{}", Uuid::new_v4());
+        store.dir.create_dir(&set).unwrap();
+        let dir = store.dir.open_dir_nofollow(&set).unwrap();
+        let mut plan_rows = Vec::new();
+        let mut mat_rows = Vec::new();
+        for idx in 1..=rows {
+            let rec = format!("rec-{rec_suffix}-{idx}");
+            let file = format!("record-{idx:03}-001.png");
+            dir.write(&file, b"asset").unwrap();
+            plan_rows.push(json!({
+                "key":{"platform":"xiaohongshu","recordId":rec},"title":"样例","account":"图片号",
+                "accountId":"example","channel":"蚁小二","publishTime":pub_time,
+                "scopeHash":scope,"fingerprint":fingerprint,
+            }));
+            mat_rows.push(json!({"platform":"xiaohongshu","recordId":rec,"files":[{
+                "file":file,"originalName":"sample.png","sha256":format!("{:x}", Sha256::digest(b"asset")),"bytes":5,
+                "mime":"image/png","cover":false
+            }]}));
+        }
+        let mut plan: Plan = serde_json::from_value(json!({
+            "version":1,"id":id,"projectId":project_id,"scanId":Uuid::new_v4().to_string(),
+            "createdAt":"2026-12-09T11:00:00Z","phase":phase,"cancelledAt":cancelled_at,
+            "materials":{"set":set,"preparedAt":"2026-12-09T11:30:00Z","rows":mat_rows},
+            "rows":plan_rows,
+        })).unwrap();
+        plan.materials_cleaned = tombstoned;
+        store.write(&plan, false, || Ok(())).unwrap();
+        (id, set)
+    };
+
+    // 1. Multi-row manual plan in completed_plan_ids -> cleaned
+    let (completed_id, completed_set) = make_plan("comp", false, 2, "materials_ready", None, "2026-12-18T10:00:00Z", false);
+    // 2. Cancelled plan > 24h -> cleaned
+    let (cancelled_id, cancelled_set) = make_plan("canc", false, 1, "cancelled", Some("2026-12-01T00:00:00Z"), "2026-12-20T10:00:00Z", false);
+    // 3. Plan in Review / Active queue -> MUST BE PROTECTED even if publishTime is old
+    let (protected_id, protected_set) = make_plan("prot", true, 1, "materials_ready", None, "2026-11-01T00:00:00Z", false);
+    // 4. Tombstoned plan whose dir was previously left behind -> retried & cleaned
+    let (_tomb_id, tomb_set) = make_plan("tomb", true, 1, "materials_ready", None, "2026-12-18T10:00:00Z", true);
+    // 5. Future awaiting plan not in completed/cancelled -> PROTECTED
+    let (future_id, future_set) = make_plan("fut", false, 1, "materials_ready", None, "2026-12-25T10:00:00Z", false);
+
+    let protected = HashSet::from([protected_id.clone()]);
+    let completed = HashSet::from([completed_id.clone()]);
+    let now_sec = parse_rfc3339_sec("2026-12-18T12:00:00Z").unwrap();
+
+    let cleaned = sweep_terminal_preparations(
+        &project,
+        &project_id,
+        &protected,
+        &completed,
+        now_sec,
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(cleaned, 3);
+    assert!(!store.dir.is_dir(&completed_set));
+    assert!(!store.dir.is_dir(&cancelled_set));
+    assert!(!store.dir.is_dir(&tomb_set));
+    assert!(store.dir.is_dir(&protected_set));
+    assert!(store.dir.is_dir(&future_set));
+    assert!(plan_file(&store.dir, &project_id, &completed_id).unwrap().unwrap().materials_cleaned);
+    assert!(plan_file(&store.dir, &project_id, &cancelled_id).unwrap().unwrap().materials_cleaned);
+    assert!(!plan_file(&store.dir, &project_id, &protected_id).unwrap().unwrap().materials_cleaned);
+    assert!(!plan_file(&store.dir, &project_id, &future_id).unwrap().unwrap().materials_cleaned);
 }

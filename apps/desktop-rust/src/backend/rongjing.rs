@@ -49,6 +49,7 @@ pub(super) use video_embed::register as register_video_asset;
 mod backup;
 mod restore;
 mod cache;
+pub(in crate::backend) use cache::spawn_startup_sweep;
 
 const MAX_INPUT: usize = 20 * 1024 * 1024;
 const MAX_PREVIEW: usize = 160 * 1024 * 1024;
@@ -2285,8 +2286,9 @@ fn finish_job(
             return Ok(());
         }
         let delivery = copy_job_results(backend, &job.project, project, project_identity, &record, &target, &delivery_name(id), true, &check)?;
+        let cleaned = clean_delivered_project_visuals(project, project_identity, &record);
         let mut row = job.row.lock().map_err(|_| "任务状态不可用")?;
-        apply_delivery(&mut row, &delivery)
+        apply_delivery(&mut row, &delivery, cleaned)
     })();
     let result = match (result, delivered) {
         (Ok(()), delivered) => delivered,
@@ -2327,7 +2329,106 @@ fn finish_job(
     }
 }
 
-fn apply_delivery(row: &mut Value, delivery: &ExportReport) -> Result<(), String> {
+fn clean_delivered_project_visuals(root: &Path, origin: (u64, u64), record: &Value) -> bool {
+    let Ok(project_directory) = Dir::open_ambient_dir(root, ambient_authority()) else {
+        return false;
+    };
+    let Ok(project_identity) = export_dir_id(&project_directory) else {
+        return false;
+    };
+    if (project_identity.device, project_identity.inode) != origin
+        || !export_directory_is_current(root, &project_identity)
+    {
+        return false;
+    }
+    let visuals_path = root.join("visuals");
+    let Ok(visuals) = project_directory.open_dir_nofollow("visuals") else {
+        return false;
+    };
+    let Ok(visuals_identity) = export_dir_id(&visuals) else {
+        return false;
+    };
+    if !export_directory_is_current(&visuals_path, &visuals_identity) {
+        return false;
+    }
+    let Some(results) = record["results"].as_array() else {
+        return false;
+    };
+    let mut dirs_to_prune = std::collections::BTreeSet::<PathBuf>::new();
+    let mut all_cleaned = true;
+    for item in results {
+        if !item["previewUrl"].as_str().is_some_and(|u| !u.is_empty()) {
+            continue;
+        }
+        let Some(rel_str) = item["imagePath"].as_str() else {
+            all_cleaned = false;
+            continue;
+        };
+        let Ok(full) = relative_path(root, rel_str) else {
+            all_cleaned = false;
+            continue;
+        };
+        let Ok(inside) = full.strip_prefix(&visuals_path) else {
+            all_cleaned = false;
+            continue;
+        };
+        let Some(proof) = item
+            .get("sourceProof")
+            .and_then(|v| serde_json::from_value::<ExportImageProof>(v.clone()).ok())
+        else {
+            all_cleaned = false;
+            continue;
+        };
+        let Some(file_name) = inside.file_name() else {
+            all_cleaned = false;
+            continue;
+        };
+        let Ok(parent) = export_parent(&visuals, inside, false) else {
+            continue;
+        };
+        match open_export_source(&parent, Path::new(file_name)) {
+            Ok(file) => {
+                if export_file_stamp(&file).ok().as_ref() != Some(&proof.stamp) {
+                    all_cleaned = false;
+                    continue;
+                }
+                drop(file);
+                if let Err(err) = parent.remove_file(file_name) {
+                    if err.kind() != ErrorKind::NotFound {
+                        all_cleaned = false;
+                        continue;
+                    }
+                }
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => (),
+            Err(_) => {
+                all_cleaned = false;
+                continue;
+            }
+        }
+        let mut cur = inside.parent();
+        while let Some(dir_rel) = cur {
+            if dir_rel.as_os_str().is_empty() {
+                break;
+            }
+            dirs_to_prune.insert(dir_rel.to_path_buf());
+            cur = dir_rel.parent();
+        }
+    }
+    let mut ordered: Vec<PathBuf> = dirs_to_prune.into_iter().collect();
+    ordered.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    for dir_rel in ordered {
+        let Some(leaf) = dir_rel.file_name() else {
+            continue;
+        };
+        if let Ok(parent) = export_parent(&visuals, &dir_rel, false) {
+            let _ = parent.remove_dir(leaf);
+        }
+    }
+    all_cleaned
+}
+
+fn apply_delivery(row: &mut Value, delivery: &ExportReport, project_cleaned: bool) -> Result<(), String> {
     let results = row["results"].as_array_mut().ok_or("成品结果无法保存")?;
     if results.len() != delivery.files.len() { return Err("导出文件数与任务结果不符".into()); }
     let names = delivery.files.iter().map(|file| {
@@ -2344,6 +2445,7 @@ fn apply_delivery(row: &mut Value, delivery: &ExportReport) -> Result<(), String
     }
     row["outputDirectory"] = json!(delivery.directory);
     row["outputIdentity"] = json!(delivery.identity);
+    row["projectVisualsCleaned"] = json!(project_cleaned);
     Ok(())
 }
 
@@ -2795,7 +2897,7 @@ fn capture_reference(
     };
     current()?;
     let job_result = artifact.strip_prefix("rongjing::").and_then(|id| id.rsplit_once(':'));
-    let (relative, mut file, expected) = if let Some((job, selected)) = job_result {
+    let (source_root, relative, mut file, expected) = if let Some((job, selected)) = job_result {
         if !is_thread_id(job) {
             return Err("融景成品编号无效".into());
         }
@@ -2812,29 +2914,51 @@ fn capture_reference(
             .filter(|row| row["artifactId"] == artifact && (row["kind"].is_null() || row["kind"] == "image"))
             .ok_or("原任务没有此图片成品")?;
         let delivered = !stored["outputDirectory"].is_null();
-        let source = if delivered { &row["projectImagePath"] } else { &row["imagePath"] };
-        let expected = row
-            .get("sourceProof")
-            .map(|proof| serde_json::from_value::<ExportImageProof>(proof.clone()))
-            .transpose()
-            .map_err(|_| "融景成品来源校验信息无效")?;
-        if delivered && expected.is_none() {
-            return Err("此交付没有可用的项目内图片".into());
+        let cleaned_in_project = stored["projectVisualsCleaned"] == true;
+        if delivered && cleaned_in_project {
+            let saved = stored["outputDirectory"].as_str().ok_or("原任务保存目录无效")?;
+            let output = ExportTarget::open(Path::new(saved))?;
+            if output.path != Path::new(saved) {
+                return Err("本批原保存目录已移动或替换".into());
+            }
+            let expected_dir = serde_json::from_value::<crate::file_identity::Identity>(stored["outputIdentity"].clone())
+                .map_err(|_| "原任务没有原交付目录凭据")?;
+            if (output.identity.device, output.identity.inode) != (expected_dir.device, expected_dir.inode) {
+                return Err("本批原保存目录已移动或替换".into());
+            }
+            let ext_path = relative_path(&output.path, row["imagePath"].as_str().ok_or("成品路径无效")?)?;
+            let ext_rel = ext_path.strip_prefix(&output.path).map_err(|_| "成品超出原保存目录")?.to_owned();
+            let folder = export_parent(&output.directory, &ext_rel, false)?;
+            let name = ext_rel.file_name().ok_or("成品图片名称无效")?;
+            let file = open_export_source(&folder, Path::new(name)).map_err(|_| "原交付成品已移动或不可读取")?;
+            let output_proof = serde_json::from_value::<ExportImageProof>(row["outputProof"].clone())
+                .map_err(|_| "原交付成品校验信息无效")?;
+            (output.path, ext_rel, file, Some(output_proof))
+        } else {
+            let source = if delivered { &row["projectImagePath"] } else { &row["imagePath"] };
+            let expected = row
+                .get("sourceProof")
+                .map(|proof| serde_json::from_value::<ExportImageProof>(proof.clone()))
+                .transpose()
+                .map_err(|_| "融景成品来源校验信息无效")?;
+            if delivered && expected.is_none() {
+                return Err("此交付没有可用的项目内图片".into());
+            }
+            let image = relative_path(root, source.as_str().ok_or("原任务没有可用的项目内图片")?)?;
+            let relative = image.strip_prefix(root).map_err(|_| "成品超出当前项目")?.to_owned();
+            let inside = relative.strip_prefix("visuals").map_err(|_| "成品超出项目图片目录")?;
+            let visuals = directory
+                .open_dir_nofollow("visuals")
+                .map_err(|_| "项目成品目录不可读取")?;
+            let parent = export_parent(&visuals, inside, false)?;
+            let name = inside.file_name().ok_or("成品图片名称无效")?;
+            let file = open_export_source(&parent, Path::new(name)).map_err(|_| "原融景图片不可读取")?;
+            (root.to_owned(), relative, file, expected)
         }
-        let image = relative_path(root, source.as_str().ok_or("原任务没有可用的项目内图片")?)?;
-        let relative = image.strip_prefix(root).map_err(|_| "成品超出当前项目")?.to_owned();
-        let inside = relative.strip_prefix("visuals").map_err(|_| "成品超出项目图片目录")?;
-        let visuals = directory
-            .open_dir_nofollow("visuals")
-            .map_err(|_| "项目成品目录不可读取")?;
-        let parent = export_parent(&visuals, inside, false)?;
-        let name = inside.file_name().ok_or("成品图片名称无效")?;
-        let file = open_export_source(&parent, Path::new(name)).map_err(|_| "原融景图片不可读取")?;
-        (relative, file, expected)
     } else {
         let (relative, file) = crate::workspace::history::publishing_image(&directory, artifact, index)
             .map_err(|_| "请选择当前项目的图片成品")?;
-        (relative, file, None)
+        (root.to_owned(), relative, file, None)
     };
     let stamp = export_file_stamp(&file)?;
     if !(1..=MAX_INPUT as u64).contains(&stamp.1) {
@@ -2854,8 +2978,8 @@ fn capture_reference(
     }
     current()?;
     let source = Source {
-        file: root.join(relative),
-        root: root.to_owned(),
+        file: source_root.join(relative),
+        root: source_root,
         digest: Sha256::digest(&bytes).into(),
     };
     Ok((source, bytes))
@@ -3253,6 +3377,26 @@ fn rongjing_delivery_preserves_existing_destination_and_detects_replaced_parent(
     fs::rename(&chosen, path.join("moved")).unwrap();
     fs::create_dir(&chosen).unwrap();
     assert!(!target.current());
+
+    // Verify clean_delivered_project_visuals removes internal visuals copy & empty batch dirs only when stamp matches
+    let proj = path.join("proj");
+    fs::create_dir_all(proj.join("visuals/batch-1/tpl-a")).unwrap();
+    let img_path = proj.join("visuals/batch-1/tpl-a/1.jpg");
+    fs::write(&img_path, b"verified-bytes").unwrap();
+    let proj_id = identify(&fs::File::open(&proj).unwrap()).unwrap();
+    let stamp = export_file_stamp(&fs::File::open(&img_path).unwrap()).unwrap();
+    let proof = ExportImageProof { stamp, digest: [7u8; 32] };
+    let record = json!({
+        "results": [{
+            "imagePath": "visuals/batch-1/tpl-a/1.jpg",
+            "previewUrl": "/api/projects/p1/rongjing/jobs/j1/results/0",
+            "sourceProof": proof
+        }]
+    });
+    assert!(clean_delivered_project_visuals(&proj, (proj_id.device, proj_id.inode), &record));
+    assert!(!img_path.exists());
+    assert!(!proj.join("visuals/batch-1").exists());
+    assert!(proj.join("visuals").is_dir());
 }
 
 fn export_dir_id(directory: &Dir) -> Result<crate::file_identity::Identity, String> {

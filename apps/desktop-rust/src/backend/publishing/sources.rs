@@ -30,6 +30,7 @@ mod tree;
 mod upload;
 use tree::{Group, ScanMedia};
 pub(in crate::backend) use upload::{handle_file, receive_file, MAX_FILE_BYTES};
+pub(in crate::backend::publishing) use upload::sweep_upload_copies;
 pub(super) use upload::{recover_copy_locations, recycle_import_copies};
 pub(super) use upload::move_checked;
 

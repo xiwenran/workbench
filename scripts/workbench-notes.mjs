@@ -168,6 +168,7 @@ export async function runNotesCli(args, options = {}) {
         kind: 'page-video',
         groups: [{ id: 'cli-group-1', name: groupName, sources: imported.imported.map(item => ({ sourceId: item.sourceId })), templateKeys }],
         holdSeconds, turnSeconds, fps, direction, maxWidth, realismEnabled, realismStrength, musicMode, musicIds, musicVolume,
+        outputDirectory: outputDir,
       };
     } else {
       if (Boolean(flags.file) === Boolean(flags.directory)) throw new Error('video-embed 须在 --file 和 --directory 中二选一');
@@ -180,7 +181,7 @@ export async function runNotesCli(args, options = {}) {
         if (imported.status !== 'completed') throw new Error(`视频导入未完成：${imported.failed[0]?.error || '未知错误'}`);
         assetIds = imported.imported.map(item => item.assetId);
       }
-      opInput = { kind: 'video', assetIds, templateKeys, maxWidth, realismEnabled, realismStrength };
+      opInput = { kind: 'video', assetIds, templateKeys, maxWidth, realismEnabled, realismStrength, outputDirectory: outputDir };
     }
     const created = await send('operation', opInput);
     const jobId = created.id ?? created.jobId;

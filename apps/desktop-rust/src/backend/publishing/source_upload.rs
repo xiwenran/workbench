@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 #[path = "source_upload_recycle.rs"]
 mod recycle;
-pub(in crate::backend::publishing) use recycle::recover_copy_locations;
+pub(in crate::backend::publishing) use recycle::{recover_copy_locations, sweep_upload_copies};
 
 pub(in crate::backend) const MAX_FILE_BYTES: usize = 20 * 1024 * 1024;
 pub(in crate::backend) const MAX_VIDEO_BYTES: usize = 512 * 1024 * 1024;
@@ -1151,6 +1151,11 @@ fn publishing_source_upload_reuses_receipts_and_only_registers_verified_files() 
     assert_eq!(remaining[0].notes[0].key, "主题/9/2");
     let recovered = recover_copy_locations(&owner, &project, &job).unwrap();
     assert_eq!(recovered["archived"], report["archived"]);
+    // After TTL (25 hours in future), media inside copy-recycle/note is physically unlinked while source.json receipt remains
+    let future = std::time::SystemTime::now() + std::time::Duration::from_secs(25 * 3600);
+    sweep_upload_copies(&owner, &project, future);
+    assert!(!archived.exists());
+    assert!(archived.parent().unwrap().join("source.json").is_file());
 }
 
 #[cfg(test)]

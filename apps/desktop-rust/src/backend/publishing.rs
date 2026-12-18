@@ -34,7 +34,7 @@ pub(super) use backup::{handle as handle_zhifa_backup, route as zhifa_backup_rou
 mod local;
 mod media_order;
 #[cfg(feature = "desktop")]
-mod sources;
+pub(in crate::backend::publishing) mod sources;
 #[cfg(feature = "desktop")]
 mod import_schedule;
 #[cfg(feature = "desktop")]

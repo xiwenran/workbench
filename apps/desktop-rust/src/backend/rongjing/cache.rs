@@ -1,4 +1,5 @@
 use super::{backup, ensure_directory, music, restore::move_noclobber};
+use cap_fs_ext::DirExt;
 use crate::{
     backend::products::{ambient, child, directory_current, metadata, read_limited},
     file_identity::{identify, Identity},
@@ -63,6 +64,277 @@ pub(super) fn stats(root: &Path, days: u64, live: (usize, u64)) -> Result<Value,
 
 pub(super) fn preview(root: &Path, days: u64, live: (usize, u64)) -> Result<Value, String> {
     prepare(root, days, live, true)
+}
+
+pub(in crate::backend) fn spawn_startup_sweep(backend: std::sync::Arc<crate::backend::Backend>) {
+    let weak = std::sync::Arc::downgrade(&backend);
+    let _ = std::thread::Builder::new()
+        .name("rongjing-cache-sweep".into())
+        .spawn(move || {
+            for _ in 0..30 {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let Some(app) = weak.upgrade() else { return };
+                if app.closing.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
+            }
+            let Some(app) = weak.upgrade() else { return };
+            if app.closing.load(std::sync::atomic::Ordering::Acquire) {
+                return;
+            }
+            sweep_startup_scratch(&app);
+        });
+}
+
+pub(crate) fn sweep_startup_scratch(backend: &crate::backend::Backend) {
+    use std::sync::atomic::Ordering;
+    if backend.closing.load(Ordering::Acquire) {
+        return;
+    }
+    let rongjing_data = backend.engine.app_data.join("rongjing");
+    if let Ok(_guard) = backend.rongjing.registration.try_lock() {
+        let _ = automatic(&rongjing_data, &backend.workspace);
+    }
+    let Ok(Some(days)) = backend.workspace.rongjing_automatic_cache_days() else {
+        return;
+    };
+    if backend
+        .rongjing
+        .jobs
+        .lock()
+        .map_or(true, |jobs| !jobs.is_empty())
+    {
+        return;
+    }
+    let now_sys = std::time::SystemTime::now();
+    if let Ok(Some(id)) = backend.workspace.registered_business_id("rongjing") {
+        if let Ok(Some((proj, expected_id))) =
+            backend.workspace.registered_business_with_identity("rongjing", &id)
+        {
+            if let Some(p) = proj["path"].as_str().map(Path::new) {
+                sweep_workspace_containers(p, expected_id, &["visuals", "exports"], days, None, now_sys);
+            }
+        }
+    }
+    if let Ok(Some(id)) = backend.workspace.registered_business_id("products") {
+        if let Ok(Some((proj, expected_id))) =
+            backend.workspace.registered_business_with_identity("products", &id)
+        {
+            if let Some(p) = proj["path"].as_str().map(Path::new) {
+                let shop_days = days.min(3).max(1);
+                sweep_workspace_containers(p, expected_id, &["tmp"], shop_days, None, now_sys);
+                sweep_workspace_root_prefixed(p, expected_id, "runs-term-", shop_days, now_sys);
+            }
+        }
+    }
+}
+
+fn sweep_workspace_containers(
+    project_path: &Path,
+    expected_project_id: (u64, u64),
+    containers: &[&str],
+    days: u64,
+    prefix_filter: Option<&str>,
+    now_sys: std::time::SystemTime,
+) {
+    let Ok(proj_dir) = ambient(project_path) else { return };
+    let Ok(proj_file) = proj_dir.try_clone().map(|d| d.into_std_file()) else { return };
+    let Ok(actual_id) = identify(&proj_file) else { return };
+    if (actual_id.device, actual_id.inode) != expected_project_id
+        || directory_current(project_path, &proj_dir).is_err()
+    {
+        return;
+    }
+    let max_age = std::time::Duration::from_secs(days.saturating_mul(86_400));
+    for &cname in containers {
+        let Ok(Some(container)) = child(&proj_dir, cname) else { continue };
+        let container_path = project_path.join(cname);
+        if directory_current(&container_path, &container).is_err() {
+            continue;
+        }
+        sweep_children_in_dir(&container, max_age, prefix_filter, now_sys);
+    }
+}
+
+fn sweep_workspace_root_prefixed(
+    project_path: &Path,
+    expected_project_id: (u64, u64),
+    prefix: &str,
+    days: u64,
+    now_sys: std::time::SystemTime,
+) {
+    let Ok(proj_dir) = ambient(project_path) else { return };
+    let Ok(proj_file) = proj_dir.try_clone().map(|d| d.into_std_file()) else { return };
+    let Ok(actual_id) = identify(&proj_file) else { return };
+    if (actual_id.device, actual_id.inode) != expected_project_id
+        || directory_current(project_path, &proj_dir).is_err()
+    {
+        return;
+    }
+    let max_age = std::time::Duration::from_secs(days.saturating_mul(86_400));
+    sweep_children_in_dir(&proj_dir, max_age, Some(prefix), now_sys);
+}
+
+fn allowed_scratch_file(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    if low == ".ds_store" {
+        return true;
+    }
+    if low.starts_with('.') {
+        return false;
+    }
+    [
+        ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".mp4", ".mov", ".json", ".txt", ".md",
+        ".html", ".log", ".csv",
+    ]
+    .iter()
+    .any(|ext| low.ends_with(ext))
+}
+
+fn inspect_expired_subtree(
+    dir: &Dir,
+    cutoff: std::time::SystemTime,
+    visited: &mut usize,
+) -> bool {
+    const NODE_CAP: usize = 10_000;
+    let Ok(entries) = dir.entries() else { return false };
+    for item in entries {
+        *visited += 1;
+        if *visited > NODE_CAP {
+            return false;
+        }
+        let Ok(entry) = item else { return false };
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else { return false };
+        let Ok(ft) = entry.file_type() else { return false };
+        if ft.is_symlink() {
+            return false;
+        }
+        let Ok(meta) = dir.symlink_metadata(name) else { return false };
+        let Ok(mtime) = meta.modified().map(|t| t.into_std()) else { return false };
+        if ft.is_dir() {
+            if name.starts_with('.') {
+                return false;
+            }
+            let Ok(sub) = dir.open_dir_nofollow(name) else { return false };
+            if !inspect_expired_subtree(&sub, cutoff, visited) {
+                return false;
+            }
+        } else if ft.is_file() {
+            if !allowed_scratch_file(name) {
+                return false;
+            }
+            if mtime >= cutoff {
+                return false;
+            }
+            if metadata_single_link_file(dir, name).is_err() { return false; }
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+fn metadata_single_link_file(dir: &Dir, name: &str) -> Result<(), ()> {
+    use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+    let mut opts = cap_std::fs::OpenOptions::new();
+    opts.read(true).follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = dir.open_with(name, &opts).map_err(|_| ())?.into_std();
+    let id = identify(&file).map_err(|_| ())?;
+    if id.links != 1 {
+        return Err(());
+    }
+    Ok(())
+}
+
+fn remove_verified_subtree(dir: &Dir, cutoff: std::time::SystemTime) -> bool {
+    let Ok(entries) = dir.entries() else { return false };
+    let mut ok = true;
+    for item in entries {
+        let Ok(entry) = item else { ok = false; continue };
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else { ok = false; continue };
+        let Ok(ft) = entry.file_type() else { ok = false; continue };
+        if ft.is_symlink() {
+            ok = false;
+            continue;
+        }
+        if ft.is_dir() {
+            let Ok(sub) = dir.open_dir_nofollow(name) else { ok = false; continue };
+            let child_ok = remove_verified_subtree(&sub, cutoff);
+            drop(sub);
+            if child_ok {
+                if dir.remove_dir(name).is_err() {
+                    ok = false;
+                }
+            } else {
+                ok = false;
+            }
+        } else if ft.is_file() {
+            let Ok(meta) = dir.symlink_metadata(name) else { ok = false; continue };
+            let Ok(mtime) = meta.modified().map(|t| t.into_std()) else { ok = false; continue };
+            if allowed_scratch_file(name) && mtime < cutoff && metadata_single_link_file(dir, name).is_ok() {
+                if dir.remove_file(name).is_err() {
+                    ok = false;
+                }
+            } else {
+                ok = false;
+            }
+        } else {
+            ok = false;
+        }
+    }
+    ok
+}
+
+fn sweep_children_in_dir(
+    container: &Dir,
+    max_age: std::time::Duration,
+    prefix_filter: Option<&str>,
+    now_sys: std::time::SystemTime,
+) {
+    let Some(cutoff) = now_sys.checked_sub(max_age) else { return };
+    let Ok(entries) = container.entries() else { return };
+    for item in entries {
+        let Ok(entry) = item else { continue };
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else { continue };
+        if name.starts_with('.') || name == "project.json" || name == "商品" || name == "店铺窗口.json" {
+            continue;
+        }
+        if let Some(prefix) = prefix_filter {
+            if !name.starts_with(prefix) {
+                continue;
+            }
+        }
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() || !ft.is_dir() {
+            continue;
+        }
+        let Ok(meta) = container.symlink_metadata(name) else { continue };
+        let Ok(dir_mtime) = meta.modified().map(|t| t.into_std()) else { continue };
+        if dir_mtime >= cutoff {
+            continue;
+        }
+        let Ok(sub) = container.open_dir_nofollow(name) else { continue };
+        let mut visited = 0usize;
+        let expired = inspect_expired_subtree(&sub, cutoff, &mut visited);
+        if expired && visited > 0 {
+            let cleaned = remove_verified_subtree(&sub, cutoff);
+            drop(sub);
+            if cleaned {
+                let _ = container.remove_dir(name);
+            }
+        } else if expired && visited == 0 {
+            drop(sub);
+            let _ = container.remove_dir(name);
+        }
+    }
 }
 
 pub(super) fn automatic(
@@ -712,13 +984,19 @@ fn rongjing_cache_preview_and_commit_only_clean_confirmed_unchanged_previews() {
     let workspace = crate::workspace::Workspace::new(root.clone(), root.join("projects"));
     assert_eq!(
         workspace.rongjing_cache_preferences().unwrap(),
+        json!({"autoCleanup":true,"retentionDays":7})
+    );
+    let state = ensure_directory(&root, "state")
+        .unwrap()
+        .join("settings.json");
+    let explicit_off = json!({"integrations":{"rongjing":{"cache":{"autoCleanup":false,"retentionDays":30}}}});
+    std::fs::write(&state, explicit_off.to_string()).unwrap();
+    assert_eq!(
+        workspace.rongjing_cache_preferences().unwrap(),
         json!({"autoCleanup":false,"retentionDays":30})
     );
     assert!(automatic(&root, &workspace).unwrap().is_none());
     assert!(cache.join(&late_cache).is_dir());
-    let state = ensure_directory(&root, "state")
-        .unwrap()
-        .join("settings.json");
     let missing_days = json!({"integrations":{"rongjing":{"cache":{"autoCleanup":true}}}});
     std::fs::write(&state, missing_days.to_string()).unwrap();
     assert_eq!(
@@ -757,4 +1035,25 @@ fn rongjing_cache_preview_and_commit_only_clean_confirmed_unchanged_previews() {
     for id in [active, unknown, late_playback] {
         assert!(cache.join(id).is_dir());
     }
+
+    // Verify managed business scratch sweep cleans expired batches in visuals/exports/tmp/runs-term-* while protecting project.json & 商品/
+    let proj_dir = root.join("biz_rongjing");
+    std::fs::create_dir_all(proj_dir.join("visuals/old-batch")).unwrap();
+    std::fs::create_dir_all(proj_dir.join("visuals/fresh-batch")).unwrap();
+    std::fs::write(proj_dir.join("project.json"), "{}").unwrap();
+    let old_img = proj_dir.join("visuals/old-batch/1.jpg");
+    std::fs::write(&old_img, b"jpeg").unwrap();
+    std::fs::write(proj_dir.join("visuals/fresh-batch/1.jpg"), b"fresh").unwrap();
+    let ten_days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 86_400);
+    File::options().write(true).open(&old_img).unwrap().set_times(std::fs::FileTimes::new().set_modified(ten_days_ago)).unwrap();
+    File::options().read(true).open(proj_dir.join("visuals/old-batch")).unwrap().set_times(std::fs::FileTimes::new().set_modified(ten_days_ago)).ok();
+    let pid = identify(&File::open(&proj_dir).unwrap()).unwrap();
+    // Pass future time (+11 days) so old-batch (and dir mtime) is > 7 days expired, while we refresh fresh-batch to future
+    let future_now = std::time::SystemTime::now() + std::time::Duration::from_secs(11 * 86_400);
+    File::options().write(true).open(proj_dir.join("visuals/fresh-batch/1.jpg")).unwrap().set_times(std::fs::FileTimes::new().set_modified(future_now)).unwrap();
+    sweep_workspace_containers(&proj_dir, (pid.device, pid.inode), &["visuals"], 7, None, future_now);
+    assert!(!proj_dir.join("visuals/old-batch").exists());
+    assert!(proj_dir.join("visuals/fresh-batch/1.jpg").is_file());
+    assert!(proj_dir.join("visuals").is_dir());
+    assert!(proj_dir.join("project.json").is_file());
 }

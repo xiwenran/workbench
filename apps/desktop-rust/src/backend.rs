@@ -572,6 +572,7 @@ impl Server {
         let scheduler = publishing::start_schedule(&backend)?;
         backend.publishing_scheduler.set(scheduler)
             .map_err(|_| std::io::Error::other("发布调度已启动"))?;
+        rongjing::spawn_startup_sweep(Arc::clone(&backend));
         runtime.spawn(research_feedback::run_feedback_scheduler(Arc::clone(&backend)));
         #[cfg(target_os = "macos")]
         if let Some(channel) = channel {
