@@ -2134,7 +2134,14 @@ def _sha256_file(path: Path) -> str:
 
 
 def _safe_trash(paths: list[Path], dry_run: bool = False) -> list[str]:
-    existing = [p for p in paths if p.exists()]
+    seen: set[Path] = set()
+    existing: list[Path] = []
+    for p in paths:
+        rp = p.resolve()
+        if rp in seen or not p.exists():
+            continue
+        seen.add(rp)
+        existing.append(p)
     if not existing:
         return []
     strs = [str(p) for p in existing]
@@ -2350,9 +2357,29 @@ def cmd_archive(args: argparse.Namespace) -> int:
         return 1
 
     final_mp4 = proj_dir / "video" / "final.mp4"
-    if not final_mp4.is_file() or final_mp4.stat().st_size <= 0:
-        print(f"❌ 完结态核验失败：{proj_dir} 缺少正式精渲成片 video/final.mp4（严禁归档未验收半成品）", file=sys.stderr)
-        return 1
+    slug, date_str = _derive_slug_and_date(proj_dir.name)
+    downloads_root = Path.home() / "Downloads"
+    if args.deliver_dir:
+        deliver_dir = Path(args.deliver_dir).expanduser().resolve()
+        search_dirs = [deliver_dir] if deliver_dir.is_dir() else []
+    else:
+        deliver_dir = downloads_root / f"{date_str}-{slug}"
+        search_dirs = [d for d in sorted(downloads_root.glob(f"*{slug}*")) if d.is_dir()] if downloads_root.is_dir() else []
+        if deliver_dir.is_dir() and deliver_dir not in search_dirs:
+            search_dirs.insert(0, deliver_dir)
+
+    has_local_final = final_mp4.is_file() and final_mp4.stat().st_size > 0
+    fallback_delivered_mp4: Path | None = None
+    if not has_local_final:
+        for sd in search_dirs:
+            cands = [m for m in sorted(sd.glob("*.mp4")) if m.is_file() and m.stat().st_size > 0]
+            if cands:
+                fallback_delivered_mp4 = cands[0]
+                deliver_dir = sd
+                break
+        if fallback_delivered_mp4 is None:
+            print(f"❌ 完结态核验失败：{proj_dir} 缺少正式精渲成片 video/final.mp4（严禁归档未验收半成品）", file=sys.stderr)
+            return 1
 
     entry = extract_style_ledger_entry(proj_dir, skins_data)
     if entry is None:
@@ -2361,30 +2388,19 @@ def cmd_archive(args: argparse.Namespace) -> int:
 
     projects_root = proj_dir.parent
     ledger_p = Path(args.ledger).expanduser().resolve() if args.ledger else (projects_root / "style-ledger.json")
-    final_sha = _sha256_file(final_mp4)
-    slug, date_str = _derive_slug_and_date(proj_dir.name)
-    downloads_root = Path.home() / "Downloads"
+    final_sha = _sha256_file(final_mp4 if has_local_final else fallback_delivered_mp4)
 
-    reused_mp4: Path | None = None
-    deliver_dir: Path
-    if args.deliver_dir:
-        deliver_dir = Path(args.deliver_dir).expanduser().resolve()
-        search_dirs = [deliver_dir] if deliver_dir.is_dir() else []
-    else:
-        deliver_dir = downloads_root / f"{date_str}-{slug}"
-        search_dirs = [d for d in downloads_root.glob(f"*{slug}*") if d.is_dir()] if downloads_root.is_dir() else []
-        if deliver_dir.is_dir() and deliver_dir not in search_dirs:
-            search_dirs.insert(0, deliver_dir)
-
-    for sd in search_dirs:
-        for cand_mp4 in sd.glob("*.mp4"):
-            if cand_mp4.is_file() and cand_mp4.stat().st_size == final_mp4.stat().st_size:
-                if _sha256_file(cand_mp4) == final_sha:
-                    reused_mp4 = cand_mp4
-                    deliver_dir = sd
-                    break
-        if reused_mp4:
-            break
+    reused_mp4: Path | None = fallback_delivered_mp4
+    if has_local_final:
+        for sd in search_dirs:
+            for cand_mp4 in sd.glob("*.mp4"):
+                if cand_mp4.is_file() and cand_mp4.stat().st_size == final_mp4.stat().st_size:
+                    if _sha256_file(cand_mp4) == final_sha:
+                        reused_mp4 = cand_mp4
+                        deliver_dir = sd
+                        break
+            if reused_mp4:
+                break
 
     copied_files: list[str] = []
     if reused_mp4 is None:

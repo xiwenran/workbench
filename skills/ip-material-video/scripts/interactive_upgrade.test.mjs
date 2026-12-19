@@ -759,6 +759,9 @@ done_dir = root / "legacy-done-3x4-20261215"
 (done_dir / "narration.wav").write_bytes(b"RIFF-paid-voice")
 (done_dir / "video" / "final.mp4").write_bytes(b"fake-final-mp4-content")
 (done_dir / "video" / "sample-20s.mp4").write_bytes(b"sample")
+(done_dir / "video" / "mix-final.wav").write_bytes(b"mix")
+(done_dir / "video" / "mix-final.sfx.wav").write_bytes(b"sfx")
+assert len(bv._safe_trash([done_dir / "video" / "mix-final.sfx.wav", done_dir / "video" / "mix-final.sfx.wav"], dry_run=True)) == 1
 (done_dir / "video" / ".stage-plan-final.json").write_text(json.dumps({
     "aspect": "3:4", "skin": "apple-dark",
     "beats": [{"id": "b1", "kind": "hero-stage", "start": 0, "end": 3}]
