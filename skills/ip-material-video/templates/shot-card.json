@@ -6,10 +6,10 @@
   "timeRange": {
     "startSec": 0.0,
     "endSec": 6.5,
-    "voiceText": "当前定稿里的完整口播意群（无截图模式建议每镜 5–8 秒）"
+    "voiceText": "当前定稿里的完整画外音意群（无截图模式建议每镜 5–8 秒）"
   },
   "visualGoal": {
-    "meaning": "本句口播要让观众秒懂的一句话核心意思",
+    "meaning": "本句画外音要让观众秒懂的一句话核心意思",
     "depiction": "画面用什么具体场景、关系对照或真实界面来直译这句话（遮住所有字也能看懂）"
   },
   "visualAssets": [
@@ -32,7 +32,7 @@
   "inShotMotion": [
     {
       "triggerSec": 0.0,
-      "triggerPhrase": "触发动作的具体口播词",
+      "triggerPhrase": "触发动作的具体画外音词",
       "effectId": "027",
       "action": "每 2–3 秒清晰可见的视觉变化（如大跨度推近、视差分层、高光扫过或 OCR 划蓝）"
     }

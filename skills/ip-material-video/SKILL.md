@@ -27,7 +27,7 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
    - 写 `plan.json` 前，优先读取第 2 层 `ip-video-storyboard` 定稿的 `video-projects/{选题}-{画幅}-{YYYYMMDD}/brief.md`（若用户直接跳入本 Skill 且尚无 `brief.md`，先按 [templates/production-brief.md](templates/production-brief.md) 锁定驱动模式与逐镜导演分镜表，不在分镜未定时盲写 JSON）：
      1. **自由开放分镜（解绑死样板）**：`templates/presets/` 下的 JSON **仅作底层语法与字段格式参考，严禁要求模型必选其一当镜头结构模板套用**；让内容与电影景别决定画面；
      2. **账号线与同舞台小人策略**：传入 `--brief ../brief.md --avatar auto` 时，**有旁白的「个人 IP / 西里Talk」默认自动开启同舞台小人**（约 55%–65% 陪伴出场，满屏精细演示拍与 `video-clip` 暂隐），**无旁白纯视觉模式与「商业变现线」均自动关闭小人**（防无音轨闭嘴死站与账号串味）；
-     3. **本片绝对禁区与忠于分镜路由**：3:4 竖屏严禁把 16:9 横图缩成 `media-zoom + contain` 居中邮票，必须改用 `crop-callout`（`focusSteps` 多焦区连续推拉）或 `cover` 满宽展示；长镜内相邻动作及距拍尾静止间隔 `≤ 3.5s`；**严格按 `brief.md` 已锁定的拍型与 `video-clip(fit)` 落盘，禁止为躲时长静默把 `fit: "cover"` 降为 `"contain"` 或私换指定拍型**（确因实测音轨跨度需拆镜或换拍型时须显式核验并在汇报说明）；画面标题/subline 须为互补短锚点，禁止照抄口播原句后靠 `hide_sub` 静音正片字幕。
+     3. **本片绝对禁区与忠于分镜路由**：3:4 竖屏严禁把 16:9 横图缩成 `media-zoom + contain` 居中邮票，必须改用 `crop-callout`（`focusSteps` 多焦区连续推拉）或 `cover` 满宽展示；长镜内相邻动作及距拍尾静止间隔 `≤ 3.5s`；**严格按 `brief.md` 已锁定的拍型与 `video-clip(fit)` 落盘，禁止为躲时长静默把 `fit: "cover"` 降为 `"contain"` 或私换指定拍型**（确因实测音轨跨度需拆镜或换拍型时须显式核验并在汇报说明）；画面标题/subline 须为互补短锚点，禁止照抄画外音原句后靠 `hide_sub` 静音正片字幕。
    - **双轨分镜前置对齐（仅含画外音时）**：写分镜前先按 [references/production.md](references/production.md) §3.5 区分「页眉提炼轨（默认极速落稳）」与「人声同步轨（强绑 `lineTriggers`）」，并为镜内关键零件标注 `triggerWord` 传 `--words` 编排。
 
 3. **按三级视觉素材落位 ＋ 五池 48 个拍型、自由 `pageFile` 画布与 `video-clip` 原片混排**
