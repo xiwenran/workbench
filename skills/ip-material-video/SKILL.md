@@ -27,7 +27,7 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
    - 写 `plan.json` 前，优先读取第 2 层 `ip-video-storyboard` 定稿的 `video-projects/{选题}-{画幅}-{YYYYMMDD}/brief.md`（若用户直接跳入本 Skill 且尚无 `brief.md`，先按 [templates/production-brief.md](templates/production-brief.md) 锁定驱动模式与逐镜导演分镜表，不在分镜未定时盲写 JSON）：
      1. **自由开放分镜（解绑死样板）**：`templates/presets/` 下的 JSON **仅作底层语法与字段格式参考，严禁要求模型必选其一当镜头结构模板套用**；让内容与电影景别决定画面；
      2. **账号线与同舞台小人策略**：传入 `--brief ../brief.md --avatar auto` 时，**有旁白的「个人 IP / 西里Talk」默认自动开启同舞台小人**（约 55%–65% 陪伴出场，满屏精细演示拍与 `video-clip` 暂隐），**无旁白纯视觉模式与「商业变现线」均自动关闭小人**（防无音轨闭嘴死站与账号串味）；
-     3. **本片绝对禁区**：3:4 竖屏严禁把 16:9 横图缩成 `media-zoom + contain` 居中邮票，必须改用 `crop-callout`（`focusSteps` 多焦区连续推拉）或 `cover` 满宽展示；长镜内相邻动作及距拍尾静止间隔 `≤ 3.5s`。
+     3. **本片绝对禁区与忠于分镜路由**：3:4 竖屏严禁把 16:9 横图缩成 `media-zoom + contain` 居中邮票，必须改用 `crop-callout`（`focusSteps` 多焦区连续推拉）或 `cover` 满宽展示；长镜内相邻动作及距拍尾静止间隔 `≤ 3.5s`；**严格按 `brief.md` 已锁定的拍型与 `video-clip(fit)` 落盘，禁止为躲时长静默把 `fit: "cover"` 降为 `"contain"` 或私换指定拍型**（确因实测音轨跨度需拆镜或换拍型时须显式核验并在汇报说明）；画面标题/subline 须为互补短锚点，禁止照抄口播原句后靠 `hide_sub` 静音正片字幕。
    - **双轨分镜前置对齐（仅含画外音时）**：写分镜前先按 [references/production.md](references/production.md) §3.5 区分「页眉提炼轨（默认极速落稳）」与「人声同步轨（强绑 `lineTriggers`）」，并为镜内关键零件标注 `triggerWord` 传 `--words` 编排。
 
 3. **按三级视觉素材落位 ＋ 五池 48 个拍型、自由 `pageFile` 画布与 `video-clip` 原片混排**
@@ -43,7 +43,7 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
      - 联系表先过双闸门：`python3 <本Skill>/scripts/build_video.py render --plan plan.json --out-dir ./video --audio narration.wav --brief ../brief.md --avatar auto --sheet-only`
      - `lint_flow.py`（静态闸门）自动拦住：未知拍型（硬阻断，禁退化 `seal`）、相邻撞切页、相邻撞拍型、相邻两拍近义文案复读（bigram 重合 ≥ 40%，章节引入拍后接正文放宽至 55%）、相邻两拍撞同一张图片、单拍型超上限、超长无多段推进静态拍（普通 `> 4.5s`、停顿拍 `> 2.5s`）、3:4 横图邮票、单屏超 3 组、字幕重合 ≥60%、跨片撞皮肤/撞开头；并对单图复用 > 2 次或真图占比 < 35% 发出警告；
      - `stills_sheet.py`（运行态闸门）基于 `window.__inspect(t)` 自动验真并签发：采样帧数、核验内容块数、小人现身帧数、0 越界 / 0 压字幕 / 0 压小人（含标注层与小人气泡；支持 `--range 2.0-5.5 --audio mix.wav` 或 `build_video.py render --sheet-range 2.0-5.5` 导出区间密集动作帧＋底部声波卡点对齐条）；短样/正片出片后由 `build_video.py` 自动跑 `ffmpeg freezedetect` 死停门禁（草稿 `n=0.002:d=5.0`、精渲 `n=0.001:d=5.0`，高于 4.5s 静态拍上限，专抓异常渲染卡死或超长无推进死镜）；
-     - **打破「自己查自己」独立盲审与二审闭环**：联系表生成后，交付前调起干净只读 `research` 子代理（或独立审查会话），**喂入「选题目标 ＋ 联系表 `sheet-*.png` ＋ 分镜标题与素材摘要表 ＋ 6 项硬伤清单」**（不传创作辩护理由），专挑撞型、跨页语义复读、素材撞车、蚂蚁字、压小人、字幕重复与表单单调感；**凡有阻断级返修，修完必须用 `send_message` 将终版联系表发回原盲审子代理二审通过后再进入短样/精渲**。
+     - **打破「自己查自己」独立盲审与改拍必全页复检闭环**：联系表生成后，交付前调起干净只读 `research` 子代理（或独立审查会话），**喂入「选题目标 ＋ 联系表 `sheet-*.png` ＋ 分镜标题与素材摘要表 ＋ 6 项硬伤清单」**（不传创作辩护理由），专挑撞型、跨页语义复读、素材撞车、蚂蚁字、压小人、字幕重复与表单单调感；**凡有阻断级返修，修完必须用 `send_message` 将终版联系表发回原盲审子代理二审通过后再进入短样/精渲；盲审通过后若因审样反馈重排了拍数或更换了拍型，必须重新逐页（`p1..pN` 严禁跳页）全量读取核验最新联系表，必要时送盲审复核**。
      - **代码级审样闸门（不可跳过）**：盲审通过后，出 `--sample 20 --draft`（15–20s）有声短样并将「联系表 ＋ 短样 MP4」推送右侧预览栏，**必须停下来等待用户明确回复确认**；`build_video.py render` 全片精渲已加代码硬拦，**必须存在已生成样片并显式传入 `--approved-by-user` 才能解锁全片精渲**。
      - **两段式切会话与目录边界**：选题、母本与原始高清素材（`imagegen/{YYYY-MM-DD}-{选题名}/assets/`）在会话 1 落盘即止；进入配音、编排与渲染时另开 0K 新会话，视频工程统一落在 `video-projects/{选题名}-{画幅}-{YYYYMMDD}/`。换配乐走 `build_video.py remux-audio` 1 秒无损换轨。
 
