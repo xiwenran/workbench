@@ -75,6 +75,9 @@
 
     list.forEach((cfg, idx) => {
       const type = String(cfg.type || '').toLowerCase();
+      const resolvedLocalAt = (cfg._resolvedLocalAt != null && Number.isFinite(Number(cfg._resolvedLocalAt)))
+        ? Number(cfg._resolvedLocalAt)
+        : null;
       const at = Number(cfg.at != null ? cfg.at : 0.35 + idx * 0.25);
       const dur = Math.max(0.18, Number(cfg.dur || 0.42));
 
@@ -100,7 +103,7 @@
         path.setAttribute('stroke-dasharray', String(perim));
         path.setAttribute('stroke-dashoffset', String(perim));
         svg.appendChild(path);
-        items.push({ type, node: path, perim, at, dur });
+        items.push({ type, node: path, perim, at, resolvedLocalAt, dur });
       } else if (type === 'highlight') {
         const x = (Number(cfg.x != null ? cfg.x : 20) / 100) * W;
         const y = (Number(cfg.y != null ? cfg.y : 50) / 100) * H;
@@ -114,7 +117,7 @@
           clip-path:inset(0 100% 0 0);
         `;
         layer.appendChild(div);
-        items.push({ type, node: div, at, dur });
+        items.push({ type, node: div, at, resolvedLocalAt, dur });
       } else if (type === 'arrow') {
         const from = Array.isArray(cfg.from) ? cfg.from : [35, 72];
         const to = Array.isArray(cfg.to) ? cfg.to : [54, 58];
@@ -159,7 +162,7 @@
         head.setAttribute('stroke-linejoin', 'round');
         head.style.opacity = '0';
         svg.appendChild(head);
-        items.push({ type, node: path, head, len: approxLen, dashed: Boolean(cfg.dashed), at, dur });
+        items.push({ type, node: path, head, len: approxLen, dashed: Boolean(cfg.dashed), at, resolvedLocalAt, dur });
       } else if (type === 'stamp') {
         const x = (Number(cfg.x != null ? cfg.x : 74) / 100) * W;
         const y = (Number(cfg.y != null ? cfg.y : 28) / 100) * H;
@@ -180,7 +183,7 @@
           box-shadow:0 14px 32px ${accentSoft};
         `;
         layer.appendChild(div);
-        items.push({ type, node: div, rot, at, dur });
+        items.push({ type, node: div, rot, at, resolvedLocalAt, dur });
       } else if (type === 'callout') {
         const x = (Number(cfg.x != null ? cfg.x : 34) / 100) * W;
         // 严格避开底部字幕安全区（最多下探到画高 76%）
@@ -203,13 +206,15 @@
           box-shadow:0 18px 40px rgba(15, 23, 42, 0.22);
         `;
         layer.appendChild(div);
-        items.push({ type, node: div, rot, at, dur });
+        items.push({ type, node: div, rot, at, resolvedLocalAt, dur });
       }
     });
 
-    function update(stageT) {
+    function update(stageT, local) {
       items.forEach(it => {
-        const dt = stageT - it.at;
+        const dt = (it.resolvedLocalAt != null && local != null && Number.isFinite(Number(local)))
+          ? (Number(local) - it.resolvedLocalAt)
+          : (stageT - it.at);
         if (it.type === 'circle') {
           const u = easeOutCubic(invLerp(0, it.dur, dt));
           it.node.setAttribute('stroke-dashoffset', String((it.perim * (1 - u)).toFixed(1)));

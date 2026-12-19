@@ -1199,12 +1199,22 @@
             cardEl.style.opacity = String(stageHelpers.springAlpha(dt, 'snappy').toFixed(3));
             cardEl.style.transform = `translate3d(0, ${lerp(48, 0, pCard).toFixed(1)}px, 0) scale(${lerp(0.92, 1.0, pCard).toFixed(3)})`;
           }
-          const val = tickNumber(Number(m.value || 0), Math.max(0, dt - 0.04), {
-            startRatio: m.startRatio != null ? m.startRatio : 0.82,
-            duration: 0.48,
-            decimals: m.decimals || 0,
-          });
-          if (valEl) valEl.textContent = `${m.prefix || ''}${val}${m.suffix || ''}`;
+          const rawVal = m.value;
+          const isPureNum = typeof rawVal === 'number'
+            || (typeof rawVal === 'string' && rawVal.trim() !== '' && /^[-+]?\d+(?:\.\d+)?$/.test(rawVal.trim()));
+          if (valEl) {
+            if (isPureNum) {
+              const val = tickNumber(Number(rawVal), Math.max(0, dt - 0.04), {
+                startRatio: m.startRatio != null ? m.startRatio : 0.82,
+                duration: 0.48,
+                decimals: m.decimals || 0,
+              });
+              valEl.textContent = `${m.prefix || ''}${val}${m.suffix || ''}`;
+            } else {
+              const fullRaw = `${m.prefix || ''}${rawVal == null ? '' : rawVal}${m.suffix || ''}`;
+              valEl.textContent = animateNumericText(fullRaw, invLerp(0.04, 0.52, dt));
+            }
+          }
           if (keyEl) keyEl.style.opacity = String(pText.toFixed(3));
           if (noteEl) noteEl.style.opacity = String(pText.toFixed(3));
           if (barEl) {
@@ -1219,13 +1229,17 @@
         });
       } else if (beat.kind === 'flow-relay') {
         const steps = Array.isArray(beat.steps) ? beat.steps.slice(0, 3) : [];
-        const hasExplicitAt = steps.some(st => st && st.at != null);
+        const hasExplicitAt = steps.some(st => st && (st._resolvedLocalAt != null || st.at != null));
         const stepGap = Math.min(0.45, ((beatDur - transDur * 0.65) * 0.55) / Math.max(1, steps.length));
-        const triggers = steps.map((st, si) =>
-          hasExplicitAt && st && st.at != null
-            ? Math.max(stageDelay, Number(st.at))
-            : stageDelay + 0.06 + si * stepGap
-        );
+        const triggers = steps.map((st, si) => {
+          if (st && st._resolvedLocalAt != null && Number.isFinite(Number(st._resolvedLocalAt))) {
+            return Number(st._resolvedLocalAt);
+          }
+          if (hasExplicitAt && st && st.at != null) {
+            return Math.max(stageDelay, Number(st.at));
+          }
+          return stageDelay + 0.06 + si * stepGap;
+        });
         let activeIdx = -1;
         if (hasExplicitAt) {
           triggers.forEach((trAt, si) => {
@@ -1279,9 +1293,11 @@
                 ? Number(st.zoomTo)
                 : (st.zoom != null ? Number(st.zoom) : Math.max(Number(beat.zoomTo != null ? beat.zoomTo : 1.24), Math.min(autoZoom, 2.0)));
               const zoom = Math.min(wantedZoom, maxZoom);
+              const hasWordAt = st._resolvedLocalAt != null && Number.isFinite(Number(st._resolvedLocalAt));
+              const rawAt = hasWordAt ? Number(st._resolvedLocalAt) : Number(st.at != null ? st.at : idx * 2.5);
               return {
-                at: Math.max(stageDelay, Number(st.at != null ? st.at : idx * 2.5)),
-                origAt: Number(st.at != null ? st.at : idx * 2.5),
+                at: hasWordAt ? rawAt : Math.max(stageDelay, rawAt),
+                origAt: rawAt,
                 fr,
                 maxZoom,
                 zoom,
@@ -1454,12 +1470,16 @@
           ttl.style.transform = `translate3d(0, ${lerp(22, 0, pT).toFixed(1)}px, 0)`;
         }
         const pts = Array.isArray(beat.points) ? beat.points.slice(0, 3) : [];
-        const hasExplicitAt = pts.some(pt => pt && pt.at != null);
-        const triggers = pts.map((pt, pi) =>
-          hasExplicitAt && pt && pt.at != null
-            ? Math.max(stageDelay, Number(pt.at))
-            : stageDelay + 0.30 + pi * 0.24
-        );
+        const hasExplicitAt = pts.some(pt => pt && (pt._resolvedLocalAt != null || pt.at != null));
+        const triggers = pts.map((pt, pi) => {
+          if (pt && pt._resolvedLocalAt != null && Number.isFinite(Number(pt._resolvedLocalAt))) {
+            return Number(pt._resolvedLocalAt);
+          }
+          if (hasExplicitAt && pt && pt.at != null) {
+            return Math.max(stageDelay, Number(pt.at));
+          }
+          return stageDelay + 0.30 + pi * 0.24;
+        });
         let activeIdx = -1;
         if (hasExplicitAt) {
           triggers.forEach((trAt, pi) => {
@@ -1485,12 +1505,17 @@
         });
       } else if (beat.kind === 'spotlight-list') {
         const items = Array.isArray(beat.items) ? beat.items.slice(0, 5) : [];
-        const hasExplicitAt = items.some(it => it && it.at != null);
+        const resolveSpotAt = it => (
+          it && it._resolvedLocalAt != null && Number.isFinite(Number(it._resolvedLocalAt))
+            ? Number(it._resolvedLocalAt)
+            : (it && it.at != null && Number.isFinite(Number(it.at)) ? Number(it.at) : null)
+        );
+        const hasExplicitAt = items.some(it => resolveSpotAt(it) != null);
         let activeSlot = 0;
         if (hasExplicitAt) {
           items.forEach((it, ii) => {
-            const trAt = it && it.at != null ? Number(it.at) : 0;
-            if (local >= trAt) activeSlot = ii;
+            const trAt = resolveSpotAt(it);
+            if (trAt != null && local >= trAt) activeSlot = ii;
           });
         } else {
           const usable = Math.max(0.6, beatDur - transDur * 0.65 - 0.35);
@@ -1841,6 +1866,26 @@
         if (fs > 0 && fs < 17) warnings.push(`五池/组件出现蚂蚁字(${fs.toFixed(1)}px: "${txt.slice(0, 12)}")`);
       });
 
+      // 全舞台可见文本脏词（独立 NaN / undefined / [object Object]）硬阻断（含 .ks-metric-v、标题、卡片、五池、custom、标注、字幕与小人气泡）
+      const dirtyTokenRe = /(?:^|[^A-Za-z])(NaN|undefined)(?:$|[^A-Za-z])|\[object Object\]/;
+      const checkDirtyNode = node => {
+        if (!node || (node.children && node.children.length > 0)) return;
+        const txt = (node.textContent || '').trim();
+        if (!txt) return;
+        const m = txt.match(dirtyTokenRe);
+        if (!m) return;
+        if (typeof node.checkVisibility === 'function' && !node.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
+          return;
+        }
+        const cs = getComputedStyle(node);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.01) return;
+        const badWord = m[1] || '[object Object]';
+        warnings.push(`画面出现异常渲染脏词 ${badWord}("${txt.slice(0, 24)}")`);
+      };
+      activeNode.el.querySelectorAll('*').forEach(checkDirtyNode);
+      if (subWrap.style.display !== 'none') checkDirtyNode(subPill);
+      if (mascotBubbleEl.style.display !== 'none') checkDirtyNode(mascotBubbleEl);
+
       return {
         time: Number(seconds),
         beatId: activeNode.beat.id || null,
@@ -1866,7 +1911,8 @@
           if (b.kind === 'crop-callout' && Array.isArray(b.focusSteps)) {
             b.focusSteps.forEach((st, idx) => {
               if (!st || idx === 0) return;
-              const stAt = b.start + Number(st.at || 0);
+              const rawStAt = st._resolvedLocalAt != null ? st._resolvedLocalAt : st.at;
+              const stAt = b.start + Number(rawStAt || 0);
               if (t0 <= stAt + 0.72 && t1 >= stAt) maxPx = Math.max(maxPx, 24);
             });
           }

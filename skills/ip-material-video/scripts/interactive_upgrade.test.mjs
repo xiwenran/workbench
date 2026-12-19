@@ -494,3 +494,155 @@ print("ALL_PY_ASSERTIONS_OK")
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('字幕 2-gram 门禁、>20% 隐藏比例硬阻断、--fix 写盘保护与创作期 triggerWord 预检生效', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ip-sub-gate-'));
+  try {
+    const pyCheck = `
+import json, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(SCRIPTS_DIR)})
+import lint_flow
+
+# 1. 短串零除零安全 + 单字散落不误杀 + 2-gram 复读精准命中
+assert lint_flow.overlap_ratio("", ["任意文本"]) == 0.0
+assert lint_flow.overlap_ratio("省", ["综合配额直降"]) == 0.0
+assert lint_flow.overlap_ratio("省", ["省配额"]) == 1.0
+assert lint_flow.overlap_ratio("按Tab直接调执行模型和思考档位", ["同一菜单内独立锁定主脑与执行侧推理强度"]) < 0.30
+assert lint_flow.overlap_ratio("结果烧得反而更狠", ["直接开 /swarm 结果烧得反而更狠"]) == 1.0
+
+tmp = Path(${JSON.stringify(tmp)})
+lint_py = str(Path(${JSON.stringify(SCRIPTS_DIR)}) / "lint_flow.py")
+
+# 2. 内容拍（含 band-contrast）高重合传 --fix 也拒绝打 hide_sub，且绝不写脏原文件
+p_content = tmp / "content_dup.json"
+raw_plan = {
+    "aspect": "3:4", "skin": "warm-cream", "duration": 6.0,
+    "subtitles": [
+        {"start": 0.2, "end": 2.4, "text": "单线多步任务光开双核就够了"},
+        {"start": 2.6, "end": 5.5, "text": "第二句正常互补口播不重复"},
+    ],
+    "beats": [
+        {
+            "id": "b1", "kind": "band-contrast", "start": 0.0, "end": 2.5, "transition": "none",
+            "bands": [{"text": "单线多步任务光开双核就够了", "sub": "无需拉起小队", "dark": False}, {"text": "多模块工程", "sub": "再拆小队", "dark": True}],
+        },
+        {
+            "id": "b2", "kind": "left-anchor", "start": 2.5, "end": 6.0, "transition": "ribbon-slide",
+            "anchor": "核心分工", "title": "高低算力按步拆解",
+            "points": [{"title": "摸底规划", "desc": "强脑定路线", "triggerWord": "第二"}, {"title": "执行测试", "desc": "快手改代码", "triggerWord": "互补"}],
+        },
+    ],
+}
+orig_bytes = (json.dumps(raw_plan, ensure_ascii=False, indent=2) + "\\n").encode("utf-8")
+p_content.write_bytes(orig_bytes)
+res_dup = subprocess.run([sys.executable, lint_py, "--plan", str(p_content), "--allow-text-heavy", "--fix"], capture_output=True, text=True)
+assert res_dup.returncode != 0 and "禁止隐藏正片内容拍字幕" in (res_dup.stdout + res_dup.stderr), res_dup.stdout + res_dup.stderr
+assert p_content.read_bytes() == orig_bytes, "--fix 在报错时不得覆写写脏原 plan.json"
+
+# 3. 纯大字拍（chapter-num-left）允许 --fix，且创作期 >4.5s left-anchor 只填 triggerWord 不填 at 正常放行
+p_ok = tmp / "ok_plan.json"
+ok_plan = {
+    "aspect": "3:4", "skin": "warm-cream", "duration": 7.2,
+    "subtitles": [
+        {"start": 0.2, "end": 1.6, "text": "先看双模型怎么省"},
+        {"start": 1.9, "end": 3.4, "text": "平时拿旗舰从头跑到底"},
+        {"start": 3.5, "end": 4.9, "text": "查文件改代码全硬扛"},
+        {"start": 5.0, "end": 6.1, "text": "轮次一多额度掉极快"},
+        {"start": 6.2, "end": 7.1, "text": "必须把轻重活拆开"},
+    ],
+    "beats": [
+        {
+            "id": "b1", "kind": "chapter-num-left", "start": 0.0, "end": 1.8, "transition": "none",
+            "num": "01", "titleLines": ["先看双模型", "先看双模型怎么省"],
+        },
+        {
+            "id": "b2", "kind": "left-anchor", "start": 1.8, "end": 7.2, "transition": "mask-wipe",
+            "anchor": "算力错配", "title": "体力琐事占满顶配单价",
+            "points": [
+                {"title": "01 · 目录检索", "desc": "长上下文逐轮高单价", "triggerWord": "平时"},
+                {"title": "02 · 样板修改", "desc": "简单替换耗费重推理", "triggerWord": "查文件"},
+                {"title": "03 · 循环排障", "desc": "反复试错拖慢交付", "triggerWord": "轮次"},
+            ],
+        },
+    ],
+}
+p_ok.write_text(json.dumps(ok_plan, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+res_ok = subprocess.run([sys.executable, lint_py, "--plan", str(p_ok), "--allow-text-heavy", "--fix"], capture_output=True, text=True)
+assert res_ok.returncode == 0, res_ok.stderr
+saved_ok = json.loads(p_ok.read_text(encoding="utf-8"))
+assert saved_ok["subtitles"][0].get("hide_sub") is True
+
+# 4. 全片 hide_sub > 20%（5 条隐藏 2 条 = 40%）硬阻断
+saved_ok["subtitles"][1]["hide_sub"] = True
+p_ok.write_text(json.dumps(saved_ok, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+res_over = subprocess.run([sys.executable, lint_py, "--plan", str(p_ok), "--allow-text-heavy"], capture_output=True, text=True)
+assert res_over.returncode != 0 and "超过 20% 硬上限" in (res_over.stdout + res_over.stderr), res_over.stdout + res_over.stderr
+print("SUB_GATE_OK")
+`;
+    const out = execFileSync('python3', ['-B', '-c', pyCheck], { encoding: 'utf8' });
+    assert.match(out, /SUB_GATE_OK/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('三分支 _resolvedLocalAt、metric-tick 字符串滚数防 NaN 与浏览器 inspect 脏词硬阻断生效', () => {
+  // 1. motion_choreography.computeItemDt 三分支验证
+  const mcCtx = {};
+  mcCtx.globalThis = mcCtx;
+  vm.runInNewContext(fs.readFileSync(path.join(SCRIPTS_DIR, 'motion_choreography.js'), 'utf8'), mcCtx);
+  const MC = mcCtx.IPMotionChoreography;
+  assert.equal(MC.computeItemDt({ _resolvedLocalAt: 0.12, at: 0.80 }, 0.30, 0.0, 0.20), 0.18);
+  assert.equal(MC.computeItemDt({ at: 0.40 }, 0.90, 0.55, 0.20), 0.15);
+  assert.equal(MC.computeItemDt({}, 0.90, 0.55, 0.20), 0.35);
+
+  // 2. Playwright 真浏览器运行态：metric-tick "-24%"/"+19%" 零 NaN 通过，可见 NaN 脏词返回码 2 硬阻断（且不误伤 finance）
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ip-nan-gate-'));
+  try {
+    const pyBrowser = `
+import json, subprocess, sys
+from pathlib import Path
+
+tmp = Path(${JSON.stringify(tmp)})
+stills_py = str(Path(${JSON.stringify(SCRIPTS_DIR)}) / "stills_sheet.py")
+stage_html = str(Path(${JSON.stringify(SKILL_DIR)}) / "templates" / "keynote-stage.html")
+
+# A. metric-tick 传字符串 "-24%" / "+19%" + annotations 传 _resolvedLocalAt：0 告警通过
+good_plan = {
+    "aspect": "3:4", "skin": "warm-cream", "duration": 3.5,
+    "beats": [{
+        "id": "m1", "kind": "metric-tick", "start": 0.0, "end": 3.5, "transition": "none",
+        "titleLines": ["官方基准", "配额直降且finance正常"],
+        "metrics": [
+            {"value": "-24%", "label": "综合配额直降", "_resolvedLocalAt": 0.20},
+            {"value": "+19%", "label": "端到端交付提速", "_resolvedLocalAt": 0.90},
+        ],
+        "annotations": [{"type": "stamp", "_resolvedLocalAt": 0.35, "x": 80, "y": 14, "text": "实测"}],
+    }],
+}
+p_good = tmp / "good.json"
+p_good.write_text(json.dumps(good_plan, ensure_ascii=False), encoding="utf-8")
+r_good = subprocess.run([sys.executable, stills_py, stage_html, "--plan", str(p_good), "--out", str(tmp / "good.png")], capture_output=True, text=True)
+assert r_good.returncode == 0, f"good failed: {r_good.stdout}\\n{r_good.stderr}"
+
+# B. 画面包含独立脏词 NaN 时必须返回退出码 2 硬阻断
+bad_plan = {
+    "aspect": "3:4", "skin": "warm-cream", "duration": 3.0,
+    "beats": [{
+        "id": "bad1", "kind": "custom", "start": 0.0, "end": 3.0, "transition": "none",
+        "html": "<div style='width:900px;height:960px;display:flex;align-items:center;justify-content:center;font-size:80px;'>节省额度 NaN</div>",
+    }],
+}
+p_bad = tmp / "bad.json"
+p_bad.write_text(json.dumps(bad_plan, ensure_ascii=False), encoding="utf-8")
+r_bad = subprocess.run([sys.executable, stills_py, stage_html, "--plan", str(p_bad), "--out", str(tmp / "bad.png")], capture_output=True, text=True)
+assert r_bad.returncode == 2 and "异常渲染脏词 NaN" in (r_bad.stdout + r_bad.stderr), f"bad not blocked: {r_bad.returncode} {r_bad.stdout} {r_bad.stderr}"
+print("BROWSER_NAN_GATE_OK")
+`;
+    const out = execFileSync('python3', ['-B', '-c', pyBrowser], { encoding: 'utf8' });
+    assert.match(out, /BROWSER_NAN_GATE_OK/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

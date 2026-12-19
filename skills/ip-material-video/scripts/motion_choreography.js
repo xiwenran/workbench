@@ -677,13 +677,19 @@
   }
 
   /**
-   * 统一计算元素已流逝时间 dt：
-   *   - 有编译期 _resolvedLocalAt（词级卡点）：直接用 local - _resolvedLocalAt，彻底绕开 stageDelay 拖延
-   *   - 无 _resolvedLocalAt（默认错峰）：沿用 stageT - defaultStageAt，保留切页 65% 防抢跑保护
+   * 统一计算元素已流逝时间 dt（三分支）：
+   *   1. 有编译期 _resolvedLocalAt（词级卡点）：直接用 local - _resolvedLocalAt，彻底绕开 stageDelay 拖延
+   *   2. 有手写显式 at：走 stageT - at，保留切页 65% 防抢跑保护
+   *   3. 二者皆无（默认错峰）：沿用 stageT - defaultStageAt
    */
   function computeItemDt(item, local, stageT, defaultStageAt) {
-    if (item && typeof item === 'object' && item._resolvedLocalAt != null && Number.isFinite(Number(item._resolvedLocalAt))) {
-      return Number((Number(local || 0) - Number(item._resolvedLocalAt)).toFixed(4));
+    if (item && typeof item === 'object') {
+      if (item._resolvedLocalAt != null && Number.isFinite(Number(item._resolvedLocalAt))) {
+        return Number((Number(local || 0) - Number(item._resolvedLocalAt)).toFixed(4));
+      }
+      if (item.at != null && Number.isFinite(Number(item.at))) {
+        return Number((Number(stageT || 0) - Number(item.at)).toFixed(4));
+      }
     }
     return Number((Number(stageT || 0) - Number(defaultStageAt || 0)).toFixed(4));
   }

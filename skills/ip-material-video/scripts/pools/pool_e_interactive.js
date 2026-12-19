@@ -371,8 +371,10 @@
       outputs.forEach((out, i) => {
         const row = el.querySelector(`[data-role="tc-out-${i}"]`);
         if (!row) return;
-        const at = (out && typeof out === 'object' && out.at != null) ? Number(out.at) : (outBase + i * 0.18);
-        const p = clamp(spring(Math.max(0, stageT - at), 'snappy'), 0, 1);
+        const dt = (out && typeof out === 'object' && out._resolvedLocalAt != null && Number.isFinite(Number(out._resolvedLocalAt)))
+          ? (Number(ctx.local || 0) - Number(out._resolvedLocalAt))
+          : (stageT - ((out && typeof out === 'object' && out.at != null) ? Number(out.at) : (outBase + i * 0.18)));
+        const p = clamp(spring(Math.max(0, dt), 'snappy'), 0, 1);
         row.style.opacity = String(p.toFixed(3));
         row.style.transform = `translate3d(${lerp(22, 0, p).toFixed(1)}px, 0, 0)`;
       });
@@ -665,18 +667,20 @@
       });
       const shieldEl = el.querySelector('[data-role="ns-shield"]');
       if (shieldEl) {
-        const shAt = Number((beat.shield && beat.shield.at) || 0.96);
-        const p = spring(Math.max(0, stageT - shAt), 'bouncy');
+        const hasWordSh = beat.shield && beat.shield._resolvedLocalAt != null && Number.isFinite(Number(beat.shield._resolvedLocalAt));
+        const shAxis = hasWordSh ? Number(ctx.local || 0) : stageT;
+        const shAt = hasWordSh ? Number(beat.shield._resolvedLocalAt) : Number((beat.shield && beat.shield.at) || 0.96);
+        const p = spring(Math.max(0, shAxis - shAt), 'bouncy');
         shieldEl.style.opacity = String(clamp(p * 1.5, 0, 1).toFixed(3));
         shieldEl.style.transform = `translate3d(0, ${lerp(28, 0, clamp(p, 0, 1.1)).toFixed(1)}px, 0) scale(${lerp(0.92, 1.0, clamp(p, 0, 1.1)).toFixed(4)})`;
         const ring = shieldEl.querySelector('[data-role="ns-shield-ring"]');
         const chk = shieldEl.querySelector('[data-role="ns-shield-chk"]');
         if (ring) {
-          const u = EASE.cubicOut(invLerp(shAt + 0.06, shAt + 0.44, stageT));
+          const u = EASE.cubicOut(invLerp(shAt + 0.06, shAt + 0.44, shAxis));
           ring.setAttribute('stroke-dashoffset', String((140 * (1 - u)).toFixed(1)));
         }
         if (chk) {
-          const u = EASE.cubicOut(invLerp(shAt + 0.32, shAt + 0.60, stageT));
+          const u = EASE.cubicOut(invLerp(shAt + 0.32, shAt + 0.60, shAxis));
           chk.setAttribute('stroke-dashoffset', String((32 * (1 - u)).toFixed(1)));
         }
       }
@@ -809,8 +813,11 @@
         const track = el.querySelector(`[data-role="ps-track-${i}"]`);
         const knob = el.querySelector(`[data-role="ps-knob-${i}"]`);
         if (!track || !knob) return;
-        const flipAt = sw.at != null ? Number(sw.at) : (0.26 + i * 0.24);
-        const sp = clamp(spring(Math.max(0, stageT - flipAt), 'snappy'), 0, 1);
+        const hasWordFlip = sw && sw._resolvedLocalAt != null && Number.isFinite(Number(sw._resolvedLocalAt));
+        const flipDt = hasWordFlip
+          ? (Number(ctx.local || 0) - Number(sw._resolvedLocalAt))
+          : (stageT - (sw.at != null ? Number(sw.at) : (0.26 + i * 0.24)));
+        const sp = clamp(spring(Math.max(0, flipDt), 'snappy'), 0, 1);
         const fromPos = sw.defaultOn ? 1 : 0;
         const toPos = sw.targetOn === false ? 0 : 1;
         const pos = lerp(fromPos, toPos, sp);
@@ -819,8 +826,11 @@
       });
       const notifEl = el.querySelector('[data-role="ps-notif"]');
       if (notifEl) {
-        const nAt = Number((beat.notification && beat.notification.at) || 1.02);
-        const p = spring(Math.max(0, stageT - nAt), 'bouncy');
+        const hasWordNotif = beat.notification && beat.notification._resolvedLocalAt != null && Number.isFinite(Number(beat.notification._resolvedLocalAt));
+        const notifDt = hasWordNotif
+          ? (Number(ctx.local || 0) - Number(beat.notification._resolvedLocalAt))
+          : (stageT - Number((beat.notification && beat.notification.at) || 1.02));
+        const p = spring(Math.max(0, notifDt), 'bouncy');
         notifEl.style.opacity = String(clamp(p * 1.6, 0, 1).toFixed(3));
         notifEl.style.transform = `translate3d(0, ${lerp(28, 0, clamp(p, 0, 1.12)).toFixed(1)}px, 0) scale(${lerp(0.93, 1.0, clamp(p, 0, 1.12)).toFixed(4)})`;
       }

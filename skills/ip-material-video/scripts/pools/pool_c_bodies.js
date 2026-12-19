@@ -264,10 +264,18 @@
     update(ctx) {
       const { el, beat, local, stageT, beatDur, transDur, skin, accent } = ctx;
       const steps = Array.isArray(beat.steps) ? beat.steps.slice(0, 3) : [];
-      const hasAt = steps.some(s => s && s.at != null);
+      const resolveStepAt = s => (
+        s && s._resolvedLocalAt != null && Number.isFinite(Number(s._resolvedLocalAt))
+          ? Number(s._resolvedLocalAt)
+          : (s && s.at != null && Number.isFinite(Number(s.at)) ? Number(s.at) : null)
+      );
+      const hasAt = steps.some(s => resolveStepAt(s) != null);
       let activeIdx = 0;
       if (hasAt) {
-        steps.forEach((s, i) => { if (s && s.at != null && local >= Number(s.at)) activeIdx = i; });
+        steps.forEach((s, i) => {
+          const tr = resolveStepAt(s);
+          if (tr != null && local >= tr) activeIdx = i;
+        });
       } else if (steps.length) {
         const usable = Math.max(0.6, beatDur - transDur * 0.65);
         activeIdx = Math.min(steps.length - 1, Math.floor((stageT / usable) * steps.length));
@@ -455,10 +463,18 @@
       const { el, beat, local, stageT, beatDur, transDur, helpers } = ctx;
       const { clamp, lerp, spring } = helpers;
       const cards = Array.isArray(beat.cards) ? beat.cards.slice(0, 3) : [];
-      const hasAt = cards.some(c => c && c.at != null);
+      const resolveCardAt = c => (
+        c && c._resolvedLocalAt != null && Number.isFinite(Number(c._resolvedLocalAt))
+          ? Number(c._resolvedLocalAt)
+          : (c && c.at != null && Number.isFinite(Number(c.at)) ? Number(c.at) : null)
+      );
+      const hasAt = cards.some(c => resolveCardAt(c) != null);
       let activeIdx = 0;
       if (hasAt) {
-        cards.forEach((c, i) => { if (c && c.at != null && local >= Number(c.at)) activeIdx = i; });
+        cards.forEach((c, i) => {
+          const tr = resolveCardAt(c);
+          if (tr != null && local >= tr) activeIdx = i;
+        });
       } else if (cards.length) {
         activeIdx = Math.min(cards.length - 1, Math.floor((stageT / Math.max(0.6, beatDur - transDur * 0.65)) * cards.length));
       }

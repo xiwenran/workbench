@@ -144,6 +144,17 @@ BUILTIN_KINDS = {
 }
 VALID_SUBTITLE_STYLES = {"classic", "soft"}
 VALID_CARD_ELEVATIONS = {"default", "paper"}
+# 仅单主句纯大字章节/停顿拍允许省略同句底部字幕（不含多条带 band-contrast 与任何图文/录屏/列表内容拍）
+FULLSCREEN_HEADLINE_KINDS = {
+    "keynote-pause",
+    "chapter-num-left",
+    "keyword-zoom",
+    "divider-verdict",
+    "question-flip",
+    "contrast-beat",
+}
+SUBTITLE_OVERLAP_THRESHOLD = 0.65
+MAX_HIDE_SUB_RATIO = 0.20
 
 FORBIDDEN_CTA_PATTERNS = (
     "评论区说说",
@@ -170,9 +181,11 @@ def norm(text: str) -> str:
 
 
 def overlap_ratio(sub: str, texts: list[str]) -> float:
+    """连续双字词块（2-gram）/完整子串重合度：防单字散落误杀长 subline，同时零除零安全。"""
     ns = norm(sub)
     if not ns:
         return 0.0
+    sub_bgs = [ns[i : i + 2] for i in range(len(ns) - 1)] if len(ns) >= 4 else None
     best = 0.0
     for item in texts:
         nt = norm(item)
@@ -180,16 +193,22 @@ def overlap_ratio(sub: str, texts: list[str]) -> float:
             continue
         if ns in nt:
             return 1.0
-        common = sum(1 for ch in ns if ch in nt)
-        best = max(best, common / len(ns))
+        if sub_bgs is None:
+            continue
+        if len(nt) < 2:
+            continue
+        nt_bgs = {nt[i : i + 2] for i in range(len(nt) - 1)}
+        hits = sum(1 for bg in sub_bgs if bg in nt_bgs)
+        best = max(best, hits / len(sub_bgs))
     return best
 
 
 def collect_beat_texts(beat: dict) -> list[str]:
     fields = [
         "title", "prefix", "beforeWord", "afterWord", "subline", "desc",
-        "resultLeft", "lead", "kicker", "calloutLabel",
+        "resultLeft", "lead", "kicker", "calloutLabel", "callout",
         "footerText", "takeaway", "sheetTitle", "command", "actionText",
+        "topText", "bottomText", "keyword", "question", "answer",
     ]
     out = [str(beat[f]) for f in fields if beat.get(f)]
     if isinstance(beat.get("titleLines"), list):
@@ -200,20 +219,34 @@ def collect_beat_texts(beat: dict) -> list[str]:
             for k in ("title", "desc", "label", "quote", "text", "result", "body", "errorTitle", "errorDesc", "realTitle", "verdict"):
                 if block.get(k):
                     out.append(str(block[k]))
+    for band in beat.get("bands") or []:
+        if isinstance(band, dict):
+            for k in ("text", "sub"):
+                if band.get(k):
+                    out.append(str(band[k]))
+    for card in beat.get("cards") or []:
+        if isinstance(card, dict):
+            for k in ("title", "desc"):
+                if card.get(k):
+                    out.append(str(card[k]))
     for sw in beat.get("switches") or []:
         if isinstance(sw, dict) and sw.get("label"):
             out.append(str(sw["label"]))
     for step in beat.get("steps") or []:
-        if isinstance(step, dict) and step.get("title"):
-            out.append(str(step["title"]))
+        if isinstance(step, dict):
+            for k in ("title", "desc"):
+                if step.get(k):
+                    out.append(str(step[k]))
     for pt in beat.get("points") or []:
         if isinstance(pt, dict):
             for k in ("label", "title", "text", "desc"):
                 if pt.get(k):
                     out.append(str(pt[k]))
     for it in beat.get("items") or []:
-        if isinstance(it, dict) and it.get("title"):
-            out.append(str(it["title"]))
+        if isinstance(it, dict):
+            for k in ("title", "desc"):
+                if it.get(k):
+                    out.append(str(it[k]))
     for m in beat.get("metrics") or []:
         if isinstance(m, dict) and m.get("label"):
             out.append(str(m["label"]))
@@ -564,6 +597,13 @@ def main() -> int:
                                 f"[{bid}] video-clip 截取终点 clipOut={c_out:.2f}s 超过原片 '{vp.name}' 总时长 {vdur:.2f}s"
                             )
 
+            def _entry_raw_at(entry: dict):
+                return entry.get("_resolvedLocalAt") if entry.get("_resolvedLocalAt") is not None else entry.get("at")
+
+            def _entry_has_tw(entry: dict) -> bool:
+                tw = entry.get("triggerWord")
+                return isinstance(tw, str) and bool(norm(tw))
+
             if kind == "crop-callout" and b.get("focusSteps") is not None:
                 fsteps = b.get("focusSteps")
                 if not isinstance(fsteps, list) or not fsteps:
@@ -571,19 +611,24 @@ def main() -> int:
                 else:
                     prev_at = -1.0
                     for fsi, fs in enumerate(fsteps):
-                        if not isinstance(fs, dict) or "at" not in fs:
-                            errors.append(f"[{bid}] focusSteps[{fsi}] 缺少数值字段 at")
+                        if not isinstance(fs, dict):
+                            errors.append(f"[{bid}] focusSteps[{fsi}] 必须为对象")
                             continue
-                        try:
-                            fs_at = float(fs["at"])
-                        except (TypeError, ValueError):
-                            errors.append(f"[{bid}] focusSteps[{fsi}].at 非法：{fs['at']}")
-                            continue
-                        if fs_at < 0 or fs_at >= dur:
-                            errors.append(f"[{bid}] focusSteps[{fsi}].at={fs_at:.2f}s 超出镜内时长 [0, {dur:.2f}s)")
-                        if fs_at < prev_at:
-                            errors.append(f"[{bid}] focusSteps[{fsi}].at={fs_at:.2f}s 未按升序排列")
-                        prev_at = fs_at
+                        raw_at = _entry_raw_at(fs)
+                        if raw_at is None:
+                            if not _entry_has_tw(fs):
+                                errors.append(f"[{bid}] focusSteps[{fsi}] 缺少数值字段 at（或非空 triggerWord）")
+                        else:
+                            try:
+                                fs_at = float(raw_at)
+                            except (TypeError, ValueError):
+                                errors.append(f"[{bid}] focusSteps[{fsi}].at 非法：{raw_at}")
+                                continue
+                            if fs_at < 0 or fs_at >= dur:
+                                errors.append(f"[{bid}] focusSteps[{fsi}].at={fs_at:.2f}s 超出镜内时长 [0, {dur:.2f}s)")
+                            if fs_at < prev_at:
+                                errors.append(f"[{bid}] focusSteps[{fsi}].at={fs_at:.2f}s 未按升序排列")
+                            prev_at = fs_at
                         if not _valid_rect(fs.get("focusRect") or b.get("focusRect")):
                             errors.append(f"[{bid}] focusSteps[{fsi}] 缺少有效 focusRect（须含正数 w/h）")
 
@@ -612,34 +657,50 @@ def main() -> int:
             if kind in at_field_by_kind:
                 entries = b.get(at_field_by_kind[kind]) or []
                 explicit_ats: list[float] = []
+                pending_tws: list[str] = []
                 for ei, entry in enumerate(entries):
-                    if isinstance(entry, dict) and entry.get("at") is not None:
+                    if not isinstance(entry, dict):
+                        continue
+                    raw_at = _entry_raw_at(entry)
+                    if raw_at is not None:
                         try:
-                            ev_at = float(entry["at"])
+                            ev_at = float(raw_at)
                         except (TypeError, ValueError):
-                            errors.append(f"[{bid}] {at_field_by_kind[kind]}[{ei}].at 非法：{entry['at']}")
+                            errors.append(f"[{bid}] {at_field_by_kind[kind]}[{ei}].at 非法：{raw_at}")
                             continue
                         if ev_at < 0 or ev_at >= dur:
                             errors.append(f"[{bid}] {at_field_by_kind[kind]}[{ei}].at={ev_at:.2f}s 超出镜内时长 [0, {dur:.2f}s)")
                         explicit_ats.append(ev_at)
+                    elif _entry_has_tw(entry):
+                        pending_tws.append(norm(str(entry["triggerWord"])))
                 if dur > args.max_static_sec:
-                    if len(explicit_ats) < 2 or (max(explicit_ats) - min(explicit_ats)) < 1.2:
+                    has_compiled_span = len(explicit_ats) >= 2 and (max(explicit_ats) - min(explicit_ats)) >= 1.2
+                    has_authoring_tw = len(pending_tws) >= 1 and (len(explicit_ats) + len(set(pending_tws))) >= 2
+                    if not (has_compiled_span or has_authoring_tw):
                         errors.append(
-                            f"[{bid}] {kind} 时长 {dur:.2f}s > {args.max_static_sec}s 且缺少逐条时间卡点（须为至少 2 条 {at_field_by_kind[kind]} 填 at 秒数且跨度 >= 1.2s）"
+                            f"[{bid}] {kind} 时长 {dur:.2f}s > {args.max_static_sec}s 且缺少逐条时间卡点（须为至少 2 条 {at_field_by_kind[kind]} 填 at 秒数且跨度 >= 1.2s，或配独立 triggerWord）"
                         )
             elif kind == "crop-callout":
                 if dur > args.max_static_sec:
                     fsteps = b.get("focusSteps") or []
                     valid_ats = []
+                    pending_tws = []
                     for fs in fsteps if isinstance(fsteps, list) else []:
-                        if isinstance(fs, dict) and fs.get("at") is not None:
+                        if not isinstance(fs, dict):
+                            continue
+                        raw_at = _entry_raw_at(fs)
+                        if raw_at is not None:
                             try:
-                                valid_ats.append(float(fs["at"]))
+                                valid_ats.append(float(raw_at))
                             except (TypeError, ValueError):
                                 pass
-                    if len(valid_ats) < 2 or (max(valid_ats) - min(valid_ats)) < 1.2:
+                        elif _entry_has_tw(fs):
+                            pending_tws.append(norm(str(fs["triggerWord"])))
+                    has_compiled_span = len(valid_ats) >= 2 and (max(valid_ats) - min(valid_ats)) >= 1.2
+                    has_authoring_tw = len(pending_tws) >= 1 and (len(valid_ats) + len(set(pending_tws))) >= 2
+                    if not (has_compiled_span or has_authoring_tw):
                         errors.append(
-                            f"[{bid}] crop-callout 时长 {dur:.2f}s > {args.max_static_sec}s 且无多焦区接力（须配 >= 2 段 focusSteps 且跨度 >= 1.2s，避免久停死镜）"
+                            f"[{bid}] crop-callout 时长 {dur:.2f}s > {args.max_static_sec}s 且无多焦区接力（须配 >= 2 段 focusSteps 且跨度 >= 1.2s，或配独立 triggerWord）"
                         )
             elif kind == "video-clip":
                 pass
@@ -649,12 +710,22 @@ def main() -> int:
                         f"[{bid}] 交互/微推拍 '{kind}' 时长 {dur:.2f}s > 6.5s，请拆镜保持画面节奏"
                     )
             elif kind != "custom" and kind not in pause_kinds and dur > args.max_static_sec:
-                anno_ats = [
-                    float(a.get("at"))
-                    for a in (b.get("annotations") or [])
-                    if isinstance(a, dict) and a.get("at") is not None
-                ]
-                has_anno_prog = len(anno_ats) >= 2 and (max(anno_ats) - min(anno_ats)) >= 1.2 and dur <= 6.5
+                anno_ats: list[float] = []
+                anno_tws: list[str] = []
+                for a in (b.get("annotations") or []):
+                    if not isinstance(a, dict):
+                        continue
+                    raw_at = _entry_raw_at(a)
+                    if raw_at is not None:
+                        try:
+                            anno_ats.append(float(raw_at))
+                        except (TypeError, ValueError):
+                            pass
+                    elif _entry_has_tw(a):
+                        anno_tws.append(norm(str(a["triggerWord"])))
+                has_anno_span = len(anno_ats) >= 2 and (max(anno_ats) - min(anno_ats)) >= 1.2
+                has_anno_tw = len(anno_tws) >= 1 and (len(anno_ats) + len(set(anno_tws))) >= 2
+                has_anno_prog = (has_anno_span or has_anno_tw) and dur <= 6.5
                 if not has_anno_prog:
                     errors.append(
                         f"[{bid}] 静态/单阶段拍型 '{kind}' 时长 {dur:.2f}s > {args.max_static_sec}s 无多段推进，请拆镜至 <= {args.max_static_sec}s 或加 >=2 段 annotations / 改用交互拍"
@@ -961,24 +1032,45 @@ def main() -> int:
                 if pat in tail_text:
                     errors.append(f"[{bid}] 尾镜包含被禁用的 AI 互动套路 '{pat}'，请干脆收束")
 
-    # 字幕查重（无旁白/空字幕模式自动跳过）
+    # 字幕查重与全片隐藏比例红线（无旁白/空字幕模式自动跳过）
     subtitles = data.get("subtitles") or []
     for si, sub in enumerate(subtitles):
-        if sub.get("hide_sub"):
+        if not isinstance(sub, dict):
             continue
         mid = (float(sub.get("start", 0)) + float(sub.get("end", 0))) / 2.0
         owner = next((b for b in beats if float(b["start"]) <= mid <= float(b["end"])), None)
+        if sub.get("hide_sub"):
+            continue
         if not owner:
             continue
+        owner_kind = str(owner.get("kind") or "")
         ratio = overlap_ratio(sub.get("text", ""), collect_beat_texts(owner))
-        if ratio >= 0.60:
-            if args.fix:
-                sub["hide_sub"] = True
-                fixed += 1
+        if ratio >= SUBTITLE_OVERLAP_THRESHOLD:
+            if owner_kind in FULLSCREEN_HEADLINE_KINDS:
+                if args.fix:
+                    sub["hide_sub"] = True
+                    fixed += 1
+                else:
+                    errors.append(
+                        f"字幕 #{si+1} '{sub.get('text')}' 与纯大字拍 [{owner.get('id')}] ({owner_kind}) 重合度 {ratio:.0%} >= {SUBTITLE_OVERLAP_THRESHOLD:.0%}，"
+                        f"应设 hide_sub: true（纯大字拍可加 --fix 自动修）"
+                    )
             else:
                 errors.append(
-                    f"字幕 #{si+1} '{sub.get('text')}' 与画面 [{owner.get('id')}] 重合度 {ratio:.0%} >= 60%，应设 hide_sub: true（可加 --fix 自动修）"
+                    f"字幕 #{si+1} '{sub.get('text')}' 与内容拍 [{owner.get('id')}] ({owner_kind}) 画面文案连续词块重合度 {ratio:.0%} >= {SUBTITLE_OVERLAP_THRESHOLD:.0%}："
+                    f"请将画面标题/subline/卡片文案提炼为互补短锚点（禁止隐藏正片内容拍字幕逃避查重）"
                 )
+
+    if subtitles:
+        total_subs = len(subtitles)
+        hidden_subs = sum(1 for s in subtitles if isinstance(s, dict) and s.get("hide_sub"))
+        max_hidden_allowed = 1 if total_subs < 5 else math.floor(total_subs * MAX_HIDE_SUB_RATIO)
+        if hidden_subs > max_hidden_allowed:
+            errors.append(
+                f"全片 {total_subs} 条字幕中有 {hidden_subs} 条 ({hidden_subs / total_subs:.0%}) 被设为 hide_sub: true"
+                f"（超过 {MAX_HIDE_SUB_RATIO:.0%} 硬上限，最多允许 {max_hidden_allowed} 条），会导致成片字幕断档闪烁；"
+                f"请恢复正片内容拍字幕并将画面文案提炼为互补短词"
+            )
 
     # 音效派生与共用硬门禁（与 build_video 混音前共用同一 validate_sfx_events）
     sfx_receipt_str = "音效：未派生"
@@ -1003,9 +1095,10 @@ def main() -> int:
         ev_cnt = len(derived_sfx.get("events") or [])
         sfx_receipt_str = f"音效：{prof_id}({ev_cnt}条)"
 
-    if fixed > 0:
+    # 写盘前严判 errors：有任意违规或隐藏占比超标时坚决不写脏原 plan.json
+    if fixed > 0 and not errors:
         plan_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(f"已自动为 {fixed} 条高重合字幕补充 hide_sub: true")
+        print(f"已自动为 {fixed} 条纯大字拍高重合字幕补充 hide_sub: true")
 
     for w in warnings:
         print(f"⚠ {w}")
