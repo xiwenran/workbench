@@ -203,16 +203,60 @@ pub(crate) fn compose(
         )
     });
 
-    // Keep the mask small when a template places the screen in a small region.
-    let padding = 8u32;
-    let mask_width = max_x - min_x + padding * 2;
-    let mask_height = max_y - min_y + padding * 2;
     let inside = |x: f64, y: f64| {
         points
             .iter()
             .zip(points.iter().cycle().skip(1))
             .all(|(a, b)| cross(*a, *b, [x, y]) >= 0.0)
     };
+    if let Some(realism) = &realism {
+        for y in min_y..max_y {
+            let fy = f64::from(y);
+            for x in min_x..max_x {
+                let fx = f64::from(x);
+                let c0 = inside(fx, fy);
+                let c1 = inside(fx + 1.0, fy);
+                let c2 = inside(fx + 1.0, fy + 1.0);
+                let c3 = inside(fx, fy + 1.0);
+                let hits = if c0 && c1 && c2 && c3 {
+                    16u8
+                } else {
+                    let mut count = 0u8;
+                    for sub_y in 0..4 {
+                        let py = fy + (f64::from(sub_y) + 0.5) * 0.25;
+                        for sub_x in 0..4 {
+                            let px = fx + (f64::from(sub_x) + 0.5) * 0.25;
+                            if inside(px, py) {
+                                count += 1;
+                            }
+                        }
+                    }
+                    count
+                };
+                if hits == 0 {
+                    continue;
+                }
+                let opacity = f32::from(hits) / 16.0;
+                let [raw_sx, raw_sy] = transform_point(transform, fx + 0.5, fy + 0.5);
+                let sx = raw_sx.clamp(0.0, f64::from(source.width()) - 1e-4);
+                let sy = raw_sy.clamp(0.0, f64::from(source.height()) - 1e-4);
+                let sample = realism.transform_pixel(x, y, sample_bilinear(&source, sx, sy));
+                let pixel = result.get_pixel_mut(x, y);
+                for channel in 0..3 {
+                    pixel[channel] = (f32::from(pixel[channel]) * (1.0 - opacity)
+                        + sample[channel] * opacity)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+        return Ok(result);
+    }
+
+    // Keep the mask small when a template places the screen in a small region.
+    let padding = 8u32;
+    let mask_width = max_x - min_x + padding * 2;
+    let mask_height = max_y - min_y + padding * 2;
     let hard = GrayImage::from_fn(mask_width, mask_height, |x, y| {
         let x = f64::from(x) + f64::from(min_x) - f64::from(padding);
         let y = f64::from(y) + f64::from(min_y) - f64::from(padding);
@@ -248,9 +292,6 @@ pub(crate) fn compose(
                     (f32::from(pixel[channel]) * (1.0 - opacity) + sample[channel] * opacity) as u8;
             }
         }
-    }
-    if let Some(realism) = realism {
-        realism.apply(&mut result);
     }
     Ok(result)
 }

@@ -1,27 +1,11 @@
-use super::{cross, Point, Quad};
-use image::{imageops, GrayImage, Luma, Rgb, RgbImage};
-
-const TILE: u32 = 512;
+use super::{perspective, transform_point, Point, Quad};
+use image::{Rgb, RgbImage};
 
 pub(super) struct Realism {
-    bounds: [u32; 4],
-    box_origin: (u32, u32),
-    mask: GrayImage,
-    light: Light,
-    strength: f64,
-}
-
-enum Light {
-    Textured {
-        low: RgbImage,
-        reference: [f64; 3],
-    },
-    Ring {
-        x: f64,
-        y: f64,
-        cast: [f64; 3],
-        ambient: f64,
-    },
+    origin: (u32, u32),
+    width: u32,
+    height: u32,
+    gain_bias: Vec<([f32; 3], [f32; 3])>,
 }
 
 impl Realism {
@@ -32,145 +16,185 @@ impl Realism {
         strength: u8,
     ) -> Self {
         let [left, top, right, bottom] = bounds;
-        let (width, height) = (right - left, bottom - top);
-        let (x0, y0) = (left.saturating_sub(8), top.saturating_sub(8));
-        let (x1, y1) = (
-            (right + 8).min(background.width()),
-            (bottom + 8).min(background.height()),
-        );
-        let mask = GrayImage::from_fn(x1 - x0, y1 - y0, |x, y| {
-            Luma([
-                if contains(&points, [(x + x0).into(), (y + y0).into()], 0.0) {
-                    255
-                } else {
-                    0
-                },
-            ])
+        let width = right.saturating_sub(left).max(1);
+        let height = bottom.saturating_sub(top).max(1);
+        let k = f64::from(strength.min(100)) / 100.0;
+
+        let uv_matrix =
+            perspective(points, 1000, 1000).unwrap_or([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+        let top_w = hypot_pt(points[0], points[1]);
+        let bot_w = hypot_pt(points[3], points[2]);
+        let left_h = hypot_pt(points[0], points[3]);
+        let right_h = hypot_pt(points[1], points[2]);
+        let screen_w = ((top_w + bot_w) * 0.5).max(16.0);
+        let screen_h = ((left_h + right_h) * 0.5).max(16.0);
+        let bezel_scale = (screen_w / 1240.0).clamp(0.35, 3.2);
+
+        // Adaptive ~3.9px pitch so 1440/1920/2560/3840 outputs share natural LCD fabric grain
+        let freq_grid_u = (screen_w / 3.9).clamp(24.0, 480.0) + 0.37;
+        let freq_grid_v = (screen_h / 3.9).clamp(16.0, 280.0) + 0.31;
+
+        let center = points.iter().fold([0.0; 2], |[cx, cy], p| {
+            [cx + p[0] * 0.25, cy + p[1] * 0.25]
         });
-        let mask = imageops::blur(&mask, 3.0);
-        let inner_margin = f64::from(((width.min(height) / 50) | 1).max(3) / 2);
+        let edges: [([f64; 2], [f64; 2]); 4] = core::array::from_fn(|i| {
+            let a = points[i];
+            let b = points[(i + 1) % 4];
+            let dx = b[0] - a[0];
+            let dy = b[1] - a[1];
+            let len = dx.hypot(dy).max(1e-6);
+            let mut nx = -dy / len;
+            let mut ny = dx / len;
+            if (center[0] - a[0]) * nx + (center[1] - a[1]) * ny < 0.0 {
+                nx = -nx;
+                ny = -ny;
+            }
+            (a, [nx, ny])
+        });
+
+        let edge_distances = |px: f64, py: f64| -> (f64, f64) {
+            let d0 = (px - edges[0].0[0]) * edges[0].1[0] + (py - edges[0].0[1]) * edges[0].1[1];
+            let d1 = (px - edges[1].0[0]) * edges[1].1[0] + (py - edges[1].0[1]) * edges[1].1[1];
+            let d2 = (px - edges[2].0[0]) * edges[2].1[0] + (py - edges[2].0[1]) * edges[2].1[1];
+            let d3 = (px - edges[3].0[0]) * edges[3].1[0] + (py - edges[3].0[1]) * edges[3].1[1];
+            (d0, d1.min(d2).min(d3))
+        };
+
+        // Sample inner non-greenscreen surface for smooth ambient reflection extraction
+        let core_inset = (4.0 * bezel_scale).max(2.0);
         let mut inner = Samples::default();
         for y in top..bottom {
             for x in left..right {
-                if contains(&points, [x.into(), y.into()], inner_margin) {
+                let (dt, do_) = edge_distances(f64::from(x) + 0.5, f64::from(y) + 0.5);
+                if dt.min(do_) > core_inset {
                     inner.add(background[(x, y)]);
                 }
             }
         }
-        let light = if inner.count > 1000
-            && inner.green as f64 <= inner.count as f64 * 0.6
-            && inner.variance() >= 36.0
-        {
-            let reference = inner.mean().map(|channel| channel.max(8.0));
-            let mut filled = RgbImage::from_fn(x1 - x0, y1 - y0, |x, y| {
-                if contains(&points, [(x + x0).into(), (y + y0).into()], inner_margin) {
-                    background[(x + x0, y + y0)]
-                } else {
-                    Rgb(reference.map(|channel| channel as u8))
-                }
-            });
-            // Pad with the same reference color as the original full-frame low-pass filter.
-            let sigma = f64::from(width.max(height)) * 0.08;
-            let radius = (sigma.ceil() as u32).max(1);
-            for _ in 0..3 {
-                filled = box_pass(&filled, radius, Rgb(reference.map(|x| x as u8)));
-            }
-            Light::Textured {
-                low: filled,
-                reference,
-            }
-        } else {
-            ring_light(background, points, bounds, &mask, (x0, y0))
-        };
-        Self {
-            bounds,
-            box_origin: (x0, y0),
-            mask,
-            light,
-            strength: f64::from(strength) / 100.0,
-        }
-    }
 
-    pub(super) fn apply(self, image: &mut RgbImage) {
-        let (x0, y0) = self.box_origin;
-        let [left, top, right, bottom] = self.bounds;
-        let k = self.strength;
-        let exposure = 1.0 - 0.06 * k;
-        let black = 22.0 * k;
-        let range = (255.0 - 45.0 * k) / 255.0;
-        let transform = |x: u32, y: u32, pixel: Rgb<u8>| -> [f64; 3] {
-            let m = f64::from(self.mask[(x, y)][0]) / 255.0;
-            let light = match &self.light {
-                Light::Textured { low, reference } => core::array::from_fn(|channel| {
-                    1.0 + ((f64::from(low[(x, y)][channel]) / reference[channel]).clamp(0.65, 1.35)
-                        - 1.0)
-                        * k
-                }),
-                Light::Ring {
-                    x: gx,
-                    y: gy,
-                    cast,
-                    ambient,
-                } => {
-                    let u = (f64::from(x + x0) - f64::from(left)) / f64::from(right - left) - 0.5;
-                    let v = (f64::from(y + y0) - f64::from(top)) / f64::from(bottom - top) - 0.5;
-                    let radial = (4.0 * (u * u + v * v)).clamp(0.0, 1.0);
-                    let plane = (1.0 + (gx * u + gy * v) * 0.2 * k)
-                        * (1.0 + (ambient - 1.0) * k)
-                        * (1.0 - 0.24 * k * radial);
-                    cast.map(|ratio| plane * (1.0 + (ratio - 1.0).clamp(-0.035, 0.035) * k))
+        let extracted_low = if inner.count >= 64
+            && (inner.green as f64) <= (inner.count as f64) * 0.6
+        {
+            let mean = inner.mean().map(|c| c.max(8.0));
+            let mean_rgb = Rgb(mean.map(|c| c.round().clamp(0.0, 255.0) as u8));
+            let mut filled = RgbImage::from_fn(width, height, |lx, ly| {
+                let gx = lx + left;
+                let gy = ly + top;
+                let (dt, do_) = edge_distances(f64::from(gx) + 0.5, f64::from(gy) + 0.5);
+                if dt.min(do_) > core_inset {
+                    background[(gx, gy)]
+                } else {
+                    mean_rgb
                 }
-            };
-            core::array::from_fn(|channel| {
-                black
-                    + f64::from(pixel[channel])
-                        * (1.0 + (light[channel] - 1.0) * m)
-                        * exposure
-                        * range
-            })
-        };
-        let blurred = if 0.9 * k > 0.05 {
-            let out = RgbImage::from_fn(self.mask.width(), self.mask.height(), |x, y| {
-                Rgb(transform(x, y, image[(x + x0, y + y0)]).map(|v| v.clamp(0.0, 255.0) as u8))
             });
-            Some(imageops::blur(&out, (0.9 * k) as f32))
+            let radius = ((width.max(height) as f64 * 0.045).ceil() as u32).max(2);
+            for _ in 0..2 {
+                filled = box_pass(&filled, radius, mean_rgb);
+            }
+            Some((filled, mean))
         } else {
             None
         };
-        let noise = noise_tile();
-        for y in 0..self.mask.height() {
-            for x in 0..self.mask.width() {
-                let m = f64::from(self.mask[(x, y)][0]) / 255.0;
-                if m == 0.0 {
-                    continue;
-                }
-                let adjusted = match &blurred {
-                    Some(out) => out[(x, y)].0.map(f64::from),
-                    None => transform(x, y, image[(x + x0, y + y0)]),
+
+        // Layer 1 pure-attenuation white balance W_c in (0, 1]
+        let wb = [1.0, 1.0 - 0.010 * k, 1.0 - 0.024 * k];
+        let phases = [0.0_f64, 1.55, 3.10];
+        let moire_amp = [0.056 * k, 0.036 * k, 0.058 * k];
+        let grid_amp = 0.068 * k;
+
+        let mut gain_bias = Vec::with_capacity((width * height) as usize);
+        for ly in 0..height {
+            let gy = ly + top;
+            let py = f64::from(gy) + 0.5;
+            for lx in 0..width {
+                let gx = lx + left;
+                let px = f64::from(gx) + 0.5;
+                let [u_raw, v_raw] = transform_point(uv_matrix, px, py);
+                let u = (u_raw / 1000.0).clamp(0.0, 1.0);
+                let v = (v_raw / 1000.0).clamp(0.0, 1.0);
+
+                // Layer 1: Emissive corner backlight uniformity (mild 3.5%, replaces old 24% dark ring)
+                let r2 = (4.0 * ((u - 0.5).powi(2) + (v - 0.5).powi(2))).clamp(0.0, 1.2);
+                let g_vig = 1.0 - 0.035 * k * r2;
+
+                // Layer 2: Glass diffuse reflection R_c -> Bias (with deterministic micro sensor grain)
+                let diag = u * 0.72 + v * 0.88 - 0.50;
+                let base_refl = 0.016 + 0.034 * (-diag * diag / 0.17).exp();
+                let hash =
+                    ((gx.wrapping_mul(73_856_093)) ^ (gy.wrapping_mul(19_349_663))) & 0xFF;
+                let grain = (f64::from(hash) / 255.0) * (0.007 * k);
+                let refl_rgb: [f64; 3] = match &extracted_low {
+                    Some((low, mean)) => {
+                        let p = low[(lx, ly)].0;
+                        core::array::from_fn(|c| {
+                            let rel = (f64::from(p[c]) / mean[c] - 1.0).clamp(-0.08, 0.14);
+                            ((base_refl + rel * 0.40) * k + grain).clamp(0.0, 0.11)
+                        })
+                    }
+                    None => [((base_refl * k) + grain).clamp(0.0, 0.11); 3],
                 };
-                let amplitude = 7.0 * k * (1.0 - (luma(adjusted) / 255.0).clamp(0.0, 1.0) * 0.6);
-                let noise = noise[((y % TILE) * TILE + x % TILE) as usize];
-                let pixel = &mut image[(x + x0, y + y0)];
-                for channel in 0..3 {
-                    pixel[channel] = (f64::from(pixel[channel]) * (1.0 - m)
-                        + (adjusted[channel] + f64::from(noise[channel]) * amplitude) * m)
-                        .clamp(0.0, 255.0) as u8;
-                }
+
+                // Layer 3: Strong-capture curved chromatic moire + subpixel LCD fabric matrix
+                let grid_u = (std::f64::consts::PI * u * freq_grid_u).sin().powi(2);
+                let grid_v = (std::f64::consts::PI * v * freq_grid_v).sin().powi(2);
+                let m_grid = 0.58 * grid_u + 0.42 * grid_v;
+
+                let du = u - 0.44;
+                let dv = v - 0.46;
+                let rho2 = du * du + 0.72 * dv * dv;
+                let phi1 = std::f64::consts::TAU
+                    * (6.2 * u + 2.7 * v + 5.4 * rho2 + 1.8 * du * dv);
+                let phi2 = std::f64::consts::TAU
+                    * (-0.38 * 6.2 * u
+                        + 1.45 * 2.7 * v
+                        + 0.75 * 5.4 * (du * du - 0.5 * dv * dv));
+                let env =
+                    0.45 + 0.55 * (-((u - 0.56).powi(2) + (v - 0.48).powi(2)) / 0.32).exp();
+
+                // Layer 4: Physical recessed black-bezel inner shadow
+                let (d_top, d_other) = edge_distances(px, py);
+                let top_shade =
+                    0.16 * k * (-d_top.clamp(0.0, 30.0 * bezel_scale) / (2.4 * bezel_scale)).exp();
+                let side_shade = 0.095
+                    * k
+                    * (-d_other.clamp(0.0, 30.0 * bezel_scale) / (2.0 * bezel_scale)).exp();
+                let g_bezel = (1.0 - top_shade.max(side_shade)).clamp(0.72, 1.0);
+
+                let gain: [f32; 3] = core::array::from_fn(|c| {
+                    let w1 = 0.5 + 0.5 * (phi1 + phases[c]).cos();
+                    let w2 = 0.5 + 0.5 * (phi2 - 0.65 * phases[c]).cos();
+                    let m_moire = env * (0.68 * w1 + 0.32 * w2);
+                    let g_lcd = (1.0 - grid_amp * m_grid - moire_amp[c] * m_moire).clamp(0.72, 1.0);
+                    let g_all = (wb[c] * g_vig * g_lcd * g_bezel).clamp(0.0, 1.0);
+                    (g_all * (1.0 - refl_rgb[c])) as f32
+                });
+                let bias: [f32; 3] = core::array::from_fn(|c| (255.0 * refl_rgb[c]) as f32);
+                gain_bias.push((gain, bias));
             }
         }
+
+        Self {
+            origin: (left, top),
+            width,
+            height,
+            gain_bias,
+        }
+    }
+
+    #[inline]
+    pub(super) fn transform_pixel(&self, x: u32, y: u32, sample: [f32; 3]) -> [f32; 3] {
+        let lx = x.saturating_sub(self.origin.0);
+        let ly = y.saturating_sub(self.origin.1);
+        if lx >= self.width || ly >= self.height {
+            return sample;
+        }
+        let (gain, bias) = self.gain_bias[(ly * self.width + lx) as usize];
+        core::array::from_fn(|c| (sample[c] * gain[c] + bias[c]).clamp(0.0, 255.0))
     }
 }
 
-fn contains(points: &Quad, position: Point, margin: f64) -> bool {
-    (0..4).all(|index| {
-        let a = points[index];
-        let b = points[(index + 1) % 4];
-        cross(a, b, position) >= margin * ((a[0] - b[0]).abs() + (a[1] - b[1]).abs())
-    })
-}
-
-fn luma([r, g, b]: [f64; 3]) -> f64 {
-    0.299 * r + 0.587 * g + 0.114 * b
+fn hypot_pt(a: Point, b: Point) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
 #[derive(Default)]
@@ -178,8 +202,6 @@ struct Samples {
     count: u64,
     green: u64,
     rgb: [f64; 3],
-    luminance: f64,
-    square: f64,
 }
 
 impl Samples {
@@ -192,122 +214,11 @@ impl Samples {
         if channels[1] > 1.3 * channels[0] && channels[1] > 1.3 * channels[2] {
             self.green += 1;
         }
-        let value = luma(channels);
-        self.luminance += value;
-        self.square += value * value;
     }
 
     fn mean(&self) -> [f64; 3] {
         self.rgb.map(|sum| sum / self.count.max(1) as f64)
     }
-
-    fn variance(&self) -> f64 {
-        let count = self.count.max(1) as f64;
-        self.square / count - (self.luminance / count).powi(2)
-    }
-}
-
-fn ring_light(
-    background: &RgbImage,
-    points: Quad,
-    [left, top, right, bottom]: [u32; 4],
-    mask: &GrayImage,
-    (x0, y0): (u32, u32),
-) -> Light {
-    let center = points.iter().fold([0.0; 2], |[x, y], point| {
-        [x + point[0] / 4.0, y + point[1] / 4.0]
-    });
-    let scale = |factor: f64| {
-        points.map(|[x, y]| {
-            [
-                center[0] + (x - center[0]) * factor,
-                center[1] + (y - center[1]) * factor,
-            ]
-        })
-    };
-    let inner = scale(1.02);
-    let outer = scale(1.25);
-    let mut ring = Samples::default();
-    let mut normal = [[0.0; 4]; 3];
-    let (mut ambient_sum, mut ambient_count) = (0.0, 0u64);
-    for (x, y, pixel) in background.enumerate_pixels() {
-        let position = [x.into(), y.into()];
-        let value = luma(pixel.0.map(f64::from));
-        if x < x0
-            || y < y0
-            || x - x0 >= mask.width()
-            || y - y0 >= mask.height()
-            || mask[(x - x0, y - y0)][0] < 128
-        {
-            ambient_sum += value;
-            ambient_count += 1;
-        }
-        if contains(&outer, position, 0.0) && !contains(&inner, position, 0.0) {
-            ring.add(*pixel);
-            let coordinates = [
-                (position[0] - f64::from(left)) / f64::from(right - left),
-                (position[1] - f64::from(top)) / f64::from(bottom - top),
-                1.0,
-            ];
-            for i in 0..3 {
-                for j in 0..3 {
-                    normal[i][j] += coordinates[i] * coordinates[j];
-                }
-                normal[i][3] += coordinates[i] * value;
-            }
-        }
-    }
-    let ambient = if ambient_count > 1000 {
-        ((ambient_sum / ambient_count as f64).max(1.0) / 105.0)
-            .powf(0.45)
-            .clamp(0.68, 1.06)
-    } else {
-        1.0
-    };
-    if ring.count >= 500 {
-        if let Some([x, y, _]) = solve(normal) {
-            let base = (ring.luminance / ring.count as f64).max(12.0);
-            let mean = ring.mean();
-            let gray = (mean.iter().sum::<f64>() / 3.0).max(1.0);
-            return Light::Ring {
-                x: (x / base).clamp(-1.0, 1.0),
-                y: (y / base).clamp(-1.0, 1.0),
-                cast: mean.map(|channel| channel / gray),
-                ambient,
-            };
-        }
-    }
-    Light::Ring {
-        x: 0.0,
-        y: 0.0,
-        cast: [1.0; 3],
-        ambient,
-    }
-}
-
-fn solve(mut system: [[f64; 4]; 3]) -> Option<[f64; 3]> {
-    for col in 0..3 {
-        let pivot =
-            (col..3).max_by(|a, b| system[*a][col].abs().total_cmp(&system[*b][col].abs()))?;
-        if system[pivot][col].abs() < 1e-8 {
-            return None;
-        }
-        system.swap(col, pivot);
-        let scale = system[col][col];
-        for entry in &mut system[col][col..] {
-            *entry /= scale;
-        }
-        for row in 0..3 {
-            if row == col {
-                continue;
-            }
-            let factor = system[row][col];
-            for k in col..4 {
-                system[row][k] -= factor * system[col][k];
-            }
-        }
-    }
-    Some(system.map(|row| row[3]))
 }
 
 fn box_pass(input: &RgbImage, radius: u32, outside: Rgb<u8>) -> RgbImage {
@@ -357,26 +268,140 @@ fn box_pass(input: &RgbImage, radius: u32, outside: Rgb<u8>) -> RgbImage {
     pass(&pass(input, true), false)
 }
 
-fn noise_tile() -> &'static [[f32; 3]] {
-    static NOISE: std::sync::OnceLock<Vec<[f32; 3]>> = std::sync::OnceLock::new();
-    NOISE.get_or_init(|| {
-        let mut state = 20260728u64;
-        let mut uniform = || {
-            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-            let mut value = state;
-            value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            (((value ^ (value >> 31)) >> 11) as f64 + 0.5) / 9007199254740992.0
-        };
-        (0..TILE * TILE)
-            .map(|_| {
-                let rgb: [f32; 3] = core::array::from_fn(|_| {
-                    ((-2.0 * uniform().ln()).sqrt() * (std::f64::consts::TAU * uniform()).cos())
-                        as f32
-                });
-                let shared = (rgb[0] + rgb[1] + rgb[2]) / 3.0 * 0.45 * 1.7;
-                rgb.map(|channel| shared + channel * 0.55)
-            })
-            .collect()
-    })
+#[cfg(test)]
+mod tests {
+    use crate::media::{compose, Fit, Surface};
+    use image::{Rgb, RgbImage};
+
+    #[test]
+    fn emissive_screen_keeps_white_bright_under_dark_room_and_shades_top_bezel() {
+        let quad = [[24.0, 30.0], [296.0, 32.0], [294.0, 192.0], [26.0, 190.0]];
+        let bg = RgbImage::from_fn(320, 240, |x, y| {
+            if (24..=295).contains(&x) && (30..=191).contains(&y) {
+                Rgb([210, 212, 216])
+            } else {
+                Rgb([24, 24, 26])
+            }
+        });
+        let white_slide = RgbImage::from_pixel(320, 180, Rgb([255, 255, 255]));
+        let out = compose(
+            white_slide,
+            bg,
+            quad,
+            Fit::Stretch,
+            0,
+            None,
+            70,
+            Surface::Screen,
+        )
+        .unwrap();
+
+        let mut center_sum = 0.0;
+        let mut center_n = 0u32;
+        for y in 85..140 {
+            for x in 100..220 {
+                let p = out[(x, y)].0.map(f64::from);
+                center_sum += 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
+                center_n += 1;
+            }
+        }
+        let center_luma = center_sum / f64::from(center_n);
+        assert!(
+            center_luma >= 238.0,
+            "emissive screen center white must stay bright (>=238), got {center_luma:.2}"
+        );
+
+        let mut bezel_sum = 0.0;
+        let mut bezel_n = 0u32;
+        for x in 110..210 {
+            let p = out[(x, 32)].0.map(f64::from);
+            bezel_sum += 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
+            bezel_n += 1;
+        }
+        let bezel_luma = bezel_sum / f64::from(bezel_n);
+        assert!(
+            bezel_luma + 6.0 < center_luma,
+            "top bezel inner shadow should darken top edge: bezel={bezel_luma:.2}, center={center_luma:.2}"
+        );
+    }
+
+    #[test]
+    fn compose_is_monotonic_and_isomorphic_with_video_gain_bias() {
+        let quad = [[20.0, 24.0], [220.0, 26.0], [218.0, 148.0], [22.0, 146.0]];
+        for is_green in [false, true] {
+            let bg = RgbImage::from_fn(240, 180, |x, y| {
+                if (20..=219).contains(&x) && (24..=147).contains(&y) {
+                    if is_green {
+                        Rgb([12, 224, 18])
+                    } else {
+                        Rgb([208, 210, 214])
+                    }
+                } else {
+                    Rgb([22, 22, 25])
+                }
+            });
+            let black = RgbImage::from_pixel(200, 120, Rgb([0, 0, 0]));
+            let white = RgbImage::from_pixel(200, 120, Rgb([255, 255, 255]));
+            let slide = RgbImage::from_fn(200, 120, |x, y| {
+                Rgb([
+                    ((x * 3 + y) % 256) as u8,
+                    ((x + y * 5) % 256) as u8,
+                    ((255 - x % 200) % 256) as u8,
+                ])
+            });
+
+            let bias = compose(black, bg.clone(), quad, Fit::Stretch, 0, None, 70, Surface::Screen)
+                .unwrap();
+            let hi = compose(white, bg.clone(), quad, Fit::Stretch, 0, None, 70, Surface::Screen)
+                .unwrap();
+            for (b, w) in bias.as_raw().iter().zip(hi.as_raw().iter()) {
+                assert!(w >= b, "monotonicity violated: white={w} < black={b}");
+            }
+
+            let mid_src = RgbImage::from_pixel(200, 120, Rgb([128, 128, 128]));
+            let mid_out =
+                compose(mid_src, bg.clone(), quad, Fit::Stretch, 0, None, 70, Surface::Screen)
+                    .unwrap();
+            let direct = compose(
+                slide.clone(),
+                bg,
+                quad,
+                Fit::Stretch,
+                0,
+                None,
+                70,
+                Surface::Screen,
+            )
+            .unwrap();
+            // Verify RGB chromatic moire variation & pixel-level video gain/bias isomorphism
+            let mut rb_diffs = 0u32;
+            for y in 40..130 {
+                for x in 40..200 {
+                    let p = hi[(x, y)].0;
+                    if p[0] != p[2] {
+                        rb_diffs += 1;
+                    }
+                    for c in 0..3 {
+                        let b = bias[(x, y)][c];
+                        let w = hi[(x, y)][c];
+                        let gain = w - b;
+                        let reconstructed =
+                            (((128u16 * u16::from(gain) + 127) / 255) + u16::from(b)) as u8;
+                        assert!(
+                            mid_out[(x, y)][c].abs_diff(reconstructed) <= 1,
+                            "affine gain/bias mismatch at ({x},{y}) ch {c}: mid={}, recon={reconstructed}",
+                            mid_out[(x, y)][c]
+                        );
+                        let d = direct[(x, y)][c];
+                        assert!(
+                            d >= b.saturating_sub(1) && d <= w.saturating_add(1),
+                            "direct output {d} must lie within [bias={b}, white={w}]"
+                        );
+                    }
+                }
+            }
+            assert!(rb_diffs > 100, "chromatic moire should modulate RGB channels");
+            assert_eq!(direct[(2, 2)], Rgb([22, 22, 25]));
+        }
+    }
 }
