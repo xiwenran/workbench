@@ -256,6 +256,9 @@
   }
 
   function resetTitleRoot(root) {
+    root.querySelectorAll('.ks-t-line-clip').forEach(cl => {
+      cl.style.overflow = 'visible';
+    });
     const inners = root.querySelectorAll('[data-ks-line-inner]');
     inners.forEach(el => {
       el.style.opacity = '1';
@@ -353,14 +356,19 @@
       seg.style.display = 'inline-block';
       seg.style.opacity = '1';
       seg.style.clipPath = 'none';
+      const hasSolidTape = Boolean(seg.querySelector && seg.querySelector('.ks-solid-tape'));
       if (seg.dataset.ksHi === '1' && cueDt >= 0) {
-        const pct = (sweepU * 100).toFixed(1);
-        seg.style.backgroundImage = sweepU > 0.01
-          ? `linear-gradient(90deg, var(--ks-sweep-bg) 0%, var(--ks-sweep-bg) ${pct}%, transparent ${pct}%)`
-          : 'none';
-        seg.style.backgroundRepeat = 'no-repeat';
-        seg.style.backgroundSize = '100% 34%';
-        seg.style.backgroundPosition = '0 88%';
+        if (hasSolidTape) {
+          seg.style.backgroundImage = 'none';
+        } else {
+          const pct = (sweepU * 100).toFixed(1);
+          seg.style.backgroundImage = sweepU > 0.01
+            ? `linear-gradient(90deg, var(--ks-sweep-bg) 0%, var(--ks-sweep-bg) ${pct}%, transparent ${pct}%)`
+            : 'none';
+          seg.style.backgroundRepeat = 'no-repeat';
+          seg.style.backgroundSize = '100% 34%';
+          seg.style.backgroundPosition = '0 88%';
+        }
         const pulse = sweepU >= 0.99
           ? 1.0
           : 1.0 + Math.sin(clamp(sweepU, 0, 1) * Math.PI) * 0.045 + Math.max(0, hiPop - 1) * 0.35;
@@ -414,9 +422,14 @@
           const p = springPos(dt, 'crisp', helpers);
           const op = springAlpha(dt, 'crisp', helpers);
           const tyPct = lerp(104, 0, p);
+          const settled = Math.abs(tyPct) < 0.05;
           inner.style.opacity = String(op.toFixed(3));
-          inner.style.transform = Math.abs(tyPct) < 0.05 ? 'none' : `translate3d(0, ${tyPct.toFixed(2)}%, 0)`;
+          inner.style.transform = settled ? 'none' : `translate3d(0, ${tyPct.toFixed(2)}%, 0)`;
           inner.style.clipPath = 'none';
+          const clipEl = inner.parentElement;
+          if (clipEl && clipEl.classList && clipEl.classList.contains('ks-t-line-clip')) {
+            clipEl.style.overflow = settled ? 'visible' : 'hidden';
+          }
         });
 
         if (hiTrigger != null) {
@@ -435,6 +448,10 @@
         }
         return;
       }
+
+      root.querySelectorAll('.ks-t-line-clip').forEach(cl => {
+        cl.style.overflow = 'visible';
+      });
 
       // 轨道 2：chunk-pop（有 _resolvedLineWindows 时严格按 local 轴行级语音窗口触发）
       if (mode === 'chunk-pop') {
@@ -466,9 +483,11 @@
           });
         } else {
           const gap = segs.length > 1 ? Math.min(0.06, staggerSpan / Math.max(1, segs.length - 1)) : 0;
+          let accDelay = 0;
           segs.forEach((seg, si) => {
+            if (si > 0) accDelay += gap * Math.pow(0.86, si - 1);
             const isHi = seg.dataset.ksHi === '1';
-            const dt = stageT - si * gap;
+            const dt = stageT - accDelay;
             const p = springPos(dt, isHi ? 'pop' : 'bouncy', helpers);
             const op = springAlpha(dt, 'snappy', helpers);
             const ty = lerp(isHi ? 30 : 22, 0, p);
@@ -696,7 +715,7 @@
 
   const CSS_RULES = `
     .ks-t-root { display: block; width: 100%; }
-    .ks-t-line-clip { display: inline-block; max-width: 100%; overflow: hidden; vertical-align: bottom; padding: 0.10em 0 0.16em; margin: -0.10em 0 -0.16em; }
+    .ks-t-line-clip { display: inline-block; max-width: 100%; overflow: hidden; vertical-align: bottom; padding: 0.20em 0.26em 0.28em; margin: -0.20em -0.26em -0.28em; }
     .ks-t-line-inner { display: inline-block; will-change: transform, opacity; }
     .ks-t-seg { display: inline-block; white-space: pre-wrap; will-change: transform, opacity; }
     .ks-t-hi { border-radius: 6px; padding: 0; }

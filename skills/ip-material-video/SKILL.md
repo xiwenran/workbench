@@ -1,17 +1,17 @@
 ---
 name: ip-material-video
-description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯配乐视觉片双模式。采用唯一皮肤真源（assets/skins/skins.json 7 套皮肤 + 7 行苹果多色渐变预设）、模块化 A/B/C/D/E 五池双画幅积木（scripts/pools/）、独立动态标注与无框小人层（annotations.js + avatar_rig.js）、独立 3:4 纯色封面生成器（cover_gen.py）、build_video.py（doctor / prep / render / remux-audio / cover）、lint_flow.py 静态门禁、stills_sheet.py 运行态零碰撞预检与 freezedetect 死停门禁。"
+description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯配乐视觉片双模式。采用唯一皮肤真源（assets/skins/skins.json 10 套皮肤 3 大视觉母型 + 7 行苹果多色渐变预设）、模块化 A/B/C/D/E 五池双画幅积木与 continuous_stage 连续推镜相机、独立 8 版式 3 构图域 3:4 纯色封面生成器（cover_gen.py）、build_video.py（doctor / prep / render / remux-audio / cover / archive）、lint_flow.py 双层多样性门禁（跨片 style-ledger.json 冷却 + 片内 6 构图族熵）、stills_sheet.py（含 2×2 高清样张板）与 freezedetect 死停门禁。"
 ---
 
-# IP 视频（多皮肤＋苹果多色渐变唯一真源 ＋ 五池双画幅引擎）
+# IP 视频（3 大视觉母型 10 套皮肤唯一真源 ＋ 五池双画幅与连续运镜引擎）
 
-本 Skill 是 IP 视频的**第 3 层制片与渲染执行引擎**（与第 2 层文案及电影分镜导演 `~/IP内容实操/skills/ip-video-storyboard` 职责分离），**纯视觉踩点（BGM＋拟音）、操作因果流与有旁白叙事三模式通用**。现役唯一真相源链路为：**`assets/skins/skins.json`（7 套皮肤＋7 行苹果原厂多色渐变，派生至 `scripts/skins.js`） ＋ `keynote_stage.js` 舞台内核（模块化五池 48 个双画幅积木、外部独立单镜 `custom(pageFile)` `frame(t)` 画布、`video-clip(#t=in,out)` 原片切片混排） ＋ `annotations.js` 动态矢量标注层 ＋ `avatar_rig.js` 同舞台无框小人挂件 ＋ `cover_gen.py` 独立 3:4 纯色封面器 ＋ `build_video.py` 总控 ＋ `lint_flow.py` / `stills_sheet.py`（支持 `--range` 区间密集抽帧与底部声波条） / `freezedetect` 三重门禁 ＋ `render_fast.py` / `sfx_mixer.py`（含无旁白双轨混音与连发防机枪递减）**。
+本 Skill 是 IP 视频的**第 3 层制片与渲染执行引擎**（与第 2 层文案及电影分镜导演 `~/IP内容实操/skills/ip-video-storyboard` 职责分离），**纯视觉踩点（BGM＋拟音）、操作因果流与有旁白叙事三模式通用**。现役唯一真相源链路为：**`assets/skins/skins.json`（10 套皮肤分属 `bento-soft / dark-tech / editorial-sharp` 3 大母型，派生至 `scripts/skins.js` 并过 WCAG 10.0/5.5/4.2 门禁） ＋ `keynote_stage.js` & `continuous_stage.js` 舞台内核（模块化五池 48 个双画幅积木、外部独立单镜 `custom(pageFile)` `frame(t)` 画布、`video-clip(#t=in,out)` 1920px 高清原片推镜与 `bleed:true` 满宽无框出血） ＋ `annotations.js` 动态矢量标注层 ＋ `avatar_rig.js` 同舞台三机位无框小人挂件 ＋ `cover_gen.py` 独立 8 版式 3 构图域封面器 ＋ `build_video.py` 总控（含 `archive` 保干音冷热归档） ＋ `lint_flow.py`（跨片 `style-ledger.json` 冷却 + 片内构图熵）/ `stills_sheet.py`（含 `sheet-hd-quad.png` 2×2 高清板）/ `freezedetect` 三重门禁**。
 
 ## 风格包路由
 
 | 风格 | 适用场景 | 必读风格包 | 核心视觉皮肤 |
 | --- | --- | --- | --- |
-| **多皮肤 × 苹果多色渐变 × 五池（唯一现役入口）** | 观点拆解、避坑实测、工具实操、暗黑撞色 Bento 与拟物微交互（3:4 & 16:9 双画幅） | [styles/multi-skin.md](references/styles/multi-skin.md) 与 [shot-cheatsheet.md](references/shot-cheatsheet.md) | 封面严格纯色 `solidAccent` 禁渐变无字幕无小人；正片从 7 套现役皮肤池显式选配，标题重点字与超大 KPI 选用 7 行苹果多色渐变预设（禁无脑默认蓝色） |
+| **3 大视觉母型 × 10 套皮肤 × 五池（唯一现役入口）** | 硬核排障、工具实操、暗场极客压测、报刊社论拆解与柔光 Bento（3:4 & 16:9 双画幅） | [styles/multi-skin.md](references/styles/multi-skin.md) 与 [shot-cheatsheet.md](references/shot-cheatsheet.md) | 开工先读 `video-projects/style-ledger.json` 锁定未冷却母型与封面构图域（严禁读取历史工程 JSON/HTML 当范例）；`editorial-sharp` 采用实心反白贴条禁彩虹渐变 |
 
 > 共用音画/OCR/小人/归档规范读 [references/production.md](references/production.md) ；144 动效选型与 CLI 抽用读 [references/motion-recipes.md](references/motion-recipes.md) 。**制片查拍型字段与参数只读唯一现役速查卡 [references/shot-cheatsheet.md](references/shot-cheatsheet.md) ，严禁在制片会话里逐文件读取 `scripts/pools/*.js` 源码浪费上下文。**
 
@@ -20,7 +20,8 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
 1. **前置体检 ＋ 策略卡与真实素材搜集**
    - **分级体检（缺件即停）**：开工前可先跑 `python3 <本Skill>/scripts/build_video.py doctor` 核对核心必选与按需可选模块状态（`render` 入口也会自动按本次启用项体检，绝不误卡无旁白/无小人出片）。
    - **读取策略卡与语感样本库（防切口、风控与 AI 腔跑偏）**：先用 `capture.py read-current` 读取全局通用包装与风控底线（`~/Obsidian/PersonalWiki/认知/哲科性/商业认知演进与个人业务分析框架.md` 的 `common-strategy` 区）以及对应项目现行策略交接卡（如 `~/Obsidian/PersonalWiki/方案/内容产品/AI内容IP定位-确定版.md` 的 `strategy-card` 区）；涉及画面文案或画外音时，同步读取 `~/Obsidian/PersonalWiki/规范/写作方法论.md`（真人语感样本库与语感指纹），并锁定**目标用户具体处境卡**（具体给谁看、此刻正卡在什么动作、最怕踩什么坑）。
-   - **真实素材优先搜集**：按选题大纲先去官网、GitHub、文档页及本机已有成片搜集高清界面图、演示视频/GIF 与实测画面。
+   - **上下文硬隔离与跨期冷却账本（防照抄锚定）**：写 `cover.json`、`plan.json` 与 `shots/*.html` 前，**只准读取 `~/IP内容实操/video-projects/style-ledger.json`（核对上一期已冷却的 `archetype`、`skin`、`coverDomain`、`narrativeArc` 与装饰拍）和 [references/shot-cheatsheet.md](references/shot-cheatsheet.md)，严禁 `read_file` / `cat` 任何其他期视频工程（含 `_archive/`）下的 `brief.md`、`plan.json`、`cover.json`、`shots/*.html`**（仅用户显式点名复盘某期时例外）。
+   - **真实素材优先搜集**：按选题大纲先去官网、GitHub、文档页及本机已有成片搜集高清界面图、演示视频/GIF 与实测画面（`assets/` 含 `.mp4` 原片时正片必排 `video-clip`，`action_flow/kinetic_visual` 真媒拍硬下限 `≥50%`，`narrative_voice` `≥35%`）。
    - **双画幅与三档声音模式（无画外音开箱即出，绝不默认强套朗读）**：默认 **`1080×1440`（3:4 竖屏）**，横屏教程切 **`1920×1080`（16:9 横屏）**；**无画外音模式**（纯视觉踩点 / 零人声操作流）开箱直出**纯材质动作拟音轨**（无需强找 BGM，可选传 `--bgm` 叠加配乐，不塞底栏字幕、自动关小人）；**仅当 `brief.md` 明确选用画外音时**按账号线路由（显式覆盖始终生效）：**长期个人 IP 线（西里Talk）**使用西里本人克隆音色（MiniMax `speech-2.8-turbo`，支持 `<#0.9#>` 停顿气口标签，付费前先报价获批），按画幅走唯一真源 `assets/voice-presets.json` 暖声档（`16:9` 用 `longform` B 档、`3:4` 用 `short` C 档）；**商业变现线（西里同学 / 教师课件类）**使用曼波讲故事音色（`~/Echo/scripts/colab/manbo_tts.py`，强制按句切短 `≤ 65 字/段` 或 `--auto-split` 防长段飘音，下载后核对相对基频诊断告警），混音固定走 `manbo` 透亮原味档（通过 `plan.voiceProfile: "manbo"`、`brief.md` frontmatter `voice_profile: manbo` 或 `--voice-profile manbo` 显式路由，禁止给曼波套男声暖声 EQ）。
 
 2. **承接定稿导演分镜单 `brief.md`（不跳过分镜盲写 JSON、不硬套固定样板）**
@@ -47,8 +48,8 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
      - **代码级审样闸门（不可跳过）**：盲审通过后，出 `--sample 20 --draft`（15–20s）有声短样并将「联系表 ＋ 短样 MP4」推送右侧预览栏，**必须停下来等待用户明确回复确认**；`build_video.py render` 全片精渲已加代码硬拦，**必须存在已生成样片并显式传入 `--approved-by-user` 才能解锁全片精渲**。
      - **两段式切会话与目录边界**：选题、母本与原始高清素材（`imagegen/{YYYY-MM-DD}-{选题名}/assets/`）在会话 1 落盘即止；进入配音、编排与渲染时另开 0K 新会话，视频工程统一落在 `video-projects/{选题名}-{画幅}-{YYYYMMDD}/`。换配乐走 `build_video.py remux-audio` 1 秒无损换轨。
 
-5. **交付归档 ＋ 收尾复利沉淀**
-   - 逐镜抽帧核验无压字、无穿帮后，交付 MP4、`subtitles.srt`、对应画幅封面图、`发布文案.txt` 及同题贴图组，并默认同步归档到 `~/Downloads/{YYYY-MM-DD}-{选题名}/`。
+5. **交付冷热归档 ＋ 收尾复利沉淀**
+   - 逐镜抽帧（含 `video/sheet-hd-quad.png` 2×2 高清四帧板）核验无压字、无穿帮并经用户 `--approved-by-user` 出完 `video/final.mp4` 后，统一执行 `python3 <本Skill>/scripts/build_video.py archive --project-dir <当前工程目录>`：自动 SHA-256 核验导出至 `~/Downloads/{YYYY-MM-DD}-{选题名}/`、排他锁更新 `style-ledger.json`、用 `/usr/bin/trash` 清掉派生中间层（在冷区保留唯一人声主干音与轻量复利底稿）并整目录移入 `video-projects/_archive/` 冷区。
    - **收尾复利沉淀**：本篇若新写了高质感、可复用的 `custom` 交互镜头或稳妥结构，交付后询问用户是否归档进 `templates/custom-snippets/`，把单次打磨滚成长期复利。
 
 ## 底线闸门

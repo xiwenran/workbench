@@ -362,12 +362,23 @@ test('lint_flow.py enforces --has-audio sync-track gate: checks single-line titl
   assert.match(okOut, /静态质检通过/);
 });
 
-test('legacy apple-light/apple-dark skins are completely removed and rejected at top-level and beat-level', () => {
+test('10 active skins across 3 archetypes pass schema, invertSkin isolation, and legacy apple-light/apple-dark rejection', () => {
   const skinsJson = JSON.parse(fs.readFileSync(path.resolve(SCRIPTS_DIR, '..', 'assets', 'skins', 'skins.json'), 'utf8'));
   const keys = Object.keys(skinsJson.skins || {});
-  assert.equal(keys.length, 7, `expected exactly 7 active skins, got ${JSON.stringify(keys)}`);
+  assert.equal(keys.length, 10, `expected exactly 10 active skins, got ${JSON.stringify(keys)}`);
   assert.ok(!keys.includes('apple-light') && !keys.includes('apple-dark'));
   assert.equal(skinsJson.legacyCompatSkins, undefined);
+  const archetypes = new Set(keys.map(k => skinsJson.skins[k].archetype));
+  assert.deepEqual([...archetypes].sort(), ['bento-soft', 'dark-tech', 'editorial-sharp']);
+
+  const skinsCode = fs.readFileSync(path.join(SCRIPTS_DIR, 'skins.js'), 'utf8');
+  const sb = { window: {} };
+  vm.runInNewContext(skinsCode, sb);
+  const invEditorial = sb.window.IPVideoSkins.resolveSkinForBeat('dark', 'paper-brutalist', 'focus-me');
+  assert.equal(invEditorial.archetype, 'editorial-sharp');
+  assert.equal(invEditorial.highlightStyle, 'solid-tape');
+  assert.equal(invEditorial.radiusScale, 0.14);
+  assert.equal(invEditorial.titleFont, 'EditorialSerif');
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ip-skin-cleanup-'));
   const lintScript = path.join(SCRIPTS_DIR, 'lint_flow.py');

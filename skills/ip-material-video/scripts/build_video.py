@@ -17,6 +17,7 @@ ip-material-video 极速总控脚手架（build_video.py）
 """
 import argparse
 import copy
+import fcntl
 import hashlib
 import html as html_lib
 import json
@@ -30,6 +31,7 @@ import subprocess
 import tempfile
 import wave
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -366,7 +368,7 @@ def parse_brief_meta(brief_path: Path) -> dict[str, str]:
     if end is None:
         return meta
     for line in lines[1:end]:
-        m = re.match(r"^(content_line|account|slug|voice_profile|drive_mode)\s*:\s*([^#]+?)\s*(?:#.*)?$", line)
+        m = re.match(r"^(content_line|account|slug|voice_profile|drive_mode|narrative_arc|archetype|cover_domain)\s*:\s*([^#]+?)\s*(?:#.*)?$", line)
         if m:
             meta[m.group(1)] = m.group(2).strip().strip("\"'")
     return meta
@@ -427,22 +429,30 @@ def build_default_avatar_segments(beats: list[dict], duration: float) -> list[di
     }
     segs: list[dict] = []
     n = len(beats)
+    hero_opener_kinds = {"soundwave-opener", "keyword-zoom", "keynote-pause", "inline-switch"}
+    left_used = False
     for idx, b in enumerate(beats):
         st = float(b.get("start", 0))
         ed = float(b.get("end", 0))
         if ed <= st:
             continue
         kind = b.get("kind") or "seal"
-        if idx == 0:
-            segs.append({"start": st, "end": ed, "visible": True, "pose": "talk", "accent": "blue", "fadeIn": True, "fadeOut": False})
+        if b.get("bleed") or kind == "band-contrast":
+            segs.append({"start": st, "end": ed, "visible": False, "pose": "idle", "accent": "blue", "dock": "right", "fadeIn": False, "fadeOut": False})
+        elif idx == 0:
+            d0 = str(b.get("avatarDock") or ("hero" if kind in hero_opener_kinds else "right"))
+            segs.append({"start": st, "end": ed, "visible": True, "pose": "talk", "accent": "blue", "dock": d0, "fadeIn": True, "fadeOut": False})
         elif idx == n - 1:
-            segs.append({"start": st, "end": ed, "visible": True, "pose": "talk", "accent": "emerald", "fadeIn": True, "fadeOut": False})
+            segs.append({"start": st, "end": ed, "visible": True, "pose": "talk", "accent": "emerald", "dock": str(b.get("avatarDock") or "right"), "fadeIn": True, "fadeOut": False})
         elif kind in hide_kinds:
-            segs.append({"start": st, "end": ed, "visible": False, "pose": "idle", "accent": "blue", "fadeIn": False, "fadeOut": False})
+            segs.append({"start": st, "end": ed, "visible": False, "pose": "idle", "accent": "blue", "dock": "right", "fadeIn": False, "fadeOut": False})
         elif kind in think_kinds:
-            segs.append({"start": st, "end": ed, "visible": True, "pose": "think", "accent": "amber", "fadeIn": True, "fadeOut": True})
+            dk = str(b.get("avatarDock") or ("left" if not left_used and idx >= 2 else "right"))
+            if dk == "left":
+                left_used = True
+            segs.append({"start": st, "end": ed, "visible": True, "pose": "think", "accent": "amber", "dock": dk, "fadeIn": True, "fadeOut": True})
         elif kind in point_kinds:
-            segs.append({"start": st, "end": ed, "visible": True, "pose": "point", "accent": "emerald", "fadeIn": True, "fadeOut": True})
+            segs.append({"start": st, "end": ed, "visible": True, "pose": "point", "accent": "emerald", "dock": str(b.get("avatarDock") or "right"), "fadeIn": True, "fadeOut": True})
         else:
             # custom 拍默认按 beat.avatarVisible（未写时若前拍隐藏则出场，维持 55–65% 节奏）
             prev_vis = bool(segs[-1]["visible"]) if segs else False
@@ -453,6 +463,7 @@ def build_default_avatar_segments(beats: list[dict], duration: float) -> list[di
                 "visible": bool(vis),
                 "pose": b.get("avatarPose", "think" if idx < n // 2 else "point"),
                 "accent": b.get("avatarAccent", "coral" if idx == 1 else "blue"),
+                "dock": str(b.get("avatarDock") or "right"),
                 "fadeIn": True,
                 "fadeOut": True,
             })
@@ -595,12 +606,20 @@ def prepare_video_clips(plan: dict, plan_dir: Path, out_dir: Path, target_fps: i
     if ffmpeg is None:
         raise RuntimeError("video-clip 需要本机或工作台内置 ffmpeg，当前未找到")
     aspect = plan.get("aspect", "3:4")
-    max_w = 960 if aspect == "3:4" else 1660
+    default_max_w = 1280 if aspect == "3:4" else 1660
     cache_root = out_dir / ".vclip_cache"
     cache_root.mkdir(parents=True, exist_ok=True)
 
     for b in clip_beats:
         bid = b.get("id") or "vclip"
+        needs_hd = bool(
+            b.get("bleed")
+            or b.get("focusRect")
+            or b.get("camera")
+            or float(b.get("zoomTo") or 1.0) > 1.15
+        )
+        beat_max_w = 1920 if needs_hd else default_max_w
+        qv = "2" if needs_hd else "3"
         raw_v = b.get("video")
         if not raw_v or not isinstance(raw_v, str):
             raise ValueError(f"[{bid}] kind='video-clip' 缺少有效的 video 字段")
@@ -623,13 +642,13 @@ def prepare_video_clips(plan: dict, plan_dir: Path, out_dir: Path, target_fps: i
         # 输出舞台侧每秒 eff_fps 帧，考虑 speed 倍速后对原片采样率为 eff_fps / speed
         src_extract_fps = max(2.0, eff_fps / speed)
         st_stat = vp.stat()
-        sig = f"{vp}:{st_stat.st_mtime_ns}:{st_stat.st_size}:{clip_in:.3f}:{clip_out:.3f}:{speed:.3f}:{eff_fps}:{max_w}"
+        sig = f"{vp}:{st_stat.st_mtime_ns}:{st_stat.st_size}:{clip_in:.3f}:{clip_out:.3f}:{speed:.3f}:{eff_fps}:{beat_max_w}"
         key = hashlib.sha1(sig.encode("utf-8")).hexdigest()[:14]
         cdir = cache_root / f"{vp.stem[:18]}-{key}"
         frames = sorted(cdir.glob("f_*.jpg"))
         if not frames:
             cdir.mkdir(parents=True, exist_ok=True)
-            vf = f"fps={src_extract_fps:.4f},scale='min({max_w},iw)':-2"
+            vf = f"fps={src_extract_fps:.4f},scale='min({beat_max_w},iw)':-2"
             subprocess.run(
                 [
                     ffmpeg, "-y", "-loglevel", "error",
@@ -637,7 +656,7 @@ def prepare_video_clips(plan: dict, plan_dir: Path, out_dir: Path, target_fps: i
                     "-t", f"{src_span:.3f}",
                     "-i", str(vp),
                     "-vf", vf,
-                    "-q:v", "3",
+                    "-q:v", qv,
                     str(cdir / "f_%04d.jpg"),
                 ],
                 check=True,
@@ -856,6 +875,8 @@ def derive_sfx_events(plan: dict, duration: float) -> dict:
                 add_ev(st + 0.62, "stamp_thud", "t3", bid)
             elif kind == "pitfall-compare":
                 add_ev(st + 0.62, "error_buzz", "t2", bid)
+            elif kind == "contrast-beat":
+                add_ev(st + 0.14, "sub_impact", "t2", bid)
             elif kind in ("prop-pain-card", "spotlight-focus", "band-contrast"):
                 add_ev(st + 0.62, "ui_pop", "t1", bid)
             elif kind in ("bento-showcase", "checklist-close", "cheatsheet-card", "gain-summary", "outcome-gallery"):
@@ -868,6 +889,24 @@ def derive_sfx_events(plan: dict, duration: float) -> dict:
                     add_ev(st + 0.65, "peel_zip", "t2", bid)
                 else:
                     add_ev(st + 0.55, "ui_pop", "t1", bid)
+            if b.get("bleed") and kind != "contrast-beat":
+                add_ev(st + 0.14, "sub_impact", "t2", bid)
+
+        # 多焦区推镜 focusSteps / camera 关键帧自动配光学滑推拟音 slider_glide
+        for step_arr_key in ("focusSteps", "camera"):
+            step_arr = b.get(step_arr_key)
+            if isinstance(step_arr, list) and len(step_arr) >= 2:
+                for s_i, st_item in enumerate(step_arr[1:], start=1):
+                    if not isinstance(st_item, dict):
+                        continue
+                    raw_at = st_item.get("_resolvedLocalAt")
+                    if raw_at is None:
+                        raw_at = st_item.get("at") if st_item.get("at") is not None else st_item.get("time")
+                    if raw_at is not None:
+                        try:
+                            add_ev(st + float(raw_at), "slider_glide", "t1", bid)
+                        except (TypeError, ValueError):
+                            pass
 
         for anno in (b.get("annotations") or []):
             if not isinstance(anno, dict):
@@ -1707,18 +1746,32 @@ def cmd_render(args: argparse.Namespace) -> int:
             lint_cmd.append("--is-sample")
         if args.allow_text_heavy:
             lint_cmd.append("--allow-text-heavy")
+        proj_root = plan_path.parent.parent if plan_path.parent.name == "video" else plan_path.parent
+        brief_for_lint = getattr(args, "brief", None)
+        if not brief_for_lint and (proj_root / "brief.md").is_file():
+            brief_for_lint = str(proj_root / "brief.md")
+        if brief_for_lint:
+            lint_cmd.extend(["--brief", str(Path(brief_for_lint).expanduser().resolve())])
         recent_dirs = list(getattr(args, "recent_dir", None) or [])
         if not recent_dirs and not getattr(args, "no_recent_check", False):
-            # 自动推导同级视频项目根目录（如 imagegen/），用于跨片防连撞开头与皮肤
-            cand = plan_path.parent.parent.parent if plan_path.parent.name == "video" else plan_path.parent.parent
-            if cand.exists() and cand != plan_path.parent:
+            # 自动推导同级视频项目根目录（如 video-projects/），用于跨片防连撞
+            cand = proj_root.parent
+            if cand.exists() and cand != proj_root:
                 recent_dirs.append(str(cand))
+        ledger_arg = getattr(args, "ledger", None)
+        if not ledger_arg and not getattr(args, "no_recent_check", False):
+            cand_ledger = proj_root.parent / "style-ledger.json"
+            if cand_ledger.is_file():
+                ledger_arg = str(cand_ledger)
+        if ledger_arg:
+            lint_cmd.extend(["--ledger", str(Path(ledger_arg).expanduser().resolve())])
         for rd in recent_dirs:
             lint_cmd.extend(["--recent-dir", str(rd)])
         subprocess.run(lint_cmd, check=True)
 
-    # 2. 2 秒运行态联系表预检 + 3:4 竖屏空洞/小人零碰撞检测
+    # 2. 2 秒运行态联系表预检 + 同次浏览器直出 2×2 高清代表样张板
     sheet_out = out_dir / f"sheet-{tag}.png"
+    hd_quad_out = out_dir / (f"sheet-{tag}-hd-quad.png" if is_sample_mode else "sheet-hd-quad.png")
     sheet_cmd = [
         sys.executable,
         str(SCRIPTS_DIR / "stills_sheet.py"),
@@ -1727,6 +1780,8 @@ def cmd_render(args: argparse.Namespace) -> int:
         str(runtime_plan_path),
         "--out",
         str(sheet_out),
+        "--hd-quad-out",
+        str(hd_quad_out),
     ]
     if is_sample_mode:
         sheet_cmd.extend(["--max-dur", str(target_dur)])
@@ -2012,18 +2067,398 @@ def cmd_remux_audio(args: argparse.Namespace) -> int:
 
 
 def cmd_cover(args: argparse.Namespace) -> int:
+    spec_resolved = Path(args.spec).expanduser().resolve()
     cmd = [
         sys.executable,
         str(SCRIPTS_DIR / "cover_gen.py"),
         "--spec",
-        str(Path(args.spec).expanduser().resolve()),
+        str(spec_resolved),
         "--out",
         str(Path(args.out).expanduser().resolve()),
     ]
     if args.allow_title_warn:
         cmd.append("--allow-title-warn")
+    if getattr(args, "allow_domain_repeat", False):
+        cmd.append("--allow-domain-repeat")
+    ledger_arg = getattr(args, "ledger", None)
+    if not ledger_arg and not getattr(args, "no_ledger_check", False):
+        proj_dir = spec_resolved.parent.parent if spec_resolved.parent.name == "video" else spec_resolved.parent
+        cand_ledger = proj_dir.parent / "style-ledger.json"
+        if cand_ledger.is_file():
+            ledger_arg = str(cand_ledger)
+    if ledger_arg:
+        cmd.extend(["--ledger", str(Path(ledger_arg).expanduser().resolve())])
+    if getattr(args, "compare_ref", None):
+        cmd.extend(["--compare-ref", str(Path(args.compare_ref).expanduser().resolve())])
+    if getattr(args, "compare_out", None):
+        cmd.extend(["--compare-out", str(Path(args.compare_out).expanduser().resolve())])
     res = subprocess.run(cmd)
     return res.returncode
+
+
+LEGACY_SKIN_MAP: dict[str, tuple[str, str]] = {
+    "apple-dark": ("dark-tech", "dark"),
+    "apple-light": ("bento-soft", "light"),
+}
+
+COVER_DOMAIN_MAP: dict[str, str] = {
+    "poster-bleed": "D_POSTER",
+    "split-poster": "D_POSTER",
+    "typo-giant": "D_POSTER",
+    "phone-float": "D_DEVICE",
+    "shot-stamp": "D_DEVICE",
+    "compare-bento": "D_CARD",
+    "metric-shot": "D_CARD",
+    "bento-grid": "D_CARD",
+}
+
+MEDIA_EXEMPT_DECOR_KINDS = {
+    "video-clip", "crop-callout", "media-zoom", "multi-media", "media-hero",
+    "hero-stage", "spotlight-focus", "dual-shot-hook", "phone-float-hero", "custom",
+    "band-contrast", "keynote-pause", "chapter-num-left", "keyword-zoom",
+    "divider-verdict", "question-flip", "contrast-beat",
+    "checklist-close", "verdict-stamp", "outcome-gallery",
+    "gain-summary", "cheatsheet-card", "minimal-signoff",
+}
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _safe_trash(paths: list[Path], dry_run: bool = False) -> list[str]:
+    existing = [p for p in paths if p.exists()]
+    if not existing:
+        return []
+    strs = [str(p) for p in existing]
+    if dry_run:
+        return strs
+    trash_bin = "/usr/bin/trash"
+    if not Path(trash_bin).is_file():
+        raise RuntimeError("未找到 macOS 原生 /usr/bin/trash，按安全红线拒绝永久删除文件")
+    subprocess.run([trash_bin, *strs], check=True)
+    return strs
+
+
+def _beat_has_real_media(beat: dict) -> bool:
+    if beat.get("kind") == "video-clip" and beat.get("video"):
+        return True
+    for k in ("media", "src", "image", "images", "img", "poster", "hero", "left", "right", "shots", "cards", "steps"):
+        v = beat.get(k)
+        if isinstance(v, str) and v.strip():
+            return True
+        if isinstance(v, dict) and any(isinstance(v.get(sk), str) and v.get(sk).strip() for sk in ("src", "media", "image", "img")):
+            return True
+        if isinstance(v, list):
+            for it in v:
+                if isinstance(it, str) and it.strip():
+                    return True
+                if isinstance(it, dict) and any(isinstance(it.get(sk), str) and it.get(sk).strip() for sk in ("src", "media", "image", "img")):
+                    return True
+    return False
+
+
+def extract_style_ledger_entry(project_dir: Path, skins_data: dict) -> dict | None:
+    plan_p = project_dir / "plan.json"
+    if not plan_p.is_file():
+        plan_p = project_dir / "video" / ".stage-plan-final.json"
+    if not plan_p.is_file():
+        return None
+    pdata = json.loads(plan_p.read_text(encoding="utf-8"))
+    beats = pdata.get("beats") or []
+    if not beats:
+        return None
+
+    skin_id = str(pdata.get("skin") or "warm-cream").strip()
+    skins_map = skins_data.get("skins") or {}
+    legacy_skin = False
+    if skin_id in skins_map:
+        sk_obj = skins_map[skin_id]
+        archetype = str(sk_obj.get("archetype") or "bento-soft")
+        skin_mode = str(sk_obj.get("mode") or "light")
+    elif skin_id in LEGACY_SKIN_MAP:
+        archetype, skin_mode = LEGACY_SKIN_MAP[skin_id]
+        legacy_skin = True
+    else:
+        archetype, skin_mode = ("bento-soft", "light")
+        legacy_skin = True
+
+    cover_layout: str | None = None
+    cover_domain: str | None = None
+    cov_p = project_dir / "cover.json"
+    if cov_p.is_file():
+        try:
+            cdata = json.loads(cov_p.read_text(encoding="utf-8"))
+            cover_layout = str(cdata.get("layout") or "phone-float").strip()
+            cover_domain = COVER_DOMAIN_MAP.get(cover_layout, "D_DEVICE")
+        except (OSError, ValueError):
+            pass
+
+    drive_mode = "unknown"
+    narrative_arc = "unknown"
+    brief_p = project_dir / "brief.md"
+    if brief_p.is_file():
+        bmeta = parse_brief_meta(brief_p)
+        drive_mode = bmeta.get("drive_mode") or ("narrative_voice" if pdata.get("subtitles") else "action_flow")
+        narrative_arc = bmeta.get("narrative_arc") or "unknown"
+    else:
+        drive_mode = "narrative_voice" if pdata.get("subtitles") else "action_flow"
+
+    kinds = [str(b.get("kind") or "seal") for b in beats]
+    if narrative_arc == "unknown":
+        if "chapter-num-left" in kinds:
+            narrative_arc = "chapter_essay"
+        elif beats and beats[0].get("kind") == "video-clip" and beats[0].get("bleed"):
+            narrative_arc = "cold_proof"
+
+    ace_decor = sorted({k for k in kinds if k not in MEDIA_EXEMPT_DECOR_KINDS})
+    media_beats = sum(1 for b in beats if _beat_has_real_media(b))
+    vclip_cnt = sum(1 for k in kinds if k == "video-clip")
+    final_mp4 = project_dir / "video" / "final.mp4"
+    mtime_ts = final_mp4.stat().st_mtime if final_mp4.is_file() else plan_p.stat().st_mtime
+    arch_iso = datetime.fromtimestamp(mtime_ts, tz=timezone.utc).astimezone().isoformat(timespec="seconds")
+
+    entry = {
+        "projectId": project_dir.name,
+        "archivedAt": arch_iso,
+        "aspect": str(pdata.get("aspect") or "3:4"),
+        "driveMode": drive_mode,
+        "narrativeArc": narrative_arc,
+        "archetype": archetype,
+        "skin": skin_id,
+        "skinMode": skin_mode,
+        "coverLayout": cover_layout,
+        "coverDomain": cover_domain,
+        "openerKind": kinds[0],
+        "transitionsHead3": [str(b.get("transition") or "none") for b in beats[:3]],
+        "usedChapterNumLeft": "chapter-num-left" in kinds,
+        "aceDecorKinds": ace_decor,
+        "totalBeats": len(beats),
+        "mediaBeatCount": media_beats,
+        "mediaBeatRatio": round(media_beats / max(1, len(beats)), 3),
+        "videoClipCount": vclip_cnt,
+    }
+    if legacy_skin:
+        entry["legacySkin"] = True
+    return entry
+
+
+def _update_style_ledger_locked(ledger_path: Path, new_entries: list[dict], dry_run: bool = False) -> dict:
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = ledger_path.with_name(".style-ledger.lock")
+    with open(lock_path, "a+", encoding="utf-8") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            if ledger_path.is_file():
+                raw = json.loads(ledger_path.read_text(encoding="utf-8"))
+            else:
+                raw = {"schemaVersion": 1, "entries": []}
+            by_id: dict[str, dict] = {
+                str(e["projectId"]): e for e in (raw.get("entries") or []) if isinstance(e, dict) and e.get("projectId")
+            }
+            for ne in new_entries:
+                by_id[str(ne["projectId"])] = ne
+            merged = sorted(by_id.values(), key=lambda x: (str(x.get("archivedAt") or ""), str(x.get("projectId") or "")))
+            out_data = {
+                "schemaVersion": 1,
+                "updatedAt": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+                "entries": merged,
+            }
+            if not dry_run:
+                tmp_p = ledger_path.with_name(f".{ledger_path.name}.tmp.{os.getpid()}")
+                with open(tmp_p, "w", encoding="utf-8") as tf:
+                    tf.write(json.dumps(out_data, ensure_ascii=False, indent=2) + "\n")
+                    tf.flush()
+                    os.fsync(tf.fileno())
+                os.replace(tmp_p, ledger_path)
+            return out_data
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+
+def _derive_slug_and_date(project_name: str) -> tuple[str, str]:
+    m = re.match(r"^(.+?)-(?:3x4|16x9)-(\d{4})(\d{2})(\d{2})$", project_name)
+    if m:
+        return m.group(1), f"{m.group(2)}-{m.group(3)}-{m.group(4)}"
+    m2 = re.match(r"^(.+?)-(\d{4})(\d{2})(\d{2})$", project_name)
+    if m2:
+        return m2.group(1), f"{m2.group(2)}-{m2.group(3)}-{m2.group(4)}"
+    today = datetime.now().strftime("%Y-%m-%d")
+    return project_name, today
+
+
+def cmd_archive(args: argparse.Namespace) -> int:
+    skins_json = SKILL_DIR / "assets" / "skins" / "skins.json"
+    skins_data = json.loads(skins_json.read_text(encoding="utf-8")) if skins_json.is_file() else {"skins": {}}
+    dry_run = bool(getattr(args, "dry_run", False))
+
+    if getattr(args, "init_ledger", False):
+        if not args.projects_root:
+            print("❌ --init-ledger 模式必须显式传入 --projects-root <video-projects目录>", file=sys.stderr)
+            return 1
+        root_dir = Path(args.projects_root).expanduser().resolve()
+        if not root_dir.is_dir():
+            print(f"❌ --projects-root 目录不存在：{root_dir}", file=sys.stderr)
+            return 1
+        ledger_p = Path(args.ledger).expanduser().resolve() if args.ledger else (root_dir / "style-ledger.json")
+        cand_dirs = [d for d in sorted(root_dir.iterdir()) if d.is_dir() and not d.name.startswith((".", "_"))]
+        arch_sub = root_dir / "_archive"
+        if arch_sub.is_dir():
+            cand_dirs.extend([d for d in sorted(arch_sub.iterdir()) if d.is_dir() and not d.name.startswith(".")])
+
+        extracted: list[dict] = []
+        skipped_legacy: list[str] = []
+        skipped_unfinished: list[str] = []
+        for d in cand_dirs:
+            has_schema = (d / "plan.json").is_file() or (d / "video" / ".stage-plan-final.json").is_file()
+            if not has_schema:
+                skipped_legacy.append(d.name)
+                continue
+            final_mp4 = d / "video" / "final.mp4"
+            has_receipt = (d / "archive-receipt.json").is_file()
+            if not (final_mp4.is_file() and final_mp4.stat().st_size > 0) and not has_receipt:
+                skipped_unfinished.append(d.name)
+                continue
+            ent = extract_style_ledger_entry(d, skins_data)
+            if ent:
+                extracted.append(ent)
+
+        out_data = _update_style_ledger_locked(ledger_p, extracted, dry_run=dry_run)
+        mode_tag = "[DRY-RUN] " if dry_run else ""
+        print(
+            f"✅ {mode_tag}跨期视觉账本已回填：{ledger_p}｜已收录现役完结片 {len(extracted)} 期（账本总计 {len(out_data['entries'])} 期）｜"
+            f"跳过在产未成片 {len(skipped_unfinished)} 个 {skipped_unfinished}｜诚实跳过旧架构工程 {len(skipped_legacy)} 个"
+        )
+        return 0
+
+    if not args.project_dir:
+        print("❌ 单期归档请显式传入 --project-dir <视频工程目录>", file=sys.stderr)
+        return 1
+    proj_dir = Path(args.project_dir).expanduser().resolve()
+    if not proj_dir.is_dir():
+        print(f"❌ --project-dir 不存在：{proj_dir}", file=sys.stderr)
+        return 1
+    if proj_dir.parent.name == "_archive":
+        print(f"❌ {proj_dir} 已位于 _archive 冷区内，无需重复搬移", file=sys.stderr)
+        return 1
+
+    final_mp4 = proj_dir / "video" / "final.mp4"
+    if not final_mp4.is_file() or final_mp4.stat().st_size <= 0:
+        print(f"❌ 完结态核验失败：{proj_dir} 缺少正式精渲成片 video/final.mp4（严禁归档未验收半成品）", file=sys.stderr)
+        return 1
+
+    entry = extract_style_ledger_entry(proj_dir, skins_data)
+    if entry is None:
+        print(f"❌ 剧本核验失败：{proj_dir} 缺少有效 plan.json 或 video/.stage-plan-final.json", file=sys.stderr)
+        return 1
+
+    projects_root = proj_dir.parent
+    ledger_p = Path(args.ledger).expanduser().resolve() if args.ledger else (projects_root / "style-ledger.json")
+    final_sha = _sha256_file(final_mp4)
+    slug, date_str = _derive_slug_and_date(proj_dir.name)
+    downloads_root = Path.home() / "Downloads"
+
+    reused_mp4: Path | None = None
+    deliver_dir: Path
+    if args.deliver_dir:
+        deliver_dir = Path(args.deliver_dir).expanduser().resolve()
+        search_dirs = [deliver_dir] if deliver_dir.is_dir() else []
+    else:
+        deliver_dir = downloads_root / f"{date_str}-{slug}"
+        search_dirs = [d for d in downloads_root.glob(f"*{slug}*") if d.is_dir()] if downloads_root.is_dir() else []
+        if deliver_dir.is_dir() and deliver_dir not in search_dirs:
+            search_dirs.insert(0, deliver_dir)
+
+    for sd in search_dirs:
+        for cand_mp4 in sd.glob("*.mp4"):
+            if cand_mp4.is_file() and cand_mp4.stat().st_size == final_mp4.stat().st_size:
+                if _sha256_file(cand_mp4) == final_sha:
+                    reused_mp4 = cand_mp4
+                    deliver_dir = sd
+                    break
+        if reused_mp4:
+            break
+
+    copied_files: list[str] = []
+    if reused_mp4 is None:
+        if not dry_run:
+            deliver_dir.mkdir(parents=True, exist_ok=True)
+            dst_mp4 = deliver_dir / "final.mp4"
+            shutil.copy2(final_mp4, dst_mp4)
+            if _sha256_file(dst_mp4) != final_sha:
+                raise RuntimeError(f"交付成品 SHA-256 校验不一致：{dst_mp4}")
+            copied_files.append(str(dst_mp4))
+            for extra_rel in ("video/subtitles.srt", "video/cover-3x4.png", "video/发布文案.txt", "video/素材与音频来源回执.md"):
+                ep = proj_dir / extra_rel
+                if ep.is_file():
+                    dst_e = deliver_dir / ep.name
+                    if not dst_e.exists():
+                        shutil.copy2(ep, dst_e)
+                        copied_files.append(str(dst_e))
+        else:
+            copied_files.append(str(deliver_dir / "final.mp4"))
+
+    # 清重留轻：仅清理纯派生中间层 + 已在交付区完成 SHA-256 验真的重复 final.mp4；强制保留冷区唯一人声主干音！
+    has_root_plan = (proj_dir / "plan.json").is_file()
+    trash_targets: list[Path] = [
+        *proj_dir.glob("video/sample-*.mp4"),
+        *proj_dir.glob("video/mix-*.wav"),
+        *proj_dir.glob("video/mix-*.sfx.wav"),
+    ]
+    vcache = proj_dir / "video" / ".vclip_cache"
+    if vcache.exists():
+        trash_targets.append(vcache)
+    for sp in proj_dir.glob("video/.stage-plan-*.json"):
+        if has_root_plan or sp.name != ".stage-plan-final.json":
+            trash_targets.append(sp)
+
+    # 若存在多份重录候选音频（如 narration_595.wav），只保留主干音 narration.wav，严禁把唯一人声干音扔进废纸篓
+    primary_voice = (proj_dir / "audio" / "narration.wav") if (proj_dir / "audio" / "narration.wav").is_file() else (proj_dir / "narration.wav")
+    if primary_voice.is_file():
+        for extra_wav in proj_dir.glob("audio/narration_*.wav"):
+            if extra_wav.resolve() != primary_voice.resolve():
+                trash_targets.append(extra_wav)
+
+    if not getattr(args, "keep_deliverables_in_cold", False):
+        trash_targets.append(final_mp4)
+
+    _update_style_ledger_locked(ledger_p, [entry], dry_run=dry_run)
+    trashed = _safe_trash(trash_targets, dry_run=dry_run)
+
+    cold_root = projects_root / "_archive"
+    cold_dst = cold_root / proj_dir.name
+    receipt = {
+        "projectId": proj_dir.name,
+        "archivedAt": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+        "finalMp4Sha256": final_sha,
+        "deliverDir": str(deliver_dir),
+        "reusedExistingDeliverable": str(reused_mp4) if reused_mp4 else None,
+        "copiedFiles": copied_files,
+        "keptPrimaryVoice": str(primary_voice.relative_to(proj_dir)) if primary_voice.is_file() else None,
+        "trashedDerivedCount": len(trashed),
+        "coldPath": str(cold_dst),
+    }
+    if not dry_run:
+        atomic_write_text(proj_dir / "archive-receipt.json", json.dumps(receipt, ensure_ascii=False, indent=2) + "\n")
+        cold_root.mkdir(parents=True, exist_ok=True)
+        if cold_dst.exists():
+            raise FileExistsError(f"冷归档目标已存在：{cold_dst}")
+        shutil.move(str(proj_dir), str(cold_dst))
+
+    mode_tag = "[DRY-RUN] " if dry_run else ""
+    reuse_str = f"复用已有同哈希交付 {reused_mp4.name}" if reused_mp4 else f"已导出至 {deliver_dir}"
+    print(
+        f"✅ {mode_tag}定稿冷归档完成：{proj_dir.name} -> {cold_dst}｜{reuse_str}｜"
+        f"清理派生件 {len(trashed)} 项（已保留主干音与复利底稿）｜账本已更新 {ledger_p.name}"
+    )
+    return 0
 
 
 def main() -> int:
@@ -2065,7 +2500,8 @@ def main() -> int:
     p_ren.add_argument("--allow-freeze-warn", action="store_true", help="freezedetect 检出异常死停时仍返回 0（仅调试用，正式禁开）")
     p_ren.add_argument("--max-freeze-sec", type=float, default=5.0, help="freezedetect 死停阻断时长阈值（秒，默认 5.0）")
     p_ren.add_argument("--recent-dir", action="append", default=[], help="可选：跨片防撞扫描目录（默认自动推同级根目录）")
-    p_ren.add_argument("--no-recent-check", action="store_true", help="跳过自动跨片防撞目录推导")
+    p_ren.add_argument("--ledger", default=None, help="可选：显式指定跨期视觉指纹账本 style-ledger.json 路径")
+    p_ren.add_argument("--no-recent-check", action="store_true", help="跳过自动跨片防撞目录与账本推导")
     p_ren.add_argument("--montage", action="store_true", help="可选：开启开场 6–8 秒高能快剪蒙太奇预告（默认关闭）")
     p_ren.add_argument("--no-montage", action="store_true", help="强制关闭开场快剪蒙太奇（即使 plan.json 已声明开启）")
     p_ren.add_argument("--montage-sec", type=float, default=None, help="可选：开场快剪蒙太奇目标总时长（秒，默认 6.0）")
@@ -2079,10 +2515,24 @@ def main() -> int:
     p_rmx.add_argument("--replace-full-track", action="store_true", help="显式确认整轨替换原音频（仅用于无旁白纯配乐片，不保留原人声）")
     p_rmx.add_argument("--voice-profile", choices=voice_profile_choices, default="auto", help=f"人声润色档位（唯一真源 assets/voice-presets.json）：{' / '.join(voice_profile_choices)}")
 
-    p_cov = sub.add_parser("cover", help="生成 3:4 独立视频封面（1080×1440，纯色大字、零字幕条、零小人、上短下长）")
+    p_cov = sub.add_parser("cover", help="生成 3:4 独立视频封面（8 版式 × 3 构图域，纯色大字、零字幕条、零小人、上短下长）")
     p_cov.add_argument("--spec", required=True, help="封面配置 JSON 路径")
     p_cov.add_argument("--out", required=True, help="输出 PNG 路径")
     p_cov.add_argument("--allow-title-warn", action="store_true", help="放行两行宽度告警")
+    p_cov.add_argument("--ledger", default=None, help="可选：跨期视觉指纹账本 style-ledger.json 路径")
+    p_cov.add_argument("--no-ledger-check", action="store_true", help="跳过自动账本跨期封面冷却校验")
+    p_cov.add_argument("--allow-domain-repeat", action="store_true", help="放行同构图域不同版式（仍禁同 layout 连撞）")
+    p_cov.add_argument("--compare-ref", default=None, help="可选：外部正向标杆封面参考图路径")
+    p_cov.add_argument("--compare-out", default=None, help="可选：并排对照图输出路径")
+
+    p_arc = sub.add_parser("archive", help="定稿冷热归档：SHA-256 核验导出交付包 + 排他锁写 style-ledger.json + 保干音清派生 + 迁入 _archive/ 冷区")
+    p_arc.add_argument("--project-dir", default=None, help="单期已完结视频工程目录")
+    p_arc.add_argument("--deliver-dir", default=None, help="可选交付导出目录（默认 ~/Downloads/{YYYY-MM-DD}-{slug}，同 SHA-256 自动复用）")
+    p_arc.add_argument("--ledger", default=None, help="可选 style-ledger.json 路径（默认 <video-projects>/style-ledger.json）")
+    p_arc.add_argument("--keep-deliverables-in-cold", action="store_true", help="在冷归档目录额外保留原 video/final.mp4")
+    p_arc.add_argument("--init-ledger", action="store_true", help="存量诚实初始化：只读扫描 --projects-root 已完结五池成片回填账本，跳过旧架构与未成片")
+    p_arc.add_argument("--projects-root", default=None, help="--init-ledger 扫描的视频工程根目录")
+    p_arc.add_argument("--dry-run", action="store_true", help="仅预演输出对账，不写账本、不移文件")
 
     args = ap.parse_args()
     if args.cmd == "doctor":
@@ -2095,6 +2545,8 @@ def main() -> int:
         return cmd_remux_audio(args)
     if args.cmd == "cover":
         return cmd_cover(args)
+    if args.cmd == "archive":
+        return cmd_archive(args)
     return 1
 
 

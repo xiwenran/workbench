@@ -55,15 +55,15 @@
         : `border:1px solid ${darkHero ? 'rgba(255,255,255,0.14)' : skin.surfaceSoft}; box-shadow:0 14px 30px rgba(15,23,42,0.12);`;
 
       const heroHtml = `
-        <div data-role="bs-hero" style="${heroBg} border-radius:42px; padding:${isPortrait ? '36px 38px' : '34px 40px'}; display:grid; grid-template-columns:${isPortrait ? '1fr 336px' : '1fr 460px'}; gap:28px; align-items:center; overflow:${beat.bleedImage ? 'visible' : 'hidden'};">
+        <div data-role="bs-hero" style="${heroBg} border-radius:42px; padding:${isPortrait ? '42px 42px' : '34px 40px'}; min-height:${isPortrait ? 440 : 360}px; display:grid; grid-template-columns:${isPortrait ? '1fr 346px' : '1fr 460px'}; gap:28px; align-items:center; overflow:${beat.bleedImage ? 'visible' : 'hidden'};">
           <div>
-            <div style="font-family:${tf}; font-size:${isPortrait ? 46 : 44}px; font-weight:700; margin-bottom:16px; line-height:1.18;">${heroTitleHtml}</div>
+            <div style="font-family:${tf}; font-size:${isPortrait ? 48 : 44}px; font-weight:700; margin-bottom:16px; line-height:1.18;">${heroTitleHtml}</div>
             <div style="font-size:${isPortrait ? 27 : 25}px; color:${heroDescColor}; line-height:1.75;">
               ${applyInlineHighlight(hero.desc || '', hero.highlights, darkHero ? Object.assign({}, skin, { ink: '#FFFFFF' }) : skin, accent, escapeHtml).replace(/\n/g, '<br/>')}
             </div>
           </div>
           ${hero.image ? `<div style="border-radius:26px; overflow:hidden; ${bleedStyle}">
-            <img src="${escapeHtml(hero.image)}" style="width:100%; height:${isPortrait ? 316 : 330}px; object-fit:cover; object-position:top; display:block;" alt="" />
+            <img src="${escapeHtml(hero.image)}" style="width:100%; height:${isPortrait ? 336 : 330}px; object-fit:cover; object-position:top; display:block;" alt="" />
           </div>` : ''}
         </div>`;
 
@@ -78,10 +78,10 @@
           : (i === 0 ? renderGradientText(c.value || '', c.value || '', skin, accent) : `<span style="color:${skin.ink};">${escapeHtml(c.value || '')}</span>`);
         const cDescCol = isFilled ? 'rgba(255,255,255,0.82)' : skin.inkMute;
         return `
-        <div data-role="bs-card-${i}" style="${cStyle} border-radius:36px; padding:${isPortrait ? '30px 34px' : '28px 34px'}; display:flex; flex-direction:column; justify-content:space-between;">
-          <div style="font-size:24px; color:${cLabelCol};">${escapeHtml(c.label || '')}</div>
-          <div style="margin-top:12px; font-family:${tf}; font-size:${isPortrait ? 72 : 68}px; line-height:1.08;">${cValHtml}</div>
-          ${c.desc ? `<div style="margin-top:10px; font-size:22px; color:${cDescCol};">${escapeHtml(c.desc)}</div>` : ''}
+        <div data-role="bs-card-${i}" style="${cStyle} border-radius:34px; padding:${isPortrait ? '24px 28px' : '26px 32px'}; display:flex; flex-direction:column; justify-content:space-between;">
+          <div style="font-size:23px; color:${cLabelCol};">${escapeHtml(c.label || '')}</div>
+          <div style="margin-top:10px; font-family:${tf}; font-size:${isPortrait ? 62 : 64}px; line-height:1.06;">${cValHtml}</div>
+          ${c.desc ? `<div style="margin-top:8px; font-size:21px; color:${cDescCol};">${escapeHtml(c.desc)}</div>` : ''}
         </div>`;
       }).join('');
 
@@ -314,21 +314,21 @@
             ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
           </div>
           <div style="display:grid; grid-template-columns:${isPortrait ? '1fr' : '1.15fr 1fr'}; gap:24px; align-items:stretch;">
-            <div data-role="mm-hero" style="${cardStyle(skin, `border-radius:42px; padding:${isPortrait ? '44px 46px' : '46px 48px'}; display:flex; flex-direction:column; justify-content:space-between; min-height:${isPortrait ? 380 : 440}px;`, ctx)}">
+            <div data-role="mm-hero" style="${cardStyle(skin, `border-radius:42px; padding:${isPortrait ? '46px 48px' : '46px 48px'}; display:flex; flex-direction:column; justify-content:space-between; min-height:${isPortrait ? 410 : 440}px;`, ctx)}">
               <div style="font-size:26px; color:${skin.inkSub};">${escapeHtml(hero.label || '')}</div>
-              <div data-role="mm-hero-val" data-raw="${escapeHtml(hero.value || '')}" style="font-family:${tf}; font-size:${isPortrait ? 116 : 112}px; font-weight:700; line-height:1; letter-spacing:-2px; margin:20px 0;">
+              <div data-role="mm-hero-val" data-raw="${escapeHtml(hero.value || '')}" style="font-family:${tf}; font-size:${isPortrait ? 144 : 132}px; font-weight:700; line-height:0.96; letter-spacing:-0.04em; margin:20px 0;">
                 ${renderGradientText(hero.value || '', hero.value || '', skin, accent)}
               </div>
               <div style="font-size:25px; font-weight:300; line-height:1.55; color:${skin.inkMute};">${escapeHtml(hero.desc || '')}</div>
             </div>
-            <div style="display:grid; grid-template-columns:${isPortrait ? '1fr 1fr' : '1fr'}; gap:24px;">
+            <div style="display:grid; grid-template-columns:${isPortrait ? '1fr 1fr' : '1fr'}; gap:22px;">
               ${cards.map((c, i) => `
-                <div data-role="mm-c-${i}" style="${cardStyle(skin, `border-radius:36px; padding:34px 38px; display:flex; ${isPortrait ? 'flex-direction:column; justify-content:space-between;' : 'align-items:center; justify-content:space-between;'}`, ctx)}">
+                <div data-role="mm-c-${i}" style="${cardStyle(skin, `border-radius:34px; padding:28px 32px; display:flex; ${isPortrait ? 'flex-direction:column; justify-content:space-between;' : 'align-items:center; justify-content:space-between;'}`, ctx)}">
                   <div>
-                    <div style="font-size:26px; color:${skin.inkSub};">${escapeHtml(c.label || '')}</div>
-                    ${c.desc ? `<div style="margin-top:8px; font-size:22px; font-weight:300; color:${skin.inkMute};">${escapeHtml(c.desc)}</div>` : ''}
+                    <div style="font-size:24px; color:${skin.inkSub};">${escapeHtml(c.label || '')}</div>
+                    ${c.desc ? `<div style="margin-top:8px; font-size:21px; font-weight:300; color:${skin.inkMute};">${escapeHtml(c.desc)}</div>` : ''}
                   </div>
-                  <div data-role="mm-cval-${i}" data-raw="${escapeHtml(c.value || '')}" style="font-family:${tf}; font-size:${isPortrait ? 76 : 74}px; font-weight:700; color:${skin.ink}; letter-spacing:-1.5px; ${isPortrait ? 'margin-top:18px;' : ''}">${escapeHtml(c.value || '')}</div>
+                  <div data-role="mm-cval-${i}" data-raw="${escapeHtml(c.value || '')}" style="font-family:${tf}; font-size:${isPortrait ? 64 : 66}px; font-weight:700; color:${skin.ink}; letter-spacing:-1.5px; ${isPortrait ? 'margin-top:16px;' : ''}">${escapeHtml(c.value || '')}</div>
                 </div>`).join('')}
             </div>
           </div>
@@ -481,7 +481,8 @@
       cards.forEach((_, i) => {
         const n = el.querySelector(`[data-role="cr-card-${i}"]`);
         if (!n) return;
-        const enter = clamp(spring(Math.max(0, stageT - i * 0.14), 'snappy'), 0, 1);
+        const stg = typeof helpers.accelStagger === 'function' ? helpers.accelStagger(i, 0.15, 0.78) : i * 0.14;
+        const enter = clamp(spring(Math.max(0, stageT - stg), 'snappy'), 0, 1);
         const on = i === activeIdx;
         n.style.opacity = String((enter * (on ? 1.0 : 0.62)).toFixed(3));
         n.style.transform = `translate3d(${lerp(36, 0, enter).toFixed(1)}px, ${on ? -6 : 0}px, 0) scale(${on ? 1.02 : 0.98})`;
@@ -505,14 +506,14 @@
           <div style="font-family:${tf}; font-size:${isPortrait ? 74 : 68}px; font-weight:700; color:${skin.ink}; text-align:left;">
             ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
           </div>
-          <div style="display:grid; grid-template-columns:${isPortrait ? '1fr' : '1fr 1fr'}; gap:24px;">
-            <div data-role="pc-bad" style="border-radius:36px; padding:34px 38px; background:${skin.surfaceSoft}; color:${skin.inkMute}; position:relative;">
+          <div style="display:grid; grid-template-columns:${isPortrait ? '1fr' : '0.82fr 1.18fr'}; gap:24px; align-items:stretch;">
+            <div data-role="pc-bad" style="border-radius:34px; padding:${isPortrait ? '24px 32px' : '30px 34px'}; background:${skin.surfaceSoft}; color:${skin.inkMute}; position:relative; opacity:0.90;">
               ${beat.badStamp ? `<div style="position:absolute; right:24px; top:-18px; background:${skin.surface}; color:${accent.hex}; border:3px solid ${accent.hex}; border-radius:14px; padding:6px 18px; font-family:${tf}; font-size:24px; transform:rotate(5deg);">${escapeHtml(beat.badStamp)}</div>` : ''}
-              <div style="font-size:24px; font-weight:600; margin-bottom:14px;">× ${escapeHtml(bef.label || '以前直接问')}</div>
-              <div style="font-size:30px; line-height:1.75; text-decoration:line-through;">${escapeHtml(bef.text || '')}</div>
+              <div style="font-size:23px; font-weight:600; margin-bottom:10px;">× ${escapeHtml(bef.label || '以前直接问')}</div>
+              <div style="font-size:27px; line-height:1.65; text-decoration:line-through;">${escapeHtml(bef.text || bef.desc || '')}</div>
             </div>
-            <div data-role="pc-good" style="${cardStyle(skin, 'border-radius:36px; padding:34px 38px;', ctx)}">
-              <div style="display:flex; align-items:center; gap:14px; font-size:25px; font-weight:700; color:${accent.hex}; margin-bottom:14px;">
+            <div data-role="pc-good" style="${cardStyle(skin, `border-radius:38px; padding:${isPortrait ? '38px 42px' : '38px 42px'};`, ctx)}">
+              <div style="display:flex; align-items:center; gap:14px; font-size:26px; font-weight:700; color:${accent.hex}; margin-bottom:14px;">
                 ${renderBarPill(accent.hex, 28)}
                 <span>✓ ${escapeHtml(aft.label || '直接照抄的新写法')}</span>
               </div>
@@ -543,18 +544,22 @@
     },
   });
 
-  // 8. video-clip：原生视频切片混排（支持 OpenFilm 风格 #t=in,out 与倍速，同步 Canvas 绘制零异步掉帧）
+  // 8. video-clip：原生视频切片混排（支持 bleed:true 满宽无框出血、titleDock 四态重心与 camera/focusRect ECU 高清推镜）
   Stage.registerKind('C', 'video-clip', {
     build(ctx) {
-      const { beat, el, inner, isPortrait, skin, accent, helpers } = ctx;
-      const { escapeHtml, renderTitleLines, renderBarPill, getSkinTitleFont } = helpers;
+      const { beat, el, inner, spec, padBottom, isPortrait, skin, accent, helpers } = ctx;
+      const { escapeHtml, renderTitleLines, renderBarPill, getSkinTitleFont, createCamera } = helpers;
       const tf = getSkinTitleFont(skin);
-      const hasTitle = Boolean((Array.isArray(beat.titleLines) && beat.titleLines.length) || beat.title);
+      const isBleed = Boolean(beat.bleed);
+      const dockMode = beat.titleDock || (isBleed ? 'overlay-bottom' : 'top');
+      const hasTitle = dockMode !== 'none' && Boolean((Array.isArray(beat.titleLines) && beat.titleLines.length) || beat.title);
       const hasSub = Boolean(beat.subline || beat.caption);
-      const padW = isPortrait ? 944 : (hasTitle ? 1620 : 1720);
-      const boxH = isPortrait ? (hasTitle ? 620 : 820) : (hasTitle ? 650 : 820);
+      const padW = isBleed ? spec.width : (isPortrait ? 944 : (hasTitle ? 1620 : 1720));
+      const boxH = isBleed
+        ? (isPortrait ? Math.max(980, spec.height - padBottom - 16) : spec.height)
+        : (isPortrait ? (hasTitle ? 620 : 820) : (hasTitle ? 650 : 820));
       const frames = Array.isArray(beat._vclipFrames) ? beat._vclipFrames : [];
-      const winTitle = beat.windowTitle || '';
+      const winTitle = isBleed ? '' : (beat.windowTitle || '');
 
       if (frames.length && typeof Image !== 'undefined') {
         const preloads = (global.__STAGE_PRELOADS__ = global.__STAGE_PRELOADS__ || []);
@@ -573,6 +578,39 @@
         inner.__vclipImages = null;
       }
 
+      // 预构建确定性 2D 推镜相机（支持 beat.camera 数组或 beat.focusRect + zoomFrom/zoomTo）
+      inner.__vclipCam = null;
+      if (typeof createCamera === 'function') {
+        if (Array.isArray(beat.camera) && beat.camera.length >= 2) {
+          try {
+            const kfs = beat.camera.map(k => ({
+              time: Number(k._resolvedLocalAt != null ? k._resolvedLocalAt : (k.at != null ? k.at : k.time || 0)),
+              x: Number(k.x != null ? k.x : 0.5),
+              y: Number(k.y != null ? k.y : 0.5),
+              zoom: Math.max(1.0, Number(k.zoom || 1.0)),
+            })).sort((a, b) => a.time - b.time);
+            inner.__vclipCam = createCamera(kfs);
+          } catch (_) {
+            inner.__vclipCam = null;
+          }
+        } else if (beat.focusRect && typeof beat.focusRect === 'object') {
+          const fr = beat.focusRect;
+          const cx = Number(fr.x || 0) + Number(fr.w || 0.5) * 0.5;
+          const cy = Number(fr.y || 0) + Number(fr.h || 0.5) * 0.5;
+          const zFrom = Math.max(1.0, Number(beat.zoomFrom || 1.0));
+          const autoZ = Math.min(2.6, Math.max(1.45, 0.82 / Math.max(0.2, Math.max(Number(fr.w || 0.5), Number(fr.h || 0.5)))));
+          const zTo = Math.max(1.0, Number(beat.zoomTo || autoZ));
+          try {
+            inner.__vclipCam = createCamera([
+              { time: 0, x: zFrom > 1.05 ? cx : 0.5, y: zFrom > 1.05 ? cy : 0.5, zoom: zFrom },
+              { time: 0.95, x: cx, y: cy, zoom: zTo },
+            ]);
+          } catch (_) {
+            inner.__vclipCam = null;
+          }
+        }
+      }
+
       const headerBar = winTitle ? `
         <div style="height:46px; padding:0 22px; background:rgba(15,23,42,0.88); display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid rgba(255,255,255,0.08);">
           <div style="display:flex; gap:9px; align-items:center;">
@@ -585,38 +623,63 @@
         </div>` : '';
 
       const mediaBody = frames.length
-        ? `<canvas data-role="vclip-canvas" width="${padW}" height="${boxH}" style="width:100%; height:${boxH}px; display:block; background:#0F172A;"></canvas>`
+        ? `<canvas data-role="vclip-canvas" width="${padW}" height="${boxH}" style="width:100%; height:${boxH}px; display:block; background:#0B0D12;"></canvas>`
         : (beat.poster
-          ? `<img src="${escapeHtml(beat.poster)}" style="width:100%; height:${boxH}px; object-fit:${beat.fit === 'contain' ? 'contain' : 'cover'}; display:block; background:#0F172A;" />`
-          : `<div style="width:100%; height:${boxH}px; background:#0F172A;"></div>`);
+          ? `<img src="${escapeHtml(beat.poster)}" style="width:100%; height:${boxH}px; object-fit:${beat.fit === 'contain' ? 'contain' : 'cover'}; display:block; background:#0B0D12;" />`
+          : `<div style="width:100%; height:${boxH}px; background:#0B0D12;"></div>`);
 
-      inner.innerHTML = `
-        <div class="ks-pool-root" style="width:${padW}px; display:flex; flex-direction:column; gap:${isPortrait ? 26 : 22}px;">
-          ${hasTitle ? `<div style="font-family:${tf}; font-size:${isPortrait ? 70 : 62}px; font-weight:700; color:${skin.ink}; text-align:left;">
+      if (isBleed) {
+        el.style.padding = '0';
+        inner.style.width = '100%';
+        inner.style.height = '100%';
+        const darkSkin = Object.assign({}, skin, { mode: 'dark' });
+        inner.innerHTML = `
+          <div class="ks-pool-root" style="width:${spec.width}px; height:${spec.height}px; position:relative;">
+            <div data-role="vclip-box" data-bleed-media="1" style="width:${spec.width}px; height:${boxH}px; position:relative; overflow:hidden; background:#0B0D12;">
+              ${mediaBody}
+              <div style="position:absolute; inset:0; pointer-events:none; background:linear-gradient(180deg, rgba(11,13,18,0.16) 0%, rgba(11,13,18,0) 42%, rgba(11,13,18,0.86) 82%, rgba(11,13,18,0.97) 100%);"></div>
+            </div>
+            ${(hasTitle || hasSub) ? `<div data-role="vclip-overlay" data-bleed-caption="1" style="position:absolute; left:${spec.safeX}px; right:${spec.safeX}px; bottom:${padBottom + 24}px; display:flex; flex-direction:column; gap:14px;">
+              ${hasTitle ? `<div style="font-family:${tf}; font-size:${isPortrait ? 74 : 68}px; font-weight:700; color:#FFFFFF; text-align:left; text-shadow:0 4px 24px rgba(0,0,0,0.82);">
+                ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, darkSkin, accent)}
+              </div>` : ''}
+              ${hasSub ? `<div style="display:flex; align-items:center; gap:14px;">
+                ${renderBarPill(accent.hex, 26)}
+                <span style="font-size:${isPortrait ? 28 : 26}px; color:rgba(248,250,252,0.90); font-weight:500;">${escapeHtml(beat.subline || beat.caption || '')}</span>
+              </div>` : ''}
+            </div>` : ''}
+          </div>`;
+      } else {
+        const titleHtml = hasTitle ? `<div style="font-family:${tf}; font-size:${isPortrait ? 70 : 62}px; font-weight:700; color:${skin.ink}; text-align:left;">
             ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
-          </div>` : ''}
-          <div data-role="vclip-box" style="${cardStyle(skin, 'border-radius:36px; overflow:hidden; padding:0;', ctx)}">
+          </div>` : '';
+        const boxHtml = `<div data-role="vclip-box" style="${cardStyle(skin, 'border-radius:36px; overflow:hidden; padding:0;', ctx)}">
             ${headerBar}
             ${mediaBody}
-          </div>
-          ${hasSub ? `<div data-role="vclip-sub" style="${cardStyle(skin, 'border-radius:28px; padding:24px 32px; display:flex; align-items:center; gap:16px;', ctx)}">
+          </div>`;
+        const subHtml = hasSub ? `<div data-role="vclip-sub" style="${cardStyle(skin, 'border-radius:28px; padding:24px 32px; display:flex; align-items:center; gap:16px;', ctx)}">
             ${renderBarPill(accent.hex, 28)}
             <span style="font-size:${isPortrait ? 28 : 25}px; color:${skin.ink}; font-weight:500;">${escapeHtml(beat.subline || beat.caption || '')}</span>
-          </div>` : ''}
-        </div>`;
+          </div>` : '';
+        inner.innerHTML = `
+          <div class="ks-pool-root" style="width:${padW}px; display:flex; flex-direction:column; gap:${isPortrait ? 26 : 22}px;">
+            ${dockMode === 'bottom' ? (boxHtml + titleHtml + subHtml) : (titleHtml + boxHtml + subHtml)}
+          </div>`;
+      }
     },
     update(ctx) {
       const { beat, el, inner, local, stageT, helpers } = ctx;
       const { clamp, lerp, spring } = helpers;
+      const isBleed = Boolean(beat.bleed);
       const box = el.querySelector('[data-role="vclip-box"]');
-      if (box) {
+      if (box && !isBleed) {
         const p = clamp(spring(Math.max(0, stageT), 'snappy'), 0, 1);
         box.style.opacity = String(clamp(0.35 + p * 0.65, 0, 1).toFixed(3));
         box.style.transform = `translate3d(0, ${lerp(22, 0, p).toFixed(1)}px, 0) scale(${lerp(0.97, 1.0, p).toFixed(4)})`;
       }
-      const sub = el.querySelector('[data-role="vclip-sub"]');
+      const sub = el.querySelector('[data-role="vclip-sub"], [data-role="vclip-overlay"]');
       if (sub) {
-        const ps = clamp(spring(Math.max(0, stageT - 0.18), 'smooth'), 0, 1);
+        const ps = clamp(spring(Math.max(0, stageT - 0.14), 'smooth'), 0, 1);
         sub.style.opacity = String(ps.toFixed(3));
         sub.style.transform = `translate3d(0, ${lerp(20, 0, ps).toFixed(1)}px, 0)`;
       }
@@ -632,18 +695,24 @@
           const ch = canvas.height;
           const iw = im.naturalWidth;
           const ih = im.naturalHeight;
-          cctx.fillStyle = '#0F172A';
+          cctx.fillStyle = '#0B0D12';
           cctx.fillRect(0, 0, cw, ch);
-          if (beat.fit === 'contain') {
+          const camFn = inner.__vclipCam;
+          const cam = typeof camFn === 'function'
+            ? camFn(Math.max(0, local))
+            : { x: 0.5, y: 0.5, zoom: Math.max(1.0, Number(beat.zoomTo || 1.0)) };
+          if (beat.fit === 'contain' && cam.zoom <= 1.02 && !isBleed) {
             const sc = Math.min(cw / iw, ch / ih);
             const dw = iw * sc;
             const dh = ih * sc;
             cctx.drawImage(im, (cw - dw) * 0.5, (ch - dh) * 0.5, dw, dh);
           } else {
-            const sc = Math.max(cw / iw, ch / ih);
-            const sw = cw / sc;
-            const sh = ch / sc;
-            cctx.drawImage(im, (iw - sw) * 0.5, (ih - sh) * 0.5, sw, sh, 0, 0, cw, ch);
+            const baseSc = Math.max(cw / iw, ch / ih) * Math.max(1.0, cam.zoom);
+            const sw = Math.min(iw, cw / baseSc);
+            const sh = Math.min(ih, ch / baseSc);
+            const sx = clamp(cam.x * iw - sw * 0.5, 0, Math.max(0, iw - sw));
+            const sy = clamp(cam.y * ih - sh * 0.5, 0, Math.max(0, ih - sh));
+            cctx.drawImage(im, sx, sy, sw, sh, 0, 0, cw, ch);
           }
         }
       }

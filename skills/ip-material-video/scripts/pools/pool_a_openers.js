@@ -165,12 +165,14 @@
         </div>`;
 
       if (isPortrait) {
-        inner.innerHTML = `
-          <div class="ks-pool-root" style="width:944px; display:flex; flex-direction:column; gap:30px;">
+        const dockMode = beat.titleDock || 'top';
+        const titleBlock = dockMode === 'none' ? '' : `
             <div data-role="sp-title" style="font-family:${tf}; font-size:78px; font-weight:700; color:${skin.ink}; text-align:left;">
               ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
-            </div>
-            ${stageBox}
+            </div>`;
+        inner.innerHTML = `
+          <div class="ks-pool-root" style="width:944px; display:flex; flex-direction:column; gap:30px;">
+            ${dockMode === 'bottom' ? (stageBox + titleBlock) : (titleBlock + stageBox)}
           </div>`;
       } else {
         inner.innerHTML = `
@@ -248,16 +250,17 @@
         </div>`;
 
       if (isPortrait) {
-        inner.innerHTML = `
-          <div class="ks-pool-root" style="width:944px; display:flex; flex-direction:column; gap:30px;">
+        const dockMode = beat.titleDock || 'top';
+        const textBlock = dockMode === 'none' ? '' : `
             <div data-role="hs-text">
               <div style="font-family:${tf}; font-size:78px; font-weight:700; color:${skin.ink}; text-align:left;">
                 ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
               </div>
               ${beat.subline ? `<div data-role="hs-sub" style="margin-top:30px; font-size:28px; font-weight:300; line-height:1.55; color:${skin.inkSub};">${escapeHtml(beat.subline)}</div>` : ''}
-            </div>
-            ${screenHtml}
-            ${mHtml}
+            </div>`;
+        inner.innerHTML = `
+          <div class="ks-pool-root" style="width:944px; display:flex; flex-direction:column; gap:30px;">
+            ${dockMode === 'bottom' ? (screenHtml + textBlock + mHtml) : (textBlock + screenHtml + mHtml)}
           </div>`;
       } else {
         inner.innerHTML = `
@@ -394,7 +397,7 @@
             <div style="display:flex; ${isPortrait ? 'justify-content:space-between; align-items:baseline;' : 'flex-direction:column; gap:28px;'}">
               ${metrics.map((m, i) => `
                 <div>
-                  <div data-role="bs-mval-${i}" data-raw="${escapeHtml(m.value || '')}" style="font-family:${tf}; font-size:${isPortrait ? 96 : 90}px; font-weight:700; line-height:1;">
+                  <div data-role="bs-mval-${i}" data-raw="${escapeHtml(m.value || '')}" style="font-family:${tf}; font-size:${isPortrait ? (i === 0 ? 142 : 76) : (i === 0 ? 128 : 74)}px; font-weight:700; line-height:0.98; letter-spacing:-0.04em;">
                     ${i === 0 ? renderGradientText(m.value || '', m.value || '', skin, accent) : `<span style="color:${skin.ink};">${escapeHtml(m.value || '')}</span>`}
                   </div>
                   <div style="margin-top:10px; font-size:26px; color:${skin.inkSub};">${escapeHtml(m.label || '')}</div>

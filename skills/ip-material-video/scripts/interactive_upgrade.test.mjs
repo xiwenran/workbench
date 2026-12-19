@@ -646,3 +646,134 @@ print("BROWSER_NAN_GATE_OK")
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('v3 双层多样性门禁（style-ledger 跨期母型/封面域/叙事弧线/分章冷却 + 片内构图族/标题重心/气口 + 保干音冷归档）闭环生效', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ip-v3-anti-homo-'));
+  try {
+    const py = `
+import json, subprocess, sys
+from pathlib import Path
+from PIL import Image
+
+sys.path.insert(0, ${JSON.stringify(SCRIPTS_DIR)})
+import build_video as bv
+
+root = Path(${JSON.stringify(tmp)})
+lint_py = str(Path(${JSON.stringify(SCRIPTS_DIR)}) / "lint_flow.py")
+cover_py = str(Path(${JSON.stringify(SCRIPTS_DIR)}) / "cover_gen.py")
+build_py = str(Path(${JSON.stringify(SCRIPTS_DIR)}) / "build_video.py")
+
+# 1. 准备跨期账本（上一期为 bento-soft + compare-bento(D_CARD) + chapter_essay + chapter-num-left + 3 个装饰拍）
+ledger_p = root / "style-ledger.json"
+ledger_p.write_text(json.dumps({
+    "schemaVersion": 1,
+    "entries": [{
+        "projectId": "prev-proj-3x4-20261219",
+        "archivedAt": "2026-12-19T13:00:00+08:00",
+        "aspect": "3x4".replace("x", ":"),
+        "driveMode": "narrative_voice",
+        "narrativeArc": "chapter_essay",
+        "archetype": "bento-soft",
+        "skin": "warm-cream",
+        "skinMode": "light",
+        "coverLayout": "compare-bento",
+        "coverDomain": "D_CARD",
+        "openerKind": "prop-pain-card",
+        "transitionsHead3": ["none", "iris-open", "ribbon-slide"],
+        "usedChapterNumLeft": True,
+        "aceDecorKinds": ["phone-switches", "pitfall-compare", "annotate-doc", "terminal-command"],
+    }]
+}, ensure_ascii=False), encoding="utf-8")
+
+# 2. 构造撞脸新工程：撞 bento-soft(alert-red)、撞 D_CARD(metric-shot)、撞 chapter_essay、撞 chapter-num-left、撞 >=3 装饰拍、F1 连排、4 连顶左标题、有 mp4 却 0 video-clip、voiced_ratio > 94%
+cur_dir = root / "cur-proj-3x4-20261220"
+(cur_dir / "assets").mkdir(parents=True)
+Image.new("RGB", (1200, 900), (40, 60, 90)).save(cur_dir / "assets" / "shot1.png")
+(cur_dir / "assets" / "demo.mp4").write_bytes(b"fake-mp4-marker")
+(cur_dir / "brief.md").write_text("---\\ndrive_mode: action_flow\\nnarrative_arc: chapter_essay\\n---\\n# brief\\n", encoding="utf-8")
+(cur_dir / "cover.json").write_text(json.dumps({
+    "skin": "alert-red", "layout": "metric-shot",
+    "titleLines": ["测试", "撞构图域封面拦截"], "image": "assets/shot1.png",
+    "metrics": [{"value": "99%", "label": "指标"}]
+}, ensure_ascii=False), encoding="utf-8")
+
+bad_plan = {
+    "aspect": "3:4", "skin": "alert-red", "duration": 34.0,
+    "subtitles": [{"start": 0.1, "end": 33.2, "text": "全程无气口满格语音测试"}],
+    "beats": [
+        {"id": "b1", "kind": "phone-switches", "start": 0.0, "end": 3.5, "transition": "none", "titleLines": ["短", "顶左标题第一拍"]},
+        {"id": "b2", "kind": "pitfall-compare", "start": 3.5, "end": 7.0, "transition": "iris-open", "titleLines": ["短", "顶左标题第二拍"]},
+        {"id": "b3", "kind": "annotate-doc", "start": 7.0, "end": 10.5, "transition": "ribbon-slide", "titleLines": ["短", "顶左标题第三拍"]},
+        {"id": "b4", "kind": "terminal-command", "start": 10.5, "end": 14.5, "transition": "mask-wipe", "titleLines": ["短", "顶左标题第四拍触发焊死拦截"]},
+        {"id": "b5", "kind": "left-anchor", "start": 14.5, "end": 17.5, "transition": "camera-pan", "title": "纵向列表拍一", "points": [{"title": "A"}]},
+        {"id": "b6", "kind": "flow-relay", "start": 17.5, "end": 20.5, "transition": "morph-carry", "title": "纵向列表连排拍二", "steps": [{"title": "B"}]},
+        {"id": "b7", "kind": "chapter-num-left", "start": 20.5, "end": 23.0, "transition": "iris-open", "num": "01", "titleLines": ["第一部分", "跨期连用编号分章"]},
+        {"id": "b8", "kind": "crop-callout", "start": 23.0, "end": 27.0, "transition": "ribbon-slide", "image": "assets/shot1.png", "title": "单张截图"},
+        {"id": "b9", "kind": "minimal-signoff", "start": 27.0, "end": 34.0, "transition": "mask-wipe", "title": "结束", "annotations": [{"type": "circle", "at": 0.4}, {"type": "stamp", "at": 2.0}]},
+    ]
+}
+bad_p = cur_dir / "plan.json"
+bad_p.write_text(json.dumps(bad_plan, ensure_ascii=False), encoding="utf-8")
+
+res = subprocess.run([sys.executable, lint_py, "--plan", str(bad_p), "--ledger", str(ledger_p)], capture_output=True, text=True)
+err_txt = res.stdout + res.stderr
+assert res.returncode != 0, "撞脸剧本必须被 lint_flow 硬阻断"
+for expected_kw in (
+    "跨片视觉母型连撞",
+    "跨期封面构图域连撞",
+    "跨期叙事八股连撞",
+    "跨期分章八股拦截",
+    "跨期装饰组件高度重合",
+    "F1_STACK_LIST 严禁相邻连排",
+    "连续 4 拍全部停留在顶左双行标题母版",
+    "video-clip 拍数为 0",
+    "正式片缺少高潮视觉锤",
+    "人声塞满全片零气口",
+):
+    assert expected_kw in err_txt, f"missing '{expected_kw}' in:\\n{err_txt}"
+
+# 3. cover_gen 双端同样拦截跨期同构图域封面
+res_cov = subprocess.run([sys.executable, cover_py, "--spec", str(cur_dir / "cover.json"), "--out", str(cur_dir / "c.png"), "--ledger", str(ledger_p)], capture_output=True, text=True)
+assert res_cov.returncode != 0 and "跨期封面构图域趋同" in (res_cov.stdout + res_cov.stderr), res_cov.stderr
+
+# 4. derive_sfx_events 自动派生 bleed->sub_impact 与 focusSteps->slider_glide
+sfx_ev = bv.derive_sfx_events({
+    "skin": "obsidian-amber",
+    "beats": [
+        {"id": "x1", "kind": "crop-callout", "bleed": True, "start": 0.0, "end": 4.0, "focusSteps": [{"at": 0.0}, {"at": 1.6}]},
+        {"id": "x2", "kind": "contrast-beat", "start": 4.0, "end": 6.0, "transition": "mask-wipe"},
+    ]
+}, 6.0)
+sfx_names = [e["sfx"] for e in sfx_ev["events"]]
+assert sfx_names.count("sub_impact") >= 2 and "slider_glide" in sfx_names, sfx_names
+
+# 5. archive 完结态校验、旧皮肤 apple-dark 安全映射与保唯一人声干音 dry-run
+half_dir = root / "half-proj-3x4-20261220"
+half_dir.mkdir()
+(half_dir / "plan.json").write_text(json.dumps({"aspect": "3:4", "skin": "obsidian-amber", "beats": [{"id": "a", "kind": "seal", "start": 0, "end": 2}]}), encoding="utf-8")
+r_half = subprocess.run([sys.executable, build_py, "archive", "--project-dir", str(half_dir), "--dry-run"], capture_output=True, text=True)
+assert r_half.returncode != 0 and "缺少正式精渲成片" in (r_half.stdout + r_half.stderr)
+
+done_dir = root / "legacy-done-3x4-20261215"
+(done_dir / "video").mkdir(parents=True)
+(done_dir / "narration.wav").write_bytes(b"RIFF-paid-voice")
+(done_dir / "video" / "final.mp4").write_bytes(b"fake-final-mp4-content")
+(done_dir / "video" / "sample-20s.mp4").write_bytes(b"sample")
+(done_dir / "video" / ".stage-plan-final.json").write_text(json.dumps({
+    "aspect": "3:4", "skin": "apple-dark",
+    "beats": [{"id": "b1", "kind": "hero-stage", "start": 0, "end": 3}]
+}), encoding="utf-8")
+skins_raw = json.loads((Path(${JSON.stringify(SCRIPTS_DIR)}).parent / "assets/skins/skins.json").read_text(encoding="utf-8"))
+ent = bv.extract_style_ledger_entry(done_dir, skins_raw)
+assert ent["archetype"] == "dark-tech" and ent["legacySkin"] is True, ent
+r_arc = subprocess.run([sys.executable, build_py, "archive", "--project-dir", str(done_dir), "--deliver-dir", str(root / "dl"), "--dry-run"], capture_output=True, text=True)
+assert r_arc.returncode == 0 and "已保留主干音" in r_arc.stdout, r_arc.stdout + r_arc.stderr
+assert (done_dir / "narration.wav").is_file(), "唯一人声干音绝不可丢失"
+print("V3_ALL_GATES_OK")
+`;
+    const out = execFileSync('python3', ['-B', '-c', py], { encoding: 'utf8' });
+    assert.match(out, /V3_ALL_GATES_OK/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

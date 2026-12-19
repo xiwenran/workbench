@@ -91,12 +91,13 @@
       const { escapeHtml, renderGradientText, getSkinTitleFont } = helpers;
       const tf = getSkinTitleFont(skin);
       const word = beat.keyword || beat.title || '';
+      const kzSize = isPortrait ? (String(word).trim().length <= 4 ? 186 : 164) : (String(word).trim().length <= 4 ? 184 : 162);
       inner.innerHTML = `
         <div class="ks-pool-root" style="width:${isPortrait ? 920 : 1520}px; text-align:center;">
-          <div data-role="kz-word" style="font-family:${tf}; font-size:${isPortrait ? 136 : 156}px; font-weight:700; line-height:1.1;">
+          <div data-role="kz-word" style="font-family:${tf}; font-size:${kzSize}px; font-weight:700; line-height:1.08; letter-spacing:-0.03em;">
             ${renderGradientText(word, word, skin, accent)}
           </div>
-          ${beat.subline ? `<div data-role="kz-sub" style="margin-top:38px; font-size:36px; font-weight:500; color:${skin.ink};">${escapeHtml(beat.subline)}</div>` : ''}
+          ${beat.subline ? `<div data-role="kz-sub" style="margin-top:38px; font-size:34px; font-weight:500; color:${skin.ink};">${escapeHtml(beat.subline)}</div>` : ''}
         </div>`;
     },
     update(ctx) {
@@ -192,8 +193,8 @@
       const txtColor = invertDark ? '#F8FAFC' : '#141824';
       const subColor = invertDark ? '#94A3B8' : '#526075';
       inner.innerHTML = `
-        <div class="ks-pool-root" style="width:${isPortrait ? 900 : 1460}px; text-align:center;">
-          <div data-role="cb-title" style="font-family:${tf}; font-size:${isPortrait ? 92 : 98}px; font-weight:700; color:${txtColor};">
+        <div class="ks-pool-root" style="width:${isPortrait ? 920 : 1460}px; text-align:center;">
+          <div data-role="cb-title" style="font-family:${tf}; font-size:${isPortrait ? 104 : 106}px; font-weight:700; color:${txtColor}; letter-spacing:-0.02em;">
             ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
           </div>
           ${beat.subline ? `<div data-role="cb-sub" style="margin-top:34px; font-size:34px; color:${subColor};">${escapeHtml(beat.subline)}</div>` : ''}
@@ -250,13 +251,14 @@
     },
     update(ctx) {
       const { beat, el, helpers } = ctx;
-      const { applyEnterMotion, computeItemDt } = helpers;
+      const { applyEnterMotion, computeItemDt, accelStagger } = helpers;
       const bands = Array.isArray(beat.bands) ? beat.bands.slice(0, 3) : [];
       [0, 1, 2].forEach(i => {
         const band = el.querySelector(`[data-role="bc-band-${i}"]`);
         if (!band) return;
         const b = bands[i] || {};
-        const dt = computeItemDt(b, i * 0.14);
+        const stagger = typeof accelStagger === 'function' ? accelStagger(i, 0.15, 0.78) : i * 0.14;
+        const dt = computeItemDt(b, stagger);
         applyEnterMotion(band, dt, b.enterAnim || beat.enterAnim || 'mask-unveil', {
           dir: i % 2 === 0 ? 'left' : 'right',
           distance: 30,

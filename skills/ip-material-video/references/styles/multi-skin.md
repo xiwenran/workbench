@@ -1,18 +1,12 @@
-# 多皮肤体系 × 苹果多色渐变 × 五池双画幅积木规范
+# 3 大视觉母型（10 套皮肤）× 8 版式封面 × 五池双画幅积木规范
 
-> **唯一皮肤真相源**：[assets/skins/skins.json](../../assets/skins/skins.json)（修改后必须运行 `python3 scripts/sync_skins.py` 自动派生 `scripts/skins.js`，`build_video.py doctor` 内置 `--check` 校验零漂移；`lint_flow.py` 与 `cover_gen.py` 直读同一份 JSON）。
+> **唯一皮肤真相源**：[assets/skins/skins.json](../../assets/skins/skins.json)（修改后必须运行 `python3 scripts/sync_skins.py` 自动派生 `scripts/skins.js` 并通过 WCAG `10.0 / 5.5 / 4.2` 三级对比度门禁；`build_video.py doctor` 内置 `--check` 零漂移校验）。
 
-## 一、7 套推荐皮肤 ＋ 7 行苹果原厂多色渐变预设（底色克制，重点字出彩）
+## 一、3 大骨架级视觉母型（10 套现役皮肤，跨期由 `style-ledger.json` 强制轮换）
 
-底色与卡片坚持高反差极简少色，**封面严格使用纯色 `solidAccent` 禁渐变**；**正片大标题重点字与超大 KPI 允许使用 7 行苹果原厂多色渐变预设（`plan.gradientPreset` 或单拍 `beat.gradientPreset`）**，并与皮肤底色完全解耦（禁止无脑每条都选 `bright-blue`）。
-
-- `warm-cream`（暖奶油焦糖，推荐首选）：默认配 `high-energy`（高能猛进），适合生活化实测、工具方法论与 Bento 展示
-- `mono-minimal`（极简纯黑白）：默认配 `focus-me`（都来看我），苹果发布会经典黑白撞色＋多色重点字
-- `cyber-bento`（轻赛博仪表盘）：唯一深底皮肤（深板岩微点阵 `#161B22`），适合数据账本与工程指标
-- `coral-pop`（活力珊瑚橘粉）：默认配 `hey-siri`（嘿 Siri），适合轻工具实战与行动清单
-- `soft-violet`（科技浅雾紫）：默认配 `vivid-chroma`（神通妙彩），适合提示词拆解与概念反转
-- `alert-red`（警示朱红）：避坑实测、扣费预警、踩坑 vs 实操对照
-- `bright-blue`（清爽宝蓝，跨片禁连续撞蓝）：仅按题材显式点选，不可连片默认
+1. **`dark-tech`（暗场聚光极客母型 · 2 套）**：`obsidian-amber`（黑曜琥珀 + 细网格 + 径向聚光灯 + `neon-glow` 辉光字 + 默认 `cinema` 无框字幕）、`cyber-bento`（深板岩青绿点阵）。首选终端排障、性能压测与真机原片演示。
+2. **`editorial-sharp`（硬核图纸/报刊社论母型 · 2 套，禁用苹果彩虹渐变）**：`blueprint-ink`（工程蓝图十字网格 + `6-8px` 微圆角 + `1.5px` 墨线框 + 硬偏移实影 + `solid-tape` 实心反白贴条）、`paper-brutalist`（报刊暖灰纸 + `Songti SC` 宋刻重黑 + `2px` 粗黑框 + `6px` 硬实影 + 朱砂印红）。单拍设 `"theme": "dark"` 洗盘时通过同母型 `invertSkin` 保持硬框与实心贴条，零跨风格串味。
+3. **`bento-soft`（苹果柔光圆角母型 · 6 套浅色，隔期冷却禁连发）**：`warm-cream`、`mono-minimal`、`coral-pop`、`soft-violet`、`alert-red`、`bright-blue`（内置 1px 光学细边柔影防糊底，配 7 行苹果多色渐变重点词）。
 
 **7 行苹果原厂多色渐变预设（源自 `04_font_color_grid.png`）：**
 - `high-energy`（高能猛进）：`#F06620 → #EEB355 → #164BC5 → #7BAED1`

@@ -340,14 +340,41 @@
       .replace(/"/g, '&quot;');
   }
 
-  // 在视频开头/正片中用苹果多色渐变渲染重点词（封面禁用，封面独立走 cover_gen.py 纯色）
+  // 非线性物理硬加速错峰（越刷越快收束，拒绝匀速节拍器）
+  function accelStagger(index, base, decay) {
+    const idx = Math.max(0, Number(index) || 0);
+    const b = base == null ? 0.16 : Number(base);
+    const d = decay == null ? 0.80 : Number(decay);
+    let sum = 0;
+    for (let k = 0; k < idx; k++) {
+      sum += b * Math.pow(d, k);
+    }
+    return Number(sum.toFixed(4));
+  }
+
+  // 在视频开头/正片中按皮肤 highlightStyle（gradient / solid-tape / neon-glow）渲染重点词
   function renderGradientText(text, highlight, skinObj, accentObj) {
     const raw = String(text == null ? '' : text);
     const grad = (skinObj && skinObj.videoGradient) || (accentObj && accentObj.gradient);
     const solid = (accentObj && accentObj.hex) || (skinObj && skinObj.solidAccent) || '#165DFF';
-    const spanHtml = w => grad
-      ? `<span class="ks-grad-text" style="display:inline-block; background:${grad}; background-size:185% 100%; background-position:0% 50%; -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent;">${escapeHtml(w)}</span>`
-      : `<span style="color:${solid};">${escapeHtml(w)}</span>`;
+    const glow = (accentObj && accentObj.glow) || (skinObj && skinObj.accentGlow) || 'rgba(22, 93, 255, 0.30)';
+    const soft = (accentObj && accentObj.soft) || (skinObj && skinObj.accentSoft) || 'rgba(22, 93, 255, 0.14)';
+    const hStyle = (skinObj && skinObj.highlightStyle) || 'gradient';
+    const isDark = Boolean(skinObj && (skinObj.mode === 'dark' || skinObj.name === 'dark'));
+    const spanHtml = w => {
+      if (hStyle === 'solid-tape') {
+        const tapeShadow = isDark ? 'rgba(0, 0, 0, 0.78)' : (skinObj && skinObj.ink) || '#141413';
+        return `<span class="ks-solid-tape" style="display:inline-block; background:${solid}; color:#FFFFFF; padding:0.03em 0.22em; margin:0 0.06em; border-radius:4px; box-shadow:5px 5px 0px ${tapeShadow}; line-height:1.12; -webkit-text-fill-color:#FFFFFF;">${escapeHtml(w)}</span>`;
+      }
+      if (hStyle === 'neon-glow') {
+        return grad
+          ? `<span class="ks-grad-text ks-neon-glow" style="display:inline-block; background:${grad}; background-size:185% 100%; background-position:0% 50%; -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; filter:drop-shadow(0 0 16px ${glow});">${escapeHtml(w)}</span>`
+          : `<span class="ks-neon-glow" style="display:inline-block; color:${solid}; filter:drop-shadow(0 0 16px ${glow});">${escapeHtml(w)}</span>`;
+      }
+      return grad
+        ? `<span class="ks-grad-text" style="display:inline-block; background:${grad}; background-size:185% 100%; background-position:0% 50%; -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; filter:drop-shadow(0 2px 8px ${soft});">${escapeHtml(w)}</span>`
+        : `<span style="color:${solid};">${escapeHtml(w)}</span>`;
+    };
     if (!highlight) return escapeHtml(raw);
     const keys = Array.isArray(highlight) ? highlight.filter(Boolean) : [String(highlight)];
     if (!keys.length) return escapeHtml(raw);
@@ -379,6 +406,9 @@
   }
 
   function getSkinTitleFont(skinObj) {
+    if (skinObj && skinObj.titleFont === 'EditorialSerif') {
+      return "'Songti SC', 'STSong', 'Noto Serif CJK SC', 'PingFang SC', serif";
+    }
     if (skinObj && skinObj.titleFont === 'DouyinSans') {
       return "'DouyinSans', 'PingFang SC', -apple-system, BlinkMacSystemFont, sans-serif";
     }
@@ -406,6 +436,28 @@
     }
     const border = skinObj && skinObj.cardBorder && skinObj.cardBorder !== 'none' ? `border:${skinObj.cardBorder};` : '';
     return `background:${skinObj.surface}; box-shadow:${skinObj.shadow}; ${border} ${extra || ''}`;
+  }
+
+  function applySkinRadiusScale(beatEl, skinObj, beat) {
+    const scale = skinObj && typeof skinObj.radiusScale === 'number' ? Number(skinObj.radiusScale) : 1.0;
+    if (!beatEl || !(scale > 0 && scale < 0.99)) return;
+    const prevDisplay = beatEl.style.display;
+    beatEl.style.display = 'flex';
+    const hasPhoneFrame = !beat || beat.phoneFrame !== false;
+    beatEl.querySelectorAll('*').forEach(node => {
+      if (!node || !node.style) return;
+      if (node.closest && node.closest('[data-role="pf-phone"], [data-role="ps-phone"]')) return;
+      if (hasPhoneFrame && node.closest && node.closest('[data-role="ss-media"]')) return;
+      const inlineR = String(node.style.borderRadius || '').trim();
+      if (inlineR.includes('%')) return;
+      const cs = typeof getComputedStyle === 'function' ? getComputedStyle(node) : null;
+      const rawR = inlineR || (cs ? String(cs.borderTopLeftRadius || '').trim() : '');
+      if (!rawR || rawR.includes('%')) return;
+      const px = parseFloat(rawR);
+      if (!Number.isFinite(px) || px < 14 || px > 80) return;
+      node.style.borderRadius = `${Math.max(4, Math.round(px * scale))}px`;
+    });
+    beatEl.style.display = prevDisplay;
   }
 
   function applySkinCssVars(el, skinObj, accentObj) {
@@ -468,7 +520,7 @@
           box-shadow: 0 10px 24px rgba(0, 0, 0, 0.16);
           display: none; transform-origin: right bottom;
         }
-        .ks-hero-line { font-size: ${isPortrait ? 68 : 78}px; font-weight: 700; line-height: 1.2; letter-spacing: -0.025em; text-align: center; max-width: ${isPortrait ? 920 : 1480}px; }
+        .ks-hero-line { font-size: ${isPortrait ? 80 : 82}px; font-weight: 700; line-height: 1.2; letter-spacing: -0.025em; text-align: center; max-width: ${isPortrait ? 944 : 1480}px; }
         .ks-subline { font-size: ${isPortrait ? 30 : 32}px; font-weight: 500; line-height: 1.48; text-align: center; margin-top: 26px; max-width: ${isPortrait ? 840 : 1260}px; }
         .ks-inline-row { display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 20px; margin: 18px 0; }
         .ks-toggle { position: relative; display: inline-flex; align-items: center; width: 132px; height: 70px; border-radius: 999px; padding: 7px; vertical-align: middle; }
@@ -624,9 +676,21 @@
       const rawAccentName = beat.accent || 'skin';
       const ac = resolveAccent(rawAccentName, th);
       el.style.backgroundColor = beat.ground || th.ground;
-      if (th.groundPattern && th.groundPattern !== 'none' && !beat.ground) {
-        el.style.backgroundImage = th.groundPattern;
-        el.style.backgroundSize = th.groundPatternSize || '22px 22px';
+      if (!beat.ground) {
+        const bgLayers = [];
+        const bgSizes = [];
+        if (th.ambientGlow && th.ambientGlow !== 'none') {
+          bgLayers.push(th.ambientGlow);
+          bgSizes.push('100% 100%');
+        }
+        if (th.groundPattern && th.groundPattern !== 'none') {
+          bgLayers.push(th.groundPattern);
+          bgSizes.push(th.groundPatternSize || '22px 22px');
+        }
+        if (bgLayers.length) {
+          el.style.backgroundImage = bgLayers.join(', ');
+          el.style.backgroundSize = bgSizes.join(', ');
+        }
       }
       el.style.color = th.ink;
       if (th.mode === 'dark') el.classList.add('ks-mode-dark');
@@ -637,12 +701,13 @@
       inner.className = 'ks-inner';
       inner.dataset.role = 'inner';
       const plugin = KIND_REGISTRY.get(beat.kind);
+      const createCameraFn = (global.IPContinuousStage && global.IPContinuousStage.createCamera) || null;
       const pluginCtx = {
         beat, idx, el, inner, spec, isPortrait, padBottom,
         theme: th, skin: th, accent: ac, plan,
         helpers: {
           escapeHtml, renderGradientText, renderTitleLines, renderBarPill, getSkinTitleFont,
-          resolveCardElevation, getCardStyle, animateNumericText,
+          resolveCardElevation, getCardStyle, animateNumericText, accelStagger, createCamera: createCameraFn,
           clamp, lerp, invLerp, EASE, spring, swiftSpring, tickNumber, pressFill, impactShake,
         },
       };
@@ -662,9 +727,10 @@
       } else if (beat.kind === 'media-zoom') {
         const fitCls = beat.imageFit === 'contain' ? 'ks-media-img contain' : 'ks-media-img';
         const frameBg = beat.imageBg || th.surface;
+        const baseCard = getCardStyle(th, beat, plan, '');
         const frameStyle = beat.frameWidth
-          ? `width:${beat.frameWidth}px; height:${beat.frameHeight || (isPortrait ? 720 : 580)}px; background:${frameBg}; box-shadow:${th.shadow};`
-          : `background:${frameBg}; box-shadow:${th.shadow};`;
+          ? `${baseCard} width:${beat.frameWidth}px; height:${beat.frameHeight || (isPortrait ? 720 : 580)}px; background:${frameBg};`
+          : `${baseCard} background:${frameBg};`;
         inner.innerHTML = `
           <div class="ks-media-stage">
             <div class="ks-media-frame" style="${frameStyle}">
@@ -689,7 +755,7 @@
               const w = isMid ? cwMain : cw;
               const h = isMid ? chMain : ch;
               const z = isMid ? 4 : 2;
-              return `<div class="ks-fan-card" data-role="fan-${i}" style="width:${w}px; height:${h}px; z-index:${z}; box-shadow:${th.shadow};"><img src="${escapeHtml(src)}" alt="" /></div>`;
+              return `<div class="ks-fan-card" data-role="fan-${i}" style="${getCardStyle(th, beat, plan, `width:${w}px; height:${h}px; z-index:${z};`)}"><img src="${escapeHtml(src)}" alt="" /></div>`;
             }).join('')}
           </div>
           <div class="ks-media-caption" data-role="lag" style="margin-top:34px;">
@@ -700,18 +766,19 @@
       } else if (beat.kind === 'split-compare') {
         const left = beat.left || {};
         const right = beat.right || {};
+        const borderOnly = th.cardBorder && th.cardBorder !== 'none' ? `border:${th.cardBorder};` : '';
         inner.innerHTML = `
-          ${beat.title ? `<div class="ks-hero-line" style="font-size:${isPortrait ? 54 : 60}px; color:${th.ink}; margin-bottom:36px;">${renderGradientText(beat.title, beat.highlight, th, ac)}</div>` : ''}
+          ${beat.title ? `<div class="ks-hero-line" style="font-size:${isPortrait ? 58 : 62}px; color:${th.ink}; margin-bottom:36px;">${renderGradientText(beat.title, beat.highlight, th, ac)}</div>` : ''}
           <div class="ks-compare">
-            <div class="ks-compare-col" data-role="cmp-left" style="background:${th.surfaceSoft};">
+            <div class="ks-compare-col" data-role="cmp-left" style="background:${th.surfaceSoft}; ${borderOnly} opacity:0.88;">
               <div class="ks-compare-head" style="color:${th.inkSub};">${escapeHtml(left.title || '')}</div>
-              <div class="ks-compare-body" data-role="cmp-left-body" style="color:${th.inkMute};">${escapeHtml(left.desc || '')}</div>
+              <div class="ks-compare-body" data-role="cmp-left-body" style="color:${th.inkMute}; text-decoration:line-through;">${escapeHtml(left.desc || '')}</div>
               ${left.tag ? `<span class="ks-compare-tag" data-role="cmp-left-tag" style="background:${th.surface}; color:${th.inkSub};">${escapeHtml(left.tag)}</span>` : ''}
             </div>
-            <div class="ks-compare-col" data-role="cmp-right" style="background:${th.surface}; box-shadow:${th.shadow};">
+            <div class="ks-compare-col" data-role="cmp-right" style="${getCardStyle(th, beat, plan, '')}">
               <div class="ks-shimmer" data-role="cmp-shimmer"></div>
-              <div class="ks-compare-head" style="color:${ac.hex};">${escapeHtml(right.title || '')}</div>
-              <div class="ks-compare-body" data-role="cmp-right-body" style="color:${th.ink};">${escapeHtml(right.desc || '')}</div>
+              <div class="ks-compare-head" style="color:${ac.hex}; font-size:${isPortrait ? 38 : 36}px;">${escapeHtml(right.title || '')}</div>
+              <div class="ks-compare-body" data-role="cmp-right-body" style="color:${th.ink}; font-weight:600;">${escapeHtml(right.desc || '')}</div>
               ${right.tag ? `<span class="ks-compare-tag" data-role="cmp-right-tag" style="background:${ac.hex}; color:#FFFFFF;">${escapeHtml(right.tag)}</span>` : ''}
             </div>
           </div>
@@ -719,21 +786,21 @@
       } else if (beat.kind === 'media-hero') {
         const pills = Array.isArray(beat.pills) ? beat.pills : [];
         el.innerHTML = `
-          <div class="ks-fullbleed-bg">
+          <div class="ks-fullbleed-bg" data-bleed-media="1">
             <img class="ks-fullbleed-img" data-role="hero-img" src="${escapeHtml(beat.image || '')}" alt="" />
             <div class="ks-fullbleed-scrim"></div>
           </div>
         `;
         inner.innerHTML = `
-          <div class="ks-fullbleed-content" data-role="lag">
-            <div class="ks-hero-line" style="color:#FFFFFF; font-size:${isPortrait ? 64 : 74}px;">${escapeHtml(beat.title || '')}</div>
-            ${beat.subline ? `<div class="ks-subline" style="color:rgba(255,255,255,0.82);">${escapeHtml(beat.subline)}</div>` : ''}
+          <div class="ks-fullbleed-content" data-role="lag" data-bleed-caption="1">
+            <div class="ks-hero-line" style="color:#FFFFFF; font-size:${isPortrait ? 76 : 80}px;">${escapeHtml(beat.title || '')}</div>
+            ${beat.subline ? `<div class="ks-subline" style="color:rgba(255,255,255,0.86);">${escapeHtml(beat.subline)}</div>` : ''}
             ${pills.length ? `<div class="ks-tag-line">${pills.map((pl, pi) => `<span class="ks-tag-chip" data-role="hero-pill-${pi}" style="background:${pi === 0 ? ac.hex : 'rgba(255,255,255,0.15)'}; color:#FFFFFF;">${escapeHtml(pl)}</span>`).join('')}</div>` : ''}
           </div>
         `;
       } else if (beat.kind === 'ui-press') {
         inner.innerHTML = `
-          <div class="ks-panel" data-role="panel" style="background:${th.surface}; box-shadow:${th.shadow};">
+          <div class="ks-panel" data-role="panel" style="${getCardStyle(th, beat, plan, '')}">
             <div class="ks-ui-title" style="color:${th.ink};">${escapeHtml(beat.title || '')}</div>
             <div class="ks-ui-desc" style="color:${th.inkSub};">${escapeHtml(beat.desc || '')}</div>
             <div class="ks-action-bar" style="background:${th.surfaceSoft};">
@@ -755,12 +822,12 @@
       } else if (beat.kind === 'metric-tick') {
         const items = Array.isArray(beat.metrics) ? beat.metrics.slice(0, 2) : [];
         inner.innerHTML = `
-          ${(beat.titleLines || beat.title) ? `<div class="ks-hero-line" style="font-size:${isPortrait ? 56 : 62}px; color:${th.ink}; margin-bottom:40px;">${renderTitleLines(beat.titleLines || beat.title, beat.highlight, th, ac)}</div>` : ''}
+          ${(beat.titleLines || beat.title) ? `<div class="ks-hero-line" style="font-size:${isPortrait ? 60 : 64}px; color:${th.ink}; margin-bottom:40px;">${renderTitleLines(beat.titleLines || beat.title, beat.highlight, th, ac)}</div>` : ''}
           <div class="ks-metrics" data-role="lag">
             ${items.map((m, mi) => `
-              <div class="ks-metric-card" data-role="mcard-${mi}" style="background:${th.surface}; box-shadow:${th.shadow};">
+              <div class="ks-metric-card" data-role="mcard-${mi}" style="${getCardStyle(th, beat, plan, '')}">
                 <div class="${th.name === 'dark' ? 'ks-shimmer-dark' : 'ks-shimmer'}" data-role="mshimmer-${mi}"></div>
-                <div class="ks-metric-v" data-role="mval-${mi}" style="color:${mi === 0 ? ac.hex : th.ink};">${escapeHtml(m.prefix || '')}${escapeHtml(m.value)}${escapeHtml(m.suffix || '')}</div>
+                <div class="ks-metric-v" data-role="mval-${mi}" style="color:${mi === 0 ? ac.hex : th.ink}; font-size:${isPortrait ? 138 : 124}px;">${escapeHtml(m.prefix || '')}${escapeHtml(m.value)}${escapeHtml(m.suffix || '')}</div>
                 <div class="ks-metric-k" data-role="mkey-${mi}" style="color:${th.ink};">${escapeHtml(m.label || '')}</div>
                 <div class="ks-metric-note" data-role="mnote-${mi}" style="color:${th.inkSub};">${escapeHtml(m.note || '')}</div>
                 <div class="ks-metric-bar" style="background:${th.surfaceSoft};"><div class="ks-metric-bar-fill" data-role="mbar-${mi}" style="background:${mi === 0 ? ac.hex : th.ink}; width:0%;"></div></div>
@@ -771,10 +838,10 @@
       } else if (beat.kind === 'flow-relay') {
         const steps = Array.isArray(beat.steps) ? beat.steps.slice(0, 3) : [];
         inner.innerHTML = `
-          ${beat.title ? `<div class="ks-hero-line" style="font-size:${isPortrait ? 54 : 60}px; color:${th.ink}; margin-bottom:38px;">${renderGradientText(beat.title, beat.highlight, th, ac)}</div>` : ''}
+          ${beat.title ? `<div class="ks-hero-line" style="font-size:${isPortrait ? 58 : 62}px; color:${th.ink}; margin-bottom:38px;">${renderGradientText(beat.title, beat.highlight, th, ac)}</div>` : ''}
           <div class="ks-steps" data-role="lag">
             ${steps.map((st, si) => `
-              <div class="ks-step" data-role="step-${si}" style="background:${th.surface}; box-shadow:${th.shadow};">
+              <div class="ks-step" data-role="step-${si}" style="${getCardStyle(th, beat, plan, '')}">
                 <div class="ks-step-num" data-role="step-num-${si}" style="background:${th.surfaceSoft}; color:${th.inkSub};">0${si + 1}</div>
                 <div>
                   <div class="ks-step-title" style="color:${th.ink};">${escapeHtml(st.title || '')}</div>
@@ -792,20 +859,48 @@
         const boxHtml = hasAnyBox
           ? `<div class="ks-crop-focus" data-role="crop-focus" style="left:${((fr ? fr.x : 0.1) * 100).toFixed(2)}%; top:${((fr ? fr.y : 0.1) * 100).toFixed(2)}%; width:${((fr ? fr.w : 0.8) * 100).toFixed(2)}%; height:${((fr ? fr.h : 0.8) * 100).toFixed(2)}%; border:4px solid ${ac.hex};"><div class="ks-crop-badge" data-role="crop-badge" style="background:${ac.hex};${initLabel ? '' : ' display:none;'}">${escapeHtml(initLabel)}</div></div>`
           : '';
-        inner.innerHTML = `
-          <div class="ks-crop-stage">
-            <div class="ks-crop-frame" style="background:${beat.imageBg || th.surface}; box-shadow:${th.shadow};">
+        const isBleed = Boolean(beat.bleed);
+        const dockMode = beat.titleDock || (isBleed ? 'overlay-bottom' : 'bottom');
+        const hasCap = dockMode !== 'none' && Boolean(beat.title || beat.titleLines || beat.subline);
+        if (isBleed) {
+          el.style.padding = '0';
+          const bleedH = isPortrait ? Math.max(960, spec.height - padBottom - 20) : spec.height;
+          inner.style.width = '100%';
+          inner.style.height = '100%';
+          inner.innerHTML = `
+            <div class="ks-crop-stage" style="width:${spec.width}px; height:${spec.height}px; position:relative; gap:0;">
+              <div class="ks-crop-frame" data-bleed-media="1" style="width:${spec.width}px; height:${bleedH}px; border-radius:0; background:#0B0D12; box-shadow:none; border:none;">
+                <div class="ks-crop-canvas">
+                  <img class="ks-crop-img" data-role="crop-img" src="${escapeHtml(beat.image || '')}" alt="" />
+                  ${boxHtml}
+                </div>
+                <div style="position:absolute; inset:0; pointer-events:none; background:linear-gradient(180deg, rgba(11,13,18,0.12) 0%, rgba(11,13,18,0) 44%, rgba(11,13,18,0.86) 84%, rgba(11,13,18,0.96) 100%);"></div>
+              </div>
+              ${hasCap ? `<div class="ks-crop-caption" data-role="lag" data-bleed-caption="1" style="position:absolute; left:${spec.safeX}px; right:${spec.safeX}px; bottom:${padBottom + 26}px; text-align:left; max-width:none;">
+                <div class="ks-crop-title" style="color:#FFFFFF; font-family:${getSkinTitleFont(th)}; font-size:${isPortrait ? 72 : 68}px; text-shadow:0 4px 22px rgba(0,0,0,0.75);">${renderTitleLines(beat.titleLines || beat.title || '', beat.highlight, Object.assign({}, th, { mode: 'dark' }), ac)}</div>
+                ${beat.subline ? `<div class="ks-crop-sub" style="color:rgba(248,250,252,0.88); font-size:${isPortrait ? 30 : 28}px;">${escapeHtml(beat.subline)}</div>` : ''}
+              </div>` : ''}
+            </div>
+          `;
+        } else {
+          const capHtml = hasCap ? `
+            <div class="ks-crop-caption" data-role="lag" style="${dockMode === 'top' ? 'text-align:left; width:100%; max-width:none;' : ''}">
+              <div class="ks-crop-title" style="color:${th.ink}; font-family:${getSkinTitleFont(th)}; font-size:${dockMode === 'top' ? (isPortrait ? 72 : 66) : (isPortrait ? 56 : 58)}px;">${dockMode === 'top' ? renderTitleLines(beat.titleLines || beat.title || '', beat.highlight, th, ac) : renderGradientText(beat.title || '', beat.highlight, th, ac)}</div>
+              ${beat.subline ? `<div class="ks-crop-sub" style="color:${th.inkSub};">${escapeHtml(beat.subline)}</div>` : ''}
+            </div>` : '';
+          const frameHtml = `
+            <div class="ks-crop-frame" style="${getCardStyle(th, beat, plan, `background:${beat.imageBg || th.surface};`)}">
               <div class="ks-crop-canvas">
                 <img class="ks-crop-img" data-role="crop-img" src="${escapeHtml(beat.image || '')}" alt="" />
                 ${boxHtml}
               </div>
+            </div>`;
+          inner.innerHTML = `
+            <div class="ks-crop-stage">
+              ${dockMode === 'top' ? (capHtml + frameHtml) : (frameHtml + capHtml)}
             </div>
-            <div class="ks-crop-caption" data-role="lag">
-              <div class="ks-crop-title" style="color:${th.ink};">${renderGradientText(beat.title || '', beat.highlight, th, ac)}</div>
-              ${beat.subline ? `<div class="ks-crop-sub" style="color:${th.inkSub};">${escapeHtml(beat.subline)}</div>` : ''}
-            </div>
-          </div>
-        `;
+          `;
+        }
       } else if (beat.kind === 'left-anchor') {
         const pts = Array.isArray(beat.points) ? beat.points.slice(0, 3) : [];
         inner.innerHTML = `
@@ -817,7 +912,7 @@
             <div class="ks-left-title" data-role="la-title" style="color:${th.ink};">${renderGradientText(beat.title || '', beat.highlight, th, ac)}</div>
             ${beat.lead ? `<div class="ks-left-lead" data-role="lag" style="color:${th.inkSub};">${escapeHtml(beat.lead)}</div>` : ''}
             ${pts.length ? `<div class="ks-left-points">${pts.map((pt, pi) => `
-              <div class="ks-left-point" data-role="la-pt-${pi}" style="background:${th.surface}; box-shadow:${th.shadow};">
+              <div class="ks-left-point" data-role="la-pt-${pi}" style="${getCardStyle(th, beat, plan, '')}">
                 <div class="ks-left-bar" data-role="la-bar-${pi}" style="background:${pi === 0 ? ac.hex : th.inkMute};"></div>
                 <div>
                   <div class="ks-left-pt-label" style="color:${th.ink};">${escapeHtml(pt.label || pt.title || '')}</div>
@@ -833,7 +928,7 @@
           <div class="ks-spot-stage">
             ${beat.title ? `<div class="ks-spot-head" style="color:${th.ink};">${renderGradientText(beat.title, beat.highlight, th, ac)}</div>` : ''}
             ${items.map((it, ii) => `
-              <div class="ks-spot-row" data-role="spot-${ii}" style="background:${th.surface}; box-shadow:${th.shadow};">
+              <div class="ks-spot-row" data-role="spot-${ii}" style="${getCardStyle(th, beat, plan, '')}">
                 <div class="ks-spot-left">
                   <div class="ks-spot-idx" data-role="spot-idx-${ii}" style="background:${th.surfaceSoft}; color:${th.inkSub};">${escapeHtml(it.num || ('0' + (ii + 1)))}</div>
                   <div class="ks-spot-text">
@@ -854,17 +949,18 @@
         const badInk = isDark ? '#FDA4AF' : '#BE123C';
         const goodBg = isDark ? 'rgba(16, 185, 129, 0.14)' : '#FFFFFF';
         const goodInk = isDark ? '#34D399' : '#047857';
+        const borderOnly = th.cardBorder && th.cardBorder !== 'none' ? `border:${th.cardBorder};` : '';
         inner.innerHTML = `
           <div class="ks-ba-stage">
             ${beat.title ? `<div class="ks-ba-head" style="color:${th.ink};">${renderGradientText(beat.title, beat.highlight, th, ac)}</div>` : ''}
             <div class="ks-ba-grid">
-              <div class="ks-ba-card" data-role="ba-before" style="background:${badBg};">
+              <div class="ks-ba-card" data-role="ba-before" style="background:${badBg}; ${borderOnly}">
                 <div class="ks-ba-label" style="color:${badInk};">× ${escapeHtml(bef.label || '直接问的写法')}</div>
                 <div class="ks-ba-quote" style="color:${th.ink};">${escapeHtml(bef.quote || bef.text || '')}</div>
                 ${bef.result ? `<div class="ks-ba-result" style="color:${badInk};">${escapeHtml(bef.result)}</div>` : ''}
               </div>
               <div class="ks-ba-arrow" data-role="ba-arrow" style="color:${ac.hex};">${isPortrait ? '↓' : '→'}</div>
-              <div class="ks-ba-card" data-role="ba-after" style="background:${goodBg}; box-shadow:${th.shadow};">
+              <div class="ks-ba-card" data-role="ba-after" style="${getCardStyle(th, beat, plan, `background:${goodBg};`)}">
                 <div class="${isDark ? 'ks-shimmer-dark' : 'ks-shimmer'}" data-role="ba-shimmer"></div>
                 <div class="ks-ba-label" style="color:${goodInk};">✓ ${escapeHtml(aft.label || '钉死锚点后')}</div>
                 <div class="ks-ba-quote" style="color:${th.ink};">${escapeHtml(aft.quote || aft.text || '')}</div>
@@ -915,6 +1011,7 @@
         });
       }
       rootEl.appendChild(el);
+      applySkinRadiusScale(el, th, beat);
       return { beat, el, inner, accent: ac, theme: th, plugin: plugin || null, customUpdateFn, annoInstance };
     });
 
@@ -928,13 +1025,15 @@
     mascotBubbleEl.className = 'ks-mascot-bubble';
     rootEl.appendChild(mascotBubbleEl);
 
-    // 同舞台挂载 PNGTuber 小人，并为 3:4 下出现小人的拍自动预留底部避让空间
+    // 同舞台挂载 PNGTuber 小人，并为 3:4 下出现小人的拍自动预留底部避让空间（bleed/fullBleed 硬锁排除）
     const avatarRig = (plan.avatar && plan.avatar.enabled && global.IPAvatarRig)
       ? global.IPAvatarRig.mountAvatar(rootEl, plan.avatar, spec)
       : null;
 
     if (avatarRig && isPortrait) {
       beatNodes.forEach(node => {
+        const forceNoAvatar = Boolean(node.beat.bleed || (node.plugin && node.plugin.fullBleed));
+        if (forceNoAvatar) return;
         const s = Number(node.beat.start || 0);
         const e = Number(node.beat.end || 0);
         const probes = [s + (e - s) * 0.25, s + (e - s) * 0.55, s + (e - s) * 0.85];
@@ -972,9 +1071,10 @@
       }
 
       const mc = global && global.IPMotionChoreography;
+      const createCameraFn = (global.IPContinuousStage && global.IPContinuousStage.createCamera) || null;
       const stageHelpers = {
         escapeHtml, renderGradientText, renderTitleLines, renderBarPill, getSkinTitleFont,
-        resolveCardElevation, getCardStyle, animateNumericText,
+        resolveCardElevation, getCardStyle, animateNumericText, accelStagger, createCamera: createCameraFn,
         clamp, lerp, invLerp, EASE, spring, swiftSpring, tickNumber, pressFill, impactShake,
         springPos: (dt, preset) => (mc ? mc.springPos(dt, preset, { swiftSpring }) : spring(dt, preset)),
         springAlpha: (dt, preset) => (mc ? mc.springAlpha(dt, preset, { swiftSpring }) : clamp(spring(dt, preset), 0, 1)),
@@ -1653,20 +1753,39 @@
       rootEl.style.backgroundColor = currNode.theme.ground;
       rootEl.style.backgroundImage = (currNode.theme.groundPattern && currNode.theme.groundPattern !== 'none') ? currNode.theme.groundPattern : 'none';
       if (currNode.theme.groundPatternSize) rootEl.style.backgroundSize = currNode.theme.groundPatternSize;
-      const activeSubStyle = currNode.beat.subtitleStyle || plan.subtitleStyle || 'classic';
-      if (activeSubStyle === 'soft') {
+      const activeSubStyle = currNode.beat.subtitleStyle || plan.subtitleStyle || currNode.theme.defaultSubtitleStyle || 'classic';
+      if (activeSubStyle === 'cinema') {
+        subPill.classList.remove('ks-sub-soft');
+        subPill.classList.add('ks-sub-cinema');
+        const isLightPlain = currNode.theme.mode === 'light'
+          && !currNode.beat.bleed
+          && !(currNode.plugin && currNode.plugin.fullBleed);
+        subPill.style.background = 'transparent';
+        subPill.style.color = isLightPlain ? currNode.theme.ink : '#FFFFFF';
+        subPill.style.border = 'none';
+        subPill.style.boxShadow = 'none';
+        subPill.style.fontWeight = '800';
+        subPill.style.textShadow = isLightPlain
+          ? '0 1px 0 rgba(255, 255, 255, 0.96), 0 4px 18px rgba(255, 255, 255, 0.92)'
+          : '0 2px 6px rgba(0, 0, 0, 0.94), 0 0 22px rgba(0, 0, 0, 0.82), 0 1px 0 #000000';
+      } else if (activeSubStyle === 'soft') {
+        subPill.classList.remove('ks-sub-cinema');
         subPill.classList.add('ks-sub-soft');
         const isDarkSkin = currNode.theme.mode === 'dark';
         subPill.style.background = isDarkSkin ? 'rgba(24, 31, 42, 0.72)' : 'rgba(255, 255, 255, 0.78)';
         subPill.style.color = currNode.theme.ink;
         subPill.style.border = isDarkSkin ? '1px solid rgba(255, 255, 255, 0.14)' : '1px solid rgba(15, 23, 42, 0.10)';
         subPill.style.boxShadow = isDarkSkin ? '0 8px 24px rgba(0, 0, 0, 0.28)' : '0 8px 24px rgba(15, 23, 42, 0.08)';
+        subPill.style.fontWeight = '';
+        subPill.style.textShadow = 'none';
       } else {
-        subPill.classList.remove('ks-sub-soft');
+        subPill.classList.remove('ks-sub-soft', 'ks-sub-cinema');
         subPill.style.background = currNode.theme.subBg;
         subPill.style.color = currNode.theme.subText;
         subPill.style.border = currNode.theme.subBorder || 'none';
         subPill.style.boxShadow = '0 12px 32px rgba(0, 0, 0, 0.24)';
+        subPill.style.fontWeight = '';
+        subPill.style.textShadow = 'none';
       }
 
       const sub = subtitles.find(s => t >= s.start && t < s.end && !s.hide_sub);
@@ -1677,7 +1796,8 @@
         subWrap.style.display = 'none';
       }
 
-      if (avatarRig) {
+      const forceHideAvatar = Boolean(currNode.beat.bleed || (currNode.plugin && currNode.plugin.fullBleed));
+      if (avatarRig && !forceHideAvatar) {
         avatarRig.seek(t);
         const bubbleText = currNode.beat.mascotBubble;
         if (bubbleText && avatarRig.isVisible()) {
@@ -1687,7 +1807,13 @@
           mascotBubbleEl.textContent = String(bubbleText);
           mascotBubbleEl.style.background = currNode.theme.mascotBubbleBg || currNode.accent.hex;
           mascotBubbleEl.style.color = currNode.theme.mascotBubbleText || '#FFFFFF';
-          mascotBubbleEl.style.right = `${Math.max(18, spec.width - avR.right + 4)}px`;
+          if (avR.left < spec.width * 0.5) {
+            mascotBubbleEl.style.left = `${Math.max(18, avR.left + 4)}px`;
+            mascotBubbleEl.style.right = 'auto';
+          } else {
+            mascotBubbleEl.style.right = `${Math.max(18, spec.width - avR.right + 4)}px`;
+            mascotBubbleEl.style.left = 'auto';
+          }
           mascotBubbleEl.style.bottom = `${Math.max(120, spec.height - avR.top + 8)}px`;
           mascotBubbleEl.style.display = bp > 0.02 ? 'block' : 'none';
           mascotBubbleEl.style.opacity = String(clamp(bp * 1.4, 0, 1).toFixed(3));
@@ -1696,6 +1822,10 @@
           mascotBubbleEl.style.display = 'none';
         }
       } else {
+        if (avatarRig) {
+          const avDock = rootEl.querySelector('#avatar-dock');
+          if (avDock) avDock.style.display = 'none';
+        }
         mascotBubbleEl.style.display = 'none';
       }
     }
@@ -1755,7 +1885,8 @@
 
       const transDur = Number(activeNode.beat.transitionDur || 0.50);
       const local = Math.max(0, Number(seconds) - activeNode.beat.start);
-      const avatarVisible = Boolean(avatarRig && avatarRig.isVisible());
+      const forceNoAv = Boolean(activeNode.beat.bleed || (activeNode.plugin && activeNode.plugin.fullBleed));
+      const avatarVisible = Boolean(avatarRig && !forceNoAv && avatarRig.isVisible());
       const avRect = avatarVisible ? avatarRig.getDockRect() : null;
       let checkedNodes = 0;
 
@@ -1804,12 +1935,27 @@
           if (transition) return;
           minTop = Math.min(minTop, rect.top);
           maxBottom = Math.max(maxBottom, rect.bottom);
-          const isFullBleed = Boolean(layer.plugin && layer.plugin.fullBleed);
+          const isFullBleed = Boolean((layer.plugin && layer.plugin.fullBleed) || layer.beat.bleed);
           if (!isFullBleed && rect.left < spec.safeX - 8) warnings.push(`左越安全区(${Math.round(rect.left)}px < ${spec.safeX}px)`);
           if (!isFullBleed && rect.right > spec.width - spec.safeX + 8) warnings.push(`右越安全区(${Math.round(rect.right)}px > ${spec.width - spec.safeX}px)`);
           if (!isFullBleed && rect.top < spec.safeTop - 22) warnings.push(`上越安全区(${Math.round(rect.top)}px < ${spec.safeTop}px)`);
           if (!isFullBleed && rect.bottom > safeBottomY + 10) warnings.push(`下探安全底线(${Math.round(rect.bottom)}px > ${safeBottomY}px)`);
         });
+        // bleed: true 前景叠字单独校验安全区与字幕碰撞（仅豁免背景媒体四边出血）
+        if (!transition && Boolean(layer.beat.bleed || (layer.plugin && layer.plugin.fullBleed))) {
+          layer.el.querySelectorAll('[data-bleed-caption="1"]').forEach(capNode => {
+            if (!capNode.checkVisibility({opacityProperty: true, visibilityProperty: true})) return;
+            const cRect = capNode.getBoundingClientRect();
+            if (cRect.width < 2 || cRect.height < 2) return;
+            if (cRect.left < spec.safeX - 8) warnings.push(`出血拍前景字左越安全区(${Math.round(cRect.left)}px < ${spec.safeX}px)`);
+            if (cRect.right > spec.width - spec.safeX + 8) warnings.push(`出血拍前景字右越安全区(${Math.round(cRect.right)}px > ${spec.width - spec.safeX}px)`);
+            if (cRect.top < spec.safeTop - 22) warnings.push(`出血拍前景字上越安全区(${Math.round(cRect.top)}px < ${spec.safeTop}px)`);
+            if (subWrap.style.display !== 'none') {
+              const hitSub = rectsOverlap(cRect, subPill.getBoundingClientRect(), 6);
+              if (hitSub) warnings.push(`出血拍前景字压住底部字幕(重叠 ${hitSub.ox}x${hitSub.oy}px)`);
+            }
+          });
+        }
         // 动态标注层与小人气泡运行态越界/碰撞检测（排除全屏透明 SVG 容器，消灭假绿灯）
         if (!transition) {
           const overlays = Array.from(layer.el.querySelectorAll('.ks-anno-layer > div, .ks-mascot-bubble'));
@@ -1830,9 +1976,9 @@
             }
           });
         }
-        // 3:4 竖屏上下空洞与过满检测（排除纯大字呼吸镜、满幅大图与插件显式豁免的发布会留白章）
+        // 3:4 竖屏上下空洞与过满检测（排除纯大字呼吸镜、满幅大图、bleed:true 与插件显式豁免的发布会留白章）
         const exemptKinds = new Set(['inline-switch', 'media-hero', 'seal', 'custom']);
-        const pluginExempt = Boolean(activeNode.plugin && activeNode.plugin.exemptEmptyCheck);
+        const pluginExempt = Boolean((activeNode.plugin && activeNode.plugin.exemptEmptyCheck) || activeNode.beat.bleed);
         if (!transition && isPortrait && !exemptKinds.has(activeNode.beat.kind) && !pluginExempt && minTop < maxBottom && usableH > 0) {
           const fillRatio = (maxBottom - minTop) / usableH;
           const topGap = Math.round(minTop - spec.safeTop);
@@ -1921,9 +2067,25 @@
             maxPx = Math.max(maxPx, 18);
           }
         } else if (KIND_REGISTRY.has(b.kind) || b.kind === 'custom') {
-          // 补齐 A/B/C/D/E 五池与 custom-snippets 入场段及交互段位移感知
+          // 补齐 A/B/C/D/E 五池与 custom-snippets 入场段及 1.25s 后子项卡点位移感知（激活 180° 快门动态模糊）
           if (t0 <= b.start + 1.25 && t1 >= b.start + 0.05) {
             maxPx = Math.max(maxPx, 26);
+          }
+        }
+        // 遍历拍内分步触发子项与相机推镜关键帧，恢复 1.25s 后的 180° 快门模糊
+        const subCollections = [b.steps, b.cards, b.items, b.points, b.annotations, b.camera, b.focusSteps, b.switches];
+        for (let ci = 0; ci < subCollections.length; ci++) {
+          const arr = subCollections[ci];
+          if (!Array.isArray(arr)) continue;
+          for (let si = 0; si < arr.length; si++) {
+            const it = arr[si];
+            if (!it || typeof it !== 'object') continue;
+            const rawAt = it._resolvedLocalAt != null ? it._resolvedLocalAt : it.at;
+            if (rawAt == null || !Number.isFinite(Number(rawAt))) continue;
+            const absAt = b.start + Number(rawAt);
+            if (t0 <= absAt + 0.34 && t1 >= absAt) {
+              maxPx = Math.max(maxPx, 24);
+            }
           }
         }
       }
@@ -1959,6 +2121,7 @@
     getSkinTitleFont,
     resolveCardElevation,
     getCardStyle,
+    accelStagger,
     mountStage,
   };
 

@@ -1,13 +1,18 @@
 # IP 视频现役拍型与视觉参数一页速查卡（唯一现役入口）
 
-> **铁律**：制片编写 `plan.json` 时**只查阅本页速查卡**，严禁逐文件读取 `scripts/pools/*.js` 源码浪费上下文。冷区旧档 `references/layout-catalog.md` 仅留作只读历史参考。
+> **铁律**：制片编写 `plan.json` 与 `cover.json` 时**只查阅本页速查卡与 `video-projects/style-ledger.json`（看跨期冷却禁令）**，严禁逐文件读取 `scripts/pools/*.js` 源码，**更严禁读取任何历史工程（含 `_archive/`）的 `plan.json / cover.json / brief.md / shots/*.html` 当范例照抄**。
 
 ---
 
-## 一、皮肤底色 × 7 行苹果原厂多色渐变（解耦选配，禁连撞蓝）
+## 一、3 大视觉母型（10 套皮肤，以 `assets/skins/skins.json` 为唯一真源，跨期强制切换母型）
 
-- **顶层必填/选配**：`"skin": "warm-cream"`（推荐按题材在 `warm-cream` / `mono-minimal` / `cyber-bento` / `coral-pop` / `soft-violet` / `alert-red` / `bright-blue` 间轮换，**严禁跨片连续使用 `bright-blue`**），`"gradientPreset": "high-energy"`（可选，覆盖皮肤默认渐变；也可单拍覆写）。
-- **封面硬隔离**：`cover_gen.py` 永远锁定纯色 `solidAccent` 禁渐变；下列 7 行多色渐变仅用于视频正片标题重点词（`highlight`）与超大 KPI。
+- **母型 1 · `dark-tech`（暗场聚光极客流 · 首选排障/终端/实机原片演示）**：`obsidian-amber`（黑曜琥珀 + 径向主聚光 + 辉光字 + 默认 `cinema` 无框字幕）、`cyber-bento`（深板岩青绿点阵）。
+- **母型 2 · `editorial-sharp`（硬核图纸/报刊社论流 · 5-8px 微圆角 + 锐利黑框 + 硬偏移实影 + `solid-tape` 实心反白贴条，禁用苹果彩虹渐变）**：`blueprint-ink`（工程蓝图十字网格 + 钴蓝）、`paper-brutalist`（报刊粗野 + `Songti SC` 宋刻重黑 + 朱砂印红）。
+- **母型 3 · `bento-soft`（苹果柔光圆角流 · 仅用于纯观点/清单题，隔期冷却禁连发）**：`warm-cream`、`mono-minimal`、`coral-pop`、`soft-violet`、`alert-red`、`bright-blue`。
+- **8 种独立 3:4 封面（3 大互斥构图域，跨期禁连撞同域与同 `layout`）**：
+  - `D_POSTER` 海报破格域（零卡片盒）：`poster-bleed`（全画幅真图满出血+暗雾巨字）、`split-poster`（上下撞色硬分割+大图跨线咬合）、`typo-giant`（330px 底纹+实心贴条巨字+斜切证据图）；
+  - `D_DEVICE` 实机聚焦域：`shot-stamp`、`phone-float`；
+  - `D_CARD` 结构卡片域：`metric-shot`（自适应高截图零白板）、`compare-bento`、`bento-grid`。
 
 | `gradientPreset` | 中文名 | 色标（源自 `04_font_color_grid.png`） | 适合题材 |
 | --- | --- | --- | --- |
@@ -24,7 +29,22 @@
 ## 二、全局质感开关、动态标注与 SVG 隐喻道具（开工卡必勾选）
 
 - **纸艺柔影**：`"cardElevation": "paper"`（顶层或单拍，现已全池生效，替代扁平白卡片）。
-- **轻毛玻璃字幕**：`"subtitleStyle": "soft"`（默认 `"classic"` 黑底高反差胶囊）。
+- **字幕三态**：`"subtitleStyle": "classic" | "soft" | "cinema"`（`cinema` 为无框高反差描边电影字幕，适配满屏出血真机片）。
+- **满屏零相框破框出血 + 四态标题重心 + 真机 ECU 连续推镜**：
+  - `video-clip` 与 `crop-callout` 支持 `"bleed": true`（横向 `1080px` 满宽零白框出血 + 下三分之一光学暗雾托字 + 自动暂隐小人，且 `video-clip` 自动提至 `1920px` 高清抽帧）；
+  - `video-clip / crop-callout / hero-stage / spotlight-focus` 支持 `"titleDock": "top" | "bottom" | "overlay-bottom" | "none"`（**门禁硬拦连续 ≥4 拍焊死顶左标题**）；
+  - `video-clip` 原生支持 `"focusRect": {"x":0.08,"y":0.55,"w":0.42,"h":0.35}, "zoomTo": 1.9` 或 `"camera": [{"at":0,"x":0.5,"y":0.5,"zoom":1},{"at":1.2,"x":0.26,"y":0.76,"zoom":2.1}]` 平滑 ECU 大特写推镜（**≥10 拍正式片强制含 ≥2 拍 CU/ECU 特写、≥2 拍明暗/破框洗盘、≥1 拍 `custom` 或 `bleed:true` 高潮视觉锤**）。
+- **144 动效 → `custom(pageFile)` 零硬编码皮肤自适应移植标准壳（12 行）**：
+  ```html
+  <style>.my-box{background:var(--sk-surface);color:var(--sk-ink);border-radius:20px;box-shadow:var(--sk-shadow);}</style>
+  <div class="my-box"><h2 style="font-family:var(--sk-title-font);color:var(--sk-accent)">确定性高潮画布</h2></div>
+  <script>
+  function frame(t, inner, beat, ctx) {
+    const p = ctx.helpers.swiftSpring(t, 0.45, 0.14);
+    inner.firstElementChild.style.transform = `scale(${0.88 + 0.12 * p})`;
+  }
+  </script>
+  ```
 - **上推让位切页**：`"transition": "morph-carry", "transitionOpts": { "pushUp": true }`。
 - **动态矢量标注（`annotations` 数组，单拍加 ≥2 条跨度 ≥1.2s 的 `at` 可使静态拍延展至 6.5s）**：
   - `{"type": "circle" | "highlight" | "arrow" | "stamp" | "callout", "at": 0.6, "x": 52, "y": 42, "w": 30, "h": 12, "text": "必看"}`

@@ -142,8 +142,166 @@ BUILTIN_KINDS = {
     "phone-switches",
     "curve-thermostat",
 }
-VALID_SUBTITLE_STYLES = {"classic", "soft"}
+VALID_SUBTITLE_STYLES = {"classic", "soft", "cinema"}
 VALID_CARD_ELEVATIONS = {"default", "paper"}
+VALID_NARRATIVE_ARCS = {"cold_proof", "myth_teardown", "one_take_flow", "data_benchmark", "chapter_essay"}
+
+COVER_DOMAINS_LINT: dict[str, str] = {
+    "poster-bleed": "D_POSTER",
+    "split-poster": "D_POSTER",
+    "typo-giant": "D_POSTER",
+    "phone-float": "D_DEVICE",
+    "shot-stamp": "D_DEVICE",
+    "compare-bento": "D_CARD",
+    "metric-shot": "D_CARD",
+    "bento-grid": "D_CARD",
+}
+
+KIND_TO_FAMILY: dict[str, str] = {
+    # F1 纵向列表/堆叠族（极易引起表单感，严禁相邻连排且全片占比 <=25%）
+    "left-anchor": "F1_STACK_LIST",
+    "flow-relay": "F1_STACK_LIST",
+    "spotlight-list": "F1_STACK_LIST",
+    "cards-rail": "F1_STACK_LIST",
+    "checklist-close": "F1_STACK_LIST",
+    "cheatsheet-card": "F1_STACK_LIST",
+    "notebook-shield": "F1_STACK_LIST",
+    # F2 Bento 数据与对称/非对称对照族
+    "bento-showcase": "F2_BENTO_DATA",
+    "metrics-matrix": "F2_BENTO_DATA",
+    "metric-tick": "F2_BENTO_DATA",
+    "big-stat-hook": "F2_BENTO_DATA",
+    "gain-summary": "F2_BENTO_DATA",
+    "pitfall-compare": "F2_BENTO_DATA",
+    "split-compare": "F2_BENTO_DATA",
+    "before-after": "F2_BENTO_DATA",
+    "prop-pain-card": "F2_BENTO_DATA",
+    "social-proof-counter": "F2_BENTO_DATA",
+    "phone-switches": "F2_BENTO_DATA",
+    "curve-thermostat": "F2_BENTO_DATA",
+    "watermark-opener": "F2_BENTO_DATA",
+    # F3 暗窗/代码/文档批注族
+    "terminal-command": "F3_DARK_WINDOW",
+    "code-debug-card": "F3_DARK_WINDOW",
+    "cyber-dashboard": "F3_DARK_WINDOW",
+    "ui-press": "F3_DARK_WINDOW",
+    "annotate-doc": "F3_DARK_WINDOW",
+    # F4 真媒舞台族（开启 bleed:true 时自动升格归入 F5_FULLBLEED_IMPACT）
+    "video-clip": "F4_MEDIA_STAGE",
+    "crop-callout": "F4_MEDIA_STAGE",
+    "media-zoom": "F4_MEDIA_STAGE",
+    "multi-media": "F4_MEDIA_STAGE",
+    "hero-stage": "F4_MEDIA_STAGE",
+    "spotlight-focus": "F4_MEDIA_STAGE",
+    "dual-shot-hook": "F4_MEDIA_STAGE",
+    "phone-float-hero": "F4_MEDIA_STAGE",
+    "steps-split": "F4_MEDIA_STAGE",
+    "outcome-gallery": "F4_MEDIA_STAGE",
+    # F5 满幅破框与明暗冲击洗盘族
+    "band-contrast": "F5_FULLBLEED_IMPACT",
+    "contrast-beat": "F5_FULLBLEED_IMPACT",
+    "soundwave-opener": "F5_FULLBLEED_IMPACT",
+    "media-hero": "F5_FULLBLEED_IMPACT",
+    # F6 发布会留白呼吸/落章族
+    "keynote-pause": "F6_BREATH_PAUSE",
+    "chapter-num-left": "F6_BREATH_PAUSE",
+    "keyword-zoom": "F6_BREATH_PAUSE",
+    "divider-verdict": "F6_BREATH_PAUSE",
+    "question-flip": "F6_BREATH_PAUSE",
+    "verdict-stamp": "F6_BREATH_PAUSE",
+    "minimal-signoff": "F6_BREATH_PAUSE",
+    "inline-switch": "F6_BREATH_PAUSE",
+    "seal": "F6_BREATH_PAUSE",
+}
+
+DECOR_EXEMPT_KINDS = {
+    "video-clip", "crop-callout", "media-zoom", "multi-media", "media-hero",
+    "hero-stage", "spotlight-focus", "dual-shot-hook", "phone-float-hero", "custom",
+    "band-contrast", "keynote-pause", "chapter-num-left", "keyword-zoom",
+    "divider-verdict", "question-flip", "contrast-beat",
+    "checklist-close", "verdict-stamp", "outcome-gallery",
+    "gain-summary", "cheatsheet-card", "minimal-signoff",
+}
+
+
+def load_skins_meta_map() -> dict[str, dict]:
+    if SKINS_JSON_PATH.exists():
+        try:
+            raw = json.loads(SKINS_JSON_PATH.read_text(encoding="utf-8"))
+            return dict(raw.get("skins") or {})
+        except (OSError, ValueError):
+            pass
+    return {}
+
+
+SKINS_META_MAP = load_skins_meta_map()
+
+
+def resolve_project_root(plan_path: Path) -> Path:
+    rp = plan_path.resolve()
+    if rp.name.startswith(".stage-plan-") or rp.parent.name == "video":
+        return rp.parent.parent
+    return rp.parent
+
+
+def parse_brief_frontmatter(brief_path: Path | None) -> dict[str, str]:
+    if brief_path is None or not brief_path.is_file():
+        return {}
+    meta: dict[str, str] = {}
+    lines = brief_path.read_text(encoding="utf-8-sig").splitlines()
+    if not lines or lines[0].rstrip() != "---":
+        return meta
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
+    if end is None:
+        return meta
+    for line in lines[1:end]:
+        m = re.match(r"^([a-zA-Z0-9_]+)\s*:\s*([^#]+?)\s*(?:#.*)?$", line)
+        if m:
+            meta[m.group(1)] = m.group(2).strip().strip("\"'")
+    return meta
+
+
+def resolve_beat_family(beat: dict, base_skin_mode: str) -> str:
+    kind = str(beat.get("kind") or "seal")
+    if beat.get("bleed"):
+        return "F5_FULLBLEED_IMPACT"
+    b_theme = str(beat.get("theme") or "").strip()
+    if (b_theme == "dark" and base_skin_mode == "light") or (b_theme == "light" and base_skin_mode == "dark"):
+        return "F5_FULLBLEED_IMPACT"
+    if kind == "custom":
+        return "F_CUSTOM"
+    return KIND_TO_FAMILY.get(kind, "F2_BENTO_DATA")
+
+
+def resolve_title_dock(beat: dict) -> str:
+    kind = str(beat.get("kind") or "seal")
+    if beat.get("titleDock") in ("top", "bottom", "overlay-bottom", "none"):
+        val = str(beat["titleDock"])
+        return "top-left" if val == "top" else val
+    if beat.get("bleed"):
+        return "overlay-bottom"
+    if kind in (
+        "band-contrast", "keynote-pause", "keyword-zoom", "divider-verdict",
+        "question-flip", "contrast-beat", "inline-switch", "media-hero",
+        "soundwave-opener", "verdict-stamp", "minimal-signoff", "custom",
+    ):
+        return "center-or-free"
+    if kind in ("crop-callout", "media-zoom", "multi-media"):
+        return "bottom"
+    has_t = bool((isinstance(beat.get("titleLines"), list) and beat.get("titleLines")) or str(beat.get("title") or "").strip())
+    return "top-left" if has_t else "none"
+
+
+def is_closeup_beat(beat: dict) -> bool:
+    kind = str(beat.get("kind") or "")
+    if kind in ("crop-callout", "keyword-zoom", "big-stat-hook"):
+        return True
+    if kind == "spotlight-focus" and (beat.get("lens") or beat.get("circle")):
+        return True
+    if kind == "video-clip":
+        if beat.get("focusRect") or beat.get("camera") or float(beat.get("zoomTo") or 1.0) >= 1.35:
+            return True
+    return False
 # 仅单主句纯大字章节/停顿拍允许省略同句底部字幕（不含多条带 band-contrast 与任何图文/录屏/列表内容拍）
 FULLSCREEN_HEADLINE_KINDS = {
     "keynote-pause",
@@ -459,15 +617,21 @@ def main() -> int:
     ap.add_argument("--fix", action="store_true", help="自动为高重合度字幕补上 hide_sub: true")
     ap.add_argument("--max-shot-sec", type=float, default=10.0, help="单拍最大允许时长（秒）")
     ap.add_argument("--max-static-sec", type=float, default=4.5, help="无多段推进的纯静态拍最大允许时长（秒，默认 4.5）")
+    ap.add_argument("--max-list-static-sec", type=float, default=3.2, help="多条目列表拍无逐项 at/triggerWord 的最大静态时长（秒，默认 3.2）")
     ap.add_argument("--max-pause-sec", type=float, default=2.5, help="停顿/章隔拍（keynote-pause/divider-verdict/keyword-zoom）最大时长（秒，默认 2.5）")
     ap.add_argument("--min-media", type=int, default=3, help="正式全片去重后的最少独立本地图片素材数（默认 3）")
     ap.add_argument("--is-sample", action="store_true", help="短样模式（豁免全片独立素材数下限检查）")
     ap.add_argument("--allow-text-heavy", action="store_true", help="纯观点/数据片显式放行，豁免独立本地图片数下限")
     ap.add_argument("--has-audio", action="store_true", help="显式声明本片含旁白音频（防止配音前空 subtitles 绕过双轨门禁）")
-    ap.add_argument("--recent-dir", action="append", default=[], help="可选：最近成片所在目录（可多次传入），扫描最近 3 份 plan.json 防止跨片撞开头")
+    ap.add_argument("--recent-dir", action="append", default=[], help="可选：最近成片所在目录（可多次传入）")
+    ap.add_argument("--ledger", default=None, help="可选：跨期视觉指纹账本 style-ledger.json 路径")
+    ap.add_argument("--brief", default=None, help="可选：本片导演分镜单 brief.md 路径（读取 drive_mode / narrative_arc）")
+    ap.add_argument("--allow-cover-domain-repeat", action="store_true", help="放行跨期同封面构图域不同版式（仍硬拦同 layout）")
     args = ap.parse_args()
 
     plan_path = Path(args.plan)
+    project_root = resolve_project_root(plan_path)
+    project_id = project_root.name
     data = json.loads(plan_path.read_text(encoding="utf-8"))
     errors: list[str] = []
     warnings: list[str] = []
@@ -475,7 +639,10 @@ def main() -> int:
 
     skin = data.get("skin")
     if not skin or skin not in VALID_SKINS:
-        errors.append(f"必须显式声明顶层皮肤 skin，当前 '{skin}' 无效，仅支持 7 套现役皮肤 {sorted(VALID_SKINS)}")
+        errors.append(f"必须显式声明顶层皮肤 skin，当前 '{skin}' 无效，仅支持 {len(VALID_SKINS)} 套现役皮肤 {sorted(VALID_SKINS)}")
+    skin_meta = SKINS_META_MAP.get(str(skin or ""), {})
+    cur_archetype = str(skin_meta.get("archetype") or "bento-soft")
+    cur_skin_mode = str(skin_meta.get("mode") or "light")
 
     aspect = data.get("aspect", "3:4")
     if aspect not in VALID_ASPECTS:
@@ -492,6 +659,10 @@ def main() -> int:
     grad_preset = data.get("gradientPreset")
     if grad_preset is not None and grad_preset not in VALID_GRADIENT_PRESETS:
         errors.append(f"顶层 gradientPreset '{grad_preset}' 无效，仅支持 {sorted(VALID_GRADIENT_PRESETS)}")
+    elif grad_preset is not None and skin_meta.get("highlightStyle") == "solid-tape":
+        warnings.append(
+            f"当前皮肤 '{skin}' 属于 editorial-sharp 母型（highlightStyle='solid-tape' 实心反白贴条），显式传入的 gradientPreset='{grad_preset}' 将被忽略以防彩虹串味"
+        )
 
     beats = data.get("beats") or []
     kind_counter: Counter[str] = Counter()
@@ -673,12 +844,13 @@ def main() -> int:
                         explicit_ats.append(ev_at)
                     elif _entry_has_tw(entry):
                         pending_tws.append(norm(str(entry["triggerWord"])))
-                if dur > args.max_static_sec:
-                    has_compiled_span = len(explicit_ats) >= 2 and (max(explicit_ats) - min(explicit_ats)) >= 1.2
+                list_thresh = args.max_list_static_sec if len(entries) >= 2 else args.max_static_sec
+                if dur > list_thresh:
+                    has_compiled_span = len(explicit_ats) >= 2 and (max(explicit_ats) - min(explicit_ats)) >= 0.9
                     has_authoring_tw = len(pending_tws) >= 1 and (len(explicit_ats) + len(set(pending_tws))) >= 2
                     if not (has_compiled_span or has_authoring_tw):
                         errors.append(
-                            f"[{bid}] {kind} 时长 {dur:.2f}s > {args.max_static_sec}s 且缺少逐条时间卡点（须为至少 2 条 {at_field_by_kind[kind]} 填 at 秒数且跨度 >= 1.2s，或配独立 triggerWord）"
+                            f"[{bid}] {kind} 时长 {dur:.2f}s > {list_thresh:.1f}s 且缺少逐条时间卡点（治落稳死寂：须为至少 2 条 {at_field_by_kind[kind]} 填 at 秒数且跨度 >= 0.9s，或配独立 triggerWord）"
                         )
             elif kind == "crop-callout":
                 if dur > args.max_static_sec:
@@ -775,7 +947,7 @@ def main() -> int:
             if b.get("gradientPreset") is not None and b.get("gradientPreset") not in VALID_GRADIENT_PRESETS:
                 errors.append(f"[{bid}] gradientPreset '{b.get('gradientPreset')}' 无效，仅支持 {sorted(VALID_GRADIENT_PRESETS)}")
             if b.get("skin") is not None and b.get("skin") not in VALID_SKINS:
-                errors.append(f"[{bid}] skin '{b.get('skin')}' 无效，仅支持 7 套现役皮肤 {sorted(VALID_SKINS)}")
+                errors.append(f"[{bid}] skin '{b.get('skin')}' 无效，仅支持 {len(VALID_SKINS)} 套现役皮肤 {sorted(VALID_SKINS)}")
             if b.get("titleAnim") is not None and b.get("titleAnim") not in VALID_TITLE_ANIMS:
                 errors.append(f"[{bid}] titleAnim '{b.get('titleAnim')}' 无效，仅支持 {sorted(VALID_TITLE_ANIMS)}")
             if b.get("enterAnim") is not None and b.get("enterAnim") not in VALID_ENTER_ANIMS:
@@ -901,89 +1073,277 @@ def main() -> int:
 
         unique_total = len(unique_bitmap_media) + len(unique_svg_media)
         total_dur = float(data.get("duration") or (beats[-1].get("end", 0) if beats else 0))
+
+        brief_p = Path(args.brief).expanduser().resolve() if args.brief else (project_root / "brief.md")
+        brief_meta = parse_brief_frontmatter(brief_p if brief_p.is_file() else None)
+        cur_drive_mode = str(data.get("driveMode") or brief_meta.get("drive_mode") or ("narrative_voice" if data.get("subtitles") else "unknown")).strip()
+        cur_narrative_arc = str(data.get("narrativeArc") or brief_meta.get("narrative_arc") or "unknown").strip()
+        if cur_narrative_arc not in ("unknown", "") and cur_narrative_arc not in VALID_NARRATIVE_ARCS:
+            errors.append(f"narrative_arc '{cur_narrative_arc}' 非法，仅支持 {sorted(VALID_NARRATIVE_ARCS)}")
+
+        # 片内空间构图族熵、顶左标题防焊死、景别跨度与 custom 变量检查
+        families = [resolve_beat_family(b, cur_skin_mode) for b in beats]
+        docks = [resolve_title_dock(b) for b in beats]
+
+        for idx in range(1, len(beats)):
+            if families[idx] == "F1_STACK_LIST" and families[idx - 1] == "F1_STACK_LIST":
+                b_prev = beats[idx - 1].get("id") or f"beat-{idx}"
+                b_curr = beats[idx].get("id") or f"beat-{idx + 1}"
+                errors.append(
+                    f"[{b_prev} -> {b_curr}] 纵向列表构图族 F1_STACK_LIST 严禁相邻连排（{beats[idx - 1].get('kind')} -> {beats[idx].get('kind')}），请穿插真媒/Bento/暗窗或无框洗盘拍"
+                )
+        for idx in range(2, len(beats)):
+            f0, f1, f2 = families[idx - 2], families[idx - 1], families[idx]
+            if f0 == f1 == f2 and f0 not in ("F4_MEDIA_STAGE", "F_CUSTOM"):
+                ids3 = [beats[j].get("id") or f"beat-{j + 1}" for j in (idx - 2, idx - 1, idx)]
+                errors.append(f"[{ ' -> '.join(ids3) }] 同一空间构图族 '{f0}' 连续 3 连击，易产生 PPT 表单疲劳，请插入异构拍型")
+
+        top_left_streak = 0
+        for idx, dk in enumerate(docks):
+            if dk == "top-left":
+                top_left_streak += 1
+                if top_left_streak >= 4 and not args.is_sample:
+                    ids4 = [beats[j].get("id") or f"beat-{j + 1}" for j in range(idx - 3, idx + 1)]
+                    errors.append(
+                        f"[{ ' -> '.join(ids4) }] 连续 {top_left_streak} 拍全部停留在顶左双行标题母版（视线锚点焊死）；"
+                        "请给带图/切片拍设置 titleDock='bottom' / 'overlay-bottom' / bleed:true，或穿插居中洗盘章"
+                    )
+            else:
+                top_left_streak = 0
+
+        if len(beats) >= 8 and not args.is_sample:
+            f1_cnt = sum(1 for f in families if f == "F1_STACK_LIST")
+            if f1_cnt / len(beats) > 0.25:
+                errors.append(
+                    f"全片 F1_STACK_LIST 纵向列表拍过多（{f1_cnt}/{len(beats)} = {f1_cnt / len(beats):.0%} > 25% 上限），请改用真机图、Bento 对比或独立画布"
+                )
+
+        if len(beats) >= 10 and not args.is_sample and not args.allow_text_heavy:
+            distinct_fams = set(families)
+            if len(distinct_fams) < 4:
+                errors.append(f"全片仅覆盖 {len(distinct_fams)} 种空间构图族 {sorted(distinct_fams)}（>=10 拍要求 >= 4 种），构图过于单一")
+            wash_cnt = sum(
+                1 for i, b in enumerate(beats)
+                if families[i] == "F5_FULLBLEED_IMPACT"
+                or (b.get("kind") == "bento-showcase" and b.get("darkHero") is not False and cur_skin_mode == "light")
+            )
+            if wash_cnt < 2:
+                errors.append(f"全片明暗反差/无框破边洗盘拍仅 {wash_cnt} 处（>=10 拍要求 >= 2 处，如 bleed:true / band-contrast / contrast-beat / darkHero）")
+            cu_cnt = sum(1 for b in beats if is_closeup_beat(b))
+            if cu_cnt < 2:
+                errors.append(f"全片 CU/ECU 大特写镜头仅 {cu_cnt} 处（>=10 拍要求 >= 2 处，如 crop-callout / spotlight-focus(lens) / video-clip(focusRect|camera) / keyword-zoom）")
+
+        for b in beats:
+            if b.get("kind") == "custom" and b.get("pageFile"):
+                pf = resolve_local_ref(str(b["pageFile"]), plan_path.parent)
+                if pf and pf.is_file():
+                    pf_txt = pf.read_text(encoding="utf-8", errors="ignore")
+                    if "var(--sk-" not in pf_txt:
+                        warnings.append(f"[{b.get('id')}] custom pageFile '{pf.name}' 未使用 var(--sk-*) 舞台皮肤令牌，换母型时易产生硬编码色差")
+
+        assets_dir = project_root / "assets"
+        has_project_mp4 = assets_dir.is_dir() and any(
+            p.is_file() and p.suffix.lower() in (".mp4", ".mov", ".webm", ".mkv", ".m4v")
+            for p in assets_dir.iterdir()
+        )
+        vclip_beats_cnt = sum(1 for b in beats if b.get("kind") == "video-clip")
+        climax_cnt = sum(1 for b in beats if b.get("kind") == "custom" or b.get("bleed"))
+
         if not args.is_sample and not args.allow_text_heavy and total_dur >= 30.0:
-            if unique_total < args.min_media:
+            if has_project_mp4 and vclip_beats_cnt == 0:
+                errors.append(
+                    f"工程 {assets_dir} 下已存在原片视频素材，但全片 video-clip 拍数为 0（严禁采了官方/真机原片却闲置不用）"
+                )
+            if climax_cnt == 0:
+                errors.append(
+                    "正式片缺少高潮视觉锤：全片既无 kind='custom'（144 动效画布/隐喻道具）也无 bleed:true 满屏破框真媒拍，禁止 100% 拿常规框内卡片拼盘"
+                )
+            if unique_total < args.min_media and vclip_beats_cnt == 0:
                 errors.append(
                     f"全片仅引用了 {unique_total} 张去重后的真实本地素材（低于要求 {args.min_media} 张），"
                     "请先从官网/文档/真机补齐高清素材后再渲染；若确为纯观点/纯数据拆解片，请显式加 --allow-text-heavy 放行"
                 )
-            elif unique_total >= 4 and beats:
+            elif beats:
                 media_ratio = beats_with_media / len(beats)
-                if media_ratio < 0.35:
-                    warnings.append(
-                        f"全片含真图镜头占比偏低（{beats_with_media}/{len(beats)} = {media_ratio:.0%} < 35%，已有 {unique_total} 张可用素材），"
-                        "易退化成纯文字卡片串烧，建议增加 crop-callout / spotlight-focus / hero-stage 真图展示"
+                req_ratio = 0.50 if cur_drive_mode in ("kinetic_visual", "action_flow") else 0.35
+                if media_ratio < req_ratio:
+                    errors.append(
+                        f"全片含真图/原片镜头占比不达标（{beats_with_media}/{len(beats)} = {media_ratio:.0%} < {req_ratio:.0%} 硬下限，当前模式 '{cur_drive_mode}'）；"
+                        "请将纯文字装饰卡片替换为 video-clip / crop-callout / spotlight-focus / hero-stage 真媒镜头"
                     )
 
-    # 跨片开头与皮肤防撞校验（可选 --recent-dir）
+    # 跨片多维冷却防撞校验（优先读取 style-ledger.json 唯一账本，无账本时回退扫活跃区已成片并排除 _archive 与自身）
     recent_scanned_count: int | None = None
-    if args.recent_dir and beats:
-        cur_resolved = plan_path.resolve()
-        cur_dir_resolved = plan_path.parent.resolve()
-        cur_b0_kind = beats[0].get("kind") or "seal"
-        cur_skin = str(data.get("skin") or "").strip()
-        cur_tr3 = tuple(b.get("transition") or "none" for b in beats[:3])
-        recent_plans: list[tuple[float, Path]] = []
+    ledger_status_tag = ""
+    ledger_path: Path | None = None
+    if args.ledger:
+        cand_lp = Path(args.ledger).expanduser().resolve()
+        if cand_lp.is_file():
+            ledger_path = cand_lp
+    elif args.recent_dir:
         for rd in args.recent_dir:
-            rdp = Path(rd).expanduser()
-            if not rdp.exists():
-                continue
-            for p in rdp.rglob("plan*.json"):
-                if p.name.startswith(".") or p.resolve() == cur_resolved or p.parent.resolve() == cur_dir_resolved:
-                    continue
-                try:
-                    recent_plans.append((p.stat().st_mtime, p))
-                except OSError:
-                    continue
-        recent_plans.sort(key=lambda x: x[0], reverse=True)
-        seen_b0_same: list[str] = []
-        seen_tr3_same: list[str] = []
-        seen_skin_same: list[str] = []
-        seen_projects: set[str] = set()
-        recent_loaded = 0
-        for _, rp in recent_plans:
-            label = rp.parent.name if rp.parent.name != "video" else rp.parent.parent.name
-            if label in seen_projects:
-                continue
-            seen_projects.add(label)
-            if len(seen_projects) > 3:
+            cand_lp = Path(rd).expanduser().resolve() / "style-ledger.json"
+            if cand_lp.is_file():
+                ledger_path = cand_lp
                 break
+    else:
+        cand_lp = project_root.parent / "style-ledger.json"
+        if cand_lp.is_file():
+            ledger_path = cand_lp
+
+    cur_cover_layout: str | None = None
+    cur_cover_domain: str | None = None
+    cov_json_p = project_root / "cover.json"
+    if cov_json_p.is_file():
+        try:
+            cov_obj = json.loads(cov_json_p.read_text(encoding="utf-8"))
+            cur_cover_layout = str(cov_obj.get("layout") or "phone-float").strip()
+            cur_cover_domain = COVER_DOMAINS_LINT.get(cur_cover_layout, "D_DEVICE")
+        except (OSError, ValueError):
+            pass
+
+    if beats and (ledger_path is not None or args.recent_dir):
+        cur_b0_kind = str(beats[0].get("kind") or "seal")
+        cur_skin = str(data.get("skin") or "").strip()
+        cur_tr3 = [str(b.get("transition") or "none") for b in beats[:3]]
+        cur_used_chnum = any(b.get("kind") == "chapter-num-left" for b in beats)
+        cur_ace_decor = {str(b.get("kind") or "seal") for b in beats} - DECOR_EXEMPT_KINDS
+
+        recent_entries: list[dict] = []
+        if ledger_path is not None:
             try:
-                rdata = json.loads(rp.read_text(encoding="utf-8"))
-                rbeats = rdata.get("beats") or []
-                if not rbeats:
-                    continue
-                recent_loaded += 1
-                rb0 = rbeats[0].get("kind") or "seal"
-                rtr3 = tuple(b.get("transition") or "none" for b in rbeats[:3])
-                rskin = str(rdata.get("skin") or "").strip()
-                if cur_b0_kind != "custom" and rb0 == cur_b0_kind:
-                    seen_b0_same.append(label)
-                if len(cur_tr3) >= 3 and rtr3 == cur_tr3:
-                    seen_tr3_same.append(label)
-                if cur_skin and rskin == cur_skin and len(seen_projects) <= 2:
-                    seen_skin_same.append(label)
+                lraw = json.loads(ledger_path.read_text(encoding="utf-8"))
+                all_ents = [
+                    e for e in (lraw.get("entries") or [])
+                    if isinstance(e, dict)
+                    and str(e.get("projectId") or "") != project_id
+                    and str(e.get("aspect") or "3:4") == aspect
+                ]
+                recent_entries = list(reversed(all_ents[-3:]))  # index 0 = 最近 1 期
+                ledger_status_tag = f"账本已核{len(recent_entries)}期"
             except (OSError, ValueError):
-                continue
-        recent_scanned_count = recent_loaded
-        if cur_skin == "bright-blue" and seen_skin_same:
-            errors.append(
-                f"跨片皮肤连撞蓝色：最近成片 {seen_skin_same} 已使用 'bright-blue'，禁止继续无脑选默认蓝，请更换其他皮肤或搭配多色苹果渐变"
-            )
-        elif len(seen_skin_same) >= 2:
-            warnings.append(f"跨片皮肤趋同：本片皮肤 '{cur_skin}' 与最近 2 条成片 {seen_skin_same} 相同，建议轮换色系")
-        if cur_b0_kind == "inline-switch" and seen_b0_same:
-            errors.append(
-                f"跨片开头撞脸：第 1 镜再次使用 'inline-switch'，与最近成片 {seen_b0_same} 重复；请改用情景道具/真机直推/电影开场等差异化 b01"
-            )
-        elif len(seen_b0_same) >= 2:
-            errors.append(
-                f"跨片开头撞脸：第 1 镜 '{cur_b0_kind}' 与最近 {len(seen_b0_same)} 条成片 {seen_b0_same} 连续撞型，请更换开头拍型"
-            )
-        elif seen_b0_same:
-            warnings.append(f"跨片开头提示：第 1 镜 '{cur_b0_kind}' 与近期成片 {seen_b0_same} 相同，建议换开场构图")
-        if len(seen_tr3_same) >= 2:
-            warnings.append(f"跨片转场趋同：前 3 镜转场 {list(cur_tr3)} 与近期 {seen_tr3_same} 完全一致，建议打散第 2/3 镜切页")
+                recent_entries = []
+
+        if not recent_entries and args.recent_dir:
+            ledger_status_tag = "账本:uninitialized"
+            recent_plans: list[tuple[float, Path]] = []
+            for rd in args.recent_dir:
+                rdp = Path(rd).expanduser().resolve()
+                if not rdp.exists():
+                    continue
+                for p in rdp.rglob("plan*.json"):
+                    if "_archive" in p.parts or p.name.startswith("."):
+                        continue
+                    p_root = resolve_project_root(p)
+                    if p_root == project_root:
+                        continue
+                    try:
+                        recent_plans.append((p.stat().st_mtime, p))
+                    except OSError:
+                        continue
+            recent_plans.sort(key=lambda x: x[0], reverse=True)
+            seen_projects: set[str] = set()
+            for _, rp in recent_plans:
+                p_root = resolve_project_root(rp)
+                label = p_root.name
+                if label in seen_projects:
+                    continue
+                seen_projects.add(label)
+                if len(seen_projects) > 3:
+                    break
+                try:
+                    rdata = json.loads(rp.read_text(encoding="utf-8"))
+                    if str(rdata.get("aspect") or "3:4") != aspect:
+                        continue
+                    rbeats = rdata.get("beats") or []
+                    if not rbeats:
+                        continue
+                    rskin = str(rdata.get("skin") or "").strip()
+                    r_meta = SKINS_META_MAP.get(rskin, {})
+                    r_cov_layout = None
+                    if (p_root / "cover.json").is_file():
+                        r_cov_layout = str(json.loads((p_root / "cover.json").read_text(encoding="utf-8")).get("layout") or "")
+                    recent_entries.append({
+                        "projectId": label,
+                        "skin": rskin,
+                        "archetype": str(r_meta.get("archetype") or ("dark-tech" if rskin == "apple-dark" else "bento-soft")),
+                        "coverLayout": r_cov_layout,
+                        "coverDomain": COVER_DOMAINS_LINT.get(r_cov_layout or "", None) if r_cov_layout else None,
+                        "narrativeArc": "chapter_essay" if any(x.get("kind") == "chapter-num-left" for x in rbeats) else "unknown",
+                        "driveMode": "narrative_voice" if rdata.get("subtitles") else "action_flow",
+                        "openerKind": str(rbeats[0].get("kind") or "seal"),
+                        "transitionsHead3": [str(x.get("transition") or "none") for x in rbeats[:3]],
+                        "usedChapterNumLeft": any(x.get("kind") == "chapter-num-left" for x in rbeats),
+                        "aceDecorKinds": sorted({str(x.get("kind") or "seal") for x in rbeats} - DECOR_EXEMPT_KINDS),
+                    })
+                except (OSError, ValueError):
+                    continue
+
+        recent_scanned_count = len(recent_entries)
+        if recent_entries:
+            last = recent_entries[0]
+            last_id = last.get("projectId")
+            # 1. 禁连撞母型与皮肤
+            if last.get("skin") == cur_skin:
+                errors.append(f"跨片皮肤连撞：上一期 ({last_id}) 已使用皮肤 '{cur_skin}'，本期严禁连续使用同一皮肤")
+            elif last.get("archetype") == cur_archetype:
+                errors.append(
+                    f"跨片视觉母型连撞：上一期 ({last_id}) 属于 '{cur_archetype}' 母型 ({last.get('skin')})，"
+                    f"本期严禁继续停留在 '{cur_archetype}'（请切换到另外两大母型，如 dark-tech / editorial-sharp / bento-soft）"
+                )
+            elif len(recent_entries) >= 2 and recent_entries[1].get("skin") == cur_skin:
+                warnings.append(f"跨片皮肤提示：本片皮肤 '{cur_skin}' 与倒数第 2 期 ({recent_entries[1].get('projectId')}) 相同，建议优先选未用色系")
+
+            # 2. 禁连撞封面版式与构图域
+            if cur_cover_layout and last.get("coverLayout"):
+                if cur_cover_layout == last.get("coverLayout"):
+                    errors.append(
+                        f"跨期封面撞版：上一期 ({last_id}) 已使用 cover.layout='{cur_cover_layout}'，本期严禁连续复用同一封面版式"
+                    )
+                elif not args.allow_cover_domain_repeat and cur_cover_domain and last.get("coverDomain") == cur_cover_domain:
+                    errors.append(
+                        f"跨期封面构图域连撞：上一期 ({last_id}) 属于 '{cur_cover_domain}' ({last.get('coverLayout')})，"
+                        f"本期封面 ({cur_cover_layout}) 仍属同一构图域；请轮换至 D_POSTER 海报域 / D_DEVICE 实机域 / D_CARD 卡片域"
+                    )
+
+            # 3. 禁连撞叙事弧线与 01/02/03 讲义分章
+            if cur_narrative_arc not in ("unknown", "") and last.get("narrativeArc") not in ("unknown", "", None):
+                if cur_narrative_arc == last.get("narrativeArc"):
+                    errors.append(
+                        f"跨期叙事八股连撞：上一期 ({last_id}) 已采用 narrative_arc='{cur_narrative_arc}'，本期请切换其他叙事弧线 {sorted(VALID_NARRATIVE_ARCS - {cur_narrative_arc})}"
+                    )
+            if cur_used_chnum and last.get("usedChapterNumLeft"):
+                errors.append(
+                    f"跨期分章八股拦截：上一期 ({last_id}) 已使用 'chapter-num-left'（01/02/03 大序号分章），本期严禁连续使用编号讲义分章（请改用 band-contrast / contrast-beat / 真机破框直切）"
+                )
+
+            # 4. A/C/E 池无图装饰组件拍高重合拦截
+            last_decor = set(last.get("aceDecorKinds") or [])
+            overlap_decor = sorted(cur_ace_decor & last_decor)
+            if not args.is_sample and len(overlap_decor) >= 3:
+                errors.append(
+                    f"跨期装饰组件高度重合：本片与上一期 ({last_id}) 重复使用了 {len(overlap_decor)} 种无图装饰组件拍 {overlap_decor}（上限 < 3 种）；"
+                    "请替换为真实截图/原片切片（video-clip / crop-callout）或独立 custom 动效画布"
+                )
+
+            # 5. 开头与前 3 镜转场防撞 + 连续播音提示
+            seen_b0_same = [e.get("projectId") for e in recent_entries if cur_b0_kind != "custom" and e.get("openerKind") == cur_b0_kind]
+            seen_tr3_same = [e.get("projectId") for e in recent_entries if len(cur_tr3) >= 3 and list(e.get("transitionsHead3") or []) == cur_tr3]
+            if cur_b0_kind == "inline-switch" and seen_b0_same:
+                errors.append(f"跨片开头撞脸：第 1 镜再次使用 'inline-switch'，与最近成片 {seen_b0_same} 重复")
+            elif last.get("openerKind") == cur_b0_kind and cur_b0_kind != "custom":
+                errors.append(f"跨片开头撞脸：第 1 镜 '{cur_b0_kind}' 与上一期 ({last_id}) 完全相同，请更换开场拍型")
+            elif seen_b0_same:
+                warnings.append(f"跨片开头提示：第 1 镜 '{cur_b0_kind}' 与近期成片 {seen_b0_same} 相同，建议换开场构图")
+            if len(seen_tr3_same) >= 1:
+                warnings.append(f"跨片转场趋同：前 3 镜转场 {cur_tr3} 与近期 {seen_tr3_same} 完全一致，建议打散第 2/3 镜切页")
+            if (
+                len(recent_entries) >= 2
+                and all(e.get("driveMode") == "narrative_voice" for e in recent_entries[:2])
+                and cur_drive_mode == "narrative_voice"
+                and has_project_mp4
+            ):
+                warnings.append("跨期驱动模式提醒：已连续 2 期采用全程 narrative_voice 且本工程含真机视频，强烈建议改用 action_flow 少人声实操流或开启 --montage 快剪")
 
     has_audio_mode = bool(
         getattr(args, "has_audio", False)
@@ -1071,6 +1431,20 @@ def main() -> int:
                 f"（超过 {MAX_HIDE_SUB_RATIO:.0%} 硬上限，最多允许 {max_hidden_allowed} 条），会导致成片字幕断档闪烁；"
                 f"请恢复正片内容拍字幕并将画面文案提炼为互补短词"
             )
+        if not args.is_sample and total_dur >= 30.0:
+            voiced_dur = sum(
+                max(0.0, float(s.get("end", 0)) - float(s.get("start", 0)))
+                for s in subtitles if isinstance(s, dict)
+            )
+            voiced_ratio = voiced_dur / max(1.0, total_dur)
+            if voiced_ratio > 0.94:
+                errors.append(
+                    f"人声塞满全片零气口（人声占空比 {voiced_ratio:.0%} > 94% 硬上限）；请在合成底稿保留 <#0.9#> 呼吸停顿与纯画面动作拟音段"
+                )
+            elif voiced_ratio > 0.90:
+                warnings.append(
+                    f"人声占空比偏高（{voiced_ratio:.0%} > 90%），建议在章节切换或真机演示处多留 0.8–1.2s 纯动作拟音气口"
+                )
 
     # 音效派生与共用硬门禁（与 build_video 混音前共用同一 validate_sfx_events）
     sfx_receipt_str = "音效：未派生"
@@ -1119,9 +1493,10 @@ def main() -> int:
         av_str = "关闭"
     mode_str = f"有字幕({len(subtitles)}条)" if subtitles else "无旁白纯视觉"
     distinct_kinds = len(kind_counter)
-    recent_str = f"｜跨片已扫 {recent_scanned_count} 份" if recent_scanned_count is not None else ""
+    recent_str = f"｜{ledger_status_tag or f'跨片已扫 {recent_scanned_count} 份'}" if recent_scanned_count is not None else ""
+    media_pct_str = f"{beats_with_media}/{len(beats)}({beats_with_media / len(beats):.0%})" if beats else "0/0"
     print(
-        f"✅ 静态质检通过｜扫描 {len(beats)} 拍｜独立拍型 {distinct_kinds} 种｜"
+        f"✅ 静态质检通过｜母型：{cur_archetype}({skin})｜扫描 {len(beats)} 拍（独立拍型 {distinct_kinds} 种 / 真媒拍 {media_pct_str}）｜"
         f"去重素材 {len(unique_bitmap_media) + len(unique_svg_media)} 张（位图 {len(unique_bitmap_media)} / SVG {len(unique_svg_media)}）｜"
         f"小人：{av_str}｜{mode_str}｜{sfx_receipt_str}{recent_str}｜0 静检违规"
     )

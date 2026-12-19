@@ -128,8 +128,9 @@ def save_sheet_page(
     *,
     audio_samples: tuple[np.ndarray, int] | None = None,
     time_window: tuple[float, float] | None = None,
+    tile_w_override: int | None = None,
 ) -> None:
-    tile_w = 420 if aspect == "3:4" else 560
+    tile_w = tile_w_override or (420 if aspect == "3:4" else 560)
     tile_h = round(tile_w * h / w)
     header_h = 34
     pad = 16
@@ -213,6 +214,56 @@ def save_sheet_page(
     sheet.save(out_path, optimize=True)
 
 
+def _pick_hd_quad_tiles(
+    tiles: list[tuple[float, Image.Image, list[str]]],
+    plan: dict,
+) -> list[tuple[float, Image.Image, list[str]]]:
+    if len(tiles) <= 4:
+        return list(tiles)
+    beats = plan.get("beats") or []
+
+    def _beat_at(sec: float) -> dict:
+        for b in beats:
+            if float(b.get("start", 0)) <= sec <= float(b.get("end", 0)) + 0.05:
+                return b
+        return {}
+
+    picked_idxs: list[int] = [0]
+    media_idx = next(
+        (
+            i for i in range(1, len(tiles) - 1)
+            if _beat_at(tiles[i][0]).get("bleed")
+            or _beat_at(tiles[i][0]).get("kind") in ("video-clip", "crop-callout", "spotlight-focus", "hero-stage", "custom")
+        ),
+        None,
+    )
+    if media_idx is not None and media_idx not in picked_idxs:
+        picked_idxs.append(media_idx)
+    contrast_idx = next(
+        (
+            i for i in range(1, len(tiles) - 1)
+            if i not in picked_idxs
+            and (
+                _beat_at(tiles[i][0]).get("kind") in ("band-contrast", "contrast-beat", "keyword-zoom", "bento-showcase", "metrics-matrix")
+                or _beat_at(tiles[i][0]).get("theme") in ("dark", "light")
+            )
+        ),
+        None,
+    )
+    if contrast_idx is not None:
+        picked_idxs.append(contrast_idx)
+    last_idx = len(tiles) - 1
+    if last_idx not in picked_idxs:
+        picked_idxs.append(last_idx)
+    for fallback_i in (len(tiles) // 3, (len(tiles) * 2) // 3, 1, len(tiles) - 2):
+        if len(picked_idxs) >= 4:
+            break
+        if 0 <= fallback_i < len(tiles) and fallback_i not in picked_idxs:
+            picked_idxs.append(fallback_i)
+    picked_idxs = sorted(picked_idxs[:4])
+    return [tiles[i] for i in picked_idxs]
+
+
 async def capture_sheet(
     html_path: Path,
     plan: dict,
@@ -223,6 +274,7 @@ async def capture_sheet(
     max_dur: float | None = None,
     audio_samples: tuple[np.ndarray, int] | None = None,
     time_window: tuple[float, float] | None = None,
+    hd_quad_out: Path | None = None,
 ) -> dict:
     aspect = plan.get("aspect", "3:4")
     w, h = ASPECT_DIMENSIONS.get(aspect, (1080, 1440))
@@ -316,9 +368,18 @@ async def capture_sheet(
             )
             saved_pages.append(str(page_path))
 
+    if hd_quad_out is not None and tiles:
+        quad_tiles = _pick_hd_quad_tiles(tiles, plan)
+        hd_w = 720 if aspect == "3:4" else 960
+        save_sheet_page(
+            quad_tiles, aspect, w, h, 2, hd_quad_out,
+            audio_samples=None, time_window=None, tile_w_override=hd_w,
+        )
+
     return {
         "out": saved_pages[0],
         "pages": saved_pages,
+        "hd_quad": str(hd_quad_out) if (hd_quad_out is not None and tiles) else None,
         "frames": len(tiles),
         "sampled": len(sampled),
         "checked_nodes": total_checked_nodes,
@@ -375,6 +436,7 @@ def main() -> int:
     ap.add_argument("--motion-probe", default=None, help="动效起演 4 连帧核验：传拍 ID 逗号列表或 all（自动设 4 列展示）")
     ap.add_argument("--range", dest="time_range", default=None, help="OpenFilm 式区间密集动作抽帧：如 2.0-5.5（均匀抽取连续动作帧核验卡点与律动）")
     ap.add_argument("--audio", default=None, help="可选：传入配音或混音音频（在联系表底部叠画真实声波包络与抽帧时刻竖线对齐标尺）")
+    ap.add_argument("--hd-quad-out", default=None, help="可选：同次浏览器会话零额外开销直出 2×2 高清代表样张板（3:4 单格 720×960）")
     args = ap.parse_args()
 
     plan_path = Path(args.plan).expanduser().resolve()
@@ -427,6 +489,7 @@ def main() -> int:
             return 1
         audio_samples = _load_audio_mono_16k(ap_path)
 
+    hd_quad_p = Path(args.hd_quad_out).expanduser().resolve() if args.hd_quad_out else None
     res = asyncio.run(
         capture_sheet(
             Path(args.html),
@@ -438,10 +501,12 @@ def main() -> int:
             max_dur=args.max_dur,
             audio_samples=audio_samples,
             time_window=time_window,
+            hd_quad_out=hd_quad_p,
         )
     )
     pages_str = " / ".join(res["pages"])
-    print(f"联系表已生成：{pages_str}（共 {res['frames']} 帧 / {len(res['pages'])} 页，耗时 {res['elapsed_sec']}s）")
+    hd_note = f"｜2×2高清板：{res['hd_quad']}" if res.get("hd_quad") else ""
+    print(f"联系表已生成：{pages_str}（共 {res['frames']} 帧 / {len(res['pages'])} 页，耗时 {res['elapsed_sec']}s）{hd_note}")
     if res["warnings"]:
         print(f"⚠ 运行态检测到 {len(res['warnings'])} 项画面/碰撞告警（核验内容块 {res['checked_nodes']} 处 / 小人现身 {res['avatar_frames']} 帧）：", file=sys.stderr)
         for w in res["warnings"]:

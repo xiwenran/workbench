@@ -319,6 +319,23 @@
       currentVisible = true;
       dock.style.display = 'flex';
 
+      const segDock = String(seg.dock || 'right');
+      const isHero = segDock === 'hero';
+      const activeSize = isHero ? Math.round(dockSize * 1.35) : dockSize;
+      const activeRigSize = Math.round(activeSize * 0.92);
+      dock.style.width = `${activeSize}px`;
+      dock.style.height = `${activeSize}px`;
+      rig.style.width = `${activeRigSize}px`;
+      rig.style.height = `${activeRigSize}px`;
+      if (segDock === 'left') {
+        dock.style.left = `${rightPx}px`;
+        dock.style.right = 'auto';
+      } else {
+        dock.style.right = `${isHero ? Math.round(rightPx * 1.35) : rightPx}px`;
+        dock.style.left = 'auto';
+      }
+      dock.dataset.activeDock = segDock;
+
       let vis = 1.0;
       let dockScale = 1.0;
       let dockY = 0;

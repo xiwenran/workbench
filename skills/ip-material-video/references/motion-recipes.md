@@ -21,6 +21,8 @@ node "$(realpath .agents/skills/ip-material-video)/../../vendor/animation-effect
 ```
 
 > 移植说明位于工作台仓库的 `vendor/animation-effects/references/porting.md`。
+> - **皮肤自适应铁律**：移植为 `kind: "custom", "pageFile": "./shots/sXX.html"` 时，背景、卡面、文字与强调色必须优先消费舞台注入的 `var(--sk-ground / --sk-surface / --sk-ink / --sk-ink-sub / --sk-accent / --sk-shadow / --sk-title-font)`（`lint_flow.py` 自动巡检），避免写死 `#FFFFFF/#18181B` 导致切母型色差；
+> - `templates/keynote-stage.html` 已原生挂载 `scripts/continuous_stage.js`，在 `pageFile` 的 `frame(t, inner, beat, ctx)` 或 `video-clip` 的 `camera` 字段中可直接调用 `ctx.helpers.createCamera([...])` 实现 log-space 平滑连续推镜；
 > - Canvas 场景直接复用 `kit + get` 源码并保留 `// Motion Prompt #ID · MIT License` 注释；
 > - HTML/CSS/SVG 场景照搬 `get <id>` 的起止时间、缓动曲线与位移比例；
 > - **模块级挂载**：列表行、KPI 数字、标签、进度条、弹窗各自挂载微动效并写入 `events.json`，由 `sfx_mixer.py` 同步触发对应档位 SFX；

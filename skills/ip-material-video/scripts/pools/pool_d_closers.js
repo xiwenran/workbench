@@ -51,9 +51,10 @@
     },
     update(ctx) {
       const { el, stageT, helpers } = ctx;
-      const { clamp, lerp, spring } = helpers;
+      const { clamp, lerp, spring, accelStagger } = helpers;
       el.querySelectorAll('[data-role^="cl-it-"]').forEach((n, i) => {
-        const p = clamp(spring(Math.max(0, stageT - i * 0.14), 'snappy'), 0, 1);
+        const stg = typeof accelStagger === 'function' ? accelStagger(i, 0.15, 0.78) : i * 0.14;
+        const p = clamp(spring(Math.max(0, stageT - stg), 'snappy'), 0, 1);
         n.style.opacity = String(p.toFixed(3));
         n.style.transform = `translate3d(0, ${lerp(28, 0, p).toFixed(1)}px, 0)`;
       });

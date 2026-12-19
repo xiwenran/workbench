@@ -2,6 +2,7 @@
 content_line: 个人 IP # 或 商业变现
 account: 西里Talk # 或 西里同学 / 小西AI实操笔记
 drive_mode: action_flow # kinetic_visual | action_flow | narrative_voice
+narrative_arc: cold_proof # 必填 5 选 1（禁跨期连撞）：cold_proof | myth_teardown | one_take_flow | data_benchmark | chapter_essay
 voice_profile: none # 无画外音填 none；启用画外音时个人 IP 3:4 填 short / 16:9 填 longform，商业变现填 manbo
 ---
 
@@ -13,9 +14,13 @@ voice_profile: none # 无画外音填 none；启用画外音时个人 IP 3:4 填
 - **③ 账号线与同舞台小人**：`个人 IP 有旁白（西里Talk · --avatar auto 开启 55%–65%，满屏真图与 video-clip 暂隐）` / `纯视觉无旁白与商业变现（--avatar auto 自动关闭隔离）`
 - **④ 禁区硬红线**：第 1 镜避开最近 3 片 b01，严禁跨片连续使用 `bright-blue`，3:4 竖屏禁横图 `media-zoom + contain` 缩邮票，相邻禁同切页/同拍型/近义复读/撞图，静态拍 `> 4.5s`（停顿拍 `> 2.5s`）禁无多段推进，长镜内相邻动作及距拍尾静止间隔 `≤ 3.5s`。
 
-## 1. 锁定输入与风格（含 3 项视觉质感必勾选）
-- **所选皮肤 × 苹果多色渐变**：皮肤从 `warm-cream` / `mono-minimal` / `cyber-bento` / `coral-pop` / `soft-violet` / `alert-red` / `bright-blue` 选 1（禁连撞蓝）；正片标题重点字与超大 KPI 必选 1 套苹果多色渐变预设 `gradientPreset`（`high-energy` / `vivid-chroma` / `focus-me` / `hey-siri` / `beauty-shot` / `cool-breeze` / `ultra-thin`；封面继续纯色禁渐变）
-- **必勾选 ① 质感与破格开关**：`cardElevation: "paper"`（是/否）｜`subtitleStyle`（`classic`/`soft`）｜本片拟用破格积木（如 `soundwave-opener` / `bento-showcase(darkHero)` / `band-contrast` / `spotlight-focus(lens)`）
+## 1. 锁定输入与未冷却母型（先读 `video-projects/style-ledger.json`，严禁读旧工程 JSON/HTML）
+- **所选母型 × 皮肤 × 重点词工艺**（以 `assets/skins/skins.json` 10 套皮肤为准，禁与上期同 `archetype` 及同 `skin`）：
+  - `dark-tech`（`obsidian-amber` / `cyber-bento`，`neon-glow` 辉光字）
+  - `editorial-sharp`（`blueprint-ink` / `paper-brutalist`，`solid-tape` 实心反白贴条，**禁传 `gradientPreset` 彩虹渐变**）
+  - `bento-soft`（`warm-cream` 等 6 套浅色，仅在未冷却时选配 `gradientPreset`）
+- **封面构图域 × 版式**（8 选 1，禁与上期同 `coverDomain` 及同 `layout`）：`D_POSTER`（`poster-bleed / split-poster / typo-giant`）｜`D_DEVICE`（`shot-stamp / phone-float`）｜`D_CARD`（`metric-shot / compare-bento / bento-grid`）
+- **必勾选 ① 破框冲击力与字幕**：`bleed: true` 满屏零框真媒拍（≥1 处）｜`titleDock` 重心轮换（禁 ≥4 拍连停顶左）｜`subtitleStyle`（`classic / soft / cinema`）
 - **必勾选 ② SVG 隐喻道具槽位**：`snippet-retro-crash` / `snippet-badge-peel` / `snippet-stack-compare` / 无（写明原因）
 - **必勾选 ③ 动态标注与小人气泡**：是否启用 `annotations` 手绘圈选/箭头与 `mascotBubble`（个人 IP 线无框小人默认开启）
 - **画幅比例**：默认 `3:4`（`1080×1440`），横屏教程改选 `16:9`（`1920×1080`）
