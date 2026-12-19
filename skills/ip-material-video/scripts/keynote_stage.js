@@ -352,6 +352,19 @@
     return Number(sum.toFixed(4));
   }
 
+  function pickOnSolidInk(bgHex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(bgHex || '').trim());
+    if (!m) return '#FFFFFF';
+    const n = parseInt(m[1], 16);
+    const srgb = [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255].map(
+      c => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4))
+    );
+    const lum = 0.2126 * srgb[0] + 0.7152 * srgb[1] + 0.0722 * srgb[2];
+    const crWhite = (1.0 + 0.05) / (lum + 0.05);
+    const crDark = (lum + 0.05) / (0.004 + 0.05);
+    return crWhite >= crDark ? '#FFFFFF' : '#0B0D11';
+  }
+
   // 在视频开头/正片中按皮肤 highlightStyle（gradient / solid-tape / neon-glow）渲染重点词
   function renderGradientText(text, highlight, skinObj, accentObj) {
     const raw = String(text == null ? '' : text);
@@ -364,7 +377,8 @@
     const spanHtml = w => {
       if (hStyle === 'solid-tape') {
         const tapeShadow = isDark ? 'rgba(0, 0, 0, 0.78)' : (skinObj && skinObj.ink) || '#141413';
-        return `<span class="ks-solid-tape" style="display:inline-block; background:${solid}; color:#FFFFFF; padding:0.03em 0.22em; margin:0 0.06em; border-radius:4px; box-shadow:5px 5px 0px ${tapeShadow}; line-height:1.12; -webkit-text-fill-color:#FFFFFF;">${escapeHtml(w)}</span>`;
+        const tapeInk = pickOnSolidInk(solid);
+        return `<span class="ks-solid-tape" style="display:inline-block; background:${solid}; color:${tapeInk}; padding:0.03em 0.22em; margin:0 0.06em; border-radius:4px; box-shadow:5px 5px 0px ${tapeShadow}; line-height:1.12; -webkit-text-fill-color:${tapeInk};">${escapeHtml(w)}</span>`;
       }
       if (hStyle === 'neon-glow') {
         return grad
@@ -864,17 +878,17 @@
         const hasCap = dockMode !== 'none' && Boolean(beat.title || beat.titleLines || beat.subline);
         if (isBleed) {
           el.style.padding = '0';
-          const bleedH = isPortrait ? Math.max(960, spec.height - padBottom - 20) : spec.height;
+          const bleedH = spec.height;
           inner.style.width = '100%';
           inner.style.height = '100%';
           inner.innerHTML = `
-            <div class="ks-crop-stage" style="width:${spec.width}px; height:${spec.height}px; position:relative; gap:0;">
+            <div class="ks-crop-stage" style="width:${spec.width}px; height:${spec.height}px; position:relative; gap:0; background:#0B0D12;">
               <div class="ks-crop-frame" data-bleed-media="1" style="width:${spec.width}px; height:${bleedH}px; border-radius:0; background:#0B0D12; box-shadow:none; border:none;">
                 <div class="ks-crop-canvas">
                   <img class="ks-crop-img" data-role="crop-img" src="${escapeHtml(beat.image || '')}" alt="" />
                   ${boxHtml}
                 </div>
-                <div style="position:absolute; inset:0; pointer-events:none; background:linear-gradient(180deg, rgba(11,13,18,0.12) 0%, rgba(11,13,18,0) 44%, rgba(11,13,18,0.86) 84%, rgba(11,13,18,0.96) 100%);"></div>
+                <div style="position:absolute; inset:0; pointer-events:none; background:linear-gradient(180deg, rgba(11,13,18,0.12) 0%, rgba(11,13,18,0) 42%, rgba(11,13,18,0.88) 80%, rgba(11,13,18,0.98) 100%);"></div>
               </div>
               ${hasCap ? `<div class="ks-crop-caption" data-role="lag" data-bleed-caption="1" style="position:absolute; left:${spec.safeX}px; right:${spec.safeX}px; bottom:${padBottom + 26}px; text-align:left; max-width:none;">
                 <div class="ks-crop-title" style="color:#FFFFFF; font-family:${getSkinTitleFont(th)}; font-size:${isPortrait ? 72 : 68}px; text-shadow:0 4px 22px rgba(0,0,0,0.75);">${renderTitleLines(beat.titleLines || beat.title || '', beat.highlight, Object.assign({}, th, { mode: 'dark' }), ac)}</div>

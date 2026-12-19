@@ -732,9 +732,37 @@ for expected_kw in (
 ):
     assert expected_kw in err_txt, f"missing '{expected_kw}' in:\\n{err_txt}"
 
-# 3. cover_gen 双端同样拦截跨期同构图域封面
+# 3. cover_gen 双端同样拦截跨期同构图域封面，且高亮强调色(#F59E0B/#2DD4BF)自动切换深墨字(#0B0D11)保对比度
 res_cov = subprocess.run([sys.executable, cover_py, "--spec", str(cur_dir / "cover.json"), "--out", str(cur_dir / "c.png"), "--ledger", str(ledger_p)], capture_output=True, text=True)
 assert res_cov.returncode != 0 and "跨期封面构图域趋同" in (res_cov.stdout + res_cov.stderr), res_cov.stderr
+
+import cover_gen as cg  # type: ignore
+assert cg.pick_on_solid_ink("#F59E0B") == "#0B0D11"
+assert cg.pick_on_solid_ink("#2DD4BF") == "#0B0D11"
+assert cg.pick_on_solid_ink("#C83E2B") == "#FFFFFF"
+amber_html = cg.build_cover_card_html(
+    {"layout": "typo-giant", "titleLines": ["测试", "琥珀贴条"], "highlight": "琥珀贴条", "stamp": "印章"},
+    skins_raw_early := json.loads((Path(${JSON.stringify(SCRIPTS_DIR)}).parent / "assets/skins/skins.json").read_text(encoding="utf-8"))["skins"]["obsidian-amber"],
+    cur_dir,
+)
+assert "background:#F59E0B; color:#0B0D11;" in amber_html, amber_html
+
+# 3b. --no-recent-check 显式关闭跨期账本防撞，不被同级 style-ledger.json 自动回读击穿
+bypass_dir = root / "bypass-proj-3x4-20261220"
+bypass_dir.mkdir()
+only_cross_plan = {
+    "aspect": "3:4", "skin": "alert-red", "duration": 6.0,
+    "beats": [
+        {"id": "b1", "kind": "hero-stage", "start": 0.0, "end": 3.0, "transition": "none", "title": "首拍"},
+        {"id": "b2", "kind": "minimal-signoff", "start": 3.0, "end": 6.0, "transition": "mask-wipe", "title": "收尾"},
+    ]
+}
+oc_p = bypass_dir / "plan.json"
+oc_p.write_text(json.dumps(only_cross_plan, ensure_ascii=False), encoding="utf-8")
+res_block = subprocess.run([sys.executable, lint_py, "--plan", str(oc_p), "--is-sample"], capture_output=True, text=True)
+assert res_block.returncode != 0 and "跨片视觉母型连撞" in (res_block.stdout + res_block.stderr), res_block.stdout + res_block.stderr
+res_bypass = subprocess.run([sys.executable, lint_py, "--plan", str(oc_p), "--is-sample", "--no-recent-check"], capture_output=True, text=True)
+assert res_bypass.returncode == 0, res_bypass.stdout + res_bypass.stderr
 
 # 4. derive_sfx_events 自动派生 bleed->sub_impact 与 focusSteps->slider_glide
 sfx_ev = bv.derive_sfx_events({
@@ -747,11 +775,14 @@ sfx_ev = bv.derive_sfx_events({
 sfx_names = [e["sfx"] for e in sfx_ev["events"]]
 assert sfx_names.count("sub_impact") >= 2 and "slider_glide" in sfx_names, sfx_names
 
-# 5. archive 完结态校验、旧皮肤 apple-dark 安全映射与保唯一人声干音 dry-run
+# 5. archive 完结态校验（防 sample-*.mp4 误归档 & cold_dst 前置无副作用拦截）、旧皮肤 apple-dark 安全映射与保唯一人声干音 dry-run
 half_dir = root / "half-proj-3x4-20261220"
 half_dir.mkdir()
 (half_dir / "plan.json").write_text(json.dumps({"aspect": "3:4", "skin": "obsidian-amber", "beats": [{"id": "a", "kind": "seal", "start": 0, "end": 2}]}), encoding="utf-8")
-r_half = subprocess.run([sys.executable, build_py, "archive", "--project-dir", str(half_dir), "--dry-run"], capture_output=True, text=True)
+fake_dl = root / "fake-dl"
+fake_dl.mkdir()
+(fake_dl / "sample-20s.mp4").write_bytes(b"fake-sample-only")
+r_half = subprocess.run([sys.executable, build_py, "archive", "--project-dir", str(half_dir), "--deliver-dir", str(fake_dl)], capture_output=True, text=True)
 assert r_half.returncode != 0 and "缺少正式精渲成片" in (r_half.stdout + r_half.stderr)
 
 done_dir = root / "legacy-done-3x4-20261215"
@@ -766,6 +797,13 @@ assert len(bv._safe_trash([done_dir / "video" / "mix-final.sfx.wav", done_dir / 
     "aspect": "3:4", "skin": "apple-dark",
     "beats": [{"id": "b1", "kind": "hero-stage", "start": 0, "end": 3}]
 }), encoding="utf-8")
+# 若 _archive/<proj> 已存在，必须 0 副作用拒绝，严禁先清 final.mp4
+clash_cold = root / "_archive" / done_dir.name
+clash_cold.mkdir(parents=True)
+r_clash = subprocess.run([sys.executable, build_py, "archive", "--project-dir", str(done_dir), "--deliver-dir", str(root / "dl")], capture_output=True, text=True)
+assert r_clash.returncode != 0 and "冷归档目标已存在" in (r_clash.stdout + r_clash.stderr)
+assert (done_dir / "video" / "final.mp4").is_file(), "前置拦截不得产生任何删文件副作用"
+clash_cold.rmdir()
 skins_raw = json.loads((Path(${JSON.stringify(SCRIPTS_DIR)}).parent / "assets/skins/skins.json").read_text(encoding="utf-8"))
 ent = bv.extract_style_ledger_entry(done_dir, skins_raw)
 assert ent["archetype"] == "dark-tech" and ent["legacySkin"] is True, ent

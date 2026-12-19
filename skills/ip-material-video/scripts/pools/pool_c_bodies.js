@@ -556,7 +556,7 @@
       const hasSub = Boolean(beat.subline || beat.caption);
       const padW = isBleed ? spec.width : (isPortrait ? 944 : (hasTitle ? 1620 : 1720));
       const boxH = isBleed
-        ? (isPortrait ? Math.max(980, spec.height - padBottom - 16) : spec.height)
+        ? spec.height
         : (isPortrait ? (hasTitle ? 620 : 820) : (hasTitle ? 650 : 820));
       const frames = Array.isArray(beat._vclipFrames) ? beat._vclipFrames : [];
       const winTitle = isBleed ? '' : (beat.windowTitle || '');
@@ -634,10 +634,10 @@
         inner.style.height = '100%';
         const darkSkin = Object.assign({}, skin, { mode: 'dark' });
         inner.innerHTML = `
-          <div class="ks-pool-root" style="width:${spec.width}px; height:${spec.height}px; position:relative;">
+          <div class="ks-pool-root" style="width:${spec.width}px; height:${spec.height}px; position:relative; background:#0B0D12;">
             <div data-role="vclip-box" data-bleed-media="1" style="width:${spec.width}px; height:${boxH}px; position:relative; overflow:hidden; background:#0B0D12;">
               ${mediaBody}
-              <div style="position:absolute; inset:0; pointer-events:none; background:linear-gradient(180deg, rgba(11,13,18,0.16) 0%, rgba(11,13,18,0) 42%, rgba(11,13,18,0.86) 82%, rgba(11,13,18,0.97) 100%);"></div>
+              <div style="position:absolute; inset:0; pointer-events:none; background:linear-gradient(180deg, rgba(11,13,18,0.16) 0%, rgba(11,13,18,0) 40%, rgba(11,13,18,0.88) 78%, rgba(11,13,18,0.98) 100%);"></div>
             </div>
             ${(hasTitle || hasSub) ? `<div data-role="vclip-overlay" data-bleed-caption="1" style="position:absolute; left:${spec.safeX}px; right:${spec.safeX}px; bottom:${padBottom + 24}px; display:flex; flex-direction:column; gap:14px;">
               ${hasTitle ? `<div style="font-family:${tf}; font-size:${isPortrait ? 74 : 68}px; font-weight:700; color:#FFFFFF; text-align:left; text-shadow:0 4px 24px rgba(0,0,0,0.82);">

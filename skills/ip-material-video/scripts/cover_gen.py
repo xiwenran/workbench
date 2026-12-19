@@ -172,6 +172,21 @@ def validate_cover_spec(
     return errors
 
 
+def pick_on_solid_ink(bg_hex: str) -> str:
+    h = str(bg_hex or "").strip().lstrip("#")
+    if len(h) != 6:
+        return "#FFFFFF"
+    try:
+        rgb = [int(h[i : i + 2], 16) / 255.0 for i in (0, 2, 4)]
+    except ValueError:
+        return "#FFFFFF"
+    lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+    lum = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+    cr_white = (1.0 + 0.05) / (lum + 0.05)
+    cr_dark = (lum + 0.05) / (0.004 + 0.05)
+    return "#FFFFFF" if cr_white >= cr_dark else "#0B0D11"
+
+
 def render_solid_title(
     lines: list[str],
     highlight: str | list[str] | None,
@@ -187,6 +202,7 @@ def render_solid_title(
     elif highlight:
         keys = [str(highlight)]
 
+    tape_ink = pick_on_solid_ink(solid_hex)
     out = []
     for ln in lines:
         escaped = html.escape(ln)
@@ -201,7 +217,7 @@ def render_solid_title(
                     )
                 elif use_tape:
                     rep = (
-                        f'<span style="display:inline-block; background:{solid_hex}; color:#FFFFFF; '
+                        f'<span style="display:inline-block; background:{solid_hex}; color:{tape_ink}; '
                         f'padding:0.02em 0.20em; margin:0 0.05em; border-radius:5px; '
                         f'box-shadow:5px 5px 0px {tape_shadow_hex}; line-height:1.12;">{ek}</span>'
                     )
@@ -230,6 +246,7 @@ def build_cover_card_html(spec: dict, skin: dict, base_dir: Path) -> str:
     lines = spec.get("titleLines") or str(spec.get("title") or "").split("\n")
     lines = [str(x).strip() for x in lines if str(x).strip()]
     solid = skin["solidAccent"]
+    on_solid = pick_on_solid_ink(solid)
     ink = skin["ink"]
     ink_sub = skin["inkSub"]
     ink_mute = skin["inkMute"]
@@ -262,7 +279,7 @@ def build_cover_card_html(spec: dict, skin: dict, base_dir: Path) -> str:
             tape_shadow_hex="rgba(0,0,0,0.82)",
         )
         stamp_html = f"""
-          <div style="position:absolute; top:72px; right:68px; background:{solid}; color:#FFFFFF;
+          <div style="position:absolute; top:72px; right:68px; background:{solid}; color:{on_solid};
                       font-family:{title_font}; font-size:38px; padding:14px 34px; border-radius:{scale_r(18, skin)}px;
                       transform:rotate(5deg); box-shadow:0 18px 40px rgba(0,0,0,0.55); z-index:9;">
             {html.escape(str(stamp))}
@@ -291,6 +308,7 @@ def build_cover_card_html(spec: dict, skin: dict, base_dir: Path) -> str:
     if layout == "split-poster":
         img_uri = resolve_img(spec.get("image"), base_dir)
         top_bg = "#0B0D11" if is_dark_tech else solid
+        on_top = pick_on_solid_ink(top_bg)
         title_html = render_solid_title(
             lines,
             spec.get("highlight"),
@@ -301,18 +319,19 @@ def build_cover_card_html(spec: dict, skin: dict, base_dir: Path) -> str:
         stamp = spec.get("stamp")
         stamp_html = f"""
           <div style="position:absolute; top:-26px; right:36px; background:{'#FFFFFF' if not is_dark_tech else solid};
-                      color:{top_bg if not is_dark_tech else '#FFFFFF'}; border:{'2px solid #141413' if use_tape else 'none'};
+                      color:{top_bg if not is_dark_tech else on_solid}; border:{'2px solid #141413' if use_tape else 'none'};
                       font-family:{title_font}; font-size:34px; padding:12px 30px; border-radius:{scale_r(16, skin)}px;
                       transform:rotate(4deg); box-shadow:0 16px 34px rgba(0,0,0,0.28); z-index:10;">
             {html.escape(str(stamp))}
           </div>""" if stamp else ""
+        top_sub_col = "rgba(255,255,255,0.88)" if on_top == "#FFFFFF" else "rgba(11,13,17,0.84)"
         return f"""
         <div class="cover-frame" style="width:1080px; height:1440px; position:relative; overflow:hidden; {bg_style} display:flex; flex-direction:column;">
-          <div style="background:{top_bg}; color:#FFFFFF; padding:88px 74px 96px; position:relative; z-index:2;">
+          <div style="background:{top_bg}; color:{on_top}; padding:88px 74px 96px; position:relative; z-index:2;">
             <div style="font-family:{title_font}; font-weight:800; font-size:104px; line-height:1.20; letter-spacing:-2px;">
               {title_html}
             </div>
-            {f'<div style="margin-top:26px; font-size:33px; color:rgba(255,255,255,0.88); font-weight:500;">{sub_text}</div>' if sub_text else ''}
+            {f'<div style="margin-top:26px; font-size:33px; color:{top_sub_col}; font-weight:500;">{sub_text}</div>' if sub_text else ''}
           </div>
           <div style="flex:1; padding:0 58px 64px; margin-top:-46px; position:relative; z-index:5; display:flex; flex-direction:column;">
             <div style="position:relative; flex:1; background:{surface}; border-radius:{scale_r(28, skin)}px; padding:14px;
@@ -404,7 +423,7 @@ def build_cover_card_html(spec: dict, skin: dict, base_dir: Path) -> str:
         stamp_html = ""
         if stamp:
             stamp_html = f"""
-            <div style="position:absolute; top:16px; right:26px; background:{solid}; color:#FFFFFF;
+            <div style="position:absolute; top:16px; right:26px; background:{solid}; color:{on_solid};
                         font-family:{title_font}; font-size:36px; padding:14px 32px; border-radius:{r20}px;
                         transform:rotate(6deg); box-shadow:0 18px 36px {skin['accentGlow']}; z-index:8;">
               {html.escape(str(stamp))}
@@ -434,7 +453,7 @@ def build_cover_card_html(spec: dict, skin: dict, base_dir: Path) -> str:
               <ellipse cx="{cx:.1f}" cy="{cy:.1f}" rx="{rx:.1f}" ry="{ry:.1f}" fill="none" stroke="{solid}" stroke-width="6.5" transform="rotate(-2 {cx:.1f} {cy:.1f})" />
             </svg>"""
         stamp_html = f"""
-          <div style="position:absolute; top:-26px; right:26px; background:{solid}; color:#FFFFFF;
+          <div style="position:absolute; top:-26px; right:26px; background:{solid}; color:{on_solid};
                       font-family:{title_font}; font-size:36px; padding:14px 34px; border-radius:{r20}px;
                       transform:rotate(5deg); box-shadow:0 18px 38px {skin['accentGlow']};">
             {html.escape(stamp)}

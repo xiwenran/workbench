@@ -627,6 +627,7 @@ def main() -> int:
     ap.add_argument("--ledger", default=None, help="可选：跨期视觉指纹账本 style-ledger.json 路径")
     ap.add_argument("--brief", default=None, help="可选：本片导演分镜单 brief.md 路径（读取 drive_mode / narrative_arc）")
     ap.add_argument("--allow-cover-domain-repeat", action="store_true", help="放行跨期同封面构图域不同版式（仍硬拦同 layout）")
+    ap.add_argument("--no-recent-check", action="store_true", help="显式关闭跨期视觉账本与同级目录防连撞检查")
     args = ap.parse_args()
 
     plan_path = Path(args.plan)
@@ -668,6 +669,13 @@ def main() -> int:
     kind_counter: Counter[str] = Counter()
     unique_bitmap_media: set[str] = set()
     unique_svg_media: set[str] = set()
+    beats_with_media = 0
+    brief_p = Path(args.brief).expanduser().resolve() if args.brief else (project_root / "brief.md")
+    brief_meta = parse_brief_frontmatter(brief_p if brief_p.is_file() else None)
+    cur_drive_mode = str(data.get("driveMode") or brief_meta.get("drive_mode") or ("narrative_voice" if data.get("subtitles") else "unknown")).strip()
+    cur_narrative_arc = str(data.get("narrativeArc") or brief_meta.get("narrative_arc") or "unknown").strip()
+    if cur_narrative_arc not in ("unknown", "") and cur_narrative_arc not in VALID_NARRATIVE_ARCS:
+        errors.append(f"narrative_arc '{cur_narrative_arc}' 非法，仅支持 {sorted(VALID_NARRATIVE_ARCS)}")
 
     if len(beats) < 2:
         errors.append("beats 至少需要 2 拍才能校验切页与节奏")
@@ -1074,13 +1082,6 @@ def main() -> int:
         unique_total = len(unique_bitmap_media) + len(unique_svg_media)
         total_dur = float(data.get("duration") or (beats[-1].get("end", 0) if beats else 0))
 
-        brief_p = Path(args.brief).expanduser().resolve() if args.brief else (project_root / "brief.md")
-        brief_meta = parse_brief_frontmatter(brief_p if brief_p.is_file() else None)
-        cur_drive_mode = str(data.get("driveMode") or brief_meta.get("drive_mode") or ("narrative_voice" if data.get("subtitles") else "unknown")).strip()
-        cur_narrative_arc = str(data.get("narrativeArc") or brief_meta.get("narrative_arc") or "unknown").strip()
-        if cur_narrative_arc not in ("unknown", "") and cur_narrative_arc not in VALID_NARRATIVE_ARCS:
-            errors.append(f"narrative_arc '{cur_narrative_arc}' 非法，仅支持 {sorted(VALID_NARRATIVE_ARCS)}")
-
         # 片内空间构图族熵、顶左标题防焊死、景别跨度与 custom 变量检查
         families = [resolve_beat_family(b, cur_skin_mode) for b in beats]
         docks = [resolve_title_dock(b) for b in beats]
@@ -1176,20 +1177,21 @@ def main() -> int:
     recent_scanned_count: int | None = None
     ledger_status_tag = ""
     ledger_path: Path | None = None
-    if args.ledger:
-        cand_lp = Path(args.ledger).expanduser().resolve()
-        if cand_lp.is_file():
-            ledger_path = cand_lp
-    elif args.recent_dir:
-        for rd in args.recent_dir:
-            cand_lp = Path(rd).expanduser().resolve() / "style-ledger.json"
+    if not args.no_recent_check:
+        if args.ledger:
+            cand_lp = Path(args.ledger).expanduser().resolve()
             if cand_lp.is_file():
                 ledger_path = cand_lp
-                break
-    else:
-        cand_lp = project_root.parent / "style-ledger.json"
-        if cand_lp.is_file():
-            ledger_path = cand_lp
+        elif args.recent_dir:
+            for rd in args.recent_dir:
+                cand_lp = Path(rd).expanduser().resolve() / "style-ledger.json"
+                if cand_lp.is_file():
+                    ledger_path = cand_lp
+                    break
+        else:
+            cand_lp = project_root.parent / "style-ledger.json"
+            if cand_lp.is_file():
+                ledger_path = cand_lp
 
     cur_cover_layout: str | None = None
     cur_cover_domain: str | None = None
@@ -1202,7 +1204,7 @@ def main() -> int:
         except (OSError, ValueError):
             pass
 
-    if beats and (ledger_path is not None or args.recent_dir):
+    if not args.no_recent_check and beats and (ledger_path is not None or args.recent_dir):
         cur_b0_kind = str(beats[0].get("kind") or "seal")
         cur_skin = str(data.get("skin") or "").strip()
         cur_tr3 = [str(b.get("transition") or "none") for b in beats[:3]]

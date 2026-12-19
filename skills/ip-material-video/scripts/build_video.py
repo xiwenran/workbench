@@ -1753,20 +1753,23 @@ def cmd_render(args: argparse.Namespace) -> int:
         if brief_for_lint:
             lint_cmd.extend(["--brief", str(Path(brief_for_lint).expanduser().resolve())])
         recent_dirs = list(getattr(args, "recent_dir", None) or [])
-        if not recent_dirs and not getattr(args, "no_recent_check", False):
-            # 自动推导同级视频项目根目录（如 video-projects/），用于跨片防连撞
-            cand = proj_root.parent
-            if cand.exists() and cand != proj_root:
-                recent_dirs.append(str(cand))
-        ledger_arg = getattr(args, "ledger", None)
-        if not ledger_arg and not getattr(args, "no_recent_check", False):
-            cand_ledger = proj_root.parent / "style-ledger.json"
-            if cand_ledger.is_file():
-                ledger_arg = str(cand_ledger)
-        if ledger_arg:
-            lint_cmd.extend(["--ledger", str(Path(ledger_arg).expanduser().resolve())])
-        for rd in recent_dirs:
-            lint_cmd.extend(["--recent-dir", str(rd)])
+        if getattr(args, "no_recent_check", False):
+            lint_cmd.append("--no-recent-check")
+        else:
+            if not recent_dirs:
+                # 自动推导同级视频项目根目录（如 video-projects/），用于跨片防连撞
+                cand = proj_root.parent
+                if cand.exists() and cand != proj_root:
+                    recent_dirs.append(str(cand))
+            ledger_arg = getattr(args, "ledger", None)
+            if not ledger_arg:
+                cand_ledger = proj_root.parent / "style-ledger.json"
+                if cand_ledger.is_file():
+                    ledger_arg = str(cand_ledger)
+            if ledger_arg:
+                lint_cmd.extend(["--ledger", str(Path(ledger_arg).expanduser().resolve())])
+            for rd in recent_dirs:
+                lint_cmd.extend(["--recent-dir", str(rd)])
         subprocess.run(lint_cmd, check=True)
 
     # 2. 2 秒运行态联系表预检 + 同次浏览器直出 2×2 高清代表样张板
@@ -2133,7 +2136,11 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _safe_trash(paths: list[Path], dry_run: bool = False) -> list[str]:
+def _is_sample_deliverable_name(path: Path) -> bool:
+    return bool(re.search(r"(?:^|[-_.])sample(?:[-_.\d]|$)", path.stem, re.IGNORECASE))
+
+
+def _dedup_existing_paths(paths: list[Path]) -> list[Path]:
     seen: set[Path] = set()
     existing: list[Path] = []
     for p in paths:
@@ -2142,6 +2149,11 @@ def _safe_trash(paths: list[Path], dry_run: bool = False) -> list[str]:
             continue
         seen.add(rp)
         existing.append(p)
+    return existing
+
+
+def _safe_trash(paths: list[Path], dry_run: bool = False) -> list[str]:
+    existing = _dedup_existing_paths(paths)
     if not existing:
         return []
     strs = [str(p) for p in existing]
@@ -2356,6 +2368,13 @@ def cmd_archive(args: argparse.Namespace) -> int:
         print(f"❌ {proj_dir} 已位于 _archive 冷区内，无需重复搬移", file=sys.stderr)
         return 1
 
+    projects_root = proj_dir.parent
+    cold_root = projects_root / "_archive"
+    cold_dst = cold_root / proj_dir.name
+    if cold_dst.exists():
+        print(f"❌ 冷归档目标已存在：{cold_dst}（拒绝重复归档以避免半归档破坏副作用）", file=sys.stderr)
+        return 1
+
     final_mp4 = proj_dir / "video" / "final.mp4"
     slug, date_str = _derive_slug_and_date(proj_dir.name)
     downloads_root = Path.home() / "Downloads"
@@ -2369,14 +2388,33 @@ def cmd_archive(args: argparse.Namespace) -> int:
             search_dirs.insert(0, deliver_dir)
 
     has_local_final = final_mp4.is_file() and final_mp4.stat().st_size > 0
+    receipt_p = proj_dir / "archive-receipt.json"
     fallback_delivered_mp4: Path | None = None
+    expected_receipt_sha: str | None = None
+    if not has_local_final and receipt_p.is_file():
+        try:
+            prev_rc = json.loads(receipt_p.read_text(encoding="utf-8"))
+            raw_sha = str(prev_rc.get("finalMp4Sha256") or "").strip().lower()
+            if len(raw_sha) == 64:
+                expected_receipt_sha = raw_sha
+        except (OSError, ValueError):
+            expected_receipt_sha = None
+
     if not has_local_final:
-        for sd in search_dirs:
-            cands = [m for m in sorted(sd.glob("*.mp4")) if m.is_file() and m.stat().st_size > 0]
-            if cands:
-                fallback_delivered_mp4 = cands[0]
-                deliver_dir = sd
-                break
+        if expected_receipt_sha:
+            for sd in search_dirs:
+                for cand_mp4 in sorted(sd.glob("*.mp4")):
+                    if (
+                        cand_mp4.is_file()
+                        and cand_mp4.stat().st_size > 0
+                        and not _is_sample_deliverable_name(cand_mp4)
+                        and _sha256_file(cand_mp4) == expected_receipt_sha
+                    ):
+                        fallback_delivered_mp4 = cand_mp4
+                        deliver_dir = sd
+                        break
+                if fallback_delivered_mp4:
+                    break
         if fallback_delivered_mp4 is None:
             print(f"❌ 完结态核验失败：{proj_dir} 缺少正式精渲成片 video/final.mp4（严禁归档未验收半成品）", file=sys.stderr)
             return 1
@@ -2386,15 +2424,18 @@ def cmd_archive(args: argparse.Namespace) -> int:
         print(f"❌ 剧本核验失败：{proj_dir} 缺少有效 plan.json 或 video/.stage-plan-final.json", file=sys.stderr)
         return 1
 
-    projects_root = proj_dir.parent
     ledger_p = Path(args.ledger).expanduser().resolve() if args.ledger else (projects_root / "style-ledger.json")
-    final_sha = _sha256_file(final_mp4 if has_local_final else fallback_delivered_mp4)
+    final_sha = _sha256_file(final_mp4) if has_local_final else str(expected_receipt_sha)
 
     reused_mp4: Path | None = fallback_delivered_mp4
     if has_local_final:
         for sd in search_dirs:
-            for cand_mp4 in sd.glob("*.mp4"):
-                if cand_mp4.is_file() and cand_mp4.stat().st_size == final_mp4.stat().st_size:
+            for cand_mp4 in sorted(sd.glob("*.mp4")):
+                if (
+                    cand_mp4.is_file()
+                    and not _is_sample_deliverable_name(cand_mp4)
+                    and cand_mp4.stat().st_size == final_mp4.stat().st_size
+                ):
                     if _sha256_file(cand_mp4) == final_sha:
                         reused_mp4 = cand_mp4
                         deliver_dir = sd
@@ -2445,11 +2486,7 @@ def cmd_archive(args: argparse.Namespace) -> int:
     if not getattr(args, "keep_deliverables_in_cold", False):
         trash_targets.append(final_mp4)
 
-    _update_style_ledger_locked(ledger_p, [entry], dry_run=dry_run)
-    trashed = _safe_trash(trash_targets, dry_run=dry_run)
-
-    cold_root = projects_root / "_archive"
-    cold_dst = cold_root / proj_dir.name
+    pending_trash = _dedup_existing_paths(trash_targets)
     receipt = {
         "projectId": proj_dir.name,
         "archivedAt": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
@@ -2458,14 +2495,16 @@ def cmd_archive(args: argparse.Namespace) -> int:
         "reusedExistingDeliverable": str(reused_mp4) if reused_mp4 else None,
         "copiedFiles": copied_files,
         "keptPrimaryVoice": str(primary_voice.relative_to(proj_dir)) if primary_voice.is_file() else None,
-        "trashedDerivedCount": len(trashed),
+        "trashedDerivedCount": len(pending_trash),
         "coldPath": str(cold_dst),
     }
     if not dry_run:
-        atomic_write_text(proj_dir / "archive-receipt.json", json.dumps(receipt, ensure_ascii=False, indent=2) + "\n")
+        # 先落盘 SHA-256 归档回执与视觉账本，再清理本地派生件，确保任意时刻中断均可凭回执幂等续跑
+        atomic_write_text(receipt_p, json.dumps(receipt, ensure_ascii=False, indent=2) + "\n")
+    _update_style_ledger_locked(ledger_p, [entry], dry_run=dry_run)
+    trashed = _safe_trash(pending_trash, dry_run=dry_run)
+    if not dry_run:
         cold_root.mkdir(parents=True, exist_ok=True)
-        if cold_dst.exists():
-            raise FileExistsError(f"冷归档目标已存在：{cold_dst}")
         shutil.move(str(proj_dir), str(cold_dst))
 
     mode_tag = "[DRY-RUN] " if dry_run else ""
