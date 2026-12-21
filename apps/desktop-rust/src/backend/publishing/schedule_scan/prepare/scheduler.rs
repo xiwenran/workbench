@@ -986,7 +986,8 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
     let discover = target.is_none_or(|(record, platform)| {
         platform.is_none_or(|value| value == "xiaohongshu") && !queue.jobs.values().any(|job|
             job.approval.project_id == project && job.approval.record_id == record
-                && job.approval.platform == "xiaohongshu" && job.phase.active_slot())
+                && job.approval.platform == "xiaohongshu"
+                && (job.phase.active_slot() || job.phase == Phase::Review))
     });
     let mut discovery_error = None;
     if discover {
@@ -1003,12 +1004,16 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
     } else {
         None
     };
-    let (dispatches, recoveries) = edit_queue(app_data, |queue| {
+    let (dispatches, recoveries, closed) = edit_queue(app_data, |queue| {
         current()?;
         policy::enabled(backend)?;
-        Ok(request_immediate_dispatch(queue, project, now, |job| {
-            picked.is_none_or(|id| id == job.id)
-        }))
+        Ok(request_immediate_dispatch_detailed(
+            queue,
+            project,
+            now,
+            target.is_some(),
+            |job| picked.is_none_or(|id| id == job.id),
+        ))
     })?;
     if dispatches + recoveries > 0 {
         if let Some(worker) = backend.publishing_scheduler.get() { worker.thread().unpark(); }
@@ -1026,6 +1031,14 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
         };
         return zhifa_view(backend, Some(&latest), project, progress);
     }
+    if closed > 0 {
+        let (_, latest) = read_queue(app_data)?;
+        return zhifa_view(backend, Some(&latest), project, json!({
+            "stage": "completed",
+            "detail": format!("原飞书排期已变更或删除，已自动收口 {closed} 条旧记录。")
+        }));
+    }
+    queue = read_queue(app_data)?.1;
     let Some(job) = zhifa_job(&queue, project, target, now, window_open)? else {
         if let Some(error) = discovery_error { return Err(error); }
         let detail = if window_open {
@@ -1039,6 +1052,14 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
         }));
     };
     if !job.waiting(now) || !job.window_allows(window_open) {
+        if target.is_some() && job.phase == Phase::Review {
+            let reason = if job.message.trim().is_empty() {
+                "原状态未满足补发条件"
+            } else {
+                job.message.as_str()
+            };
+            return Err(format!("该待核对任务暂无法补发：{reason}"));
+        }
         return zhifa_view(backend, Some(&queue), project, job.progress());
     }
     let _worker = lock(&dir, ".publishing-schedule-worker.lock")?;
@@ -1053,21 +1074,69 @@ fn dispatch_zhifa(backend: &Backend, request: ZhifaPublish) -> Result<Value, Str
     zhifa_view(backend, Some(&queue), project, job.progress())
 }
 
+fn is_unconfirmed_pre_download_review(job: &Job) -> bool {
+    job.phase == Phase::Review
+        && job.approval.confirmed != Some(true)
+        && job.approval.dispatch_fingerprint.is_none()
+}
+
+#[cfg(test)]
 fn request_immediate_dispatch(
     queue: &mut Queue,
     project: &str,
     now: i64,
     selected: impl Fn(&Job) -> bool,
 ) -> ((usize, usize), bool) {
+    let ((dispatches, recoveries, _), changed) =
+        request_immediate_dispatch_detailed(queue, project, now, false, selected);
+    ((dispatches, recoveries), changed)
+}
+
+fn request_immediate_dispatch_detailed(
+    queue: &mut Queue,
+    project: &str,
+    now: i64,
+    allow_future_pre_download_reset: bool,
+    selected: impl Fn(&Job) -> bool,
+) -> ((usize, usize, usize), bool) {
     let mut dispatches = 0;
+    let mut closed = 0;
     for job in queue.jobs.values_mut() {
+        if job.approval.project_id != project
+            || job.approval.platform != "xiaohongshu"
+            || !selected(job)
+        {
+            continue;
+        }
+        if is_unconfirmed_pre_download_review(job)
+            && (job.due_at <= now || allow_future_pre_download_reset)
+        {
+            if is_obsolete_feishu_snapshot(&job.message) {
+                job.set_phase(Phase::Cancelled, now);
+                job.next_at = now;
+                job.message = OBSOLETE_FEISHU_CLOSED_MESSAGE.into();
+                closed += 1;
+            } else {
+                let due_now = job.due_at <= now;
+                job.set_phase(Phase::PendingDownload, now);
+                job.next_at = now;
+                job.followup_failures = 0;
+                job.recheck_failures = 0;
+                job.manual_override = due_now;
+                job.message = if due_now {
+                    "已重新安排预下载与补发"
+                } else {
+                    "已重新安排预下载，到点按原时间发布"
+                }
+                .into();
+                dispatches += 1;
+            }
+            continue;
+        }
         let pending = job.phase == Phase::PendingDownload;
         if (job.phase == Phase::Queued || pending)
-            && job.approval.project_id == project
-            && job.approval.platform == "xiaohongshu"
             && job.due_at <= now
             && (!job.manual_override || (pending && job.next_at > now))
-            && selected(job)
         {
             job.manual_override = true;
             if pending {
@@ -1076,10 +1145,18 @@ fn request_immediate_dispatch(
             dispatches += 1;
         }
     }
-    let (recoveries, changed) = request_recovery(queue, project, now, true, |job| {
-        job.phase != Phase::Queued && selected(job)
-    });
-    ((dispatches, recoveries), changed || dispatches > 0)
+    if dispatches > 0 {
+        queue.log(project, "info", format!("已重新安排 {dispatches} 条预下载或到期排期"));
+    }
+    let ((recoveries, rec_closed), changed) =
+        request_recovery_detailed(queue, project, now, true, |job| {
+            job.phase != Phase::Queued && selected(job)
+        });
+    let total_closed = closed + rec_closed;
+    (
+        (dispatches, recoveries, total_closed),
+        changed || dispatches > 0 || closed > 0,
+    )
 }
 
 fn request_recovery(
@@ -1089,8 +1166,20 @@ fn request_recovery(
     manual_override: bool,
     selected: impl Fn(&Job) -> bool,
 ) -> (usize, bool) {
+    let ((count, _), changed) =
+        request_recovery_detailed(queue, project, now, manual_override, selected);
+    (count, changed)
+}
+
+fn request_recovery_detailed(
+    queue: &mut Queue,
+    project: &str,
+    now: i64,
+    manual_override: bool,
+    selected: impl Fn(&Job) -> bool,
+) -> ((usize, usize), bool) {
     let mut count = 0;
-    let mut closed = false;
+    let mut closed = 0;
     for job in queue.jobs.values_mut() {
         if job.approval.project_id != project || job.approval.platform != "xiaohongshu"
             || matches!(job.phase, Phase::PendingDownload | Phase::Cancelled)
@@ -1101,7 +1190,7 @@ fn request_recovery(
         if job.phase == Phase::Review && is_obsolete_feishu_snapshot(&job.message) {
             job.set_phase(Phase::Cancelled, now);
             job.message = OBSOLETE_FEISHU_CLOSED_MESSAGE.into();
-            closed = true;
+            closed += 1;
             continue;
         }
         let eligible = job.phase == Phase::Review
@@ -1118,7 +1207,7 @@ fn request_recovery(
         }
     }
     if count > 0 { queue.log(project, "info", format!("已安排核对 {count} 条到期原排期")); }
-    (count, closed || count > 0)
+    ((count, closed), closed > 0 || count > 0)
 }
 
 pub(in crate::backend) fn recover_records(backend: &Backend, project: &str, ids: &[String]) -> Result<Value, String> {
@@ -1169,7 +1258,7 @@ fn zhifa_job<'a>(
     let job = current.unwrap_or_else(|| matches.into_iter().max_by_key(|job| {
         (job.terminal_time(), &job.id)
     }).expect("matching jobs are nonempty"));
-    if job.due_at > now {
+    if job.due_at > now && !is_unconfirmed_pre_download_review(job) {
         return Err("该记录尚未到发布时间".into());
     }
     if job.phase == Phase::Queued && job.waiting(now) && !job.window_allows(window_open) {
@@ -3177,4 +3266,83 @@ fn overdue_jobs_take_priority_over_newer_due_jobs_and_emit_audit_on_terminal_tra
     assert_eq!(ok_row["outcome"], "succeeded");
     assert_eq!(ok_row["retries"], 2);
     assert_eq!(ok_row["taskId"], "yxe-task-9527");
+}
+
+#[cfg(test)]
+#[test]
+fn pre_download_review_resets_to_pending_download_while_keeping_recovery_guard() {
+    let now = 1_797_840_000_000i64;
+    let mut overdue_frozen = pending_download_fixture(now, now - 600_000);
+    overdue_frozen.approval.record_id = "rec-overdue-frozen".into();
+    overdue_frozen.phase = Phase::Review;
+    overdue_frozen.followup_failures = MAX_FOLLOWUP_FAILURES;
+    overdue_frozen.message = "预下载素材暂无法完成：蚁小二账号已冻结，请解除冻结后重新安排发布".into();
+
+    let project = overdue_frozen.approval.project_id.clone();
+
+    let mut future_frozen = pending_download_fixture(now, now + 900_000);
+    future_frozen.approval.project_id = project.clone();
+    future_frozen.approval.record_id = "rec-future-frozen".into();
+    future_frozen.phase = Phase::Review;
+    future_frozen.followup_failures = MAX_FOLLOWUP_FAILURES;
+    future_frozen.message = "预下载素材暂无法完成：蚁小二账号已冻结，请解除冻结后重新安排发布".into();
+
+    let mut obsolete_draft = pending_download_fixture(now, now - 300_000);
+    obsolete_draft.approval.project_id = project.clone();
+    obsolete_draft.approval.record_id = "rec-obsolete-draft".into();
+    obsolete_draft.phase = Phase::Review;
+    obsolete_draft.message = "飞书原记录已不存在".into();
+
+    let mut queue = Queue {
+        version: 1,
+        jobs: BTreeMap::from([
+            (overdue_frozen.id.clone(), overdue_frozen.clone()),
+            (future_frozen.id.clone(), future_frozen.clone()),
+            (obsolete_draft.id.clone(), obsolete_draft.clone()),
+        ]),
+        logs: Vec::new(),
+    };
+
+    // 1. request_recovery 依然硬拦截所有未确认草稿（绝不进入 RetryQueued）
+    assert_eq!(request_recovery(&mut queue, &project, now, true, |_| true), (0, false));
+
+    // 2. zhifa_job 允许单条选中未到点的预下载失败 Review
+    let picked_future = zhifa_job(
+        &queue,
+        &project,
+        Some(("rec-future-frozen", Some("xiaohongshu"))),
+        now,
+        true,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(picked_future.id, future_frozen.id);
+
+    // 3. 单条触发重置未来预下载失败 Review -> 回到 PendingDownload 且不置 manual_override（防止提前发帖）
+    let ((d1, r1, c1), changed1) = request_immediate_dispatch_detailed(
+        &mut queue,
+        &project,
+        now,
+        true,
+        |job| job.id == future_frozen.id,
+    );
+    assert_eq!(((d1, r1, c1), changed1), ((1, 0, 0), true));
+    let f = &queue.jobs[&future_frozen.id];
+    assert_eq!(f.phase, Phase::PendingDownload);
+    assert_eq!(f.next_at, now);
+    assert_eq!(f.followup_failures, 0);
+    assert!(!f.manual_override);
+
+    // 4. 全量/到期触发 -> 过期预下载 Review 重置回 PendingDownload（带 manual_override），过期飞书快照直接收口 Cancelled 并计 closed=1
+    let ((d2, r2, c2), changed2) =
+        request_immediate_dispatch_detailed(&mut queue, &project, now, false, |_| true);
+    assert_eq!(((d2, r2, c2), changed2), ((1, 0, 1), true));
+    let o = &queue.jobs[&overdue_frozen.id];
+    assert_eq!(o.phase, Phase::PendingDownload);
+    assert_eq!(o.next_at, now);
+    assert_eq!(o.followup_failures, 0);
+    assert!(o.manual_override);
+    let obs = &queue.jobs[&obsolete_draft.id];
+    assert_eq!(obs.phase, Phase::Cancelled);
+    assert_eq!(obs.message, OBSOLETE_FEISHU_CLOSED_MESSAGE);
 }

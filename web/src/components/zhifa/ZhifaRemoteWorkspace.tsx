@@ -97,7 +97,7 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
   async function refreshStatus() {
     if (!projectId || activeProject.current !== projectId) return;
     const version = epoch.current, request = ++statusRequest.current;
-    const current = () => version === epoch.current && activeProject.current === projectId && (!tauri || request === statusRequest.current);
+    const current = () => version === epoch.current && activeProject.current === projectId && request === statusRequest.current;
     try {
       const value = await api.getZhifaStatus(projectId);
       if (tauri && !value.scheduler.scheduleRevision) throw new Error("无法核对定时服务状态，请刷新后重试。");
@@ -228,11 +228,16 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
     const version = epoch.current;
     const result: ZhifaSchedulerStatus = await api.publishZhifaRecord(projectId, recordId, recovery, recordPlatform);
     if (version !== epoch.current || activeProject.current !== projectId) return;
+    ++statusRequest.current;
     setStatus(previous => previous ? { ...previous, scheduler: result } : previous);
     setRecoveryOpen(Boolean(result.recoveryRequired?.length));
     setRecoveryTaskId("");
-    if (result.currentProgress?.stage === "failed") setError(result.currentProgress.detail || "补发检查失败，请查看日志。");
-    else setNotice(result.currentProgress?.detail || "补发操作已返回，请核对实际平台状态。");
+    const resultStage = result.currentProgress?.stage;
+    if (resultStage === "failed" || resultStage === "review") {
+      setError(result.currentProgress?.detail || "补发未能推进，请核对原任务状态或账号状态。");
+    } else {
+      setNotice(result.currentProgress?.detail || "补发操作已返回，请核对实际平台状态。");
+    }
     if (tab === "publish") await loadRecords();
   }
   function requestPublish(record?: ZhifaRecord, recordPlatform?: ZhifaPlatform) {
@@ -472,24 +477,50 @@ export function useZhifaRemoteWorkspace({ projectId, tab, workspace, onOpenSetti
       actionLabel: `确认补发 (${valid.length})`,
       description: `将依次核对当前 ${valid.length} 条待核对异常的原发布任务；确认未发出后按原账号依次补发，若平台已发出会自动同步飞书，不会重复发布。`,
       run: async () => {
+        const version = epoch.current;
         let okCount = 0;
+        let closedCount = 0;
         const failures: string[] = [];
         for (const item of valid) {
+          if (version !== epoch.current || activeProject.current !== projectId) return;
           try {
-            await api.publishZhifaRecord(projectId, item.target.recordId, undefined, item.platform);
-            okCount += 1;
+            const res = await api.publishZhifaRecord(projectId, item.target.recordId, undefined, item.platform);
+            if (version !== epoch.current || activeProject.current !== projectId) return;
+            ++statusRequest.current;
+            const stage = res?.currentProgress?.stage;
+            const stillInReview = Boolean(
+              res?.activeJobs?.some(job => job.recordId === item.target.recordId && job.phase === "review"),
+            );
+            if (stage === "completed") {
+              closedCount += 1;
+            } else if (stage === "failed" || stage === "review" || stage === "idle" || stillInReview) {
+              const reason = res?.currentProgress?.detail || "原任务仍停留在待核对状态";
+              failures.push(`「${item.target.title || item.target.recordId}」${reason}`);
+            } else {
+              okCount += 1;
+            }
           } catch (cause) {
             failures.push(`「${item.target.title || item.target.recordId}」${cause instanceof Error ? cause.message : String(cause)}`);
           }
         }
-        await refreshStatus();
-        if (tab === "publish") await loadRecords();
-        if (failures.length && !okCount) {
-          setError(`批量核对补发失败：${failures.slice(0, 2).join("；")}`);
+        if (version !== epoch.current || activeProject.current !== projectId) return;
+        let refreshFailed = "";
+        try {
+          await refreshStatus();
+          if (tab === "publish") await loadRecords();
+        } catch (cause) {
+          refreshFailed = `（状态刷新失败：${message(cause)}）`;
+        }
+        if (version !== epoch.current || activeProject.current !== projectId) return;
+        const closedNote = closedCount ? `，另自动收口 ${closedCount} 条过期记录` : "";
+        if (failures.length && !okCount && !closedCount) {
+          setError(`批量核对补发失败：${failures.slice(0, 2).join("；")}${refreshFailed}`);
         } else if (failures.length) {
-          setError(`已安排 ${okCount} 条核对补发，${failures.length} 条未能安排：${failures.slice(0, 2).join("；")}`);
+          setError(`已安排 ${okCount} 条核对补发${closedNote}，${failures.length} 条未能安排：${failures.slice(0, 2).join("；")}${refreshFailed}`);
+        } else if (okCount === 0 && closedCount > 0) {
+          setNotice(`原飞书排期已变更或删除，已自动收口 ${closedCount} 条待核对记录。${refreshFailed}`);
         } else {
-          setNotice(`已批量安排 ${okCount} 条待核对异常核对补发；已发布的将自动同步飞书，确认未发布的按原账号依次补发。`);
+          setNotice(`已批量安排 ${okCount} 条待核对异常核对补发${closedNote}；已发布的将自动同步飞书，确认未发布的按原账号依次补发。${refreshFailed}`);
         }
       },
     });
