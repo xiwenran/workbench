@@ -69,20 +69,34 @@ fn discover(backend: &Backend) -> Result<(), String> {
         return Ok(());
     };
     let mut errors = Vec::new();
-    for platform in AUTOMATIC_PLATFORMS {
+    let mut scanned = 0usize;
+    for platform_name in AUTOMATIC_PLATFORMS {
         policy::enabled(backend)?;
-        let result = scan_for_preparation(backend, &project, vec![platform.into()]).and_then(|scan| {
+        let parsed = platform(platform_name)?;
+        match feishu::platform_configured(backend, parsed) {
+            Ok(false) => continue,
+            Ok(true) => {}
+            Err(error) => {
+                errors.push(format!("{platform_name}：{error}"));
+                continue;
+            }
+        }
+        scanned += 1;
+        let result = scan_for_preparation(backend, &project, vec![platform_name.into()]).and_then(|scan| {
             let prepared = prepare_schedules(backend, &scan, None);
-            if platform == "xiaohongshu" {
+            if platform_name == "xiaohongshu" {
                 close_missing_pending_downloads(backend, &scan)?;
             }
             prepared
         });
         if let Err(error) = result {
-            errors.push(format!("{platform}：{error}"));
+            errors.push(format!("{platform_name}：{error}"));
         }
     }
     if errors.is_empty() {
+        if scanned == 0 {
+            return Ok(());
+        }
         schedule_log(
             &backend.engine.app_data,
             &project,

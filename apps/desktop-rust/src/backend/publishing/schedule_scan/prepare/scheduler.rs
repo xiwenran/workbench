@@ -1150,7 +1150,7 @@ fn zhifa_job<'a>(
     let Some((record, platform)) = target else {
         return Ok(candidates
             .filter(|job| job.due_at <= now && job.waiting(now) && job.window_allows(window_open))
-            .min_by_key(|job| (job.next_at, job.due_at)));
+            .min_by_key(|job| (job.due_at, job.next_at, job.id.as_str())));
     };
     let matches = candidates.filter(|job| {
         job.approval.record_id == record
@@ -1214,7 +1214,9 @@ fn zhifa_scheduler_view(
         "account": job.account,
         "platform": job.approval.platform,
         "publishTime": job.due_at,
-        "remainingMs": job.due_at.saturating_sub(now).max(0)
+        "remainingMs": job.due_at.saturating_sub(now).max(0),
+        "nextCheckAt": job.next_at,
+        "triggerMode": if job.manual_override { "manual" } else { "auto" }
     })).collect::<Vec<_>>();
     let mut active_jobs = queue.into_iter()
         .flat_map(|queue| queue.jobs.values())
@@ -1241,6 +1243,10 @@ fn zhifa_scheduler_view(
             Phase::Review => "review",
             _ => "other",
         };
+        let next_check_at = match job.phase {
+            Phase::Following => Some(job.next_at),
+            _ => None,
+        };
         json!({
             "id": job.id,
             "recordId": job.approval.record_id,
@@ -1249,7 +1255,9 @@ fn zhifa_scheduler_view(
             "platform": job.approval.platform,
             "phase": phase_name,
             "message": job.message,
-            "publishTime": job.due_at
+            "publishTime": job.due_at,
+            "nextCheckAt": next_check_at,
+            "triggerMode": if job.manual_override { "manual" } else { "auto" }
         })
     }).collect::<Vec<_>>();
     let recent_logs = queue.into_iter().flat_map(|queue| queue.logs.iter().rev())
@@ -1551,17 +1559,17 @@ fn next_job(queue: &Queue, now: i64, window_open: bool, defer_following: bool) -
         .values()
         .filter(|job| job.waiting(now) && job.window_allows(window_open))
         .min_by_key(|job| {
-            let rank = match job.phase {
-                Phase::Running => 0,
-                Phase::Following if defer_following => 6,
-                Phase::Following => 1,
-                Phase::Queued if is_deferred_queued_recheck(job) => 5,
-                Phase::Queued => 2,
-                Phase::RetryQueued => 3,
-                Phase::PendingDownload => 4,
-                _ => u8::MAX,
+            let (rank, primary_time, phase_subrank, secondary_time) = match job.phase {
+                Phase::Running => (0u8, job.next_at, 0u8, job.due_at),
+                Phase::Following if defer_following => (6, job.next_at, 0, job.due_at),
+                Phase::Following => (1, job.next_at, 0, job.due_at),
+                Phase::Queued if is_deferred_queued_recheck(job) => (5, job.next_at, 0, job.due_at),
+                Phase::Queued => (2, job.due_at, 0, job.next_at),
+                Phase::RetryQueued => (2, job.due_at, 1, job.next_at),
+                Phase::PendingDownload => (4, job.next_at, 0, job.due_at),
+                _ => (u8::MAX, job.next_at, u8::MAX, job.due_at),
             };
-            (rank, job.next_at, job.due_at)
+            (rank, primary_time, phase_subrank, secondary_time, job.id.as_str())
         })
 }
 
@@ -1616,7 +1624,12 @@ fn follow(
         Ok(reply) if reply["recorded"] == true && matches!(reply["status"].as_str(), Some("published" | "failed")) => {
             let synced = check(ReceiptAction::SyncFeishu);
             match synced {
-                Ok(synced) => complete_synced_job(app_data, job, reply["status"] == "published", || {
+                Ok(synced) => complete_synced_job(
+                    app_data,
+                    job,
+                    reply["status"] == "published",
+                    reply["taskId"].as_str(),
+                    || {
                     if synced["status"] != "published" || synced["synced"] != true
                         || synced["attemptId"] != reply["attemptId"]
                     {
@@ -1647,6 +1660,7 @@ fn complete_synced_job(
     app_data: &Path,
     job: &Job,
     published: bool,
+    task_id: Option<&str>,
     clean: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let message = if published {
@@ -1662,7 +1676,7 @@ fn complete_synced_job(
     } else {
         FAILED_SYNCED_MESSAGE
     };
-    transition(app_data, job, Phase::Completed, now_ms(), message)
+    transition_with_task_id(app_data, job, Phase::Completed, now_ms(), message, task_id)
 }
 
 fn retry_followup(backend: &Backend, original: &Job, message: &str) -> Result<(), String> {
@@ -1743,7 +1757,18 @@ fn transition(
     next_at: i64,
     message: &str,
 ) -> Result<(), String> {
-    update_job(app_data, original, |current| {
+    transition_with_task_id(app_data, original, phase, next_at, message, None)
+}
+
+fn transition_with_task_id(
+    app_data: &Path,
+    original: &Job,
+    phase: Phase,
+    next_at: i64,
+    message: &str,
+    task_id: Option<&str>,
+) -> Result<(), String> {
+    update_job_with_task_id(app_data, original, task_id, |current| {
         current.set_phase(phase, now_ms());
         current.next_at = next_at;
         current.message = message.into();
@@ -1759,7 +1784,16 @@ fn update_job(
     original: &Job,
     update: impl FnOnce(&mut Job),
 ) -> Result<(), String> {
-    edit_queue_preserving(app_data, Some(&original.id), |queue| {
+    update_job_with_task_id(app_data, original, None, update)
+}
+
+fn update_job_with_task_id(
+    app_data: &Path,
+    original: &Job,
+    task_id: Option<&str>,
+    update: impl FnOnce(&mut Job),
+) -> Result<(), String> {
+    edit_queue_preserving_with_audit(app_data, Some(&original.id), task_id, |queue| {
         let current = queue
             .jobs
             .get_mut(&original.id)
@@ -1821,13 +1855,78 @@ fn edit_queue_preserving<T>(
     preserve_id: Option<&str>,
     action: impl FnOnce(&mut Queue) -> Result<(T, bool), String>,
 ) -> Result<T, String> {
-    let (dir, _) = read_queue(app_data)?;
-    let _lease = lock(&dir, ".publishing-schedule-write.lock")?;
-    let (_, mut queue) = read_queue(app_data)?;
-    let (result, changed) = action(&mut queue)?;
-    if changed {
-        queue.prune_terminal(now_ms(), preserve_id);
-        save(app_data, &dir, QUEUE, &queue)?;
+    edit_queue_preserving_with_audit(app_data, preserve_id, None, action)
+}
+
+fn edit_queue_preserving_with_audit<T>(
+    app_data: &Path,
+    preserve_id: Option<&str>,
+    audit_task_id: Option<&str>,
+    action: impl FnOnce(&mut Queue) -> Result<(T, bool), String>,
+) -> Result<T, String> {
+    use crate::backend::publishing::audit_log::{self, AuditEvent};
+    let mut audits: Vec<AuditEvent> = Vec::new();
+    let result = {
+        let (dir, _) = read_queue(app_data)?;
+        let _lease = lock(&dir, ".publishing-schedule-write.lock")?;
+        let (_, mut queue) = read_queue(app_data)?;
+        let before: std::collections::HashMap<String, (Phase, u8)> = queue
+            .jobs
+            .iter()
+            .map(|(id, job)| (id.clone(), (job.phase, job.followup_failures)))
+            .collect();
+        let (result, changed) = action(&mut queue)?;
+        if changed {
+            for (id, job) in &queue.jobs {
+                let (prev_phase, prev_failures) = before
+                    .get(id)
+                    .copied()
+                    .map_or((None, 0), |(phase, failures)| (Some(phase), failures));
+                if prev_phase == Some(job.phase) {
+                    continue;
+                }
+                let outcome = match job.phase {
+                    Phase::Completed if job.failed_completed() => "failed",
+                    Phase::Completed => "succeeded",
+                    Phase::Review => "review",
+                    Phase::Cancelled => "cancelled",
+                    _ => continue,
+                };
+                let task_id = if preserve_id == Some(id.as_str()) {
+                    audit_task_id.map(str::to_owned)
+                } else {
+                    None
+                };
+                audits.push(AuditEvent {
+                    action: if job.manual_override {
+                        "publish_manual"
+                    } else {
+                        "publish_auto"
+                    },
+                    outcome,
+                    project_id: job.approval.project_id.clone(),
+                    platform: job.approval.platform.clone(),
+                    account: job.account.clone(),
+                    record_id: job.approval.record_id.clone(),
+                    title: job.title.clone(),
+                    scheduled_at: audit_log::format_beijing_ms(job.due_at),
+                    media: None,
+                    retries: prev_failures.max(job.followup_failures),
+                    task_id,
+                    error: if outcome == "succeeded" {
+                        None
+                    } else {
+                        Some(job.message.clone())
+                    },
+                });
+            }
+            queue.prune_terminal(now_ms(), preserve_id);
+            save(app_data, &dir, QUEUE, &queue)?;
+        }
+        result
+    };
+    for event in audits {
+        audit_log::record(app_data, event);
     }
     Ok(result)
 }
@@ -2397,8 +2496,8 @@ fn only_synced_publication_cleans_materials_and_cleanup_failure_still_completes(
         queue.jobs.insert(published.id.clone(), published.clone());
         Ok(((), true))
     }).unwrap();
-    complete_synced_job(&path, &failed, false, || panic!("失败回执无需清理")).unwrap();
-    complete_synced_job(&path, &published, true, || Err("模拟清理失败".into())).unwrap();
+    complete_synced_job(&path, &failed, false, Some("task-fail-1"), || panic!("失败回执无需清理")).unwrap();
+    complete_synced_job(&path, &published, true, Some("task-ok-1"), || Err("模拟清理失败".into())).unwrap();
     let (_, queue) = read_queue(&path).unwrap();
     assert_eq!(queue.jobs[&failed.id].phase, Phase::Completed);
     assert_eq!(queue.jobs[&failed.id].message, FAILED_SYNCED_MESSAGE);
@@ -2965,4 +3064,117 @@ fn douyin_music_approval_is_required_for_images_but_not_for_videos() {
         "xiaohongshu",
         &json!({"imageCount": 0, "videoCount": 1, "approvedMusic": null})
     ));
+}
+
+#[cfg(test)]
+#[test]
+fn overdue_jobs_take_priority_over_newer_due_jobs_and_emit_audit_on_terminal_transitions() {
+    let temp = tempfile::tempdir().unwrap();
+    let app_data = dunce::canonicalize(temp.path()).unwrap();
+    let now = 1_797_830_400_000i64; // 2026-12-21T13:20:00+08:00
+
+    let mut overdue_retry = scheduler_fixture_job(now);
+    overdue_retry.approval.record_id = "rec-overdue-retry".into();
+    overdue_retry.due_at = now - 3_600_000; // 1 小时前已过期
+    overdue_retry.next_at = now - 1_000; // 冷却刚结束，next_at 比新任务晚
+    overdue_retry.phase = Phase::RetryQueued;
+    overdue_retry.manual_override = true;
+
+    let project_id = overdue_retry.approval.project_id.clone();
+
+    let mut fresh_queued = scheduler_fixture_job(now);
+    fresh_queued.approval.project_id = project_id.clone();
+    fresh_queued.approval.record_id = "rec-fresh-queued".into();
+    fresh_queued.due_at = now - 10_000; // 刚到点
+    fresh_queued.next_at = now - 10_000;
+    fresh_queued.phase = Phase::Queued;
+
+    let mut review_job = scheduler_fixture_job(now);
+    review_job.approval.project_id = project_id.clone();
+    review_job.approval.record_id = "rec-review".into();
+    review_job.phase = Phase::Review;
+    review_job.next_at = now + 120_000; // 遗留的未来 next_at
+
+    let mut following_job = scheduler_fixture_job(now);
+    following_job.approval.project_id = project_id;
+    following_job.approval.record_id = "rec-following".into();
+    following_job.phase = Phase::Following;
+    following_job.next_at = now + 60_000;
+
+    let mut queue = Queue {
+        version: 1,
+        jobs: BTreeMap::from([
+            (overdue_retry.id.clone(), overdue_retry.clone()),
+            (fresh_queued.id.clone(), fresh_queued.clone()),
+            (review_job.id.clone(), review_job.clone()),
+            (following_job.id.clone(), following_job.clone()),
+        ]),
+        logs: Vec::new(),
+    };
+
+    // 1. 过期 RetryQueued 必须优先于刚到点的 Queued
+    let picked = next_job(&queue, now, true, false).unwrap();
+    assert_eq!(picked.approval.record_id, "rec-overdue-retry");
+
+    // 2. 视图中 Review 态 nextCheckAt 必须为 null，Following 保留 nextCheckAt，manual_override 返回 manual
+    let view = zhifa_scheduler_view(
+        true,
+        Some(&queue),
+        &overdue_retry.approval.project_id,
+        Value::Null,
+        &json!({}),
+    );
+    let active = view["activeJobs"].as_array().unwrap();
+    let rev = active.iter().find(|item| item["recordId"] == "rec-review").unwrap();
+    assert!(rev["nextCheckAt"].is_null());
+    let fol = active.iter().find(|item| item["recordId"] == "rec-following").unwrap();
+    assert_eq!(fol["nextCheckAt"], now + 60_000);
+    let tasks = view["scheduledTasks"].as_array().unwrap();
+    let overdue_view = tasks.iter().find(|item| item["recordId"] == "rec-overdue-retry").unwrap();
+    assert_eq!(overdue_view["triggerMode"], "manual");
+    assert_eq!(overdue_view["nextCheckAt"], now - 1_000);
+
+    // 3. 终态跃迁（包含 3 次重传失败直接走 update_job 转 Review + complete_synced_job 透传 taskId）自动落盘审计 JSONL
+    queue.jobs.clear();
+    let mut upload_job = scheduler_fixture_job(now);
+    upload_job.approval.record_id = "rec-upload-fail".into();
+    upload_job.phase = Phase::Running;
+    upload_job.followup_failures = MAX_UPLOAD_RETRIES;
+    upload_job.manual_override = true;
+    let upload_id = upload_job.id.clone();
+
+    let mut done_job = scheduler_fixture_job(now);
+    done_job.approval.record_id = "rec-done".into();
+    done_job.phase = Phase::Following;
+    done_job.followup_failures = 2;
+    let done_id = done_job.id.clone();
+
+    queue.jobs.insert(upload_id.clone(), upload_job.clone());
+    queue.jobs.insert(done_id.clone(), done_job.clone());
+    write_json(&app_data.join(QUEUE), &serde_json::to_value(&queue).unwrap()).unwrap();
+
+    retry_pre_submit_upload(&app_data, &upload_job, Phase::Queued, "网络波动", now).unwrap();
+    complete_synced_job(&app_data, &done_job, true, Some("yxe-task-9527"), || Ok(())).unwrap();
+
+    let audit_dir = app_data.join("zhifa/audit-logs");
+    let mut entries = std::fs::read_dir(&audit_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|s| s.to_str()) == Some("jsonl"))
+        .collect::<Vec<_>>();
+    assert_eq!(entries.len(), 1);
+    let text = std::fs::read_to_string(entries.pop().unwrap()).unwrap();
+    let rows: Vec<Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(rows.len(), 2);
+
+    let review_row = rows.iter().find(|r| r["recordId"] == "rec-upload-fail").unwrap();
+    assert_eq!(review_row["action"], "publish_manual");
+    assert_eq!(review_row["outcome"], "review");
+    assert_eq!(review_row["retries"], MAX_UPLOAD_RETRIES + 1);
+
+    let ok_row = rows.iter().find(|r| r["recordId"] == "rec-done").unwrap();
+    assert_eq!(ok_row["action"], "publish_auto");
+    assert_eq!(ok_row["outcome"], "succeeded");
+    assert_eq!(ok_row["retries"], 2);
+    assert_eq!(ok_row["taskId"], "yxe-task-9527");
 }

@@ -75,7 +75,7 @@ export function XiaohongshuProductSettings({ part }: { part?: "baidu" | "shop" |
           <SettingsRow label="店铺名称"><input aria-label="店铺名称" value={settings.qianfan.shopName} onChange={event => setSettings({ ...settings, qianfan: { ...settings.qianfan, shopName: event.target.value } })} /></SettingsRow>
           <SettingsRow label="窗口 ID"><input aria-label="窗口 ID" value={settings.qianfan.windowId} onChange={event => setSettings({ ...settings, qianfan: { ...settings.qianfan, windowId: event.target.value } })} /></SettingsRow>
           <SettingsRow label="比特接口地址"><input type="url" aria-label="浏览器连接地址" value={settings.qianfan.bitBrowserUrl} onChange={event => setSettings({ ...settings, qianfan: { ...settings.qianfan, bitBrowserUrl: event.target.value } })} /></SettingsRow>
-          <SettingsActions><button type="button" className="ghost-button" onClick={() => void check("qianfan")}>检查浏览器连接</button></SettingsActions>
+          <SettingsActions><button type="button" className="ghost-button" onClick={() => void check("qianfan")}>检查比特服务连接</button></SettingsActions>
         </SettingsCard>
         </>}
         {part !== "baidu" && part !== "shop" && <><LarkConnectionPanel />

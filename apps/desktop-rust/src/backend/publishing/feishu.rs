@@ -614,6 +614,119 @@ fn read_profile(
     })
 }
 
+pub(in crate::backend::publishing) fn platform_configured(
+    backend: &Backend,
+    platform: Platform,
+) -> Result<bool, String> {
+    let state = backend
+        .publishing_feishu
+        .lock()
+        .map_err(|_| "飞书连接暂不可读")?;
+    platform_configured_in(&backend.engine.app_data, platform, &state)
+}
+
+fn platform_configured_in(
+    app_data: &Path,
+    platform: Platform,
+    connection: &connection::ConnectionState,
+) -> Result<bool, String> {
+    let root = Dir::open_ambient_dir(app_data, ambient_authority())
+        .map_err(|_| "工作台配置目录无法打开")?;
+    let file = root
+        .try_clone()
+        .map_err(|_| "工作台配置目录无法核对")?
+        .into_std_file();
+    let id = identify(&file).map_err(|_| "工作台配置目录无法核对")?;
+    if !crate::file_identity::export_directory_is_current(app_data, &id) {
+        return Err("工作台配置目录已变化".into());
+    }
+    let state = child(&root, "state")?;
+    let Some(settings) = optional_json(state.as_ref(), "settings.json")? else {
+        return Ok(false);
+    };
+    let vault = connection::open_vault(&root);
+    let feishu = &settings["integrations"]["zhifa"]["feishu"];
+    let app_id = optional_valid_id(&feishu["appId"], "飞书应用编号格式无效")?;
+    let key = |slot| connection.read_slot(vault.as_ref().map(Option::as_ref), slot);
+    let app_secret = key("feishuAppSecret")?;
+    if app_id.is_none() && app_secret.is_none() {
+        return Ok(false);
+    }
+    if app_id.is_none() || app_secret.is_none() {
+        return Err("当前工作台配置缺少飞书应用编号或凭据".into());
+    }
+
+    let other = match platform {
+        Platform::Xiaohongshu => Platform::Douyin,
+        Platform::Douyin => Platform::Xiaohongshu,
+    };
+    let selected_table = optional_valid_id(
+        &feishu["tables"][platform.key()]["tableId"],
+        "当前平台飞书数据表编号格式无效",
+    )?;
+    let read_token = |slot| -> Result<Option<String>, String> {
+        match key(slot)? {
+            Some(token) if valid_id(&token) => Ok(Some(token)),
+            Some(_) => Err("飞书多维表连接格式无效".into()),
+            None => Ok(None),
+        }
+    };
+    let platform_token = read_token(platform.app_slot())?;
+
+    let configured = if selected_table.is_some() {
+        if platform_token.is_some() || read_token("feishuAppToken")?.is_some() {
+            true
+        } else {
+            return Err("当前平台缺少飞书多维表连接".into());
+        }
+    } else if platform_token.is_some() {
+        return Err("当前平台缺少飞书数据表编号".into());
+    } else if has_non_empty_field(&feishu["tables"][other.key()]["tableId"]) {
+        // 另一平台已配置分表（即使其格式非法也由另一平台自身轮询报错），本平台留空按未启用跳过，不跨平台连坐
+        false
+    } else {
+        let default_table =
+            optional_valid_id(&feishu["tableId"], "飞书默认数据表编号格式无效")?;
+        let default_token = read_token("feishuAppToken")?;
+        match (default_table, default_token) {
+            (Some(_), Some(_)) => true,
+            (None, None) => false,
+            (Some(_), None) => return Err("当前平台缺少飞书多维表连接".into()),
+            (None, Some(_)) => return Err("当前平台缺少飞书数据表编号".into()),
+        }
+    };
+
+    if !crate::file_identity::export_directory_is_current(app_data, &id) {
+        return Err("工作台配置目录已变化".into());
+    }
+    Ok(configured)
+}
+
+fn has_non_empty_field(field: &Value) -> bool {
+    match field {
+        Value::Null => false,
+        Value::String(raw) => !raw.trim().is_empty(),
+        _ => true,
+    }
+}
+
+fn optional_valid_id(field: &Value, invalid_message: &str) -> Result<Option<String>, String> {
+    match field {
+        Value::Null => Ok(None),
+        Value::String(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else if valid_id(trimmed) {
+                Ok(Some(trimmed.to_owned()))
+            } else {
+                Err(invalid_message.into())
+            }
+        }
+        _ => Err(invalid_message.into()),
+    }
+}
+
 pub(in crate::backend) fn account_slot(directory: &Dir, slot: &'static str) -> Result<Option<String>, String> {
     let name = format!("{slot}.json");
     let mut options = OpenOptions::new();
@@ -1506,4 +1619,107 @@ fn feishu_readback_preserves_platform_pagination_and_keeps_credentials_in_host()
         &json!({})
     )
     .is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn platform_configured_skips_unconfigured_douyin_but_reports_malformed_or_half_config() {
+    let temp = tempfile::tempdir().unwrap();
+    let app_data = dunce::canonicalize(temp.path()).unwrap();
+    let state_dir = app_data.join("state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+
+    // 1. 仅配置小红书分表，未配抖音分表也未配默认表 -> 小红书 true，抖音 false（不报错）
+    std::fs::write(
+        state_dir.join("settings.json"),
+        serde_json::to_vec(&json!({
+            "integrations": {
+                "zhifa": {
+                    "feishu": {
+                        "appId": "cli_validapp",
+                        "tableId": "",
+                        "tables": {
+                            "xiaohongshu": { "tableId": "tbl_xhs" },
+                            "douyin": { "tableId": "" }
+                        }
+                    }
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let mut conn = connection::ConnectionState::default();
+    conn.insert_test_slot("feishuAppSecret", "secret-val");
+    conn.insert_test_slot("xiaohongshuAppToken", "app_xhs_token");
+    assert_eq!(
+        platform_configured_in(&app_data, Platform::Xiaohongshu, &conn).unwrap(),
+        true
+    );
+    assert_eq!(
+        platform_configured_in(&app_data, Platform::Douyin, &conn).unwrap(),
+        false
+    );
+
+    // 2. 抖音只填了 appToken 没填 tableId（半配置） -> 必须报错不吞错
+    conn.insert_test_slot("douyinAppToken", "app_dy_token");
+    assert!(platform_configured_in(&app_data, Platform::Douyin, &conn).is_err());
+
+    // 3. 抖音 tableId 填了非法字符且默认 tableId 也非法 -> 抖音必须报错，但不连坐已完整配置的小红书分表
+    std::fs::write(
+        state_dir.join("settings.json"),
+        serde_json::to_vec(&json!({
+            "integrations": {
+                "zhifa": {
+                    "feishu": {
+                        "appId": "cli_validapp",
+                        "tableId": "bad default!",
+                        "tables": {
+                            "xiaohongshu": { "tableId": "tbl_xhs" },
+                            "douyin": { "tableId": "bad table id!" }
+                        }
+                    }
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        platform_configured_in(&app_data, Platform::Xiaohongshu, &conn).unwrap(),
+        true
+    );
+    assert!(platform_configured_in(&app_data, Platform::Douyin, &conn).is_err());
+
+    // 4. 纯单表模式（未配任何分表，只配通用 tableId + feishuAppToken） -> 双平台兼容启用
+    std::fs::write(
+        state_dir.join("settings.json"),
+        serde_json::to_vec(&json!({
+            "integrations": {
+                "zhifa": {
+                    "feishu": {
+                        "appId": "cli_validapp",
+                        "tableId": "tbl_default",
+                        "tables": {
+                            "xiaohongshu": { "tableId": "" },
+                            "douyin": { "tableId": "" }
+                        }
+                    }
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let mut single_conn = connection::ConnectionState::default();
+    single_conn.insert_test_slot("feishuAppSecret", "secret-val");
+    single_conn.insert_test_slot("feishuAppToken", "app_default_token");
+    assert_eq!(
+        platform_configured_in(&app_data, Platform::Xiaohongshu, &single_conn).unwrap(),
+        true
+    );
+    assert_eq!(
+        platform_configured_in(&app_data, Platform::Douyin, &single_conn).unwrap(),
+        true
+    );
 }

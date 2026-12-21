@@ -148,6 +148,11 @@ impl ConnectionState {
         self.temporary.remove("yixiaoerApiKey");
         self.change_generation();
     }
+
+    #[cfg(test)]
+    pub(super) fn insert_test_slot(&mut self, slot: &'static str, value: &str) {
+        self.temporary.insert(slot, value.into());
+    }
 }
 
 pub(in crate::backend::publishing) fn integration_state(

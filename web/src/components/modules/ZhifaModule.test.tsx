@@ -314,3 +314,58 @@ test("待核对异常 >= 2 条时展示一键批量补发与批量收口按钮�
     for (const name of methods) Object.assign(workbenchApi, { [name]: originals[name] });
   }
 });
+
+test("排期账号在无具名账号时不再显示加载中，且仅对非 Review 活跃任务展示下次检查与触发方式", async () => {
+  const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
+  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, HTMLButtonElement: window.HTMLButtonElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
+  const now = Date.now();
+  const methods = ["getZhifaStatus", "getZhifaWorkspaceState", "saveZhifaWorkspaceState"] as const;
+  const originals = Object.fromEntries(methods.map(name => [name, workbenchApi[name]])) as Record<typeof methods[number], unknown>;
+  workbenchApi.getZhifaStatus = async () => ({
+    capabilities: { sourceScan: true, remoteAccounts: true, remoteRecords: true, import: true, publisherControl: true, musicValidation: true, schedulerPlatforms: ["xiaohongshu"] },
+    configured: { feishu: true, yixiaoer: true },
+    scheduler: {
+      running: true,
+      activePlatforms: ["xiaohongshu"],
+      nextCheck: new Date(now + 10 * 60_000).toISOString(),
+      scheduledCount: 1,
+      scheduledTasks: [
+        { recordId: "rec-no-acc", title: "无账号测试篇", account: "", platform: "xiaohongshu", publishTime: now - 30 * 60_000, remainingMs: 0, nextCheckAt: now + 5 * 60_000, triggerMode: "manual" },
+      ],
+      activeJobs: [
+        { id: "j-follow", recordId: "rec-f", title: "跟进中篇", account: "小王老师", platform: "xiaohongshu", phase: "following", message: "等待回执", nextCheckAt: now + 2 * 60_000, triggerMode: "auto" },
+        { id: "j-rev", recordId: "rec-r", title: "待核对篇", account: "小王老师", platform: "xiaohongshu", phase: "review", message: "需人工核对", nextCheckAt: now + 5 * 60_000, triggerMode: "manual" },
+      ],
+      reviewCount: 1,
+      schedule: {},
+      recentLogs: [],
+      currentProgress: null,
+    },
+    imports: [],
+  } as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
+  workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 0, state: null });
+  workbenchApi.saveZhifaWorkspaceState = async (_project, revision, state) => ({ revision: revision + 1, state });
+  const root = createRoot(document.getElementById("root")!);
+  try {
+    await act(async () => root.render(<ZhifaModule projectId="p1" onOpenSettings={() => undefined} />));
+    const cards = [...document.querySelectorAll(".feedback-dashboard__stat")];
+    const accountCard = cards.find(card => card.textContent?.includes("排期账号"))!;
+    assert.ok(accountCard);
+    assert.doesNotMatch(accountCard.textContent ?? "", /加载中/, "已返回排期列表时绝不能滞留加载中");
+    assert.match(accountCard.textContent ?? "", /未识别账号/);
+
+    const timelineText = document.querySelector(".zf-timeline-pane")?.textContent ?? "";
+    assert.match(timelineText, /手动补发/);
+    assert.match(timelineText, /下次检查/);
+
+    const activeText = document.querySelector('[aria-label="当前处理进度"]')?.textContent ?? "";
+    assert.match(activeText, /自动排期/);
+    assert.match(activeText, /下次检查/);
+
+    const reviewText = document.querySelector('[aria-label="待核对异常"]')?.textContent ?? "";
+    assert.doesNotMatch(reviewText, /下次检查/, "待核对异常行不得展示下次检查时间");
+  } finally {
+    await act(async () => root.unmount());
+    for (const name of methods) Object.assign(workbenchApi, { [name]: originals[name] });
+  }
+});

@@ -20,6 +20,7 @@ use time::{
 };
 
 mod account_safety;
+mod audit_log;
 #[cfg(feature = "publish-server")]
 pub(super) use account_safety::verify_ledger_home;
 #[cfg(feature = "desktop")]

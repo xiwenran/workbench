@@ -316,6 +316,7 @@ fn run(active: Active, owner: ProjectAnchor, project: String, journal: Journal, 
     let mut created = Vec::new();
     for entry in rows {
         let note = entry["input"]["noteKey"].as_str().unwrap_or_default();
+        let mut media_audit = None;
         let original = run_entry(
             &active.backend,
             &owner,
@@ -325,6 +326,7 @@ fn run(active: Active, owner: ProjectAnchor, project: String, journal: Journal, 
             entry,
             &mut uploaded,
             &created,
+            &mut media_audit,
         );
         let (result, unknown) = match original {
             Ok(value) => (value, false),
@@ -364,6 +366,7 @@ fn run(active: Active, owner: ProjectAnchor, project: String, journal: Journal, 
                 created.push((platform, id.to_owned(), fingerprint.to_owned()));
             }
         }
+        record_import_audit(&active.backend.engine.app_data, &project, entry, &result, media_audit);
         let update = || -> Result<(), String> {
             let (previous, mut job) = journal.get(&name)?.ok_or("原建档任务不可读取")?;
             check_job(&job, &project, id)?;
@@ -456,6 +459,53 @@ impl From<&str> for Outcome {
     }
 }
 
+fn record_import_audit(
+    app_data: &std::path::Path,
+    project: &str,
+    entry: &Value,
+    result: &Value,
+    media: Option<super::audit_log::MediaAudit>,
+) {
+    let status = result["status"].as_str().unwrap_or("unknown");
+    let outcome = match status {
+        "created" => "succeeded",
+        "skipped" => "skipped",
+        "failed" => "failed",
+        _ => "unknown",
+    };
+    let input = &entry["input"];
+    let title = input["title"]
+        .as_str()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| entry["fields"]["标题"].as_str())
+        .or_else(|| input["noteKey"].as_str())
+        .unwrap_or_default();
+    super::audit_log::record(
+        app_data,
+        super::audit_log::AuditEvent {
+            action: "import_create",
+            outcome,
+            project_id: project.to_owned(),
+            platform: input["platform"].as_str().unwrap_or_default().to_owned(),
+            account: input["accountName"].as_str().unwrap_or_default().to_owned(),
+            record_id: result["recordId"].as_str().unwrap_or_default().to_owned(),
+            title: title.to_owned(),
+            scheduled_at: input["scheduledAt"].as_str().map(str::to_owned),
+            media,
+            retries: 0,
+            task_id: None,
+            error: result["error"]
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| {
+                    (result["localPublication"]["state"] == "failed")
+                        .then(|| result["localPublication"]["message"].as_str().map(str::to_owned))
+                        .flatten()
+                }),
+        },
+    );
+}
+
 fn run_entry(
     backend: &Backend,
     owner: &ProjectAnchor,
@@ -465,6 +515,7 @@ fn run_entry(
     entry: &Value,
     uploaded: &mut usize,
     created: &[(feishu::Platform, String, String)],
+    media_audit: &mut Option<super::audit_log::MediaAudit>,
 ) -> Result<Value, Outcome> {
     let input = &entry["input"];
     let platform = import_schedule::platform(&input["platform"])?;
@@ -505,6 +556,11 @@ fn run_entry(
     if material.proof() != entry["source"] {
         return Err("已确认素材发生变化，请重新预览".into());
     }
+    *media_audit = Some(super::audit_log::MediaAudit {
+        image_count: material.images.len(),
+        video_count: material.videos.len(),
+        ..Default::default()
+    });
     let mut writer = ImportWriter::open(
         backend,
         platform,
@@ -601,14 +657,26 @@ fn run_entry(
     }
     let mut images = Vec::new();
     let mut videos = Vec::new();
-    for (group, items) in [
-        (&mut images, &material.images),
-        (&mut videos, &material.videos),
+    for (is_images, group, items) in [
+        (true, &mut images, &material.images),
+        (false, &mut videos, &material.videos),
     ] {
-        for item in items {
+        for (idx, item) in items.iter().enumerate() {
             current()?;
             writer.current(backend)?;
             let mut snapshot = material.attachment(owner, item)?;
+            if is_images && idx == 0 {
+                if let Some((width, height, ratio, ok)) =
+                    super::audit_log::inspect_cover_dimensions(&mut snapshot)?
+                {
+                    if let Some(meta) = media_audit.as_mut() {
+                        meta.cover_width = Some(width);
+                        meta.cover_height = Some(height);
+                        meta.cover_ratio = Some(ratio);
+                        meta.cover_ratio_ok = Some(ok);
+                    }
+                }
+            }
             let token = writer.upload(&mut snapshot, item.size, &item.name, &current)?;
             *uploaded += 1;
             group.push(json!({"file_token":token}));

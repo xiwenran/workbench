@@ -308,6 +308,25 @@ export function ZhifaScheduleDashboard({
   const todayCount = tasks.filter(t => beijingDayKey(t.publishTime) === todayKey).length;
   const tomorrowCount = tasks.filter(t => beijingDayKey(t.publishTime) === tomorrowKey).length;
   const namedAccountCount = accountStats.filter(a => a.name !== "未标记账号").length;
+  const accountSummaryLoading = !scheduler || (scheduler.scheduledTasks === undefined && totalCount > 0);
+  const accountSummaryValue = accountSummaryLoading ? "—" : namedAccountCount.toLocaleString("zh-CN");
+  const accountSummaryUnit = accountSummaryLoading
+    ? "加载中"
+    : namedAccountCount > 0
+      ? "个"
+      : tasks.length === 0
+        ? "暂无排期"
+        : "未识别账号";
+
+  function nextCheckLabel(nextCheckAt?: number | null, publishTime?: number, phase?: string): string | null {
+    if (!nextCheckAt || !Number.isFinite(nextCheckAt)) return null;
+    if (phase === "review" || phase === "failed" || phase === "running" || phase === "publishing") return null;
+    const baseline = Math.max(now, publishTime ?? 0);
+    if (nextCheckAt <= baseline) return null;
+    const key = beijingDayKey(nextCheckAt);
+    const timeText = key === todayKey ? beijingClock(nextCheckAt) : `${shortDayTick(key)} ${beijingClock(nextCheckAt)}`;
+    return `下次检查 ${timeText}`;
+  }
 
   // 右上按日期分组时间轴
   const dayGroups = useMemo(() => {
@@ -376,10 +395,10 @@ export function ZhifaScheduleDashboard({
           </div>
         </div>
         <div className="feedback-dashboard__stat">
-          <strong className="feedback-dashboard__value">{(namedAccountCount || accountStats.length).toLocaleString("zh-CN")}</strong>
+          <strong className="feedback-dashboard__value">{accountSummaryValue}</strong>
           <div className="feedback-dashboard__stat-meta">
             <span>排期账号</span>
-            <small>{namedAccountCount ? "个" : "加载中"}</small>
+            <small>{accountSummaryUnit}</small>
           </div>
         </div>
         <div className={`feedback-dashboard__stat${reviewCount > 0 ? " zf-stat--warn" : ""}`}>
@@ -507,11 +526,14 @@ export function ZhifaScheduleDashboard({
                     <ol className="zf-timeline-list">
                       {items.map(task => {
                         const soon = soonBadge(task.remainingMs);
+                        const nextCheck = nextCheckLabel(task.nextCheckAt, task.publishTime);
                         return (
                           <li key={`${task.recordId}:${task.publishTime}`} className="zf-timeline-row">
                             <span className="zf-timeline-time">{beijingClock(task.publishTime)}</span>
                             {task.account && <span className="zf-account-tag">{task.account}</span>}
+                            {task.triggerMode === "manual" && <span className="zf-mode-tag">手动补发</span>}
                             <span className="zf-timeline-title">{task.title || task.recordId}</span>
+                            {nextCheck && <span className="zf-next-tag">{nextCheck}</span>}
                             {soon && <span className="zf-soon-tag">{soon}</span>}
                           </li>
                         );
@@ -556,11 +578,16 @@ export function ZhifaScheduleDashboard({
                 <ul className="zf-active-list">
                   {processingJobs.map(job => {
                     const info = phaseInfo(job.phase);
+                    const nextCheck = nextCheckLabel(job.nextCheckAt, job.publishTime, job.phase);
                     return (
                       <li key={`${job.id || job.recordId}:${job.phase}`} className={`zf-active-row zf-active-row--${info.tone}`}>
                         <span className={`zf-badge zf-badge--${info.tone}`}>{info.label}</span>
                         {job.account && <span className="zf-account-tag">{job.account}</span>}
+                        {job.triggerMode && (
+                          <span className="zf-mode-tag">{job.triggerMode === "manual" ? "手动补发" : "自动排期"}</span>
+                        )}
                         <span className="zf-active-row__title">{job.title || job.recordId}</span>
+                        {nextCheck && <span className="zf-next-tag">{nextCheck}</span>}
                         {job.message && <small className="zf-active-row__msg">{job.message}</small>}
                       </li>
                     );
