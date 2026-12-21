@@ -141,6 +141,34 @@ def _dismiss_known_feature_guides(page, audit=None, wait_ms=1500):
     return dismiss_known_feature_guides(page, audit=audit, wait_ms=wait_ms, stage='orders')
 
 
+def _recover_expired_page_modal(page, audit=None):
+    """检测到千帆「页面过期提醒 / 当前页面已失效」弹窗时，安全刷新当前页并重新等待就绪。"""
+    for attempt in range(2):
+        expired = page.evaluate(
+            '''() => {
+                const els = Array.from(document.querySelectorAll('.d-modal, [role="dialog"], .d-modal-mask'));
+                for (const el of els) {
+                    const st = getComputedStyle(el);
+                    if (st.display === 'none' || st.visibility === 'hidden' || !el.getClientRects().length) continue;
+                    const txt = (el.innerText || '').trim();
+                    if (txt.includes('页面过期提醒') || txt.includes('当前页面已失效')) {
+                        return txt.slice(0, 120);
+                    }
+                }
+                return '';
+            }'''
+        )
+        if not expired:
+            return attempt > 0
+        if audit is not None:
+            audit.record('expired_page_modal_detected', stage='orders', attempt=attempt + 1, detail=expired)
+        page.reload(wait_until='domcontentloaded', timeout=30000)
+        page.wait_for_timeout(1500)
+        _wait_order_page_ready(page)
+        _dismiss_known_feature_guides(page, audit=audit)
+    return True
+
+
 def _wait_order_page_ready(page, timeout_ms=15000):
     """等待千帆订单查询 SPA 完成业务组件挂载（「导出订单」或「查询」按钮出现）。"""
     deadline = time.monotonic() + timeout_ms / 1000.0
@@ -408,6 +436,7 @@ def export_orders_on_page(
     ensure_readonly_session(page, config['shop_name'], audit=audit, stage='open_order_query')
     _wait_order_page_ready(page)
     _dismiss_known_feature_guides(page, audit=audit)
+    _recover_expired_page_modal(page, audit=audit)
     audit.record('order_page_ready', stage='orders', shop_name=config['shop_name'])
 
     date_apply = _try_fill_order_dates(page, date_range['start_date'], date_range['end_date'])
