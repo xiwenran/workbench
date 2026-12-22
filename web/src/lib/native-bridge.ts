@@ -1,3 +1,15 @@
+export type RongjingOutputScope =
+  | "batch-output"
+  | "office-output"
+  | "collage-output"
+  | "ai-output"
+  | "dewatermark-output"
+  | "video-output";
+
+export type ImportedPresentationResult =
+  | { cancelled: true }
+  | { project: string; group: string; files: Array<{ sourceId: string; name: string }> };
+
 /** 桌面宿主提供的最小原生能力；浏览器和旧 Swift 入口继续走网页路径。 */
 export interface TuyanDesktopBridge {
   onRuntimeComponentsChanged?(listener: (snapshot: import("@core/runtime-component-types.js").RuntimeComponentsSnapshot) => void): () => void;
@@ -6,9 +18,11 @@ export interface TuyanDesktopBridge {
   confirmCollaboration?(threadId: string, input: import("@core/conversation-types.js").CollaborationConfirmInput): Promise<import("@core/conversation-types.js").CollaborationConfirmResult | null | { rejected: true; error: string }>;
   readonly platform?: string;
   copyText?(text: string): Promise<void>;
-  selectDirectory(title?: string, defaultPath?: string, rongjingScope?: "batch-output" | "office-output"): Promise<string | null>;
+  selectDirectory(title?: string, defaultPath?: string, rongjingScope?: RongjingOutputScope): Promise<string | null>;
   pathExists?(target: string, directory?: boolean): Promise<boolean>;
-  rongjingExportDirectory?(scope: "batch-output" | "office-output"): Promise<string | null>;
+  rongjingExportDirectory?(scope: RongjingOutputScope): Promise<string | null>;
+  importRongjingPresentation?(projectId: string, runId?: string): Promise<ImportedPresentationResult | null>;
+  revealRongjingOutput?(options: { projectId?: string | null; slot?: RongjingOutputScope; directory: string }): Promise<void>;
   selectInput?(options: { mode: "files" | "directory"; title?: string; defaultPath?: string; accept?: string; multiple?: boolean; maxBytes?: number; rongjingScope?: "batch-input" | "office-input" }): Promise<{ directory: string | null; files: { name: string; relativePath: string; data: Uint8Array }[] } | null>;
   selectConversationFiles?(kind?: "files" | "folders"): Promise<string[]>;
   selectDraftAttachments?(kind: "files" | "folders", owner: string): Promise<Array<{ path: string; previewToken?: string }>>;

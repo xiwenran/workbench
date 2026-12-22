@@ -29,7 +29,7 @@ import type { LocalPlan, PlanInput, PlanPreview } from "@core/zhifa-planning.js"
 import type { TextToolArtifactItem } from "@core/artifact-store.js";
 import type { SkillCatalog } from "@core/skill-catalog-types.js";
 import type { WorkbenchSkill, SkillRunProgress } from "@core/skill-types.js";
-import { getNativeBridge, installNativeExternalLinks } from "./native-bridge.js";
+import { getNativeBridge, installNativeExternalLinks, type RongjingOutputScope } from "./native-bridge.js";
 import { isTauriRuntime, tauriInvoke } from "./tauri-bridge.js";
 
 installNativeExternalLinks();
@@ -306,10 +306,43 @@ export const workbenchApi = {
   detectRongjingTemplate: (input: Parameters<RongjingWorkspace["detectTemplate"]>[0]) => api<Awaited<ReturnType<RongjingWorkspace["detectTemplate"]>>>("POST", "/api/rongjing/detect", input),
   previewRongjingTemplate: (input: Parameters<RongjingWorkspace["previewTemplate"]>[0]) => api<Awaited<ReturnType<RongjingWorkspace["previewTemplate"]>>>("POST", "/api/rongjing/previews", input),
   trashRongjingTemplate: (key: string, input: { confirm: true; expectedKey: string }) => api<{ ok: true }>("POST", `/api/rongjing/templates/${encodeURIComponent(key)}/trash`, input),
-  runRongjingOperation: (projectId: string, input: RongjingOperationInput) => api<RongjingJob>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/operations`, input),
+  async runRongjingOperation(projectId: string, input: RongjingOperationInput, desktopSlot?: RongjingOutputScope) {
+    if (isTauriRuntime() && desktopSlot) {
+      const { outputDirectory, ...cleanInput } = input;
+      return tauriInvoke<RongjingJob>("workbench_start_rongjing_operation", {
+        project: projectId,
+        input: cleanInput,
+        slot: desktopSlot,
+        directory: outputDirectory || null,
+      });
+    }
+    return api<RongjingJob>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/operations`, input);
+  },
   uploadRongjingAsset: (projectId: string, file: File, kind: RongjingAsset["kind"]) => api<RongjingAsset>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/assets?name=${encodeURIComponent(file.name)}&kind=${encodeURIComponent(kind)}`, file, undefined, true),
   listRongjingMusic: () => api<Awaited<ReturnType<RongjingWorkspace["music"]>>>("GET", "/api/rongjing/music"),
-  importRongjingMusic: (projectId: string, assetId: string) => api<Awaited<ReturnType<RongjingWorkspace["importMusic"]>>>("POST", `/api/projects/${encodeURIComponent(projectId)}/rongjing/music`, { assetId }),
+  async importRongjingMusic(projectId: string, fileOrAssetId: File | string) {
+    const path = `/api/projects/${encodeURIComponent(projectId)}/rongjing/music`;
+    if (typeof fileOrAssetId === "string") {
+      return api<Awaited<ReturnType<RongjingWorkspace["importMusic"]>>>("POST", path, { assetId: fileOrAssetId });
+    }
+    const res = await fetch(path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-Rongjing-Filename": encodeURIComponent(fileOrAssetId.name),
+      },
+      body: fileOrAssetId,
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const json = await res.json() as { error?: string };
+        if (json.error) msg = json.error;
+      } catch { /* ignore */ }
+      throw new Error(msg);
+    }
+    return await res.json() as Awaited<ReturnType<RongjingWorkspace["importMusic"]>>;
+  },
   getRongjingCollageTemplates: () => api<{ templates: RongjingCollageTemplate[] }>("GET", "/api/rongjing/collage-templates"),
   saveRongjingCollageTemplate: (name: string, template: RongjingCollageTemplate) => api<Awaited<ReturnType<RongjingWorkspace["saveCollageTemplate"]>>>("PUT", `/api/rongjing/collage-templates/${encodeURIComponent(name)}`, { template }),
   trashRongjingCollageTemplate: (name: string, input: { confirm: true; expectedKey: string }) => api<{ ok: true }>("POST", `/api/rongjing/collage-templates/${encodeURIComponent(name)}/trash`, input),

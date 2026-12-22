@@ -14,8 +14,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-#[cfg(target_os = "macos")]
-use tempfile::TempDir;
+use tempfile::{NamedTempFile, TempDir};
 
 #[derive(Clone)]
 pub(super) struct Asset {
@@ -29,7 +28,6 @@ pub(super) struct Asset {
 
 #[derive(Clone)]
 enum AssetLocation {
-    #[cfg(target_os = "macos")]
     Session(Arc<TempDir>),
     Legacy {
         path: PathBuf,
@@ -37,6 +35,92 @@ enum AssetLocation {
         identity: crate::file_identity::Identity,
         historical_digest: bool,
     },
+}
+
+fn safe_office_filename(name: &str) -> Result<String, String> {
+    let clean_name = name.trim();
+    if clean_name.is_empty()
+        || clean_name.starts_with('.')
+        || clean_name.encode_utf16().count() > 180
+        || clean_name
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '/' | '\\' | ':'))
+    {
+        return Err("所选资料名称无效".into());
+    }
+    let mut components = Path::new(clean_name).components();
+    match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(_)), None) => Ok(clean_name.to_owned()),
+        _ => Err("所选资料名称无效".into()),
+    }
+}
+
+pub(super) fn upload(
+    backend: &Backend,
+    project: &str,
+    prior: &Path,
+    name: &str,
+    source: NamedTempFile,
+    bytes: u64,
+) -> Result<Value, String> {
+    use super::{project_root, self_project_changed, source_directory, writable_project};
+    use std::sync::atomic::Ordering;
+
+    if backend.closing.load(Ordering::Acquire) {
+        return Err("工作台正在关闭".into());
+    }
+    let clean_name = safe_office_filename(name)?;
+    let selected = extension(Path::new(&clean_name))?;
+    let root = project_root(backend, project)?;
+    if root != prior {
+        return Err("导入期间原融景项目已变化".into());
+    }
+    let root_id = writable_project(backend, project, &root)?;
+    let sandbox = source_directory(backend, project)?;
+    let directory = tempfile::Builder::new()
+        .prefix("office-")
+        .tempdir_in(&sandbox)
+        .map_err(|_| "不能建立资料副本目录")?;
+    let copy = directory.path().join(&clean_name);
+    if copy.parent() != Some(directory.path()) {
+        return Err("所选资料名称无效".into());
+    }
+    source
+        .persist_noclobber(&copy)
+        .map_err(|_| "无法保存资料副本")?;
+    let mut file = open_read_only(&copy).map_err(|_| "无法读取资料副本")?;
+    let stamp = export_file_stamp(&file)?;
+    if stamp.1 != bytes {
+        return Err("资料副本大小与上传字节不符".into());
+    }
+    let snapshot = DocumentSnapshot::inspect(&mut file, selected)?;
+    if export_file_stamp(&file)? != stamp
+        || backend.closing.load(Ordering::Acquire)
+        || self_project_changed(backend, project, &root, root_id)?
+    {
+        return Err("登记期间资料或融景工作区已变化".into());
+    }
+    let suffix = Path::new(&clean_name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .ok_or("资料扩展名无效")?;
+    let id = format!("{}.{}", uuid::Uuid::new_v4(), suffix.to_ascii_lowercase());
+    let result = json!({"assetId":id,"kind":"office","name":clean_name,"bytes":bytes});
+    let asset = Asset {
+        id: id.clone(),
+        project: project.into(),
+        location: AssetLocation::Session(Arc::new(directory)),
+        name: clean_name,
+        stamp,
+        snapshot,
+    };
+    backend
+        .rongjing
+        .office_assets
+        .lock()
+        .map_err(|_| "资料登记暂不可用")?
+        .insert(id, asset);
+    Ok(result)
 }
 
 #[cfg(target_os = "macos")]
@@ -212,7 +296,6 @@ fn read_legacy_asset(
 impl Asset {
     fn document(&self, format: Format) -> Result<SelectedDocument, String> {
         let (path, file) = match &self.location {
-            #[cfg(target_os = "macos")]
             AssetLocation::Session(directory) => {
                 let path = directory.path().join(&self.name);
                 let file = open_read_only(&path).map_err(|_| "资料副本已变化，请重新导入")?;
@@ -555,4 +638,26 @@ fn rongjing_legacy_office_uses_the_original_receipt_and_detects_changed_bytes() 
     bad["name"] = json!("../另一份.PPTX");
     fs::write(&sidecar, bad.to_string()).unwrap();
     assert!(read_legacy_asset("project", &root, identity, id).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn office_upload_filename_rejects_windows_drive_prefix_and_traversal() {
+    assert_eq!(
+        safe_office_filename("五年级上册第八单元.pptx").unwrap(),
+        "五年级上册第八单元.pptx"
+    );
+    for rejected in [
+        "C:evil.pptx",
+        "C:\\evil.pptx",
+        "../evil.pptx",
+        "a/b.pptx",
+        ".hidden.pptx",
+        "  ",
+    ] {
+        assert!(
+            safe_office_filename(rejected).is_err(),
+            "应拒绝危险文件名: {rejected}"
+        );
+    }
 }

@@ -297,7 +297,8 @@ pub(super) enum Action {
     Music,
     MusicTrack(String),
     UploadMusic(String),
-    UploadVideo(String),
+    UploadAsset(String),
+    UseResultAsBackground(String, String, usize),
     ExportBackup,
     BackupContent(String),
     UploadRestoreArchive,
@@ -392,7 +393,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
                 (&Method::POST, ["backgrounds"]) => Some(Action::UploadProjectBackground(project)),
                 (&Method::POST, ["sources"]) => Some(Action::Upload(project)),
                 (&Method::POST, ["music"]) => Some(Action::UploadMusic(project)),
-                (&Method::POST, ["assets"]) => Some(Action::UploadVideo(project)),
+                (&Method::POST, ["assets"]) => Some(Action::UploadAsset(project)),
                 (&Method::GET, ["sources", source]) => {
                     Some(Action::Source(project, (*source).into()))
                 }
@@ -420,6 +421,15 @@ pub(super) fn route(method: &Method, path: &str) -> Option<Action> {
                 (&Method::GET, ["jobs", job, "results", index]) if is_thread_id(job) => {
                     Some(Action::Result(project, (*job).into(), index.parse().ok()?))
                 }
+                (&Method::POST, ["jobs", job, "results", index, "background"])
+                    if is_thread_id(job) =>
+                {
+                    Some(Action::UseResultAsBackground(
+                        project,
+                        (*job).into(),
+                        index.parse().ok()?,
+                    ))
+                }
                 _ => None,
             }
         }
@@ -444,8 +454,8 @@ pub(super) async fn handle(
     if let Action::UploadMusic(project)=action {
         return upload_music(backend,project,request).await;
     }
-    if let Action::UploadVideo(project)=action {
-        return upload_video(backend,project,request).await;
+    if let Action::UploadAsset(project)=action {
+        return upload_asset(backend,project,request).await;
     }
     if matches!(&action,Action::UploadRestoreArchive) {
         return upload_restore_archive(backend,request).await;
@@ -534,23 +544,30 @@ async fn upload_music(backend:Arc<Backend>,project:String,request:Request<Incomi
     }
 }
 
-async fn upload_video(backend:Arc<Backend>,project:String,request:Request<Incoming>)->Response<Body>{
-    let name=request.uri().query().and_then(|query|tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
+async fn upload_asset(backend:Arc<Backend>,project:String,request:Request<Incoming>)->Response<Body>{
+    let parsed=request.uri().query().and_then(|query|tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
         .and_then(|query| {
-            if !query.query_pairs().any(|(key,value)|key=="kind"&&value=="video"){return None;}
-            query.query_pairs().find(|(key,_)|key=="name").map(|(_,value)|value.into_owned())
+            let kind=query.query_pairs().find(|(key,_)|key=="kind").map(|(_,value)|value.into_owned())?;
+            let name=query.query_pairs().find(|(key,_)|key=="name").map(|(_,value)|value.into_owned())?;
+            if !matches!(kind.as_str(),"video"|"office"){return None;}
+            Some((kind,name))
         });
-    let Some(name)=name else{return error(StatusCode::BAD_REQUEST,"请选择要处理的原视频");};
+    let Some((kind,name))=parsed else{return error(StatusCode::BAD_REQUEST,"请选择要导入的视频或办公资料");};
     let selected=match project_root(&backend,&project){Ok(path)=>path,Err(message)=>return error(StatusCode::BAD_REQUEST,&message)};
     let dir=match source_directory(&backend,&project){Ok(path)=>path,Err(message)=>return error(StatusCode::BAD_REQUEST,&message)};
-    let temp=match tempfile::NamedTempFile::new_in(&dir){Ok(file)=>file,Err(_)=>return error(StatusCode::INTERNAL_SERVER_ERROR,"视频暂存失败")};
+    let temp=match tempfile::NamedTempFile::new_in(&dir){Ok(file)=>file,Err(_)=>return error(StatusCode::INTERNAL_SERVER_ERROR,"素材暂存失败")};
     let bytes=match read_media_upload(request.into_body(),&temp,music::MAX_UPLOAD as usize).await {
         Ok(bytes)=>bytes,Err((status,message))=>return error(status,message),
     };
-    match tokio::task::spawn_blocking(move || video_embed::upload(&backend,&project,&selected,&dir,&name,temp,bytes)).await {
+    let outcome = tokio::task::spawn_blocking(move || match kind.as_str() {
+        "video" => video_embed::upload(&backend,&project,&selected,&dir,&name,temp,bytes),
+        "office" => office::upload(&backend,&project,&selected,&name,temp,bytes),
+        _ => Err("不支持的素材类型".into()),
+    }).await;
+    match outcome {
         Ok(Ok(asset))=>json_response(StatusCode::CREATED,asset),
         Ok(Err(message))=>error(StatusCode::BAD_REQUEST,&message),
-        Err(_)=>error(StatusCode::INTERNAL_SERVER_ERROR,"视频导入失败"),
+        Err(_)=>error(StatusCode::INTERNAL_SERVER_ERROR,"素材导入失败"),
     }
 }
 
@@ -691,7 +708,7 @@ pub(super) fn execute(
         }
         Action::UploadRestoreArchive => return Err("请选择备份 ZIP".into()),
         Action::UploadMusic(_) => return Err("请选择要导入的音乐文件".into()),
-        Action::UploadVideo(_) => return Err("请选择要处理的原视频".into()),
+        Action::UploadAsset(_) => return Err("请选择要导入的视频或办公资料".into()),
         Action::UploadBackground => {
             let bytes = if binary {
                 body.to_vec()
@@ -969,6 +986,45 @@ pub(super) fn execute(
                 return super::media_stream::scoped_mp4(&visuals,&path.to_string_lossy().replace('\\',"/"),preview_range);
             }
             return image_response(file, &visuals);
+        }
+        Action::UseResultAsBackground(project, id, index) => {
+            let root_dir = project_root(backend, &project)?;
+            let record = job(backend, &root_dir, &project, &id)?;
+            let result = record["results"].get(index).ok_or("成品不存在")?;
+            let name = result["imagePath"].as_str().ok_or("成品不存在")?;
+            let bytes = if let Some(out_dir) = record["outputDirectory"].as_str() {
+                let target = ExportTarget::open(Path::new(out_dir))
+                    .map_err(|_| "成品保存目录已变化或不可读取")?;
+                if let Some(expected_id) = record.get("outputIdentity") {
+                    let expected: crate::file_identity::Identity =
+                        serde_json::from_value(expected_id.clone())
+                            .map_err(|_| "成品保存目录身份记录无效")?;
+                    if target.identity != expected {
+                        return Err("成品保存目录已变化，请重新生成".into());
+                    }
+                }
+                let file = relative_path(&target.path, name)?;
+                read_file(&target.path, &file, MAX_INPUT)?
+            } else {
+                let file = relative_path(&root_dir, name)?;
+                let visuals = root_dir.join("visuals");
+                read_file(&visuals, &file, MAX_INPUT)?
+            };
+            let (format, (width, height)) = inspect(&bytes)?;
+            decode(&bytes)?;
+            let scoped = ensure_directory(&backend.engine.app_data, "rongjing")?;
+            let directory = ensure_directory(&scoped, "backgrounds")?;
+            let bg_id = format!("{}.{}", Uuid::new_v4(), extension(format)?);
+            write_new(&directory.join(&bg_id), &bytes)?;
+            return Ok(json_response(
+                StatusCode::CREATED,
+                json!({
+                    "backgroundId": bg_id,
+                    "width": width,
+                    "height": height,
+                    "previewUrl": format!("/api/rongjing/backgrounds/{bg_id}")
+                }),
+            ));
         }
     };
     Ok(json_response(StatusCode::OK, result))
@@ -1978,26 +2034,56 @@ pub(super) fn start_notes(
     start(backend, &backend.engine.app_data.join("rongjing"), project, &Value::Object(input), delivery)
 }
 
-pub(super) fn select_batch_output(backend: &Backend, path: &Path) -> Result<PathBuf, String> {
+pub(super) fn select_output(
+    backend: &Backend,
+    slot: crate::workspace::RongjingOutputSlot,
+    path: &Path,
+) -> Result<PathBuf, String> {
     let target = ExportTarget::open(path)?;
-    backend.workspace.authorize_rongjing_batch_output(target.display_path(), &target.identity)
+    backend
+        .workspace
+        .authorize_rongjing_output(slot, target.display_path(), &target.identity)
         .map_err(|error| error.to_string())?;
     Ok(target.path)
 }
 
-fn authorized_batch_target(workspace: &crate::workspace::Workspace) -> Result<Option<ExportTarget>, String> {
-    let Some((path, identity)) = workspace.authorized_rongjing_batch_output().map_err(|error| error.to_string())?
-        else { return Ok(None); };
+pub(super) fn select_batch_output(backend: &Backend, path: &Path) -> Result<PathBuf, String> {
+    select_output(backend, crate::workspace::RongjingOutputSlot::Batch, path)
+}
+
+fn authorized_output_target(
+    workspace: &crate::workspace::Workspace,
+    slot: crate::workspace::RongjingOutputSlot,
+) -> Result<Option<ExportTarget>, String> {
+    let Some((path, identity)) = workspace
+        .authorized_rongjing_output(slot)
+        .map_err(|error| error.to_string())?
+    else {
+        return Ok(None);
+    };
     let changed = "导出文件夹已移动或替换，请重新选择。";
     let target = ExportTarget::open(&path).map_err(|_| changed)?;
-    if target.path != path || (target.identity.device, target.identity.inode) != (identity.device, identity.inode) {
+    if target.path != path
+        || (target.identity.device, target.identity.inode) != (identity.device, identity.inode)
+    {
         return Err(changed.into());
     }
     Ok(Some(target))
 }
 
+fn authorized_batch_target(workspace: &crate::workspace::Workspace) -> Result<Option<ExportTarget>, String> {
+    authorized_output_target(workspace, crate::workspace::RongjingOutputSlot::Batch)
+}
+
+pub(super) fn output_directory(
+    backend: &Backend,
+    slot: crate::workspace::RongjingOutputSlot,
+) -> Result<Option<PathBuf>, String> {
+    Ok(authorized_output_target(&backend.workspace, slot)?.map(|target| target.path))
+}
+
 pub(super) fn batch_output(backend: &Backend) -> Result<Option<PathBuf>, String> {
-    Ok(authorized_batch_target(&backend.workspace)?.map(|target| target.path))
+    output_directory(backend, crate::workspace::RongjingOutputSlot::Batch)
 }
 
 #[test]
@@ -2039,6 +2125,122 @@ pub(super) fn start_desktop_batch(backend: &Arc<Backend>, project: &str, mut inp
     if !target.current() { return Err("导出文件夹已移动或替换，请重新选择。".into()); }
     fields.insert("submissionId".into(), json!(Uuid::new_v4()));
     start(backend, &backend.engine.app_data.join("rongjing"), project, &input, Some(target))
+}
+
+pub(super) fn start_desktop_operation(
+    backend: &Arc<Backend>,
+    project: &str,
+    mut input: Value,
+    slot: crate::workspace::RongjingOutputSlot,
+    directory: Option<&Path>,
+) -> Result<Value, String> {
+    if !is_thread_id(project) {
+        return Err("融景项目编号无效".into());
+    }
+    if input.to_string().len() > 2 * 1024 * 1024 {
+        return Err("任务参数过大".into());
+    }
+    let fields = input.as_object_mut().ok_or("任务参数无效")?;
+    if fields.contains_key("outputDirectory") {
+        return Err("请通过工作台目录选择器指定保存位置".into());
+    }
+    let delivery = if let Some(dir) = directory {
+        let target = authorized_output_target(&backend.workspace, slot)?
+            .filter(|target| target.display_path() == dir)
+            .ok_or("请先在工作台选择并确认导出文件夹。")?;
+        if !target.current() {
+            return Err("导出文件夹已移动或替换，请重新选择。".into());
+        }
+        Some(target)
+    } else {
+        None
+    };
+    fields.insert("submissionId".into(), json!(Uuid::new_v4()));
+    start(
+        backend,
+        &backend.engine.app_data.join("rongjing"),
+        project,
+        &input,
+        delivery,
+    )
+}
+
+pub(super) fn reveal_output_directory(
+    backend: &Backend,
+    project: Option<&str>,
+    slot: Option<crate::workspace::RongjingOutputSlot>,
+    requested: &Path,
+) -> Result<(), String> {
+    let raw = requested.to_str().ok_or("导出目录路径无效")?;
+    if !requested.is_absolute() || raw.len() > 4096 || raw.chars().any(char::is_control) {
+        return Err("导出目录路径无效".into());
+    }
+    let canonical = dunce::canonicalize(requested).map_err(|_| "找不到该导出目录，可能已被移动或删除")?;
+    let mut allowed = false;
+    if let Some(project_id) = project.filter(|id| is_thread_id(id)) {
+        if let Ok(root) = project_root(backend, project_id) {
+            if canonical.starts_with(&root) {
+                allowed = true;
+            }
+        }
+    }
+    if !allowed {
+        let slots: Vec<_> = match slot {
+            Some(s) => vec![s],
+            None => crate::workspace::RongjingOutputSlot::all_output_slots().to_vec(),
+        };
+        for candidate in slots {
+            if let Ok(Some(target)) = authorized_output_target(&backend.workspace, candidate) {
+                if target.current() && canonical.starts_with(&target.path) {
+                    allowed = true;
+                    break;
+                }
+            }
+        }
+    }
+    if !allowed {
+        return Err("只能打开当前项目或已授权的导出文件夹".into());
+    }
+    open_in_file_manager(&canonical)
+}
+
+fn open_in_file_manager(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = std::process::Command::new("/usr/bin/open");
+        if path.is_dir() {
+            command.arg(path);
+        } else {
+            command.arg("-R").arg(path);
+        }
+        command.current_dir("/");
+        let status = command.status().map_err(|_| "未能打开访达")?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("未能打开该文件夹".into())
+        }
+    }
+    #[cfg(windows)]
+    {
+        let mut command = std::process::Command::new("explorer.exe");
+        if path.is_dir() {
+            command.arg(path);
+        } else {
+            command.arg(format!("/select,{}", path.display()));
+        }
+        let status = command.status().map_err(|_| "未能打开资源管理器")?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("未能打开该文件夹".into())
+        }
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = path;
+        Err("当前平台不支持打开文件夹".into())
+    }
 }
 
 fn load_batch(
@@ -3877,5 +4079,80 @@ mod hardlink_tests {
         fs::hard_link(&file, &link).unwrap();
         let bytes = read_file(&root, &file, 1024).unwrap();
         assert_eq!(bytes, b"{\"name\":\"ok\"}");
+    }
+
+    #[test]
+    fn rongjing_routes_accept_assets_and_result_background_promotion() {
+        let project = "10111213-1415-4617-8819-202122232425";
+        let job_id = "20212223-2425-4627-8829-303132333435";
+        assert!(matches!(
+            route(&Method::POST, &format!("/api/projects/{project}/rongjing/assets")),
+            Some(Action::UploadAsset(p)) if p == project
+        ));
+        assert!(matches!(
+            route(
+                &Method::POST,
+                &format!("/api/projects/{project}/rongjing/jobs/{job_id}/results/2/background")
+            ),
+            Some(Action::UseResultAsBackground(p, j, 2)) if p == project && j == job_id
+        ));
+    }
+
+    #[test]
+    fn rongjing_output_slot_authorization_tracks_each_slot_and_detects_replacement() {
+        use crate::workspace::{RongjingOutputSlot, Workspace};
+
+        let fixture = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(fixture.path()).unwrap();
+        let collage_dir = root.join("collage-out");
+        let office_dir = root.join("office-out");
+        fs::create_dir(&collage_dir).unwrap();
+        fs::create_dir(&office_dir).unwrap();
+
+        let ws = Workspace::new(root.clone(), root.join("projects"));
+        let collage_target = ExportTarget::open(&collage_dir).unwrap();
+        let office_target = ExportTarget::open(&office_dir).unwrap();
+        ws.authorize_rongjing_output(
+            RongjingOutputSlot::Collage,
+            collage_target.display_path(),
+            &collage_target.identity,
+        )
+        .unwrap();
+        ws.authorize_rongjing_output(
+            RongjingOutputSlot::Office,
+            office_target.display_path(),
+            &office_target.identity,
+        )
+        .unwrap();
+
+        assert_eq!(
+            authorized_output_target(&ws, RongjingOutputSlot::Collage)
+                .unwrap()
+                .unwrap()
+                .path,
+            collage_dir
+        );
+        assert_eq!(
+            authorized_output_target(&ws, RongjingOutputSlot::Office)
+                .unwrap()
+                .unwrap()
+                .path,
+            office_dir
+        );
+        assert!(authorized_output_target(&ws, RongjingOutputSlot::AiBackground)
+            .unwrap()
+            .is_none());
+
+        // 目录被替换后必须拒绝沿用旧授权
+        fs::rename(&collage_dir, root.join("collage-old")).unwrap();
+        fs::create_dir(&collage_dir).unwrap();
+        assert!(authorized_output_target(&ws, RongjingOutputSlot::Collage).is_err());
+        assert_eq!(
+            authorized_output_target(&ws, RongjingOutputSlot::Office)
+                .unwrap()
+                .unwrap()
+                .path,
+            office_dir
+        );
     }
 }

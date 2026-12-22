@@ -643,6 +643,40 @@ impl Server {
         move |project, job, directory| rongjing::export(&backend, project, job, directory)
     }
 
+    pub(crate) fn rongjing_output_picker(
+        &self,
+        slot: crate::workspace::RongjingOutputSlot,
+    ) -> impl FnOnce(PathBuf) -> Result<PathBuf, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move |path| rongjing::select_output(&backend, slot, &path)
+    }
+
+    pub(crate) fn rongjing_output_reader(
+        &self,
+        slot: crate::workspace::RongjingOutputSlot,
+    ) -> impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move || rongjing::output_directory(&backend, slot)
+    }
+
+    pub(crate) fn rongjing_operation_starter(
+        &self,
+    ) -> impl FnOnce(String, Value, crate::workspace::RongjingOutputSlot, Option<PathBuf>) -> Result<Value, String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move |project, input, slot, directory| {
+            rongjing::start_desktop_operation(&backend, &project, input, slot, directory.as_deref())
+        }
+    }
+
+    pub(crate) fn rongjing_output_revealer(
+        &self,
+    ) -> impl FnOnce(Option<String>, Option<crate::workspace::RongjingOutputSlot>, PathBuf) -> Result<(), String> + Send + 'static {
+        let backend = Arc::clone(&self.backend);
+        move |project, slot, directory| {
+            rongjing::reveal_output_directory(&backend, project.as_deref(), slot, &directory)
+        }
+    }
+
     pub(crate) fn rongjing_batch_output_picker(
         &self,
     ) -> impl FnOnce(PathBuf) -> Result<PathBuf, String> + Send + 'static {

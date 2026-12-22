@@ -576,3 +576,107 @@ test("批量删除保留多选，单项失败时继续处理其余项并强制�
     assert.equal(host.querySelectorAll('[aria-label="模板库"] button').length, 1, "列表已刷新为仅剩失败项");
   } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); }
 });
+
+test("拼图布局与自动适配：铺满模式按 3:4 画布直切避免白柱，自动适配兼顾横图比例与大图集", async () => {
+  const { collageLayout, autoFitCollageGrid } = await import("@core/collage-layout.js");
+  const coverGrid = collageLayout({
+    name: "测试", layout: "grid", rows: 2, cols: 1, gap: 4, padding: 0,
+    backgroundColor: "#FFFFFF", cellAspectRatio: 0, outputWidth: 1920, outputHeight: 2560, outputCount: 1,
+  }, 16 / 9, { fitMode: "cover" });
+  assert.equal(coverGrid.width, 1920);
+  assert.equal(coverGrid.height, 2560);
+  assert.equal(coverGrid.cells.length, 2);
+  assert.equal(Math.round(coverGrid.cells[0]!.height), 1278);
+
+  const coverHero = collageLayout({
+    name: "测试上大图", layout: "hero", rows: 3, cols: 2, gap: 4, padding: 0,
+    backgroundColor: "#FFFFFF", cellAspectRatio: 0, outputWidth: 1920, outputHeight: 2560, outputCount: 1,
+  }, 16 / 9, { fitMode: "cover" });
+  assert.equal(coverHero.height, 2560);
+  assert.equal(coverHero.cells.length, 7);
+  assert.ok(coverHero.cells[0]!.height > coverHero.cells[1]!.height * 2, "上大图主区应大于下方单格");
+
+  const fitLarge = autoFitCollageGrid(43, 1, "grid", 16 / 9, 3 / 4);
+  assert.ok(fitLarge.rows >= 2 && fitLarge.rows <= 4 && fitLarge.cols >= 1 && fitLarge.cols <= 3, `意外行列: ${JSON.stringify(fitLarge)}`);
+});
+
+test("拼图升级：桌面原生导 PPT 直接灌图、三段文字模式与角度调节、常用文字下拉删除及打开文件夹", async () => {
+  const original = { ...workbenchApi };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  Object.defineProperty(window, "top", { configurable: true, value: window });
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:", hostname: "127.0.0.1", port: "53818", href: "http://127.0.0.1:53818/", origin: "http://127.0.0.1:53818" } });
+  const revealed: Array<{ projectId?: string | null; slot?: string; directory: string }> = [];
+  let savedStore = ["语文《课文名》\n课件PPT＋逐字稿", "我发现\n这样教\n思路好清晰"];
+  (window as unknown as { tuyanDesktop?: unknown }).tuyanDesktop = {
+    selectDirectory: async () => "/fixture/custom-collage",
+    openExternal: async () => undefined,
+    revealPath: async () => undefined,
+    importRongjingPresentation: async (projectId: string) => ({
+      project: projectId,
+      group: "五年级上册第八单元复习",
+      files: [{ sourceId: "s-1.png", name: "第 1 页.png" }, { sourceId: "s-2.png", name: "第 2 页.png" }],
+    }),
+    revealRongjingOutput: async (opts: { projectId?: string | null; slot?: string; directory: string }) => { revealed.push(opts); },
+  };
+  workbenchApi.getRongjingCommonTexts = async () => ({ texts: savedStore });
+  workbenchApi.saveRongjingCommonTexts = async texts => { savedStore = texts; return { texts }; };
+  workbenchApi.getRongjingCollageTemplates = async () => ({ templates: [] });
+  const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"), root = createRoot(host);
+  const click = async (label: string) => { const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === label)!; assert.ok(button, label); await act(async () => button.click()); };
+  try {
+    await act(async () => root.render(<RongjingOperationPage page="拼图" projectId="proj-1" projectPath="/Users/demo/融景" capabilities={rongjingCapabilities} onOpenSettings={() => undefined} onBackground={() => undefined} />));
+    // 1. 桌面端原生导入 PPT 直接写入缩略图
+    await click("导入 PPT");
+    assert.match(host.textContent ?? "", /五年级上册第八单元复习/);
+    assert.match(host.textContent ?? "", /已选 2 \/ 2 张图片/);
+    assert.equal(host.querySelectorAll(".rj-thumbnail-item").length, 2);
+
+    // 2. 拼图文字三段开关 + 旋转角度 + 常用文字用下拉而非多行大卡片
+    assert.equal(host.querySelector(".rj-saved-texts"), null, "不应再用丑陋的多行卡片堆叠常用文字");
+    assert.ok(host.querySelector('[aria-label="文字旋转角度"]'), "应提供旋转角度滑块");
+    await click("回正");
+    assert.equal((host.querySelector('[aria-label="文字旋转角度"]') as HTMLInputElement).value, "0");
+    await click("不加文字");
+    assert.equal(host.querySelector('[aria-label="拼图文字"]'), null, "选择不加文字后应收起文字编辑控件");
+    await click("黄底高亮条");
+    assert.ok(host.querySelector('[aria-label="拼图文字"]'), "切回黄底高亮条后恢复文字编辑");
+
+    // 3. 保存位置展示当前项目真实子路径并支持一键打开文件夹
+    assert.match(host.textContent ?? "", /融景\/visuals\/拼图/);
+    await click("打开文件夹");
+    assert.equal(revealed.length, 1);
+    assert.equal(revealed[0]?.directory, "/Users/demo/融景/visuals/拼图");
+    assert.equal(revealed[0]?.slot, "collage-output");
+  } finally {
+    await act(async () => root.unmount());
+    delete (window as unknown as { tuyanDesktop?: unknown }).tuyanDesktop;
+    Object.assign(workbenchApi, original);
+  }
+});
+
+test("翻页视频音乐库导入直接传 File 二进制流，不再先传 kind=audio 撞 400", async () => {
+  const original = { ...workbenchApi };
+  const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
+  Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+  const received: Array<File | string> = [];
+  let assetUploads = 0;
+  workbenchApi.listRongjingMusic = async () => ({ tracks: [] });
+  workbenchApi.uploadRongjingAsset = async (_p, file, kind) => { assetUploads++; return { assetId: file.name, name: file.name, kind, bytes: 10 }; };
+  workbenchApi.importRongjingMusic = async (_p, fileOrId) => { received.push(fileOrId); return { tracks: [{ id: "t1", name: "课堂轻音乐.mp3", duration: 60 }] }; };
+  const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"), root = createRoot(host);
+  const click = async (label: string) => { const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === label)!; assert.ok(button, label); await act(async () => button.click()); };
+  try {
+    await act(async () => root.render(<RongjingVideoPage projectId="proj-1" projectPath="/Users/demo/融景" capabilities={rongjingCapabilities} templates={[]} onModeChange={() => undefined} />));
+    await click("音乐库…");
+    const inputs = [...document.querySelectorAll<HTMLInputElement>('.rj-picker input[type="file"]')];
+    const audioFile = { name: "课堂轻音乐.mp3", size: 1024 } as unknown as File;
+    Object.defineProperty(inputs[0]!, "files", { value: [audioFile] });
+    await act(async () => inputs[0]!.dispatchEvent(new window.Event("change", { bubbles: true })));
+    assert.equal(assetUploads, 0, "导入音乐不应再调 uploadRongjingAsset");
+    assert.equal(received.length, 1);
+    assert.equal(received[0], audioFile);
+  } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); }
+});

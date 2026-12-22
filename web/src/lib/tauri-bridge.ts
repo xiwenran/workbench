@@ -1,4 +1,4 @@
-import type { TuyanDesktopBridge } from "./native-bridge.js";
+import type { ImportedPresentationResult, RongjingOutputScope, TuyanDesktopBridge } from "./native-bridge.js";
 import { MAX_PASTED_FILE_BYTES } from "./clipboard-attachments.js";
 
 type TauriInvoke = <T = unknown>(command: string, args?: Record<string, unknown> | ArrayBuffer, options?: { headers: Record<string, string> }) => Promise<T>;
@@ -94,9 +94,9 @@ export function installTauriBridge(): void {
       await navigator.clipboard.writeText(text);
     },
     async selectDirectory(_title, _defaultPath, rongjingScope): Promise<string | null> {
-      const picked = await tauriInvoke<string | null>(rongjingScope === "batch-output"
-        ? "workbench_pick_rongjing_batch_output"
-        : "workbench_pick_directory");
+      const picked = rongjingScope
+        ? await tauriInvoke<string | null>("workbench_pick_rongjing_output", { slot: rongjingScope })
+        : await tauriInvoke<string | null>("workbench_pick_directory");
       return typeof picked === "string" && picked ? picked : null;
     },
     async pathExists(target: string, directory?: boolean): Promise<boolean> {
@@ -126,8 +126,22 @@ export function installTauriBridge(): void {
         }),
       };
     },
-    async rongjingExportDirectory(scope): Promise<string | null> {
-      return scope === "batch-output" ? tauriInvoke("workbench_rongjing_batch_output") : null;
+    async rongjingExportDirectory(scope: RongjingOutputScope): Promise<string | null> {
+      const picked = await tauriInvoke<string | null>("workbench_rongjing_output", { slot: scope });
+      return typeof picked === "string" && picked ? picked : null;
+    },
+    async importRongjingPresentation(projectId: string, runId?: string): Promise<ImportedPresentationResult | null> {
+      return tauriInvoke<ImportedPresentationResult | null>("workbench_import_rongjing_presentation", {
+        project: projectId,
+        ...(runId ? { runId } : {}),
+      });
+    },
+    async revealRongjingOutput(options): Promise<void> {
+      await tauriInvoke("workbench_reveal_rongjing_output", {
+        project: options.projectId ?? null,
+        slot: options.slot ?? null,
+        directory: options.directory,
+      });
     },
     async selectConversationFiles(kind: "files" | "folders" = "files"): Promise<string[]> {
       const thread = activeThreadId;

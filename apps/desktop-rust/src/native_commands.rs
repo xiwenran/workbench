@@ -554,6 +554,77 @@ fn remember_rongjing_output(
 }
 
 #[tauri::command]
+pub async fn workbench_pick_rongjing_output(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    slot: String,
+) -> Result<Option<std::path::PathBuf>, String> {
+    verify_origin(&window, &origin)?;
+    let parsed = RongjingOutputSlot::from_output_scope(&slot).ok_or("导出槽位无效")?;
+    let Some(folder) = rongjing_output_dialog(&window, &host, parsed, "选择导出文件夹")?
+        .pick_folder().await else { return Ok(None); };
+    verify_origin(&window, &origin)?;
+    let select = host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?.rongjing_output_picker(parsed);
+    let path = folder.path().to_owned();
+    tauri::async_runtime::spawn_blocking(move || select(path)).await
+        .map_err(|_| "未能登记导出文件夹")?.map(Some)
+}
+
+#[tauri::command]
+pub async fn workbench_rongjing_output(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    slot: String,
+) -> Result<Option<std::path::PathBuf>, String> {
+    verify_origin(&window, &origin)?;
+    let parsed = RongjingOutputSlot::from_output_scope(&slot).ok_or("导出槽位无效")?;
+    let read = host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?.rongjing_output_reader(parsed);
+    tauri::async_runtime::spawn_blocking(read).await.map_err(|_| "导出文件夹无法读取")?
+}
+
+#[tauri::command]
+pub async fn workbench_start_rongjing_operation(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    project: String,
+    input: Value,
+    slot: String,
+    directory: Option<std::path::PathBuf>,
+) -> Result<Value, String> {
+    verify_origin(&window, &origin)?;
+    let parsed = RongjingOutputSlot::from_output_scope(&slot).ok_or("导出槽位无效")?;
+    let start = host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?.rongjing_operation_starter();
+    tauri::async_runtime::spawn_blocking(move || start(project, input, parsed, directory)).await
+        .map_err(|_| "任务未能启动")?
+}
+
+#[tauri::command]
+pub async fn workbench_reveal_rongjing_output(
+    window: WebviewWindow,
+    origin: State<'_, TrustedOrigin>,
+    host: State<'_, Mutex<Option<crate::backend::Server>>>,
+    project: Option<String>,
+    slot: Option<String>,
+    directory: std::path::PathBuf,
+) -> Result<(), String> {
+    verify_origin(&window, &origin)?;
+    let parsed = match slot.as_deref() {
+        Some(value) if !value.is_empty() => Some(RongjingOutputSlot::from_output_scope(value).ok_or("导出槽位无效")?),
+        _ => None,
+    };
+    let reveal = host.lock().map_err(|_| "工作台服务暂不可用")?
+        .as_ref().ok_or("工作台服务已停止")?.rongjing_output_revealer();
+    tauri::async_runtime::spawn_blocking(move || reveal(project, parsed, directory)).await
+        .map_err(|_| "未能打开导出文件夹")?
+}
+
+#[tauri::command]
 pub async fn workbench_pick_rongjing_batch_output(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,
