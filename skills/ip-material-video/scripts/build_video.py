@@ -368,7 +368,7 @@ def parse_brief_meta(brief_path: Path) -> dict[str, str]:
     if end is None:
         return meta
     for line in lines[1:end]:
-        m = re.match(r"^(content_line|account|slug|voice_profile|drive_mode|narrative_arc|archetype|cover_domain)\s*:\s*([^#]+?)\s*(?:#.*)?$", line)
+        m = re.match(r"^(content_line|account|slug|date|topic_date|voice_profile|drive_mode|narrative_arc|archetype|cover_domain)\s*:\s*([^#]+?)\s*(?:#.*)?$", line)
         if m:
             meta[m.group(1)] = m.group(2).strip().strip("\"'")
     return meta
@@ -2302,6 +2302,69 @@ def _update_style_ledger_locked(ledger_path: Path, new_entries: list[dict], dry_
             fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
 
 
+PUBLISH_COPY_META_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "候选/备选标题标签",
+        re.compile(r"^\s*(?:[#*>\-]+\s*)*(?:候选标题|标题备选|备选\s*(?:标题)?\s*[A-Za-z0-9一二三四五六七八九十]*)(?:\*{1,2})?\s*(?:[（(][^）)\n]*[）)])?\s*[：:]"),
+    ),
+    (
+        "候选/备选标题行",
+        re.compile(r"^\s*(?:[#*>\-]+\s*)*(?:候选标题|标题备选|备选\s*(?:标题)?\s*[A-Za-z0-9一二三四五六七八九十]+)(?:\*{1,2})?\s*$"),
+    ),
+    (
+        "标题/正文/标签前缀",
+        re.compile(r"^\s*(?:[#*>\-]+\s*)*(?:标题|短标题|主标题|首行钩子|标题\s*/\s*首行钩子|正文|正文简介|文案正文|发布正文|标签|话题标签)(?:\*{1,2})?\s*(?:[（(][^）)\n]*[）)])?\s*[：:]"),
+    ),
+    (
+        "平台方括号头",
+        re.compile(r"^\s*【[^】\n]*(?:发布文案|推荐标题|候选标题|标题|正文|正文简介|标签|同步|视频号|小红书|抖音|B\s*站)[^】\n]*】\s*$"),
+    ),
+    (
+        "平台分隔线",
+        re.compile(r"^\s*(?:={3,}|-{3,})\s*$"),
+    ),
+)
+
+
+def validate_publish_copy(proj_dir: Path) -> tuple[list[Path], list[str]]:
+    """校验视频工程发布文案落位与纯净度：必须位于 video/发布文案*.txt 且不含元标签。"""
+    errors: list[str] = []
+    for root_copy in sorted(proj_dir.glob("发布文案*")):
+        if root_copy.is_file():
+            errors.append(
+                f"工程根目录存在错位文案 {root_copy.name}，请移入 video/ 并存为纯净 .txt（如 video/发布文案.txt 或 video/发布文案-视频号.txt）"
+            )
+
+    video_dir = proj_dir / "video"
+    valid_copies: list[Path] = []
+    if video_dir.is_dir():
+        for copy_file in sorted(video_dir.glob("发布文案*")):
+            if not copy_file.is_file():
+                continue
+            if copy_file.suffix.lower() != ".txt":
+                errors.append(f"video/{copy_file.name} 须统一保存为纯净 .txt 文件")
+                continue
+            valid_copies.append(copy_file)
+            try:
+                content = copy_file.read_text(encoding="utf-8-sig")
+            except OSError as exc:
+                errors.append(f"无法读取 video/{copy_file.name}：{exc}")
+                continue
+            lines = content.splitlines()
+            if not any(line.strip() for line in lines):
+                errors.append(f"video/{copy_file.name} 内容为空")
+                continue
+            for idx, line in enumerate(lines, start=1):
+                for label, pat in PUBLISH_COPY_META_PATTERNS:
+                    if pat.search(line):
+                        snippet = line.strip()[:60]
+                        errors.append(
+                            f"video/{copy_file.name}:{idx} 命中禁用元标签（{label}）：{snippet}"
+                        )
+                        break
+    return valid_copies, errors
+
+
 def _derive_slug_and_date(project_name: str) -> tuple[str, str]:
     m = re.match(r"^(.+?)-(?:3x4|16x9)-(\d{4})(\d{2})(\d{2})$", project_name)
     if m:
@@ -2311,6 +2374,70 @@ def _derive_slug_and_date(project_name: str) -> tuple[str, str]:
         return m2.group(1), f"{m2.group(2)}-{m2.group(3)}-{m2.group(4)}"
     today = datetime.now().strftime("%Y-%m-%d")
     return project_name, today
+
+
+def _resolve_deliver_dirs(
+    proj_dir: Path,
+    deliver_dir_arg: str | None,
+    *,
+    downloads_root: Path | None = None,
+) -> tuple[Path, Path]:
+    """解析同选题交付根目录与视频子目录（显式契约 + 同 slug 精确匹配，多日期歧义即停）。"""
+    if deliver_dir_arg:
+        explicit = Path(deliver_dir_arg).expanduser().resolve()
+        if explicit.name == "视频":
+            return explicit.parent, explicit
+        return explicit, explicit / "视频"
+
+    root = (downloads_root if downloads_root is not None else (Path.home() / "Downloads" / "IP内容")).expanduser().resolve()
+    slug, proj_date = _derive_slug_and_date(proj_dir.name)
+    brief_date: str | None = None
+    brief_p = proj_dir / "brief.md"
+    if brief_p.is_file():
+        meta = parse_brief_meta(brief_p)
+        if meta.get("slug"):
+            slug = meta["slug"]
+        raw_date = meta.get("topic_date") or meta.get("date") or ""
+        if raw_date:
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", raw_date):
+                raise ValueError(f"brief.md 的 topic_date/date 格式不合法（须 YYYY-MM-DD）：{raw_date}")
+            brief_date = raw_date
+
+    if brief_date:
+        topic_dir = root / f"{brief_date}-{slug}"
+        return topic_dir, topic_dir / "视频"
+
+    exact_pat = re.compile(rf"^\d{{4}}-\d{{2}}-\d{{2}}-{re.escape(slug)}$")
+    matches = [d for d in sorted(root.iterdir()) if d.is_dir() and exact_pat.match(d.name)] if root.is_dir() else []
+    if len(matches) == 1:
+        topic_dir = matches[0]
+        return topic_dir, topic_dir / "视频"
+    if len(matches) > 1:
+        names = ", ".join(m.name for m in matches)
+        raise ValueError(
+            f"{root} 下存在多个同 slug（{slug}）日期目录：{names}；请在 brief.md 填写 topic_date 或显式传 --deliver-dir 消歧"
+        )
+    topic_dir = root / f"{proj_date}-{slug}"
+    return topic_dir, topic_dir / "视频"
+
+
+def _collect_archive_extras(proj_dir: Path, copy_files: list[Path]) -> list[Path]:
+    video_dir = proj_dir / "video"
+    if not video_dir.is_dir():
+        return []
+    extras: list[Path] = []
+    sub_p = video_dir / "subtitles.srt"
+    if sub_p.is_file():
+        extras.append(sub_p)
+    for pattern in ("cover-3x4.*", "cover-16x9.*"):
+        for cp in sorted(video_dir.glob(pattern)):
+            if cp.is_file() and cp.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+                extras.append(cp)
+    extras.extend(copy_files)
+    receipt_md = video_dir / "素材与音频来源回执.md"
+    if receipt_md.is_file():
+        extras.append(receipt_md)
+    return _dedup_existing_paths(extras)
 
 
 def cmd_archive(args: argparse.Namespace) -> int:
@@ -2375,17 +2502,25 @@ def cmd_archive(args: argparse.Namespace) -> int:
         print(f"❌ 冷归档目标已存在：{cold_dst}（拒绝重复归档以避免半归档破坏副作用）", file=sys.stderr)
         return 1
 
+    copy_files, copy_errors = validate_publish_copy(proj_dir)
+    if copy_errors:
+        print("❌ 发布文案门禁未通过（零元标签 & 固定落位 video/发布文案*.txt）：", file=sys.stderr)
+        for err in copy_errors:
+            print(f"   - {err}", file=sys.stderr)
+        return 1
+
+    try:
+        topic_dir, video_deliver_dir = _resolve_deliver_dirs(proj_dir, args.deliver_dir)
+    except ValueError as exc:
+        print(f"❌ 交付目录解析失败：{exc}", file=sys.stderr)
+        return 1
+
     final_mp4 = proj_dir / "video" / "final.mp4"
-    slug, date_str = _derive_slug_and_date(proj_dir.name)
-    downloads_root = Path.home() / "Downloads"
-    if args.deliver_dir:
-        deliver_dir = Path(args.deliver_dir).expanduser().resolve()
-        search_dirs = [deliver_dir] if deliver_dir.is_dir() else []
-    else:
-        deliver_dir = downloads_root / f"{date_str}-{slug}"
-        search_dirs = [d for d in sorted(downloads_root.glob(f"*{slug}*")) if d.is_dir()] if downloads_root.is_dir() else []
-        if deliver_dir.is_dir() and deliver_dir not in search_dirs:
-            search_dirs.insert(0, deliver_dir)
+    search_dirs: list[Path] = []
+    if video_deliver_dir.is_dir():
+        search_dirs.append(video_deliver_dir)
+    if topic_dir != video_deliver_dir and topic_dir.is_dir():
+        search_dirs.append(topic_dir)
 
     has_local_final = final_mp4.is_file() and final_mp4.stat().st_size > 0
     receipt_p = proj_dir / "archive-receipt.json"
@@ -2411,7 +2546,6 @@ def cmd_archive(args: argparse.Namespace) -> int:
                         and _sha256_file(cand_mp4) == expected_receipt_sha
                     ):
                         fallback_delivered_mp4 = cand_mp4
-                        deliver_dir = sd
                         break
                 if fallback_delivered_mp4:
                     break
@@ -2427,10 +2561,12 @@ def cmd_archive(args: argparse.Namespace) -> int:
     ledger_p = Path(args.ledger).expanduser().resolve() if args.ledger else (projects_root / "style-ledger.json")
     final_sha = _sha256_file(final_mp4) if has_local_final else str(expected_receipt_sha)
 
-    reused_mp4: Path | None = fallback_delivered_mp4
+    reused_mp4: Path | None = None
+    src_mp4_to_copy: Path | None = final_mp4 if has_local_final else fallback_delivered_mp4
     if has_local_final:
-        for sd in search_dirs:
-            for cand_mp4 in sorted(sd.glob("*.mp4")):
+        # 仅在目标 视频/ 子目录内查重复用，严禁因外层 topic_dir 残留旧平铺 MP4 而跳过拷入 视频/ 导致交付包分裂
+        if video_deliver_dir.is_dir():
+            for cand_mp4 in sorted(video_deliver_dir.glob("*.mp4")):
                 if (
                     cand_mp4.is_file()
                     and not _is_sample_deliverable_name(cand_mp4)
@@ -2438,29 +2574,33 @@ def cmd_archive(args: argparse.Namespace) -> int:
                 ):
                     if _sha256_file(cand_mp4) == final_sha:
                         reused_mp4 = cand_mp4
-                        deliver_dir = sd
                         break
-            if reused_mp4:
-                break
+    elif fallback_delivered_mp4 is not None and fallback_delivered_mp4.parent == video_deliver_dir:
+        reused_mp4 = fallback_delivered_mp4
 
     copied_files: list[str] = []
-    if reused_mp4 is None:
-        if not dry_run:
-            deliver_dir.mkdir(parents=True, exist_ok=True)
-            dst_mp4 = deliver_dir / "final.mp4"
-            shutil.copy2(final_mp4, dst_mp4)
+    extra_files = _collect_archive_extras(proj_dir, copy_files)
+    if not dry_run:
+        video_deliver_dir.mkdir(parents=True, exist_ok=True)
+        if reused_mp4 is None:
+            assert src_mp4_to_copy is not None
+            dst_mp4 = video_deliver_dir / "final.mp4"
+            shutil.copy2(src_mp4_to_copy, dst_mp4)
             if _sha256_file(dst_mp4) != final_sha:
                 raise RuntimeError(f"交付成品 SHA-256 校验不一致：{dst_mp4}")
             copied_files.append(str(dst_mp4))
-            for extra_rel in ("video/subtitles.srt", "video/cover-3x4.png", "video/发布文案.txt", "video/素材与音频来源回执.md"):
-                ep = proj_dir / extra_rel
-                if ep.is_file():
-                    dst_e = deliver_dir / ep.name
-                    if not dst_e.exists():
-                        shutil.copy2(ep, dst_e)
-                        copied_files.append(str(dst_e))
-        else:
-            copied_files.append(str(deliver_dir / "final.mp4"))
+        for ep in extra_files:
+            dst_e = video_deliver_dir / ep.name
+            if not dst_e.exists() or _sha256_file(dst_e) != _sha256_file(ep):
+                shutil.copy2(ep, dst_e)
+                copied_files.append(str(dst_e))
+    else:
+        if reused_mp4 is None:
+            copied_files.append(str(video_deliver_dir / "final.mp4"))
+        for ep in extra_files:
+            dst_e = video_deliver_dir / ep.name
+            if not dst_e.exists() or _sha256_file(dst_e) != _sha256_file(ep):
+                copied_files.append(str(dst_e))
 
     # 清重留轻：仅清理纯派生中间层 + 已在交付区完成 SHA-256 验真的重复 final.mp4；强制保留冷区唯一人声主干音！
     has_root_plan = (proj_dir / "plan.json").is_file()
@@ -2491,7 +2631,8 @@ def cmd_archive(args: argparse.Namespace) -> int:
         "projectId": proj_dir.name,
         "archivedAt": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
         "finalMp4Sha256": final_sha,
-        "deliverDir": str(deliver_dir),
+        "topicDir": str(topic_dir),
+        "deliverDir": str(video_deliver_dir),
         "reusedExistingDeliverable": str(reused_mp4) if reused_mp4 else None,
         "copiedFiles": copied_files,
         "keptPrimaryVoice": str(primary_voice.relative_to(proj_dir)) if primary_voice.is_file() else None,
@@ -2508,7 +2649,9 @@ def cmd_archive(args: argparse.Namespace) -> int:
         shutil.move(str(proj_dir), str(cold_dst))
 
     mode_tag = "[DRY-RUN] " if dry_run else ""
-    reuse_str = f"复用已有同哈希交付 {reused_mp4.name}" if reused_mp4 else f"已导出至 {deliver_dir}"
+    if not copy_files:
+        print(f"⚠️ {mode_tag}未发现 video/发布文案*.txt（若需附带发布文案请按纯净格式放入 video/）")
+    reuse_str = f"复用已有同哈希交付 {reused_mp4.name}（附属件已同步至 {video_deliver_dir}）" if reused_mp4 else f"已导出至 {video_deliver_dir}"
     print(
         f"✅ {mode_tag}定稿冷归档完成：{proj_dir.name} -> {cold_dst}｜{reuse_str}｜"
         f"清理派生件 {len(trashed)} 项（已保留主干音与复利底稿）｜账本已更新 {ledger_p.name}"
@@ -2582,7 +2725,7 @@ def main() -> int:
 
     p_arc = sub.add_parser("archive", help="定稿冷热归档：SHA-256 核验导出交付包 + 排他锁写 style-ledger.json + 保干音清派生 + 迁入 _archive/ 冷区")
     p_arc.add_argument("--project-dir", default=None, help="单期已完结视频工程目录")
-    p_arc.add_argument("--deliver-dir", default=None, help="可选交付导出目录（默认 ~/Downloads/{YYYY-MM-DD}-{slug}，同 SHA-256 自动复用）")
+    p_arc.add_argument("--deliver-dir", default=None, help="可选交付选题目录（默认 ~/Downloads/IP内容/{YYYY-MM-DD}-{slug}，视频成品统一落其下 视频/ 子目录；若路径末尾已是 视频 则直写该目录）")
     p_arc.add_argument("--ledger", default=None, help="可选 style-ledger.json 路径（默认 <video-projects>/style-ledger.json）")
     p_arc.add_argument("--keep-deliverables-in-cold", action="store_true", help="在冷归档目录额外保留原 video/final.mp4")
     p_arc.add_argument("--init-ledger", action="store_true", help="存量诚实初始化：只读扫描 --projects-root 已完结五池成片回填账本，跳过旧架构与未成片")

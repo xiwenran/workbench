@@ -810,6 +810,126 @@ assert ent["archetype"] == "dark-tech" and ent["legacySkin"] is True, ent
 r_arc = subprocess.run([sys.executable, build_py, "archive", "--project-dir", str(done_dir), "--deliver-dir", str(root / "dl"), "--dry-run"], capture_output=True, text=True)
 assert r_arc.returncode == 0 and "已保留主干音" in r_arc.stdout, r_arc.stdout + r_arc.stderr
 assert (done_dir / "narration.wav").is_file(), "唯一人声干音绝不可丢失"
+
+# 6. 发布文案纯净度与落位硬拦截（根目录错位 / 元标签脏样本 / 正向放行）
+bad_root_proj = root / "copy-bad-root-3x4-20261221"
+(bad_root_proj / "video").mkdir(parents=True)
+(bad_root_proj / "发布文案.txt").write_text("正常标题\\n\\n正常正文\\n\\n#测试\\n", encoding="utf-8")
+_, errs_root = bv.validate_publish_copy(bad_root_proj)
+assert any("工程根目录存在错位文案" in e for e in errs_root), errs_root
+
+bad_meta_proj = root / "copy-bad-meta-3x4-20261221"
+(bad_meta_proj / "video").mkdir(parents=True)
+(bad_meta_proj / "video" / "发布文案.txt").write_text(
+    "【视频号（西里Talk）发布文案】\\n"
+    "【标题】\\n"
+    "**正文**：\\n"
+    "## 候选标题\\n"
+    "标题 / 首行钩子：\\n"
+    "标题备选：\\n"
+    "备选 A（偏痛点）：\\n"
+    "标题（≤20字）：测试\\n"
+    "正文（视频号通用）：\\n"
+    "标签：\\n"
+    "---\\n"
+    "======\\n",
+    encoding="utf-8",
+)
+_, errs_meta = bv.validate_publish_copy(bad_meta_proj)
+assert len(errs_meta) >= 11, errs_meta
+
+# CLI 端到端拦截脏文案：非 0 退出且零副作用（不建交付目录、不删工程文件）
+(bad_meta_proj / "plan.json").write_text(json.dumps({"aspect": "3:4", "skin": "obsidian-amber", "beats": [{"id": "b1", "kind": "hero-stage", "start": 0, "end": 3}]}), encoding="utf-8")
+(bad_meta_proj / "video" / "final.mp4").write_bytes(b"mp4-untouched")
+bad_cli_dl = root / "bad-cli-dl"
+r_bad_cli = subprocess.run([sys.executable, build_py, "archive", "--project-dir", str(bad_meta_proj), "--deliver-dir", str(bad_cli_dl)], capture_output=True, text=True)
+assert r_bad_cli.returncode != 0 and "发布文案门禁未通过" in (r_bad_cli.stdout + r_bad_cli.stderr)
+assert not bad_cli_dl.exists() and (bad_meta_proj / "video" / "final.mp4").is_file()
+
+good_proj = root / "copy-good-3x4-20261221"
+(good_proj / "video").mkdir(parents=True)
+(good_proj / "video" / "发布文案.txt").write_text(
+    "Antigravity 越用越慢？装这 4 个免费插件省额度又省事\\n\\n"
+    "正文里提到标题和标签这两个词完全不会被误杀，比如给卡片加个清晰标题、按步骤配齐插件：\\n"
+    "1. 提速省额度：直接装官方插件。\\n\\n"
+    "#Antigravity #效率工具 #西里Talk\\n",
+    encoding="utf-8",
+)
+good_files, errs_good = bv.validate_publish_copy(good_proj)
+assert len(good_files) == 1 and not errs_good, (good_files, errs_good)
+
+# 7. 同选题目录精确匹配（~/Downloads/IP内容/{YYYY-MM-DD}-{slug}/视频/）+ 多日期歧义硬停 + 复用 mp4 仍同步多平台文案与 16:9 封面
+fake_dl_root = root / "ip-dl-root"
+existing_topic = fake_dl_root / "2026-12-18-demo-topic"
+(existing_topic / "长文").mkdir(parents=True)
+p_same = root / "demo-topic-3x4-20261221"
+(p_same / "video").mkdir(parents=True)
+td, vd = bv._resolve_deliver_dirs(p_same, None, downloads_root=fake_dl_root)
+assert td == existing_topic.resolve() and vd == (existing_topic / "视频").resolve(), (td, vd)
+
+# 多日期同 slug 歧义必须报错停机
+(fake_dl_root / "2026-12-19-demo-topic").mkdir(parents=True)
+ambig_hit = False
+try:
+    bv._resolve_deliver_dirs(p_same, None, downloads_root=fake_dl_root)
+except ValueError as exc:
+    ambig_hit = "多个同 slug" in str(exc)
+assert ambig_hit, "多日期同 slug 必须报错消歧"
+
+# brief.md 显式写 topic_date 后准确消歧
+(p_same / "brief.md").write_text("---\\ntopic_date: 2026-12-18\\nslug: demo-topic\\n---\\n", encoding="utf-8")
+td2, vd2 = bv._resolve_deliver_dirs(p_same, None, downloads_root=fake_dl_root)
+assert td2 == existing_topic.resolve() and vd2 == (existing_topic / "视频").resolve(), (td2, vd2)
+
+# 复用同哈希 mp4 时，仍须同步更新多平台文案与 16:9 封面到 视频/ 子目录
+reuse_proj = root / "reuse-extra-16x9-20261221"
+(reuse_proj / "video").mkdir(parents=True)
+(reuse_proj / "plan.json").write_text(json.dumps({
+    "aspect": "16:9", "skin": "obsidian-amber",
+    "beats": [{"id": "b1", "kind": "hero-stage", "start": 0, "end": 3}]
+}), encoding="utf-8")
+mp4_bytes = b"same-final-mp4-bytes-123456"
+(reuse_proj / "video" / "final.mp4").write_bytes(mp4_bytes)
+(reuse_proj / "video" / "cover-16x9.png").write_bytes(b"fake-16x9-cover")
+(reuse_proj / "video" / "发布文案-视频号.txt").write_text("视频号纯净标题\\n\\n更新后的正文。\\n\\n#测试\\n", encoding="utf-8")
+(reuse_proj / "video" / "发布文案-小红书.txt").write_text("小红书纯净短标题\\n\\n更新后的小红书正文。\\n\\n#测试\\n", encoding="utf-8")
+explicit_topic = root / "explicit-topic"
+(explicit_topic / "视频").mkdir(parents=True)
+(explicit_topic / "视频" / "final.mp4").write_bytes(mp4_bytes)
+(explicit_topic / "视频" / "发布文案-视频号.txt").write_text("旧版文案\\n", encoding="utf-8")
+r_reuse = subprocess.run([
+    sys.executable, build_py, "archive",
+    "--project-dir", str(reuse_proj),
+    "--deliver-dir", str(explicit_topic),
+    "--keep-deliverables-in-cold",
+], capture_output=True, text=True)
+assert r_reuse.returncode == 0, r_reuse.stdout + r_reuse.stderr
+assert (explicit_topic / "视频" / "cover-16x9.png").is_file()
+assert "更新后的正文" in (explicit_topic / "视频" / "发布文案-视频号.txt").read_text(encoding="utf-8")
+assert (explicit_topic / "视频" / "发布文案-小红书.txt").is_file()
+
+# 防分裂回归：外层 topic_dir 存在同哈希旧平铺 final.mp4 时，仍须完整写入 视频/final.mp4
+flat_proj = root / "flat-legacy-3x4-20261221"
+(flat_proj / "video").mkdir(parents=True)
+(flat_proj / "plan.json").write_text(json.dumps({
+    "aspect": "3:4", "skin": "obsidian-amber",
+    "beats": [{"id": "b1", "kind": "hero-stage", "start": 0, "end": 3}]
+}), encoding="utf-8")
+flat_mp4 = b"legacy-flat-mp4-bytes-987654"
+(flat_proj / "video" / "final.mp4").write_bytes(flat_mp4)
+(flat_proj / "video" / "发布文案.txt").write_text("纯净标题\\n\\n纯净正文。\\n\\n#测试\\n", encoding="utf-8")
+flat_topic = root / "legacy-flat-topic"
+flat_topic.mkdir()
+(flat_topic / "final.mp4").write_bytes(flat_mp4)
+r_flat = subprocess.run([
+    sys.executable, build_py, "archive",
+    "--project-dir", str(flat_proj),
+    "--deliver-dir", str(flat_topic),
+    "--keep-deliverables-in-cold",
+], capture_output=True, text=True)
+assert r_flat.returncode == 0, r_flat.stdout + r_flat.stderr
+assert (flat_topic / "视频" / "final.mp4").is_file(), "外层旧平铺 MP4 不得导致 视频/ 子目录缺少 final.mp4"
+assert (flat_topic / "视频" / "发布文案.txt").is_file()
 print("V3_ALL_GATES_OK")
 `;
     const out = execFileSync('python3', ['-B', '-c', py], { encoding: 'utf8' });

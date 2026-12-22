@@ -6,7 +6,7 @@
 
 ## 1. 原声、时间轴与项目目录
 
-- 有旁白/旁白讲解时，按账号线默认分流（显式指定随时覆盖）：**长期个人 IP 线（西里Talk）**默认使用西里本人克隆音色（MiniMax `speech-2.8-turbo`，整篇/大段连贯生成，收费前先报价获批）；**商业变现线（西里同学 / 教师课件类）**默认使用曼波讲故事音色（`~/Echo/scripts/colab/manbo_tts.py`，强制单段 `≤ 65 字` 或 `--auto-split` 按标点切短，下载后核对脚本输出的相对基频诊断告警）。均须锁定实测时间轴、不改写定稿、不伪造秒数；无旁白纯配乐视觉片直接按音乐与视觉节奏编排，不强塞字幕。
+- 有旁白/旁白讲解时，按账号线默认分流（显式指定随时覆盖）：**长期个人 IP 线（西里Talk）**默认使用西里本人克隆音色（MiniMax `speech-2.8-turbo`，整篇一次生成；单条视频首次整篇配音受脚本 `<10000` 字符上限约束、含超 1000 字长视频免中途口头报价确认，仍须先跑 `narration.mjs status` 确认 `ready: true`、再 `quote` 取哈希与金额后带参执行 `generate`，保留底层安全确认条由用户点一次放行；批量多条配音及单条改稿第 2 次起收费重配仍须先报价获批）；**商业变现线（西里同学 / 教师课件类）**默认使用曼波讲故事音色（`~/Echo/scripts/colab/manbo_tts.py`，强制单段 `≤ 65 字` 或 `--auto-split` 按标点切短，下载后核对脚本输出的相对基频诊断告警）。均须锁定实测时间轴、不改写定稿、不伪造秒数；无旁白纯配乐视觉片直接按音乐与视觉节奏编排，不强塞字幕。
 - **多档音色润色预设（唯一真源 `assets/voice-presets.json`）**：`narration.mjs`、`build_video.py` 与 `sfx_mixer.py` 共同读取同一预设表，CLI 选项自动从此 JSON 派生——**西里音色长视频 `16:9` 用 `longform`（B 档，舒缓稳重暖声）**、**短视频 `3:4` 用 `short`（C 档，利落微降调暖声）**；**曼波及清亮女声/故事音色统一用 `manbo`（M 档，1.0x 原速透亮原味，禁用男声 170Hz 增厚与 1.1k/3k 削亮）**。`build_video.py render / remux-audio` 优先级：`--voice-profile <显式>` > `plan.voiceProfile` > `brief.md` frontmatter `voice_profile:` > 按画幅兜底 `longform`/`short`。
 - 每个新选题原始素材落在 `~/IP内容实操/imagegen/{YYYY-MM-DD}-{选题名}/assets/`，视频渲染工程建在 `~/IP内容实操/video-projects/{选题名}-{画幅}-{YYYYMMDD}/`，先填 [templates/production-brief.md](../templates/production-brief.md) 的「视觉母题与四锚点开工卡」，再参考 `templates/presets/` 起步。
 
@@ -58,8 +58,8 @@
 ## 5. 按素材分流渲染、先 1 后 N 与交付归档
 
 - **极速渲染**：HTML 动画段统一走 `build_video.py render` 串联 `scripts/render_fast.py`（内存管道零磁盘 PNG 读写，默认 2 并发，按 `window.__motion` 位移自动开关快门模糊）；现成官网 MP4 / 长录屏段由工作台 FFmpeg 原生直出拼装。
-- **先审后渲代码硬闸门（先 1 后 N）**：每条视频先跑全片 `--sheet-only` 联系表 ＋ `--sample 20 --draft`（15–20s）有声短样并推右侧预览栏，**必须停等用户明确回复确认**后，再显式传 `--approved-by-user` 解锁全片精渲（未传或目录无样片时 `build_video.py render` 硬拦截）。
-- **交付清单**：最终 MP4、分页联系表、`subtitles.srt`、对应画幅封面图、`发布文案.txt`、素材与音频来源回执，同步归档至 `~/Downloads/{YYYY-MM-DD}-{选题名}/`。
+- **先审后渲代码硬闸门（先 1 后 N）**：每条视频先跑全片 `--sheet-only` 联系表 ＋ 短样（常规全片 `>22s` 用 `--sample 20 --draft`，全片 `≤22s` 动态取 `< full_dur` 的秒数如 `floor(full_dur * 0.7)` 防命中全片硬拦）并将「封面 ＋ 联系表 ＋ 短样」推右侧预览栏，**必须停等用户明确回复确认**后，再显式传 `--approved-by-user` 解锁全片精渲（未传或目录无样片时 `build_video.py render` 硬拦截）。
+- **交付清单与统一目录**：最终 MP4、分页联系表、`subtitles.srt`、对应画幅封面图（`cover-3x4.*` / `cover-16x9.*`）、纯净 `video/发布文案*.txt`（零 `候选标题 / 标题：/ 正文：/ 标签：` 等元标签，多平台拆独立 `.txt` 文件，由 `build_video.py archive` 代码硬校验）、素材与音频来源回执，统一按同选题 `slug` 收敛归档至 **`~/Downloads/IP内容/{YYYY-MM-DD}-{选题slug}/视频/`**（与同选题 `长文/`、`贴图/` 共用同一选题目录）。
 
 ## 6. 同舞台 PNGTuber 轻量小人挂件（按账号线自动驱动）
 

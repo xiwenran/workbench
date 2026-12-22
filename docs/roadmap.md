@@ -8,6 +8,21 @@
 
 ## 当前主线状态
 
+### [workbench-ui-unify-20261218] 全站「白纸印刷·沉稳墨黑」UI 规范统一重构、下线创作记录与正式版升至 `v1.1.0 (dc8e44c6)` ✅
+
+- **当前阶段（2026-12-18 收口并安装）**：建立严格 3 层无框柔影样式唯一真源（`design-tokens.css` → `ui-primitives.css` + `motion.css` → 模块 CSS），清零双皮肤与全部 11 处原生 `<select>`，将 `!important` 由 422 压降至 `74/80`（新增 `scripts/check-ui-spec.mjs` 棘轮门禁）；非对话页统一改为顶栏 `⌘J` 可收起右侧 `ModuleAiDrawer`；下线前端「创作记录」保留后端数据；重构运营数据三页签主从等高布局、作品明细收进弹窗、移除分组比较、补齐店铺数据无报表态 5 列 KPI，并修复图文合成分段控件白底白字缺陷；同期完成模板删除死锁修复、重资产模块瘦身与 Gemini 官方模型分档对齐（`9eaf740b`、`f84c2150`、`227e37bd`）。
+- **提交与验证**：提交 `d073c9ca`、`5e49f667`、`3d31fef4`、`dc8939d0`、`acb61f63`、`584d3a19`、`e11b0ea8`、`dc8e44c6` 已推 `origin/main`；验证：`tsc --noEmit`、`node scripts/check-ui-spec.mjs`、`npm run build:web` 及 19/19 前端看板单测通过；本机 Mac 正式版原位升至 `v1.1.0 (dc8e44c6)`（PID `20625`，183 条排期 SHA-256 前后一致），并触发 GitHub Actions `50225584661` 自动构建公开正式版（详录 `项目/workbench/changelog/2026-12-18.md`）。
+
+### [ip-material-video-v2-20261218] `ip-material-video` 引擎多皮肤、双轨音画同步、声学静音槽校准与暖声无 BGM 音效升级 ✅
+
+- **当前阶段（2026-12-16～18）**：升级 7 套严格 3 色皮肤与 A–E 五池积木（彻底移除历史 `apple-light`/`apple-dark` 皮肤与兼容包）；落地 `motion_choreography.js` 双轨音画同步编排、`build_video.py` 声学静音槽自动校准与 `charMap` 逐词块对齐；固化长视频 B 档与短视频 C 档音色润色唯一真源，并升级皮肤派生多材质音效引擎与默认无 BGM 混音。
+- **提交与验证**：提交 `fc8b97f9`、`6956f93a`、`770941c9`、`79224439`、`9d783e10`、`e4315656`、`a36262e1`、`682e29dd`、`5d85cf6b`；验证：`sync_skins.py --check` 7 套一致、全套 45/45 项单测与 `narration.test.mjs` 通过、老皮肤全仓 `grep` 0 残留（详录 `项目/workbench/changelog/2026-12-17.md §8`、`2026-12-18.md §2`）。
+
+### [media-order-and-cloud-publish-20261217] 封面排序唯一真源、MP4 封装兼容、文档纸张禁模拟实拍与甲骨文云端调度器加固 ✅
+
+- **当前阶段（2026-12-17 三端同步闭环）**：① 新建 `apps/desktop-rust/src/backend/publishing/media_order.rs` 统一扫描、草稿与飞书下载排序真源，根治 A4 图文 `00-cover.jpg` 首图错位；② 落地 `MP4_COMPAT_FLAGS`（`timescale=1000`、`use_editlist=0`、`faststart`）并在 `media::compose()` 对 `document_paper` 底层强制关闭模拟实拍；③ 加固甲骨文云端发布调度器（重检降权＋独立指数退避根治饥饿死锁、修复抖音视频配乐误拦、飞书改期超 24h 自动收口旧 `Queued`、`SIGTERM` 优雅退场与 `running==0` 重启闸门）。
+- **提交与验证**：提交 `827215a5`、`0a1817b5`、`d3790771`、`0a1a9e32`；验证：桌面端 `publishing` 129/129、云端无头服务 `workbench-publish-server` 87/87（前序 107/107）、`rongjing_video` 3/3、`paper` 5/5 全通过；完成 Mac 正式版、Windows 公开仓 `workbench-v1.1.0-0a1a9e32`（Run `50014768447`）与甲骨文云端发布服务三端实盘验收（详录 `项目/workbench/changelog/2026-12-17.md §1–§7`）。
+
 ### [topic-radar-dashboard-20261216] 运营数据「选题监控」聚合看板、发布主机防撞车、Google Gemini API 与外部 Agent 6 项技能接入 ✅（已正式安装 `v1.1.0 (e8a1682c)`）
 
 - **当前阶段（2026-12-17 三期收口已全量安装生效）**：① **选题监控 UI 精修（`519f829b`）**：修复 Grid 溢出导致的右侧裁切（1440px／1060px 宽窄窗均 0px 横向溢出）、统一顶部筛选器与 30px 主次按钮、清除全部常驻下划线改为整行点击跳系统浏览器＋右侧轻按钮、加大底部留白避让悬浮 AI 输入框；② **6 项小红书业务技能随包内置与设置页「Agent 接入」（`519f829b`、`e8a1682c`）**：清洗旧随包千帆文档中的个人路径，在 `resources/agent-skills/` 新增随包 `workbench-notes`、`workbench-publish`（复用随包 Node 24 零外部依赖）与泛化版 `topic-radar`（含通用采集/检索脚本与 `tracks.example.json`，解耦 `research_radar.rs` 的 `~/teacher/` 硬编码）；后端新增 `GET /api/agent-guide/snapshot`（动态探测路径、MCP JSON 与实时 5 项体检）、`POST /api/agent-guide/export-bundle`（内置路径/密钥脱敏门禁导出分享 ZIP）与白名单 `/api/agent-guide/reveal`，设置页新增独立「Agent 接入」分区（一键复制完整接入提示词、复制网盘 MCP 配置、导出脱敏分享包、6 项技能卡片预览与定位）；③ **前序二期与审查返修基线**：非发布主机默认 fail-closed 发布单闸（`70e99764`）、Google AI Studio 官方 Gemini API 接入与会话列表 `gemini` 补齐（`4599d0bb`）、本机 `launchd` 每日 08:30 自动采集。
