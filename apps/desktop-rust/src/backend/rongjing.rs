@@ -3536,19 +3536,60 @@ fn copy_job_results(
     Ok(ExportReport { directory: path, identity: staged_identity, files })
 }
 
+#[cfg(target_os = "macos")]
+fn rename_export_dir_fallback(parent: &Dir, staging: &str, final_name: &str) -> io::Result<()> {
+    use std::{
+        ffi::{CString, OsStr},
+        os::{fd::AsRawFd, unix::ffi::OsStrExt},
+    };
+    match parent.symlink_metadata(final_name) {
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Ok(_) => return Err(io::Error::from(ErrorKind::AlreadyExists)),
+        Err(error) => return Err(error),
+    }
+    let from = CString::new(OsStr::new(staging).as_bytes())?;
+    let to = CString::new(OsStr::new(final_name).as_bytes())?;
+    let fd = parent.as_raw_fd();
+    let code = unsafe { libc::renameat(fd, from.as_ptr(), fd, to.as_ptr()) };
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn publish_export_stage_macos(parent: &Dir, staging: &str, final_name: &str) -> io::Result<()> {
+    use std::ffi::OsStr;
+    match crate::file_identity::rename_relative_noclobber_to(
+        parent,
+        parent,
+        OsStr::new(staging),
+        OsStr::new(final_name),
+    ) {
+        Ok(()) => Ok(()),
+        // ExFAT 等非 APFS 外置卷不支持 renameatx_np(RENAME_EXCL) 并返回 ENOTSUP(45)；
+        // 仅在此错误码下核验目标名不存在后，用父目录 fd 锚定 renameat 完成移交。
+        Err(error) if error.raw_os_error() == Some(libc::ENOTSUP) => {
+            rename_export_dir_fallback(parent, staging, final_name)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn publish_export_stage(
     parent: &Dir, staging: &str, final_name: &str, identity: &crate::file_identity::Identity,
 ) -> Result<(), String> {
-    use std::ffi::OsStr;
     let reopened = parent.open_dir_nofollow(staging).map_err(|_| "本次导出暂存目录已变化")?;
     let observed = export_dir_id(&reopened)?;
     if (observed.device, observed.inode) != (identity.device, identity.inode) {
         return Err("本次导出暂存目录已变化".into());
     }
     #[cfg(target_os = "macos")]
-    let moved = crate::file_identity::rename_relative_noclobber_to(parent, parent, OsStr::new(staging), OsStr::new(final_name));
+    let moved = publish_export_stage_macos(parent, staging, final_name);
     #[cfg(windows)]
     let moved = {
+        use std::ffi::OsStr;
         use cap_std::fs::OpenOptionsExt;
         let mut options = OpenOptions::new();
         options.read(true).follow(FollowSymlinks::No).custom_flags(0x0200_0000).access_mode(0x8000_0000 | 0x0001_0000);
@@ -3576,6 +3617,18 @@ fn rongjing_delivery_preserves_existing_destination_and_detects_replaced_parent(
     let identity = export_dir_id(&stage).unwrap();
     assert!(publish_export_stage(&target.directory, "stage", "final", &identity).is_err());
     assert_eq!(fs::read_to_string(chosen.join("final/untouched.txt")).unwrap(), "already present");
+    #[cfg(target_os = "macos")]
+    {
+        // 验证 ExFAT ENOTSUP 回退路径在目标已存在时仍严格拒绝覆盖，目标不存在时可安全移交
+        let err = rename_export_dir_fallback(&target.directory, "stage", "final").unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(chosen.join("final/untouched.txt")).unwrap(), "already present");
+        target.directory.create_dir("stage-fallback").unwrap();
+        fs::write(chosen.join("stage-fallback/item.txt"), "ok").unwrap();
+        rename_export_dir_fallback(&target.directory, "stage-fallback", "final-fallback").unwrap();
+        assert_eq!(fs::read_to_string(chosen.join("final-fallback/item.txt")).unwrap(), "ok");
+        assert!(!chosen.join("stage-fallback").exists());
+    }
     fs::rename(&chosen, path.join("moved")).unwrap();
     fs::create_dir(&chosen).unwrap();
     assert!(!target.current());

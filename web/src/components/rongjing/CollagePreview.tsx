@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RongjingCollageTemplate } from '@core/rongjing-workspace.js';
-import { collageGroups, collageLayout, fitInside, type CollageFitMode } from '@core/collage-layout.js';
+import { collageGroups, collageLayout, fitInside } from '@core/collage-layout.js';
 import type { SelectedImage } from './ProjectImages.js';
 import { TEACHER_COVER_NAME, teacherCoverStyle } from '@core/teacher-cover-template.js';
 
@@ -10,7 +10,6 @@ export type CollageAppearance = {
   background: 'auto' | 'color' | 'image';
   backgroundUrl?: string;
   blur: number;
-  fitMode?: CollageFitMode;
   textMode?: CollageTextMode;
   textAngle?: number;
   text: string;
@@ -35,18 +34,6 @@ function drawContain(ctx: CanvasRenderingContext2D, image: CanvasImageSource & {
   ctx.drawImage(image, x + (width - fitted.width) / 2, y + (height - fitted.height) / 2, fitted.width, fitted.height);
 }
 
-function drawCover(ctx: CanvasRenderingContext2D, image: HTMLImageElement, x: number, y: number, width: number, height: number) {
-  const srcW = image.naturalWidth || image.width;
-  const srcH = image.naturalHeight || image.height;
-  if (!srcW || !srcH || !width || !height) return;
-  const scale = Math.max(width / srcW, height / srcH);
-  const cropW = width / scale;
-  const cropH = height / scale;
-  const sx = Math.max(0, (srcW - cropW) / 2);
-  const sy = Math.max(0, (srcH - cropH) / 2);
-  ctx.drawImage(image, sx, sy, cropW, cropH, x, y, width, height);
-}
-
 function isLightHex(color: string): boolean {
   const clean = color.replace('#', '').trim();
   if (clean.length !== 6) return false;
@@ -57,16 +44,28 @@ function isLightHex(color: string): boolean {
   return (0.299 * r + 0.587 * g + 0.114 * b) > 180;
 }
 
+function normalizeCollageTemplate(template: RongjingCollageTemplate): RongjingCollageTemplate {
+  const padding = Number.isFinite(template.padding) ? Math.max(0, Math.min(200, Math.round(template.padding))) : 0;
+  return { ...template, padding, cellAspectRatio: 0, outputCount: 0 };
+}
+
 async function mosaic(
   images: SelectedImage[],
   template: RongjingCollageTemplate,
   scale: number,
-  fitMode: CollageFitMode,
   opaqueBackground: boolean,
+  contentWidth: number,
 ) {
   const first = await loadImage(images[0]!.previewUrl);
   const sourceAspect = first.naturalHeight > 0 ? first.naturalWidth / first.naturalHeight : 16 / 9;
-  const layout = collageLayout(template, sourceAspect, { fitMode });
+  const gridTemplate: RongjingCollageTemplate = {
+    ...template,
+    padding: 0,
+    cellAspectRatio: 0,
+    outputCount: 0,
+    outputWidth: Math.max(1, contentWidth),
+  };
+  const layout = collageLayout(gridTemplate, sourceAspect, { fitMode: 'contain' });
   const value = canvas(layout.width * scale, layout.height * scale), ctx = value.getContext('2d')!;
   ctx.scale(scale, scale);
   if (opaqueBackground) {
@@ -75,30 +74,30 @@ async function mosaic(
   }
   for (let i = 0; i < Math.min(images.length, layout.cells.length); i++) {
     const image = i === 0 ? first : await loadImage(images[i]!.previewUrl), cell = layout.cells[i]!;
-    if (fitMode === 'cover') {
-      drawCover(ctx, image, cell.x, cell.y, cell.width, cell.height);
-    } else {
-      drawContain(ctx, image, cell.x, cell.y, cell.width, cell.height);
-    }
+    drawContain(ctx, image, cell.x, cell.y, cell.width, cell.height);
   }
   return value;
 }
 
 export async function renderCollage(
   images: SelectedImage[],
-  template: RongjingCollageTemplate,
+  rawTemplate: RongjingCollageTemplate,
   appearance: CollageAppearance,
   index: number,
   preview = false,
 ) {
+  const template = normalizeCollageTemplate(rawTemplate);
   const groups = collageGroups(images, template);
   const group = groups[index]; if (!group?.length) throw new Error('没有可合成的图片');
   const scale = preview ? Math.min(1, 900 / template.outputWidth) : 1;
-  const fitMode: CollageFitMode = appearance.fitMode ?? (template.cellAspectRatio > 0 ? 'cover' : 'contain');
-  const opaqueMosaic = appearance.background === 'color';
-  const content = await mosaic(group, template, scale, fitMode, opaqueMosaic);
   const width = Math.round(template.outputWidth * scale);
-  const height = template.outputHeight ? Math.round(template.outputHeight * scale) : content.height;
+  const rawMargin = Math.min(template.padding, Math.max(0, Math.floor(template.outputWidth / 2) - 1));
+  const outerMargin = Math.round(rawMargin * scale);
+  const opaqueMosaic = appearance.background === 'color';
+  const contentWidth = template.outputHeight ? template.outputWidth : Math.max(1, template.outputWidth - rawMargin * 2);
+  const content = await mosaic(group, template, scale, opaqueMosaic, contentWidth);
+  const height = template.outputHeight ? Math.round(template.outputHeight * scale) : content.height + outerMargin * 2;
+  const safeMargin = Math.min(outerMargin, Math.max(0, Math.floor(Math.min(width, height) / 2) - 1));
   const value = canvas(width, height), ctx = value.getContext('2d')!;
   ctx.fillStyle = template.backgroundColor; ctx.fillRect(0, 0, width, height);
   if (appearance.background !== 'color') {
@@ -106,15 +105,14 @@ export async function renderCollage(
       ? await loadImage(appearance.backgroundUrl)
       : index === 0
         ? content
-        : await mosaic(groups[0]!, template, scale, fitMode, true);
+        : await mosaic(groups[0]!, template, scale, true, contentWidth);
     const factor = Math.max(width / backdrop.width, height / backdrop.height) * 1.08;
     ctx.save(); ctx.filter = `blur(${appearance.blur * scale}px)`;
     ctx.drawImage(backdrop, (width - backdrop.width * factor) / 2, (height - backdrop.height * factor) / 2, backdrop.width * factor, backdrop.height * factor);
     ctx.restore();
   }
   const teacherCover = template.name === TEACHER_COVER_NAME;
-  const inset = appearance.background === 'color' ? 0 : Math.round(width * (teacherCover ? teacherCoverStyle.insetRatio : 0.035));
-  drawContain(ctx, content, inset, inset, width - inset * 2, height - inset * 2);
+  drawContain(ctx, content, safeMargin, safeMargin, width - safeMargin * 2, height - safeMargin * 2);
 
   const textMode: CollageTextMode = appearance.textMode ?? (teacherCover ? 'highlight' : 'plain');
   const angleDeg = Number.isFinite(appearance.textAngle) ? (appearance.textAngle as number) : (textMode === 'highlight' ? teacherCoverStyle.angle : 0);
@@ -204,6 +202,6 @@ export function CollagePreview({ images, template, appearance, index }: { images
       ref.current.width = result.width; ref.current.height = result.height; ref.current.getContext('2d')!.drawImage(result, 0, 0);
     }).catch(reason => { if (revision.current === token) setError(reason instanceof Error ? reason.message : '拼图预览失败'); }); }, 100);
     return () => { clearTimeout(timer); revision.current++; };
-  }, [images, template, appearance.background, appearance.backgroundUrl, appearance.blur, appearance.fitMode, appearance.textMode, appearance.textAngle, appearance.text, appearance.textColor, appearance.textSize, index]);
+  }, [images, template, appearance.background, appearance.backgroundUrl, appearance.blur, appearance.textMode, appearance.textAngle, appearance.text, appearance.textColor, appearance.textSize, index]);
   return <div className="rj-collage-viewport" aria-label="拼图布局预览">{images.length ? <canvas ref={ref} /> : <p>选择图片或 PPT 开始预览</p>}{error && <p role="alert">{error}</p>}</div>;
 }

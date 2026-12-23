@@ -433,7 +433,7 @@ impl Layout {
         let rows = number(spec, "rows", 1, 4, None)?;
         let cols = number(spec, "cols", 1, 6, None)?;
         let gap = number(spec, "gap", 0, 200, None)?;
-        let padding = number(spec, "padding", 0, 40, None)?;
+        let padding = number(spec, "padding", 0, 200, None)?;
         let width = number(spec, "outputWidth", 100, 8000, None)?;
         let height = number(spec, "outputHeight", 0, 8000, None)?;
         let output_count = number(spec, "outputCount", 0, 100, Some(0))? as usize;

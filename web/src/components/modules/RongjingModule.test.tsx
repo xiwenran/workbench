@@ -116,7 +116,7 @@ test("桌面资料导出只选文件夹，筛选 PPT 并重开复用目标目录
   }
 });
 
-test("拼图新增：背景选择取消与上传失败清空，晚响应不得串项目", async () => {
+test("拼图新增：背景动态显隐、取消与上传失败清空，晚响应不得串项目", async () => {
   const original = { ...workbenchApi }, dom = await rjFeatureDOM(), priorReader = globalThis.FileReader;
   class FixtureReader { result = "data:image/png;base64,AAAA"; onload?: () => void; readAsDataURL() { this.onload?.(); } }
   Object.assign(globalThis, { FileReader: FixtureReader });
@@ -125,12 +125,39 @@ test("拼图新增：背景选择取消与上传失败清空，晚响应不得�
   workbenchApi.getRongjingCollageTemplates = async () => ({ templates: [] });
   workbenchApi.uploadRongjingWorkspaceBackground = async () => new Promise((resolve, reject) => pending.push({ resolve, reject }));
   const render = (id: string) => dom.root.render(<RongjingOperationPage page="拼图" projectId={id} capabilities={rongjingCapabilities} onOpenSettings={() => undefined} onBackground={() => undefined} />);
+  const selectBgMode = async (optionText: string) => {
+    const trigger = dom.host.querySelector<HTMLButtonElement>('button[aria-label="背景方式"]')!;
+    assert.ok(trigger, "应存在背景方式选择按钮");
+    await act(async () => trigger.click());
+    const option = [...dom.window.document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(node => node.textContent === optionText)!;
+    assert.ok(option, `应存在背景方式选项 ${optionText}`);
+    await act(async () => option.click());
+  };
   const file = () => dom.file(dom.host.querySelector('[aria-label="选择拼图背景图片"]') as HTMLInputElement, "bg.png");
   const background = (id: string) => ({ backgroundId: id, width: 100, height: 100, previewUrl: `/background/${id}` });
   try {
     await act(async () => render("one"));
     const gap = [...dom.host.querySelectorAll('label')].find(node => node.textContent?.startsWith("间距（px）"))!.querySelector('input')!;
+    const margin = [...dom.host.querySelectorAll('label')].find(node => node.textContent?.startsWith("外边距（px）"))!.querySelector('input')!;
     assert.equal(gap.getAttribute("max"), "200");
+    assert.equal(margin.getAttribute("max"), "200");
+    assert.equal(margin.value, "48");
+    assert.ok(dom.host.querySelector('[aria-label="外边距滑块"]'));
+
+    // 默认首张拼图自动模糊：只显模糊度，不显背景色和背景图选择
+    assert.ok(dom.host.querySelector('[aria-label="背景模糊"]'));
+    assert.equal(dom.host.querySelector('[aria-label="选择拼图背景图片"]'), null);
+    assert.doesNotMatch(dom.host.textContent ?? "", /背景色/);
+
+    // 切到纯色：只显背景色，不显模糊度和选图
+    await selectBgMode("纯色");
+    assert.match(dom.host.textContent ?? "", /背景色/);
+    assert.equal(dom.host.querySelector('[aria-label="背景模糊"]'), null);
+    assert.equal(dom.host.querySelector('[aria-label="选择拼图背景图片"]'), null);
+
+    // 切到自选背景图：显示选图与模糊度，不显背景色
+    await selectBgMode("自选背景图");
+    assert.doesNotMatch(dom.host.textContent ?? "", /背景色/);
     assert.ok([...dom.host.querySelectorAll('button')].some(node => node.textContent === "选择背景图"));
     assert.ok(dom.host.querySelector('[aria-label="选择拼图背景图片"]')!.hasAttribute('hidden'));
     await file(); await act(async () => pending[0]!.resolve(background("first")));
@@ -146,6 +173,25 @@ test("拼图新增：背景选择取消与上传失败清空，晚响应不得�
     assert.equal(dom.host.querySelector('[alt="拼图背景预览"]'), null); assert.match(dom.host.textContent ?? "", /上传失败，请重试/);
     await file(); await dom.click("取消背景图"); await act(async () => pending[4]!.resolve(background("cancelled"))); assert.equal(dom.host.querySelector('[alt="拼图背景预览"]'), null);
   } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: priorReader }); }
+});
+
+test("拼图精简：移除四项冗余控件、改名删除模板并规范化旧模板残留参数", async () => {
+  const original = { ...workbenchApi }, dom = await rjFeatureDOM();
+  const legacyTemplate = { ...teacherCoverTemplate, name: "旧版模板", padding: 24, cellAspectRatio: 1, outputCount: 5 };
+  const savedPayloads: unknown[] = [];
+  workbenchApi.getRongjingCollageTemplates = async () => ({ templates: [legacyTemplate] });
+  workbenchApi.saveRongjingCollageTemplate = async (_name, payload) => { savedPayloads.push(payload); return { saved: true }; };
+  try {
+    await act(async () => dom.root.render(<RongjingOperationPage page="拼图" projectId="one" capabilities={rongjingCapabilities} onOpenSettings={() => undefined} onBackground={() => undefined} />));
+    const text = dom.host.textContent ?? "";
+    assert.doesNotMatch(text, /自动拆分|图片适配|单元格比例|批次差异化|批量删除/);
+    assert.ok([...dom.host.querySelectorAll("button")].some(node => node.textContent === "删除模板"));
+
+    await dom.click("旧版模板");
+    await dom.click("保存模板");
+    assert.equal(savedPayloads.length, 1);
+    assert.deepEqual(savedPayloads[0], { ...legacyTemplate, cellAspectRatio: 0, outputCount: 0 });
+  } finally { await act(async () => dom.root.unmount()); Object.assign(workbenchApi, original); }
 });
 
 test("拼图默认选中教师课件双页封面模板", async () => {
