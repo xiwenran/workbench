@@ -34,7 +34,7 @@
       const ep = escapeHtml(p);
       if (ep && html.includes(ep)) {
         html = html.split(ep).join(
-          `<span style="background:linear-gradient(transparent 56%, ${accent.soft} 56%); padding:0 5px; font-weight:700; color:${skin.ink};">${ep}</span>`
+          `<span style="background:${accent.soft}; border-radius:4px; padding:0 5px; font-weight:700; color:${skin.ink};">${ep}</span>`
         );
       }
     });
@@ -125,7 +125,7 @@
         <div data-role="sp-card" style="${resolveCardCss(ctx, `border-radius:36px; padding:${isPortrait ? '36px 38px' : '34px 40px'}; display:flex; flex-direction:column; gap:${isPortrait ? 26 : 22}px;`)}">
           <div style="display:flex; align-items:center; justify-content:space-between; gap:18px;">
             <div style="display:flex; align-items:center; gap:18px;">
-              <div style="width:66px; height:66px; border-radius:999px; background:${skin.accentSoft}; border:2px solid ${accent.hex};
+              <div style="width:66px; height:66px; border-radius:50%; background:${skin.accentSoft};
                           display:flex; align-items:center; justify-content:center; font-family:${tf}; font-size:30px; color:${accent.hex}; flex-shrink:0;">
                 ${escapeHtml(monogram)}
               </div>
@@ -140,7 +140,7 @@
                 <div style="font-size:22px; color:${skin.inkMute}; margin-top:4px;">${escapeHtml(post.meta || '真实留言 · 实操复现')}</div>
               </div>
             </div>
-            ${post.tag ? `<div style="padding:8px 20px; border-radius:999px; background:${skin.accentSoft}; color:${accent.hex}; font-size:22px; font-weight:700; white-space:nowrap;">${escapeHtml(post.tag)}</div>` : ''}
+            ${post.tag ? `<div style="padding:8px 20px; border-radius:8px; background:${skin.accentSoft}; color:${accent.hex}; font-size:22px; font-weight:700; white-space:nowrap;">${escapeHtml(post.tag)}</div>` : ''}
           </div>
 
           <div style="font-size:${isPortrait ? 31 : 28}px; font-weight:500; line-height:1.58; color:${skin.ink};">
@@ -153,7 +153,7 @@
               <div style="font-size:24px; color:${skin.inkSub}; line-height:1.45;">${escapeHtml(post.quoteBox)}</div>
             </div>` : ''}
 
-          <div style="display:grid; grid-template-columns:repeat(${counters.length}, 1fr); gap:16px; padding-top:18px; border-top:1px solid ${skin.surfaceSoft};">
+          <div style="display:grid; grid-template-columns:repeat(${counters.length}, 1fr); gap:16px; padding-top:18px;">
             ${counters.map((c, i) => `
               <div data-role="sp-cnt-${i}" style="border-radius:22px; padding:${isPortrait ? '18px 20px' : '16px 20px'};
                    background:${c.active ? skin.accentSoft : skin.surfaceSoft}; display:flex; align-items:center; gap:14px;">
@@ -266,13 +266,13 @@
 
       const termHtml = `
         <div data-role="tc-win" style="background:${termBg}; color:#F1F5F9; border-radius:32px; overflow:hidden;
-             box-shadow:0 30px 70px rgba(15, 23, 42, 0.22); border:1px solid rgba(255,255,255,0.09); width:100%;">
+             box-shadow:0 30px 70px rgba(15, 23, 42, 0.22); width:100%;">
           <div style="display:flex; align-items:center; justify-content:space-between; padding:18px 28px;
-                      background:rgba(255,255,255,0.04); border-bottom:1px solid rgba(255,255,255,0.07);">
+                      background:rgba(255,255,255,0.04); ">
             <div style="display:flex; align-items:center; gap:10px;">
-              <span style="width:13px; height:13px; border-radius:999px; background:${accent.hex};"></span>
-              <span style="width:13px; height:13px; border-radius:999px; background:rgba(241,245,249,0.26);"></span>
-              <span style="width:13px; height:13px; border-radius:999px; background:rgba(241,245,249,0.14);"></span>
+              <span style="width:13px; height:13px; border-radius:50%; background:${accent.hex};"></span>
+              <span style="width:13px; height:13px; border-radius:50%; background:rgba(241,245,249,0.26);"></span>
+              <span style="width:13px; height:13px; border-radius:50%; background:rgba(241,245,249,0.14);"></span>
             </div>
             <div style="font-family:'SF Mono',Menlo,monospace; font-size:22px; color:#94A3B8;">
               ${escapeHtml(beat.windowTitle || 'zsh — ~/workspace')}
@@ -301,10 +301,9 @@
             </div>
 
             ${beat.statusLeft ? `
-              <div data-role="tc-status" style="margin-top:auto; padding-top:16px; border-top:1px solid rgba(255,255,255,0.08);
-                   display:flex; align-items:center; justify-content:space-between; font-size:23px; opacity:0;">
+              <div data-role="tc-status" style="margin-top:auto; padding-top:16px; display:flex; align-items:center; justify-content:space-between; font-size:23px; opacity:0;">
                 <span style="color:#E2E8F0; font-weight:600;">${escapeHtml(beat.statusLeft)}</span>
-                <span style="padding:6px 16px; border-radius:999px; background:${accent.hex}; color:#FFFFFF; font-weight:700;">${escapeHtml(beat.statusRight || 'DONE')}</span>
+                <span style="padding:6px 16px; border-radius:8px; background:${accent.hex}; color:#FFFFFF; font-weight:700;">${escapeHtml(beat.statusRight || 'DONE')}</span>
               </div>` : ''}
           </div>
         </div>`;
@@ -411,16 +410,16 @@
 
       const editorHtml = `
         <div data-role="cd-win" style="background:${edBg}; color:#F1F5F9; border-radius:32px; overflow:hidden;
-             box-shadow:0 30px 70px rgba(15, 23, 42, 0.22); border:1px solid rgba(255,255,255,0.09); width:100%;">
+             box-shadow:0 30px 70px rgba(15, 23, 42, 0.22); width:100%;">
           <div style="display:flex; align-items:center; justify-content:space-between; padding:18px 28px;
-                      background:rgba(255,255,255,0.04); border-bottom:1px solid rgba(255,255,255,0.08);">
+                      background:rgba(255,255,255,0.04); ">
             <div style="display:flex; align-items:center; gap:12px;">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
                 <path d="M8 7L3 12L8 17M16 7L21 12L16 17M13.5 5L10.5 19" stroke="${accent.hex}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
               <span style="font-family:'SF Mono',Menlo,monospace; font-size:23px; font-weight:600; color:#E2E8F0;">${escapeHtml(beat.filename || 'check_stage.js')}</span>
             </div>
-            <div data-role="cd-badge" style="padding:6px 18px; border-radius:999px; background:${accent.soft}; border:1px solid ${accent.glow};
+            <div data-role="cd-badge" style="padding:6px 18px; border-radius:8px; background:${accent.soft};
                  color:#FFFFFF; font-size:22px; font-weight:700;">
               ${escapeHtml(beat.statusBadge || '定位关键行')}
             </div>
@@ -569,8 +568,7 @@
       const shieldHtml = shield ? `
         <div data-role="ns-shield" style="margin-top:${isPortrait ? 22 : 0}px; border-radius:28px; padding:${isPortrait ? '24px 28px' : '32px 30px'};
              background:${isDark ? 'rgba(31, 39, 51, 0.82)' : 'rgba(255, 255, 255, 0.84)'};
-             backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px);
-             border:1.5px solid ${accent.glow}; box-shadow:0 20px 44px ${skin.accentSoft};
+             backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); box-shadow:0 20px 44px ${skin.accentSoft};
              display:flex; ${isPortrait ? 'align-items:center; justify-content:space-between;' : 'flex-direction:column; align-items:flex-start; justify-content:center;'} gap:18px;">
           <div style="display:flex; align-items:center; gap:18px;">
             <div style="width:68px; height:68px; border-radius:20px; background:${skin.accentSoft}; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
@@ -588,12 +586,12 @@
               ${shield.desc ? `<div style="font-size:22px; color:${skin.inkSub}; margin-top:4px; line-height:1.4;">${escapeHtml(shield.desc)}</div>` : ''}
             </div>
           </div>
-          ${shield.badge ? `<div style="padding:8px 18px; border-radius:999px; background:${accent.hex}; color:#FFFFFF; font-size:22px; font-weight:700; white-space:nowrap;">${escapeHtml(shield.badge)}</div>` : ''}
+          ${shield.badge ? `<div style="padding:8px 18px; border-radius:8px; background:${accent.hex}; color:#FFFFFF; font-size:22px; font-weight:700; white-space:nowrap;">${escapeHtml(shield.badge)}</div>` : ''}
         </div>` : '';
 
       const notebookHtml = `
         <div data-role="ns-book" style="${resolveCardCss(ctx, `border-radius:36px; padding:0; overflow:hidden; position:relative;`)};
-             background-image:repeating-linear-gradient(180deg, transparent 0px, transparent 62px, ${ruleLine} 62px, ${ruleLine} 64px);">
+             ">
           <div style="position:relative; padding:12px 24px 0; display:flex; align-items:center; justify-content:space-between;">
             <svg width="100%" height="38" viewBox="0 0 ${isPortrait ? 860 : 780} 38" preserveAspectRatio="xMidYMid meet">
               ${ringsSvg}
@@ -607,7 +605,7 @@
             <div style="display:flex; flex-direction:column; gap:${isPortrait ? 18 : 16}px;">
               ${items.map((it, i) => `
                 <div data-role="ns-item-${i}" style="display:flex; align-items:flex-start; gap:18px; padding:16px 20px; border-radius:20px; background:${skin.surfaceSoft};">
-                  <div style="width:40px; height:40px; border-radius:12px; background:${skin.surface}; border:2.5px solid ${accent.hex};
+                  <div style="width:40px; height:40px; border-radius:12px; background:${skin.surface};
                               display:flex; align-items:center; justify-content:center; flex-shrink:0; margin-top:2px;">
                     <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
                       <path data-role="ns-chk-${i}" d="M6 13.5L11 18.5L20 8.5" stroke="${accent.hex}" stroke-width="3.2"
@@ -716,11 +714,11 @@
              box-shadow:0 34px 76px rgba(15, 23, 42, 0.22);">
           <div style="border-radius:34px; background:${screenBg}; padding:${isPortrait ? '24px 30px 28px' : '22px 28px 26px'};
                       display:flex; flex-direction:column; gap:${isPortrait ? 20 : 16}px; position:relative; overflow:hidden;">
-            <div style="width:128px; height:24px; border-radius:999px; background:${bezelBg}; margin:0 auto;"></div>
+            <div style="width:128px; height:24px; border-radius:8px; background:${bezelBg}; margin:0 auto;"></div>
 
             <div style="display:flex; align-items:baseline; justify-content:space-between; padding:4px 6px;">
               <div style="display:flex; align-items:center; gap:12px;">
-                <span style="width:12px; height:12px; border-radius:999px; background:${accent.hex};"></span>
+                <span style="width:12px; height:12px; border-radius:50%; background:${accent.hex};"></span>
                 <span style="font-size:23px; font-weight:600; color:${skin.inkSub};">${escapeHtml(beat.dateLabel || '设置自动生效')}</span>
               </div>
               <div data-role="ps-clock" style="font-family:'SF Mono',Menlo,monospace; font-size:${isPortrait ? 52 : 46}px; font-weight:800;
@@ -736,17 +734,16 @@
                     <div style="font-size:${isPortrait ? 27 : 25}px; font-weight:700; color:${skin.ink};">${escapeHtml(sw.label || '')}</div>
                     ${sw.desc ? `<div style="font-size:22px; color:${skin.inkSub}; margin-top:4px;">${escapeHtml(sw.desc)}</div>` : ''}
                   </div>
-                  <div data-role="ps-track-${i}" style="width:88px; height:48px; border-radius:999px; padding:5px;
+                  <div data-role="ps-track-${i}" style="width:88px; height:48px; border-radius:24px; padding:5px;
                        background:${sw.defaultOn ? accent.hex : skin.surfaceSoft}; flex-shrink:0; display:flex; align-items:center;">
-                    <div data-role="ps-knob-${i}" style="width:38px; height:38px; border-radius:999px; background:#FFFFFF;
+                    <div data-role="ps-knob-${i}" style="width:38px; height:38px; border-radius:50%; background:#FFFFFF;
                          box-shadow:0 4px 12px rgba(0,0,0,0.18);"></div>
                   </div>
                 </div>`).join('')}
             </div>
 
             <div data-role="ps-notif" style="border-radius:26px; padding:20px 24px;
-                 background:${isDark ? 'rgba(31,39,51,0.92)' : 'rgba(255,255,255,0.94)'};
-                 border:1.5px solid ${accent.glow}; box-shadow:0 18px 40px ${skin.accentSoft};
+                 background:${isDark ? 'rgba(31,39,51,0.92)' : 'rgba(255,255,255,0.94)'}; box-shadow:0 18px 40px ${skin.accentSoft};
                  display:flex; align-items:center; gap:18px; opacity:0;">
               <div style="width:52px; height:52px; border-radius:16px; background:${accent.hex}; color:#FFFFFF;
                           display:flex; align-items:center; justify-content:center; flex-shrink:0;">
@@ -887,9 +884,9 @@
 
           <div style="display:flex; flex-direction:column; gap:14px; ${isPortrait ? 'flex:1; align-items:flex-start;' : 'width:100%; align-items:center;'}">
             <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
-              <span data-role="ct-from-tag" style="padding:8px 18px; border-radius:999px; background:${skin.surfaceSoft}; color:${skin.inkSub}; font-size:22px; font-weight:600;">${escapeHtml(ctrl.fromTag || '调整前')}</span>
+              <span data-role="ct-from-tag" style="padding:8px 18px; border-radius:8px; background:${skin.surfaceSoft}; color:${skin.inkSub}; font-size:22px; font-weight:600;">${escapeHtml(ctrl.fromTag || '调整前')}</span>
               <span style="font-size:24px; font-weight:700; color:${accent.hex};">→</span>
-              <span data-role="ct-to-tag" style="padding:8px 18px; border-radius:999px; background:${accent.hex}; color:#FFFFFF; font-size:22px; font-weight:700;">${escapeHtml(ctrl.toTag || '调优后')}</span>
+              <span data-role="ct-to-tag" style="padding:8px 18px; border-radius:8px; background:${accent.hex}; color:#FFFFFF; font-size:22px; font-weight:700;">${escapeHtml(ctrl.toTag || '调优后')}</span>
             </div>
             ${ctrl.desc ? `<div style="font-size:23px; color:${skin.inkSub}; line-height:1.45; text-align:${isPortrait ? 'left' : 'center'};">${escapeHtml(ctrl.desc)}</div>` : ''}
           </div>
@@ -902,7 +899,7 @@
               ${renderBarPill(accent.hex, 30)}
               <span style="font-size:26px; font-weight:700; color:${skin.ink};">${escapeHtml(curve.yLabel || '趋势变化曲线')}</span>
             </div>
-            ${curve.peakLabel ? `<div data-role="ct-peak" style="padding:8px 20px; border-radius:999px; background:${skin.accentSoft}; color:${accent.hex}; font-family:${tf}; font-size:26px; opacity:0;">${escapeHtml(curve.peakLabel)}</div>` : ''}
+            ${curve.peakLabel ? `<div data-role="ct-peak" style="padding:8px 20px; border-radius:8px; background:${skin.accentSoft}; color:${accent.hex}; font-family:${tf}; font-size:26px; opacity:0;">${escapeHtml(curve.peakLabel)}</div>` : ''}
           </div>
 
           <div style="position:relative; width:100%;">

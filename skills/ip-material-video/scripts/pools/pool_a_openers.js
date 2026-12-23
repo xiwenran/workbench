@@ -50,13 +50,13 @@
           </div>
           ${rows.length ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-bottom:22px;">
             ${rows.map(r => `
-              <div style="border-radius:18px; padding:16px 20px; background:rgba(255,255,255,0.06); border:1px solid ${accent.glow};
+              <div style="border-radius:18px; padding:16px 20px; background:rgba(255,255,255,0.06);
                           display:flex; justify-content:space-between; font-size:${isPortrait ? 24 : 21}px; color:#E2E8F0;">
                 <span>${escapeHtml(r.label || '')}</span>
                 <span style="color:${accent.hex}; font-weight:600;">${escapeHtml(r.value || '')}</span>
               </div>`).join('')}
           </div>` : ''}
-          ${prop.alert ? `<div style="border-radius:18px; padding:18px 22px; background:${accent.soft}; border:1px solid ${accent.glow};
+          ${prop.alert ? `<div style="border-radius:18px; padding:18px 22px; background:${accent.soft};
                 display:flex; justify-content:space-between; align-items:center; font-size:${isPortrait ? 24 : 21}px; color:#F1F5F9;">
             <span>${escapeHtml(prop.alert)}</span>
             ${prop.button ? `<span style="background:${accent.hex}; color:#FFFFFF; padding:7px 18px; border-radius:10px; font-weight:600; font-size:20px;">${escapeHtml(prop.button)}</span>` : ''}
@@ -138,7 +138,7 @@
                     margin-left:-${lensSize / 2}px; margin-top:-${lensSize / 2}px; border-radius:50%; z-index:6;
                     background-image:url('${escapeHtml(beat.image)}'); background-repeat:no-repeat;
                     background-size:${Math.round(lensZoom * 100)}% auto; background-position:${lensX}% ${lensY}%;
-                    border:4.5px solid #FFFFFF; box-shadow:0 22px 48px rgba(0,0,0,0.42), 0 0 0 3px ${accent.hex}, inset 0 2px 14px rgba(255,255,255,0.65);
+                    box-shadow:0 22px 48px rgba(0,0,0,0.42), 0 0 0 3px ${accent.hex}, inset 0 2px 14px rgba(255,255,255,0.65);
                     opacity:0; pointer-events:none;"></div>` : '';
 
       const stageBox = `
@@ -403,7 +403,7 @@
                   <div style="margin-top:10px; font-size:26px; color:${skin.inkSub};">${escapeHtml(m.label || '')}</div>
                 </div>`).join('')}
             </div>
-            ${beat.image ? `<div style="border-radius:26px; overflow:hidden; border:1px solid ${skin.accentSoft};">
+            ${beat.image ? `<div style="border-radius:26px; overflow:hidden;">
               <img src="${escapeHtml(beat.image)}" style="width:100%; height:${isPortrait ? 430 : 380}px; object-fit:cover; display:block;" alt="" />
             </div>` : ''}
           </div>
@@ -529,7 +529,7 @@
       const barsHtml = Array.from({ length: barCount }, (_, i) => {
         const phase = (i / barCount) * Math.PI;
         const baseH = Math.round(28 + Math.sin(phase) * 145 + ((i * 19) % 34));
-        return `<div data-role="sw-bar-${i}" data-base="${baseH}" style="flex:1; height:${baseH}px; border-radius:999px;
+        return `<div data-role="sw-bar-${i}" data-base="${baseH}" style="flex:1; height:${baseH}px; border-radius:8px;
                      background:${skin.videoGradient || accent.hex}; opacity:0.88; transform-origin:center center;"></div>`;
       }).join('');
       const metrics = Array.isArray(beat.metrics) ? beat.metrics.slice(0, 2) : [];
@@ -543,7 +543,7 @@
           <div data-role="sw-field" style="width:100%; height:${isPortrait ? 240 : 210}px; display:flex; align-items:center; gap:${isPortrait ? 12 : 14}px; padding:12px 4px;">
             ${barsHtml}
           </div>
-          ${metrics.length ? `<div data-role="sw-metrics" style="width:100%; display:grid; grid-template-columns:repeat(${metrics.length}, 1fr); gap:24px; padding-top:8px; border-top:1px solid ${darkStage ? 'rgba(255,255,255,0.14)' : skin.surfaceSoft};">
+          ${metrics.length ? `<div data-role="sw-metrics" style="width:100%; display:grid; grid-template-columns:repeat(${metrics.length}, 1fr); gap:24px; padding-top:8px; {darkStage ? 'rgba(255,255,255,0.14)' : skin.surfaceSoft};">
             ${metrics.map((m, i) => `
               <div data-role="sw-mitem-${i}">
                 <div data-role="sw-mval-${i}" data-raw="${escapeHtml(m.value || '')}" style="font-family:${tf}; font-size:${isPortrait ? 72 : 68}px; font-weight:700; line-height:1.05;">

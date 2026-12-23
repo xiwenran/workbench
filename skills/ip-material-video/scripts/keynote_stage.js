@@ -474,8 +474,8 @@
         ? '0 2px 6px rgba(0, 0, 0, 0.34), 0 18px 42px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.09)'
         : '0 2px 5px rgba(15, 23, 42, 0.045), 0 14px 32px rgba(15, 23, 42, 0.085), 0 1px 0 rgba(255, 255, 255, 0.85) inset';
       const paperBorder = isDark
-        ? '1px solid rgba(255, 255, 255, 0.12)'
-        : '1px solid rgba(15, 23, 42, 0.075)';
+        ? 'none'
+        : 'none';
       return `background:${skinObj.surface}; box-shadow:${paperShadow}; border:${paperBorder}; ${extra || ''}`;
     }
     const border = skinObj && skinObj.cardBorder && skinObj.cardBorder !== 'none' ? `border:${skinObj.cardBorder};` : '';
@@ -552,13 +552,13 @@
         .ks-title-line { line-height: 1.24; }
         .ks-grad-text { display: inline-block; background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
         ${(global && global.IPMotionChoreography && global.IPMotionChoreography.CSS_RULES) || ''}
-        .ks-bar-pill { display: inline-block; width: 6px; border-radius: 999px; flex-shrink: 0; }
+        .ks-bar-pill { display: inline-block; width: 6px; border-radius:8px; flex-shrink: 0; }
         .ks-pool-root { width: 100%; position: relative; }
         .ks-bento-card { border-radius: 34px; position: relative; overflow: hidden; }
         .ks-anno-layer { position: absolute; inset: 0; pointer-events: none; z-index: 24; overflow: hidden; }
         .ks-mascot-bubble {
           position: absolute; pointer-events: none; z-index: 52;
-          padding: 9px 20px; border-radius: 999px;
+          padding: 9px 20px; border-radius:8px;
           font-family: "DouyinSans", "PingFang SC", sans-serif;
           font-size: ${isPortrait ? 22 : 24}px; font-weight: 700; white-space: nowrap;
           box-shadow: 0 10px 24px rgba(0, 0, 0, 0.16);
@@ -567,8 +567,8 @@
         .ks-hero-line { font-size: ${isPortrait ? 80 : 82}px; font-weight: 700; line-height: 1.2; letter-spacing: -0.025em; text-align: center; max-width: ${isPortrait ? 944 : 1480}px; }
         .ks-subline { font-size: ${isPortrait ? 30 : 32}px; font-weight: 500; line-height: 1.48; text-align: center; margin-top: 26px; max-width: ${isPortrait ? 840 : 1260}px; }
         .ks-inline-row { display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 20px; margin: 18px 0; }
-        .ks-toggle { position: relative; display: inline-flex; align-items: center; width: 132px; height: 70px; border-radius: 999px; padding: 7px; vertical-align: middle; }
-        .ks-toggle-knob { width: 56px; height: 56px; border-radius: 999px; background: #FFFFFF; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22); }
+        .ks-toggle { position: relative; display: inline-flex; align-items: center; width: 132px; height: 70px; border-radius:35px; padding: 7px; vertical-align: middle; }
+        .ks-toggle-knob { width: 56px; height: 56px; border-radius:50%; background: #FFFFFF; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22); }
         /* 无实线外框面板（3:4 竖屏纵向舒展，杜绝上下大白边） */
         .ks-panel { width: ${isPortrait ? 920 : 1140}px; ${isPortrait ? 'min-height: 660px; display: flex; flex-direction: column; justify-content: space-between;' : ''} border-radius: 34px; padding: ${isPortrait ? '56px 48px' : '42px 54px'}; position: relative; overflow: hidden; }
         .ks-ui-title { font-size: ${isPortrait ? 48 : 48}px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 18px; }
@@ -576,7 +576,7 @@
         .ks-action-bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 22px 26px; border-radius: 22px; }
         .ks-cmd { font-family: "SF Mono", Menlo, monospace; font-size: 25px; }
         .ks-btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; min-width: 210px; height: 72px; padding: 0 32px; border-radius: 18px; font-size: 26px; font-weight: 600; }
-        .ks-btn-fill { position: absolute; left: 50%; top: 50%; width: 320px; height: 320px; border-radius: 999px; transform: translate(-50%, -50%) scale(0); pointer-events: none; }
+        .ks-btn-fill { position: absolute; left: 50%; top: 50%; width: 320px; height: 320px; border-radius:50%; transform: translate(-50%, -50%) scale(0); pointer-events: none; }
         .ks-btn-label { position: relative; z-index: 2; }
         .ks-result-strip { margin-top: 28px; padding: 24px 28px; border-radius: 18px; display: flex; align-items: center; justify-content: space-between; font-size: 26px; font-weight: 600; }
         .ks-cursor { position: absolute; width: 36px; height: 36px; pointer-events: none; z-index: 20; }
@@ -586,8 +586,8 @@
         .ks-metric-v { font-family: "SF Mono", Menlo, monospace; font-size: ${isPortrait ? 128 : 116}px; font-weight: 800; line-height: 1.02; letter-spacing: -0.04em; }
         .ks-metric-k { font-size: ${isPortrait ? 34 : 30}px; font-weight: 600; margin-top: 20px; }
         .ks-metric-note { font-size: ${isPortrait ? 26 : 24}px; margin-top: 12px; }
-        .ks-metric-bar { margin-top: 30px; height: 10px; border-radius: 999px; overflow: hidden; }
-        .ks-metric-bar-fill { height: 100%; border-radius: 999px; }
+        .ks-metric-bar { margin-top: 30px; height: 10px; border-radius:8px; overflow: hidden; }
+        .ks-metric-bar-fill { height: 100%; border-radius:8px; }
         /* 单图高清推镜 */
         .ks-media-stage { width: ${isPortrait ? 920 : 1280}px; display: flex; flex-direction: column; align-items: center; gap: ${isPortrait ? 38 : 34}px; }
         .ks-media-frame { width: 100%; height: ${isPortrait ? 780 : 580}px; border-radius: 34px; overflow: hidden; position: relative; }
@@ -603,19 +603,19 @@
         /* 无框高反差双栏/上下对比（3:4 纵向舒展，不挤在中间） */
         .ks-compare { width: ${isPortrait ? 920 : 1420}px; display: grid; grid-template-columns: ${isPortrait ? '1fr' : '1fr 1fr'}; gap: ${isPortrait ? 36 : 26}px; }
         .ks-compare-col { border-radius: 34px; padding: ${isPortrait ? '56px 48px' : '52px 48px'}; ${isPortrait ? 'min-height: 318px; display: flex; flex-direction: column; justify-content: center;' : ''} position: relative; overflow: hidden; }
-        .ks-shimmer { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(112deg, transparent 26%, rgba(255,255,255,0.42) 48%, transparent 70%); transform: translateX(-130%); }
-        .ks-shimmer-dark { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(112deg, transparent 28%, rgba(255,255,255,0.12) 48%, transparent 68%); transform: translateX(-130%); }
+        .ks-shimmer { position: absolute; inset: 0; pointer-events: none; background:transparent; transform: translateX(-130%); }
+        .ks-shimmer-dark { position: absolute; inset: 0; pointer-events: none; background:transparent; transform: translateX(-130%); }
         .ks-compare-head { font-size: ${isPortrait ? 52 : 52}px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.18; }
         .ks-compare-body { font-size: ${isPortrait ? 30 : 26}px; line-height: 1.56; margin-top: 22px; }
-        .ks-compare-tag { display: inline-block; margin-top: 24px; padding: 10px 22px; border-radius: 999px; font-size: 22px; font-weight: 600; }
+        .ks-compare-tag { display: inline-block; margin-top: 24px; padding: 10px 22px; border-radius:8px; font-size: 22px; font-weight: 600; }
         .ks-footer-bar { width: ${isPortrait ? 920 : 1240}px; margin-top: 32px; padding: 26px 34px; border-radius: 24px; text-align: center; font-size: 30px; font-weight: 700; }
         /* 满幅高清实景大图 */
         .ks-fullbleed-bg { position: absolute; inset: -40px; overflow: hidden; }
         .ks-fullbleed-img { width: 100%; height: 100%; object-fit: cover; display: block; }
-        .ks-fullbleed-scrim { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(5,6,9,0.28) 0%, rgba(5,6,9,0.62) 52%, rgba(5,6,9,0.88) 100%); }
+        .ks-fullbleed-scrim { position: absolute; inset: 0; background:rgba(10,11,14,0.52); }
         .ks-fullbleed-content { position: relative; z-index: 5; text-align: center; max-width: ${isPortrait ? 880 : 1320}px; }
         .ks-tag-line { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 18px; margin-top: 34px; }
-        .ks-tag-chip { padding: 12px 26px; border-radius: 999px; font-size: 24px; font-weight: 600; }
+        .ks-tag-chip { padding: 12px 26px; border-radius:8px; font-size: 24px; font-weight: 600; }
         /* 三步接力（3:4 竖屏拉高舒展） */
         .ks-steps { width: ${isPortrait ? 920 : 1240}px; display: flex; flex-direction: column; gap: ${isPortrait ? 30 : 22}px; }
         .ks-step { display: flex; align-items: center; gap: 28px; padding: ${isPortrait ? '40px 38px' : '30px 34px'}; ${isPortrait ? 'min-height: 196px;' : ''} border-radius: 28px; }
@@ -624,7 +624,7 @@
         .ks-step-desc { font-size: ${isPortrait ? 26 : 24}px; line-height: 1.45; }
         /* 短字幕（classic 默认；可选 soft 轻灰半透明模式） */
         .ks-sub-wrap { position: absolute; left: 0; right: 0; bottom: ${spec.subtitleBottom}px; display: none; justify-content: center; pointer-events: none; z-index: 50; }
-        .ks-sub-pill { max-width: ${spec.width - spec.safeX * 2}px; padding: 14px 36px; border-radius: 999px; font-size: ${spec.subtitleFontSize}px; font-weight: 600; line-height: 1.25; white-space: nowrap; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24); }
+        .ks-sub-pill { max-width: ${spec.width - spec.safeX * 2}px; padding: 14px 36px; border-radius:8px; font-size: ${spec.subtitleFontSize}px; font-weight: 600; line-height: 1.25; white-space: nowrap; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24); }
         .ks-sub-pill.ks-sub-soft { padding: 12px 32px; font-weight: 500; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
         /* 可选纸艺柔影开关（仅显式 cardElevation: "paper" 时生效，绝不改动默认样式） */
         .ks-beat.ks-elev-paper .ks-panel,
@@ -636,8 +636,7 @@
         .ks-beat.ks-elev-paper .ks-ba-card,
         .ks-beat.ks-elev-paper .ks-bento-card {
           box-shadow: 0 2px 5px rgba(15, 23, 42, 0.045), 0 14px 32px rgba(15, 23, 42, 0.085), inset 0 1px 0 rgba(255, 255, 255, 0.85) !important;
-          border: 1px solid rgba(15, 23, 42, 0.075) !important;
-        }
+          }
         .ks-beat.ks-elev-paper.ks-mode-dark .ks-panel,
         .ks-beat.ks-elev-paper.ks-mode-dark .ks-metric-card,
         .ks-beat.ks-elev-paper.ks-mode-dark .ks-compare-col,
@@ -647,8 +646,7 @@
         .ks-beat.ks-elev-paper.ks-mode-dark .ks-ba-card,
         .ks-beat.ks-elev-paper.ks-mode-dark .ks-bento-card {
           box-shadow: 0 2px 6px rgba(0, 0, 0, 0.34), 0 18px 42px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.09) !important;
-          border: 1px solid rgba(255, 255, 255, 0.12) !important;
-        }
+          }
         /* 3:4 竖屏带小人拍自动底部让位，确保主内容（含五池新积木）与右下角小人零碰撞 */
         .ks-beat.has-avatar-portrait { padding-top: ${Math.max(52, spec.safeTop - 16)}px; padding-bottom: ${Math.max(padBottom, 344)}px; }
         .ks-beat.ks-full-stage, .ks-beat.ks-full-stage.has-avatar-portrait { padding: 0 !important; }
@@ -668,7 +666,7 @@
         .ks-crop-canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
         .ks-crop-img { width: 100%; height: 100%; display: block; }
         .ks-crop-focus { position: absolute; border-radius: 18px; pointer-events: none; box-shadow: 0 0 0 9999px rgba(7, 8, 11, 0.42); opacity: 0; }
-        .ks-crop-badge { position: absolute; bottom: 100%; left: 0; padding: 7px 16px; border-radius: 999px; font-size: 21px; font-weight: 700; color: #FFFFFF; white-space: nowrap; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22); }
+        .ks-crop-badge { position: absolute; bottom: 100%; left: 0; padding: 7px 16px; border-radius:8px; font-size: 21px; font-weight: 700; color: #FFFFFF; white-space: nowrap; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22); }
         .ks-crop-caption { text-align: left; padding: 0 8px; }
         .ks-crop-title { font-size: ${isPortrait ? 52 : 54}px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
         .ks-crop-sub { font-size: ${isPortrait ? 27 : 25}px; font-weight: 500; margin-top: 12px; line-height: 1.46; }
@@ -681,7 +679,7 @@
         .ks-left-lead { font-size: ${isPortrait ? 28 : 26}px; line-height: 1.5; margin-top: 18px; max-width: 96%; }
         .ks-left-points { width: 100%; margin-top: ${isPortrait ? 34 : 28}px; display: flex; flex-direction: column; gap: 18px; }
         .ks-left-point { display: flex; align-items: flex-start; gap: 20px; padding: ${isPortrait ? '26px 30px' : '22px 28px'}; border-radius: 24px; }
-        .ks-left-bar { width: 8px; align-self: stretch; border-radius: 999px; flex-shrink: 0; }
+        .ks-left-bar { width: 8px; align-self: stretch; border-radius:8px; flex-shrink: 0; }
         .ks-left-pt-label { font-size: ${isPortrait ? 32 : 28}px; font-weight: 700; margin-bottom: 6px; }
         .ks-left-pt-text { font-size: ${isPortrait ? 25 : 23}px; line-height: 1.46; }
         /* 新拍型 3：spotlight-list（同屏 3-5 条逐项点亮聚焦，讲哪条亮哪条） */
@@ -902,7 +900,7 @@
         const hasAnyBox = Boolean(fr || (Array.isArray(beat.focusSteps) && beat.focusSteps.some(s => s && s.focusRect)));
         const initLabel = (initStep && initStep.calloutLabel != null ? initStep.calloutLabel : beat.calloutLabel) || '';
         const boxHtml = hasAnyBox
-          ? `<div class="ks-crop-focus" data-role="crop-focus" style="left:${((fr ? fr.x : 0.1) * 100).toFixed(2)}%; top:${((fr ? fr.y : 0.1) * 100).toFixed(2)}%; width:${((fr ? fr.w : 0.8) * 100).toFixed(2)}%; height:${((fr ? fr.h : 0.8) * 100).toFixed(2)}%; border:4px solid ${ac.hex};"><div class="ks-crop-badge" data-role="crop-badge" style="background:${ac.hex};${initLabel ? '' : ' display:none;'}">${escapeHtml(initLabel)}</div></div>`
+          ? `<div class="ks-crop-focus" data-role="crop-focus" style="left:${((fr ? fr.x : 0.1) * 100).toFixed(2)}%; top:${((fr ? fr.y : 0.1) * 100).toFixed(2)}%; width:${((fr ? fr.w : 0.8) * 100).toFixed(2)}%; height:${((fr ? fr.h : 0.8) * 100).toFixed(2)}%;"><div class="ks-crop-badge" data-role="crop-badge" style="background:${ac.hex};${initLabel ? '' : ' display:none;'}">${escapeHtml(initLabel)}</div></div>`
           : '';
         const isBleed = Boolean(beat.bleed);
         const dockMode = beat.titleDock || (isBleed ? 'overlay-bottom' : 'bottom');
@@ -919,7 +917,7 @@
                   <img class="ks-crop-img" data-role="crop-img" src="${escapeHtml(beat.image || '')}" alt="" />
                   ${boxHtml}
                 </div>
-                <div style="position:absolute; inset:0; pointer-events:none; background:linear-gradient(180deg, rgba(11,13,18,0.12) 0%, rgba(11,13,18,0) 42%, rgba(11,13,18,0.88) 80%, rgba(11,13,18,0.98) 100%);"></div>
+                <div style="position:absolute; inset:0; pointer-events:none; background:rgba(10,11,14,0.36);"></div>
               </div>
               ${hasCap ? `<div class="ks-crop-caption" data-role="lag" data-bleed-caption="1" style="position:absolute; left:${spec.safeX}px; right:${spec.safeX}px; bottom:${padBottom + 26}px; text-align:left; max-width:none;">
                 <div class="ks-crop-title" style="color:#FFFFFF; font-family:${getSkinTitleFont(th)}; font-size:${isPortrait ? 72 : 68}px; text-shadow:0 4px 22px rgba(0,0,0,0.75);">${renderTitleLines(beat.titleLines || beat.title || '', beat.highlight, Object.assign({}, th, { mode: 'dark' }), ac)}</div>
@@ -2061,7 +2059,7 @@
         const isDarkSkin = currNode.theme.mode === 'dark';
         subPill.style.background = isDarkSkin ? 'rgba(24, 31, 42, 0.72)' : 'rgba(255, 255, 255, 0.78)';
         subPill.style.color = currNode.theme.ink;
-        subPill.style.border = isDarkSkin ? '1px solid rgba(255, 255, 255, 0.14)' : '1px solid rgba(15, 23, 42, 0.10)';
+        subPill.style.border = 'none';
         subPill.style.boxShadow = isDarkSkin ? '0 8px 24px rgba(0, 0, 0, 0.28)' : '0 8px 24px rgba(15, 23, 42, 0.08)';
         subPill.style.fontWeight = '';
         subPill.style.textShadow = 'none';

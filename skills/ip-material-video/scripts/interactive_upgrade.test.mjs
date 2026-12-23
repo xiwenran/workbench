@@ -45,7 +45,7 @@ test('cardElevation 默认零改动 warm-cream，仅 paper 开启纸艺柔影；
   const defCss = stage.getCardStyle(warm, {}, {}, 'border-radius:32px;');
   assert.equal(defCss, `background:${warm.surface}; box-shadow:${warm.shadow};  border-radius:32px;`);
   const paperCss = stage.getCardStyle(warm, { cardElevation: 'paper' }, {}, 'border-radius:32px;');
-  assert.ok(paperCss.includes('inset') && paperCss.includes('border:1px solid'));
+  assert.ok(paperCss.includes('inset') && !paperCss.includes('solid'));
 
   const spec = stage.ASPECT_SPECS['3:4'];
   const defPair = stage.computeTransitionPair('morph-carry', 0.2, 0.5, spec, {});
@@ -1021,8 +1021,9 @@ sys.path.insert(0, ${JSON.stringify(SCRIPTS_DIR)})
 import lint_flow as lf
 import build_video as bv
 
-assert lf.resolve_beat_family({"kind": "custom", "fullStage": True}, "dark") == "F5_FULLBLEED_IMPACT"
-assert lf.resolve_beat_family({"kind": "video-clip", "cinemaStage": True}, "dark") == "F5_FULLBLEED_IMPACT"
+assert lf.resolve_beat_family({"kind": "custom", "fullStage": True}, "dark") == "F_CUSTOM"
+assert lf.resolve_beat_family({"kind": "video-clip", "cinemaStage": True}, "dark") == "F4_MEDIA_STAGE"
+assert lf.resolve_beat_family({"kind": "video-clip", "bleed": True}, "dark") == "F5_FULLBLEED_IMPACT"
 assert lf.resolve_title_dock({"kind": "video-clip", "cinemaStage": True}) == "overlay-bottom"
 
 stills_py = str(Path(${JSON.stringify(SCRIPTS_DIR)}) / "stills_sheet.py")

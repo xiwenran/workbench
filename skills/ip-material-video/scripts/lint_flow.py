@@ -283,7 +283,7 @@ def parse_brief_frontmatter(brief_path: Path | None) -> dict[str, str]:
 
 def resolve_beat_family(beat: dict, base_skin_mode: str) -> str:
     kind = str(beat.get("kind") or "seal")
-    if beat.get("bleed") or beat.get("cinemaStage") or beat.get("fullStage"):
+    if beat.get("bleed"):
         return "F5_FULLBLEED_IMPACT"
     b_theme = str(beat.get("theme") or "").strip()
     if (b_theme == "dark" and base_skin_mode == "light") or (b_theme == "light" and base_skin_mode == "dark"):

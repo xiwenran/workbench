@@ -25,7 +25,7 @@
       const padW = isPortrait ? 944 : 1560;
       inner.innerHTML = `
         <div class="ks-pool-root" style="width:${padW}px; display:flex; flex-direction:column; gap:26px; position:relative;">
-          ${beat.stamp ? `<div style="position:absolute; right:0; top:6px; background:${skin.ground}; color:${accent.hex}; border:3.5px solid ${accent.hex}; border-radius:16px; padding:8px 22px; font-family:${tf}; font-size:28px; transform:rotate(6deg);">${escapeHtml(beat.stamp)}</div>` : ''}
+          ${beat.stamp ? `<div style="position:absolute; right:0; top:6px; background:${skin.ground}; color:${accent.hex}; border-radius:16px; padding:8px 22px; font-family:${tf}; font-size:28px; transform:rotate(6deg);">${escapeHtml(beat.stamp)}</div>` : ''}
           <div style="font-family:${tf}; font-size:${isPortrait ? 76 : 68}px; font-weight:700; color:${skin.ink}; text-align:left;">
             ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
           </div>
@@ -179,13 +179,13 @@
           <div style="font-family:${tf}; font-size:${isPortrait ? 74 : 66}px; color:${skin.ink}; text-align:left;">
             ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
           </div>
-          <div style="${cardStyle(skin, 'border-radius:40px; padding:34px 40px; display:flex; flex-direction:column; gap:24px;', ctx)}">
+          <div style="display:flex; flex-direction:column; gap:30px; padding-top:8px;">
             ${rows.map((r, i) => `
-              <div data-role="cs-${i}" style="display:flex; align-items:flex-start; gap:18px; ${i > 0 ? `border-top:1px solid ${skin.surfaceSoft}; padding-top:24px;` : ''}">
-                ${renderBarPill(accent.hex, 34)}
+              <div data-role="cs-${i}" style="display:flex; align-items:flex-start; gap:20px; ${i > 0 ? 'padding-top:18px;' : ''}">
+                ${renderBarPill(accent.hex, 36)}
                 <div style="flex:1;">
-                  <div style="font-size:30px; font-weight:700; color:${skin.ink};">${escapeHtml(r.key || '')}</div>
-                  <div style="margin-top:6px; font-size:25px; color:${skin.inkSub}; line-height:1.6;">${escapeHtml(r.val || '')}</div>
+                  <div style="font-size:34px; font-weight:700; color:${skin.ink};">${escapeHtml(r.key || '')}</div>
+                  <div style="margin-top:6px; font-size:26px; color:${skin.inkSub}; line-height:1.5;">${escapeHtml(r.val || '')}</div>
                 </div>
               </div>`).join('')}
           </div>

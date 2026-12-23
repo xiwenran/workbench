@@ -25,7 +25,7 @@
       const ep = escapeHtml(p);
       if (ep && html.includes(ep)) {
         html = html.split(ep).join(
-          `<span style="background:linear-gradient(transparent 54%, ${accent.soft} 54%); padding:0 5px; font-weight:600; color:${skin.ink};">${ep}</span>`
+          `<span style="background:${accent.soft}; border-radius:4px; padding:0 5px; font-weight:600; color:${skin.ink};">${ep}</span>`
         );
       }
     });
@@ -44,7 +44,7 @@
 
       const darkHero = beat.darkHero === true || (beat.darkHero !== false && skin.mode === 'light');
       const heroBg = darkHero
-        ? `background:${skin.propDarkSurface || '#111318'}; color:#F8FAFC; box-shadow:0 30px 72px rgba(15,23,42,0.24); border:1px solid rgba(255,255,255,0.10);`
+        ? `background:${skin.propDarkSurface || '#111318'}; color:#F8FAFC; box-shadow:0 30px 72px rgba(15,23,42,0.24); `
         : cardStyle(skin, '', ctx);
       const heroTitleHtml = darkHero
         ? renderGradientText(hero.title || '', hero.title || '', skin, accent)
@@ -52,7 +52,7 @@
       const heroDescColor = darkHero ? '#CBD5E1' : skin.inkSub;
       const bleedStyle = beat.bleedImage
         ? 'margin:-14px -22px -14px 0; transform:rotate(-1.5deg); box-shadow:0 24px 52px rgba(0,0,0,0.34);'
-        : `border:1px solid ${darkHero ? 'rgba(255,255,255,0.14)' : skin.surfaceSoft}; box-shadow:0 14px 30px rgba(15,23,42,0.12);`;
+        : `box-shadow:0 14px 30px rgba(15,23,42,0.12);`;
 
       const heroHtml = `
         <div data-role="bs-hero" style="${heroBg} border-radius:42px; padding:${isPortrait ? '42px 42px' : '34px 40px'}; min-height:${isPortrait ? 440 : 360}px; display:grid; grid-template-columns:${isPortrait ? '1fr 346px' : '1fr 460px'}; gap:28px; align-items:center; overflow:${beat.bleedImage ? 'visible' : 'hidden'};">
@@ -162,9 +162,9 @@
               <div style="font-family:${tf}; font-size:${isPortrait ? 80 : 76}px; color:${skin.ink}; line-height:1.05;">
                 ${escapeHtml(prog.value || '')}
               </div>
-              <div style="height:14px; border-radius:999px; background:${skin.surfaceSoft}; overflow:hidden; margin-top:20px;">
+              <div style="height:14px; border-radius:8px; background:${skin.surfaceSoft}; overflow:hidden; margin-top:20px;">
                 <div data-role="cd-prog" data-ratio="${Number(prog.ratio != null ? prog.ratio : 0.8)}"
-                     style="height:100%; width:0%; border-radius:999px; background:${skin.videoGradient || accent.hex};"></div>
+                     style="height:100%; width:0%; border-radius:8px; background:${skin.videoGradient || accent.hex};"></div>
               </div>
             </div>
             <div data-role="cd-c2" style="${cardCss} grid-column:span 2; gap:22px;">
@@ -235,8 +235,7 @@
             <img data-role="ss-img" src="${escapeHtml(beat.image || (steps[0] && steps[0].image) || '')}"
                  style="width:100%; max-height:${isPortrait ? 470 : 620}px; object-fit:cover; border-radius:${beat.phoneFrame === false ? 22 : 40}px; display:block;" alt="" />
           </div>
-          ${beat.stamp ? `<div style="position:absolute; top:-16px; right:${isPortrait ? 180 : -14}px; background:${skin.surface}; color:${accent.hex};
-               border:3px solid ${accent.hex}; border-radius:16px; padding:8px 20px; font-family:${tf}; font-size:26px; transform:rotate(6deg);">${escapeHtml(beat.stamp)}</div>` : ''}
+          ${beat.stamp ? `<div style="position:absolute; top:-16px; right:${isPortrait ? 180 : -14}px; background:${skin.surface}; color:${accent.hex}; border-radius:16px; padding:8px 20px; font-family:${tf}; font-size:26px; transform:rotate(6deg);">${escapeHtml(beat.stamp)}</div>` : ''}
         </div>`;
 
       if (isPortrait) {
@@ -396,8 +395,7 @@
             <div style="font-size:${isPortrait ? 34 : 32}px; color:${skin.ink}; line-height:1.85; font-weight:400;">
               ${bodyHtml}
             </div>
-            ${beat.stamp ? `<div data-role="ad-stamp" style="position:absolute; right:26px; bottom:-30px; background:${skin.ground}; color:${accent.hex};
-                 border:3.5px solid ${accent.hex}; border-radius:18px; padding:10px 26px; font-family:${tf}; font-size:30px; transform:rotate(-5deg);
+            ${beat.stamp ? `<div data-role="ad-stamp" style="position:absolute; right:26px; bottom:-30px; background:${skin.ground}; color:${accent.hex}; border-radius:18px; padding:10px 26px; font-family:${tf}; font-size:30px; transform:rotate(-5deg);
                  box-shadow:0 12px 26px ${accent.soft};">${escapeHtml(beat.stamp)}</div>` : ''}
           </div>
           ${beat.callout ? `<div data-role="ad-callout" style="margin-top:58px; align-self:flex-start; background:${skin.ink}; color:#FFFFFF;
@@ -508,7 +506,7 @@
           </div>
           <div style="display:grid; grid-template-columns:${isPortrait ? '1fr' : '0.82fr 1.18fr'}; gap:24px; align-items:stretch;">
             <div data-role="pc-bad" style="border-radius:34px; padding:${isPortrait ? '24px 32px' : '30px 34px'}; background:${skin.surfaceSoft}; color:${skin.inkMute}; position:relative; opacity:0.90;">
-              ${beat.badStamp ? `<div style="position:absolute; right:24px; top:-18px; background:${skin.surface}; color:${accent.hex}; border:3px solid ${accent.hex}; border-radius:14px; padding:6px 18px; font-family:${tf}; font-size:24px; transform:rotate(5deg);">${escapeHtml(beat.badStamp)}</div>` : ''}
+              ${beat.badStamp ? `<div style="position:absolute; right:24px; top:-18px; background:${skin.surface}; color:${accent.hex}; border-radius:14px; padding:6px 18px; font-family:${tf}; font-size:24px; transform:rotate(5deg);">${escapeHtml(beat.badStamp)}</div>` : ''}
               <div style="font-size:23px; font-weight:600; margin-bottom:10px;">× ${escapeHtml(bef.label || '以前直接问')}</div>
               <div style="font-size:27px; line-height:1.65; text-decoration:line-through;">${escapeHtml(bef.text || bef.desc || '')}</div>
             </div>
@@ -613,7 +611,7 @@
       }
 
       const headerBar = winTitle ? `
-        <div style="height:46px; padding:0 22px; background:rgba(15,23,42,0.88); display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid rgba(255,255,255,0.08);">
+        <div style="height:46px; padding:0 22px; background:rgba(15,23,42,0.88); display:flex; align-items:center; justify-content:space-between; ">
           <div style="display:flex; gap:9px; align-items:center;">
             <span style="width:12px; height:12px; border-radius:50%; background:#FF5F56;"></span>
             <span style="width:12px; height:12px; border-radius:50%; background:#FFBD2E;"></span>
@@ -638,7 +636,7 @@
           <div class="ks-pool-root" style="width:${spec.width}px; height:${spec.height}px; position:relative; background:#0B0D12;">
             <div data-role="vclip-box" data-bleed-media="1" style="width:${spec.width}px; height:${boxH}px; position:relative; overflow:hidden; background:#0B0D12;">
               ${mediaBody}
-              <div style="position:absolute; inset:0; pointer-events:none; background:linear-gradient(180deg, rgba(11,13,18,0.16) 0%, rgba(11,13,18,0) 40%, rgba(11,13,18,0.88) 78%, rgba(11,13,18,0.98) 100%);"></div>
+              <div style="position:absolute; inset:0; pointer-events:none; background:rgba(10,11,14,0.36);"></div>
             </div>
             ${(hasTitle || hasSub) ? `<div data-role="vclip-overlay" data-bleed-caption="1" style="position:absolute; left:${spec.safeX}px; right:${spec.safeX}px; bottom:${padBottom + 24}px; display:flex; flex-direction:column; gap:14px;">
               ${hasTitle ? `<div style="font-family:${tf}; font-size:${isPortrait ? 74 : 68}px; font-weight:700; color:#FFFFFF; text-align:left; text-shadow:0 4px 24px rgba(0,0,0,0.82);">

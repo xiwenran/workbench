@@ -18,7 +18,7 @@
       const curr = Math.max(1, Math.min(total, Number(beat.stepIndex || 1)));
       const dots = Array.from({ length: total }, (_, i) => {
         const on = i + 1 === curr;
-        return `<span style="display:inline-block; height:14px; width:${on ? 58 : 14}px; border-radius:999px; background:${on ? accent.hex : skin.accentSoft};"></span>`;
+        return `<span style="display:inline-block; height:14px; width:${on ? 58 : 14}px; border-radius:8px; background:${on ? accent.hex : skin.accentSoft};"></span>`;
       }).join('');
 
       inner.innerHTML = `
@@ -240,7 +240,7 @@
             return `
               <div data-role="bc-band-${i}" style="width:100%; background:${bg}; color:${fg};
                    padding:${isPortrait ? '64px 72px' : '46px 110px'}; display:flex; flex-direction:column; gap:14px;
-                   border-top:${isDark ? 'none' : '1px solid rgba(15,23,42,0.06)'};">
+                   ">
                 <div style="font-family:${tf}; font-size:${isPortrait ? (isDark ? 82 : 66) : (isDark ? 80 : 62)}px; font-weight:700; line-height:1.15; letter-spacing:-0.02em;">
                   ${textHtml}
                 </div>

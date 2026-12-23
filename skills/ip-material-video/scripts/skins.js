@@ -53,7 +53,8 @@
       "多色渐变预设",
       "胶囊最多 1 镜",
       "border-radius: 999px",
-      "border-radius:999px"
+      "border-radius:999px",
+      "五池（唯一现役入口）"
     ]
   },
   "recommendedSkins": [

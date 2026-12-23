@@ -11,7 +11,7 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
 
 | 风格 | 适用场景 | 必读风格包 | 核心视觉皮肤 |
 | --- | --- | --- | --- |
-| **3 大视觉母型 × 10 套皮肤 × 五池（唯一现役入口）** | 硬核排障、工具实操、暗场极客压测、报刊社论拆解与柔光 Bento（3:4 & 16:9 双画幅） | [styles/multi-skin.md](references/styles/multi-skin.md) 与 [shot-cheatsheet.md](references/shot-cheatsheet.md) | 开工先读 `video-projects/style-ledger.json` 锁定未冷却母型与封面构图域（严禁读取历史工程 JSON/HTML 当范例）；`editorial-sharp` 采用实心反白贴条禁彩虹渐变 |
+| **极净纯色无框家族 × 双轨（真机光学轨 ＋ `ctx.mg` 动态图形画布轨，唯一现役入口）** | 硬核排障、工具实操、暗场极客演示与清爽苹果浅场（3:4 & 16:9 双画幅） | [styles/multi-skin.md](references/styles/multi-skin.md) 与 [shot-cheatsheet.md](references/shot-cheatsheet.md) | 开工先读 `video-projects/style-ledger.json` 与 `assets/skins/skins.json`（`craftTokens` 唯一真源：零渐变、零胶囊、零实线框、零碎备注） |
 
 > 共用音画/OCR/小人/归档规范读 [references/production.md](references/production.md) ；144 动效选型与 CLI 抽用读 [references/motion-recipes.md](references/motion-recipes.md) 。**制片查拍型字段与参数只读唯一现役速查卡 [references/shot-cheatsheet.md](references/shot-cheatsheet.md) ，严禁在制片会话里逐文件读取 `scripts/pools/*.js` 源码浪费上下文。**
 

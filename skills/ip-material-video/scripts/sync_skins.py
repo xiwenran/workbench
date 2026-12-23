@@ -192,11 +192,10 @@ def atomic_write(path: Path, text: str) -> None:
 
 
 def check_docs_drift(data: dict) -> list[str]:
-    """跨文档唯一真源防漂移巡检：扫描本 Skill 与关联导演 Skill 文档，拦截已下线旧视觉规则词残留。"""
+    """跨文档与池子源码唯一真源防漂移巡检：拦截文档旧词残留及舞台/五池 JS 渐变、999px 胶囊与 solid 实线回潮。"""
+    import re
     craft = data.get("craftTokens") or {}
     banned = [str(p).strip() for p in (craft.get("forbiddenDocPhrases") or []) if str(p).strip()]
-    if not banned:
-        return []
     scan_roots = [SKILL_DIR]
     sibling_storyboard = Path.home() / "IP内容实操" / "skills" / "ip-video-storyboard"
     if sibling_storyboard.is_dir():
@@ -209,6 +208,19 @@ def check_docs_drift(data: dict) -> list[str]:
                 for phrase in banned:
                     if phrase in line:
                         hits.append(f"{md}:{lineno} 残留已下线旧规范词 {phrase!r}")
+
+    js_targets = [SKILL_DIR / "scripts" / "keynote_stage.js", *sorted((SKILL_DIR / "scripts" / "pools").glob("*.js"))]
+    for jf in js_targets:
+        if not jf.is_file():
+            continue
+        raw_js = jf.read_text(encoding="utf-8", errors="ignore")
+        clean_js = re.sub(r"/\*[\s\S]*?\*/|//[^\n]*", "", raw_js)
+        if craft.get("allowGradientsInStage") is False and re.search(r"(?:linear|radial|conic)-gradient\s*\(", clean_js):
+            hits.append(f"{jf}: 舞台/积木池源码残留 CSS 渐变 (*-gradient)")
+        if craft.get("allowPillBadges") is False and re.search(r"border-radius\s*:\s*999\d*px", clean_js):
+            hits.append(f"{jf}: 舞台/积木池源码残留 999px 胶囊样式")
+        if craft.get("allowSolidBordersInCustom") is False and re.search(r"border(?:-(?:top|right|bottom|left))?\s*:\s*[^;{}'\"`\n]*\bsolid\b", clean_js):
+            hits.append(f"{jf}: 舞台/积木池源码残留 solid 实线描边")
     return hits
 
 
