@@ -77,11 +77,11 @@ test("单条发布确认携带飞书记录平台，回显原任务状态与排�
     await act(async () => root.render(<Harness />));
     await act(async () => click(".zf-nav-list button"));
     await act(async () => click(".zf-preview-block button"));
-    assert.match(document.querySelector('[role="dialog"]')!.textContent!, /将检查抖音记录/);
+    assert.match(document.querySelector('[role="dialog"]')!.textContent!, /即将发布抖音笔记/);
     assert.deepEqual(calls, []);
     await act(async () => click('[role="dialog"] .workbench-modal__actions button:last-child'));
     assert.deepEqual(calls, [["p1", "same-record", undefined, "douyin"]]);
-    assert.match(document.querySelector(".zf-toolbar-status")!.textContent!, /蚁小二 运行中.*排队 1/);
+    assert.match(document.querySelector(".zf-toolbar-status")!.textContent!, /自动发布 运行中.*待发布 1/);
     assert.match(document.querySelector(".zf-feedback")!.textContent!, /请核对原发布回执/);
   } finally {
     await act(async () => root.unmount());

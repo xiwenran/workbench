@@ -61,10 +61,12 @@ impl LinkRun {
         Ok(run)
     }
 
+    #[allow(dead_code)]
     pub(crate) fn status(&self) -> Value {
         super::public_job(self.job.clone())
     }
 
+    #[allow(dead_code)]
     pub(crate) fn cancel(mut self, workspace: &Workspace) -> Result<(), Box<dyn Error>> {
         self.job["status"] = json!("cancelled");
         self.job["title"] = json!("采集已停止");

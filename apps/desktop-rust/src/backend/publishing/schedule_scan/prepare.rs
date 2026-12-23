@@ -25,27 +25,20 @@ use uuid::Uuid;
 const COLLECTION: &str = "preparations";
 
 mod materials;
-#[cfg(feature = "desktop")]
-mod bitbrowser_preview;
 mod receipts;
 mod scheduler;
 mod submission;
 pub(in crate::backend) use materials::handle as download_materials;
 pub(in crate::backend) use receipts::{handle as check_receipt, ReceiptAction};
+#[cfg(feature = "desktop")]
 pub(in crate::backend) use scheduler::{handle as manage_schedule, recover_records, start as start_schedule, ScheduleAction};
+#[cfg(not(feature = "desktop"))]
+pub(in crate::backend) use scheduler::{handle as manage_schedule, start as start_schedule, ScheduleAction};
 #[cfg(feature = "publish-server")]
 pub(in crate::backend) use scheduler::queue_summary;
 pub(in crate::backend::publishing) use scheduler::list_scheduled_jobs;
 pub(in crate::backend) use scheduler::state as scheduler_state;
 pub(in crate::backend::publishing) use scheduler::zhifa_status as zhifa_scheduler_status;
-pub(in crate::backend::publishing) use scheduler::conversation_enqueue;
-pub(in crate::backend::publishing) use submission::{conversation_preview, Submit as ChatSchedule};
-pub(in crate::backend::publishing) use materials::conversation_download;
-#[cfg(feature = "desktop")]
-pub(in crate::backend::publishing) use bitbrowser_preview::{
-    browser_preview_confirmed, browser_preview_offer, browser_submit_confirmed, browser_submit_offer,
-    BrowserApproval, PublicationReview,
-};
 pub(in crate::backend) use submission::handle as submit_preparation;
 use materials::Manifest;
 
@@ -257,6 +250,7 @@ fn verify_scope(backend: &Backend, scope: &ProjectAnchor, project: &str) -> Resu
     Ok(())
 }
 
+#[allow(dead_code)]
 pub(in crate::backend::publishing) fn conversation_prepare(
     backend: &Backend,
     project: &str,

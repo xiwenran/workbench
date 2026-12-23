@@ -12,7 +12,9 @@ use std::path::Path;
 use uuid::Uuid;
 
 const PLAN_FILE: &str = "草稿准备.json";
+#[allow(dead_code)]
 const EDITOR_ATTEMPT: &str = "编辑页尝试.json";
+#[allow(dead_code)]
 const IMAGE_ATTEMPT: &str = "图片上传尝试.json";
 const PLAN_LIMIT: u64 = 2 * 1024 * 1024;
 const CODE_FIELD: &str = "{extraction_code}";
@@ -95,32 +97,14 @@ pub(super) fn prepare(
         }
         verify_stored(project, root, &key, &plan, &guard)?;
         let skus = browser_skus(&plan["product"]["skus"], delivery)?;
-        let mut editor = match operation {
-            DraftOperation::Save => {
-                return save::run(backend, &binding, &plan, Some(&skus), &guard)
+        return match operation {
+            DraftOperation::Save => save::run(backend, &binding, &plan, Some(&skus), &guard),
+            DraftOperation::Images | DraftOperation::Editor => {
+                let _ = (backend, &binding, &skus, &images, app);
+                Err("千帆商品草稿自动化已迁移至内置「千帆商品上传」Skill，请通过 AI 对话或终端脚本执行。".into())
             }
-            DraftOperation::Images => crate::backend::publishing::upload_qianfan_draft_images(
-                backend,
-                &binding,
-                &plan,
-                &skus,
-                &guard,
-                || images::stage_upload(project, root, source, &images, app, &guard),
-                || mark_attempt(project, root, &key, &plan, IMAGE_ATTEMPT, &guard),
-            )?,
-            DraftOperation::Editor => crate::backend::publishing::open_qianfan_draft_editor(
-                backend,
-                &binding,
-                &plan,
-                &skus,
-                &guard,
-                || mark_attempt(project, root, &key, &plan, EDITOR_ATTEMPT, &guard),
-                || verify_stored(project, root, &key, &plan, &guard),
-            )?,
-            DraftOperation::Prepare => return Err("千帆准备请求不应提供编辑清单版本".into()),
+            DraftOperation::Prepare => Err("千帆准备请求不应提供编辑清单版本".into()),
         };
-        editor["sourceRevision"] = source["sourceRevision"].clone();
-        return Ok(editor);
     }
     let path = store(project, root, &key, &plan, &guard)?;
     Ok(json!({"sourceRevision":source["sourceRevision"],"plan":plan,"path":path}))
@@ -275,6 +259,7 @@ fn verify_stored(
     directory_current(&path, &folder)
 }
 
+#[allow(dead_code)]
 fn mark_attempt(
     project: &Path,
     root: &Dir,

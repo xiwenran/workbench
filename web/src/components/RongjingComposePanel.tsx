@@ -44,7 +44,7 @@ export function RongjingComposePanel({ projectId, artifactId, images, onClose, o
       setBackground({ ...response, preview: data }); setPoints([]);
     });
   }
-  return <WorkbenchModal label="融景合成" onClose={() => { if (!busy) onClose(); }}><div className="rongjing-panel">
+  return <WorkbenchModal label="笔记制作合成" onClose={() => { if (!busy) onClose(); }}><div className="rongjing-panel">
     {loading ? <p>正在读取模板…</p> : <>
       {error && <p role="alert">{error}</p>}
       {available && <>
@@ -53,7 +53,7 @@ export function RongjingComposePanel({ projectId, artifactId, images, onClose, o
         <WorkbenchSelect label="合成模板" value={templateKey} displayLabel={templates.find((item) => item.key === templateKey)?.name ?? "请选择模板"} options={templates.map((item) => ({ value: item.key, label: item.name }))} disabled={busy} onChange={setTemplateKey} />
         {!templates.length && <p>还没有模板，请上传背景并标记四个角。</p>}
         <button type="button" className="studio-btn-ghost-sm" disabled={busy} onClick={() => setCreating(!creating)}>{creating ? "收起新模板" : "新建模板"}</button>
-        {creating && <section className="rongjing-panel__create" aria-label="新建融景模板">
+        {creating && <section className="rongjing-panel__create" aria-label="新建笔记制作模板">
           <label>背景图片<input type="file" accept="image/png,image/jpeg" disabled={busy} onChange={(event) => void upload(event.target.files?.[0])} /></label>
           <label>模板名称<input value={name} maxLength={80} disabled={busy} onChange={(event) => setName(event.target.value)} /></label>
           <WorkbenchSelect label="模板类型" value={templateType} options={[{ value: "screen", label: "屏幕" }, { value: "document_paper", label: "纸张" }]} disabled={busy} onChange={setTemplateType} />
@@ -75,7 +75,7 @@ export function RongjingComposePanel({ projectId, artifactId, images, onClose, o
           setResult(response.imagePath); onCreated();
         })}>{busy ? "处理中…" : "合成图片"}</button>
         {busy && <button type="button" onClick={() => pending.current?.abort()}>取消处理</button>}
-        {result && <figure><img className="rongjing-panel__result" src={toFileUrl(result)} alt="融景合成结果" /><figcaption>已保存到当前项目，可在历史记录中再次查看。</figcaption></figure>}
+        {result && <figure><img className="rongjing-panel__result" src={toFileUrl(result)} alt="笔记制作合成结果" /><figcaption>已保存到当前项目，可在项目记录中再次查看。</figcaption></figure>}
       </>}
     </>}
   </div></WorkbenchModal>;

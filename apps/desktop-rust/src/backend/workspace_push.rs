@@ -359,15 +359,7 @@ fn configure_transport(
             .env("GIT_CONFIG_KEY_0", "credential.helper")
             .env("GIT_CONFIG_VALUE_0", helper)
             .env("GCM_INTERACTIVE", "never");
-        if tauri::Url::parse(url).is_ok_and(|parsed| parsed.host_str() == Some("github.com")) {
-            if let Some(gh) = super::super::super::github::executable() {
-                command.env("GIT_CONFIG_COUNT", "2")
-                    .env("GIT_CONFIG_KEY_1", "credential.https://github.com.helper")
-                    .env("GIT_CONFIG_VALUE_1", "!f() { test \"$1\" != get || \"$WORKBENCH_PUSH_GH\" auth git-credential get; }; f")
-                    .env("WORKBENCH_PUSH_GH", gh)
-                    .env("GH_PROMPT_DISABLED", "1");
-            }
-        }
+        let _ = url;
     }
     Ok(())
 }

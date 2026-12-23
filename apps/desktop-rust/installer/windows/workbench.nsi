@@ -70,7 +70,7 @@ Function .onInit
     Abort
   ${EndIf}
 
-  ; 如果已有旧安装且主程序正在运行，覆盖前提醒用户先退出
+  ; 如果已有旧安装且主程序正在运行，覆盖前提醒先退出
   ${If} ${FileExists} "$INSTDIR\${APP_EXE}"
     ClearErrors
     FileOpen $0 "$INSTDIR\${APP_EXE}" a
@@ -92,7 +92,7 @@ Function CheckWebView2
   ${If} $0 != ""
     Goto done
   ${EndIf}
-  MessageBox MB_ICONINFORMATION|MB_YESNO "未检测到 Microsoft Edge WebView2 运行时，${APP_NAME} 需要它才能正常显示界面。$\r$\n$\r$\n是否立即打开微软官方下载页面？（安装完成后仍可继续安装本程序）" /SD IDNO IDNO done
+  MessageBox MB_ICONINFORMATION|MB_YESNO "未检测到 Microsoft Edge WebView2 运行时，${APP_NAME} 依赖该组件显示界面。$\r$\n$\r$\n是否打开微软官方下载页面？（安装完成后可继续安装本程序）" /SD IDNO IDNO done
   ExecShell "open" "https://developer.microsoft.com/microsoft-edge/webview2/"
 done:
 FunctionEnd
@@ -108,10 +108,10 @@ Section "MainSection" SEC_MAIN
   ; 写入本版本完整随包文件
   File /r "${SOURCE_DIR}\*.*"
 
-  ; 正式通道首次安装时幂等创建用户数据目录，兼容旧版升级且不覆盖已有文件
+  ; 正式通道首次安装时幂等创建本地数据目录，兼容旧版升级且不覆盖已有文件
   ${If} "${APP_CHANNEL}" == "production"
     CreateDirectory "$APPDATA\content-workbench"
-    CreateDirectory "$APPDATA\content-workbench\codex"
+    CreateDirectory "$APPDATA\content-workbench\bridge"
     CreateDirectory "$APPDATA\content-workbench\state"
     CreateDirectory "$APPDATA\工作台"
     CreateDirectory "$DOCUMENTS\内容工作台"
@@ -148,7 +148,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${APP_NAME}\卸载 ${APP_NAME}.lnk"
   RMDir "$SMPROGRAMS\${APP_NAME}"
 
-  ; 仅清理安装目录内由本程序写入的目录和文件，保留用户数据目录
+  ; 仅清理安装目录内由本程序写入的目录和文件，保留本地数据目录
   RMDir /r "$INSTDIR\resources"
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\Uninstall.exe"

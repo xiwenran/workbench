@@ -22,19 +22,12 @@ mod netdisk;
 pub(crate) use netdisk::mcp_bridge as netdisk_mcp_bridge;
 mod qianfan;
 mod promotion;
-pub(crate) use qianfan::{compatible_sku_snapshot, SkuValue};
 mod share;
 mod shop_digest;
 mod source;
-pub(crate) use source::draft_delivery_digest;
 pub(crate) use source::price_fen as product_price_fen;
-mod tool;
 mod upload;
 pub(crate) use upload::cli as netdisk_upload_cli;
-pub(super) use tool::bind as bind_conversation_tool;
-pub(super) use tool::bind_legacy as bind_legacy_conversation_tool;
-pub(super) use tool::{bind_legacy_wechat, bind_wechat};
-pub(crate) use tool::spec as conversation_tool_spec;
 pub(super) use upload::Board as ProductUploadDrafts;
 #[cfg(test)]
 pub(super) use upload::{seed_directory_fixture, DirectoryFixture};
@@ -244,7 +237,7 @@ pub(super) async fn handle(
     };
     let result = tokio::task::spawn_blocking(move || -> Result<Response<Body>, String> {
         let app = &backend.engine.app_data;
-        let resources = backend.engine.runtime.resources();
+        let resources = &backend.engine.resources_dir;
         match action {
             Action::ProductPromotion => {
                 let input=serde_json::from_slice(&body).map_err(|_|"千帆特价请求无效")?;

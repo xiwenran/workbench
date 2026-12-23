@@ -5,7 +5,6 @@ import { ImageThumbnails } from "./ImagePreview.js";
 import { toFileUrl } from "../lib/helpers.js";
 import type { TimelineEntry, TimelineItem } from "../lib/conversation-timeline.js";
 import { hasFinalAgentText, timelineItemText } from "../lib/conversation-timeline.js";
-import { conversationSubtasks, subtaskIds, subtaskStatus, type ConversationSubtask } from "../lib/conversation-subtasks.js";
 import { foldKind, formatElapsed, needsAttention, nextProcessOpenOnCompleteChange, processSegments, processSummary, rememberProcessOpen,
   reportedFailure, resolveInitialProcessOpen, splitTurn, toolBatchTitle } from "../lib/conversation-turn-fold.js";
 import { WorkbenchMark } from "./WorkbenchMark.js";
@@ -79,7 +78,7 @@ function status(item: TimelineItem): string {
 }
 function label(item: TimelineItem): string {
   const labels: Record<string, string> = {
-    userMessage: "你", agentMessage: "Codex", commandExecution: "命令", fileChange: "文件变更",
+    userMessage: "提问", agentMessage: "AI 助手", commandExecution: "命令", fileChange: "文件变更",
     mcpToolCall: "工具调用", dynamicToolCall: "工具调用", collabAgentToolCall: "协作动作",
     collabToolCall: "协作", subAgentActivity: "子任务进度", hostTask: "工作台子任务", plan: "计划", turnPlan: "计划",
     diff: "变更摘要", turnDiff: "变更摘要", imageGeneration: "生成图片", imageView: "查看图片",
@@ -158,7 +157,7 @@ export function TruncatedText({ value, output = false, partial = false, prose = 
   </div>;
 }
 
-function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail, focused = false, focusRequest = 0, readOnly = false, mediaThreadId = "", localImageUrl, subtasks, onSubtask }: {
+function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail, focused = false, focusRequest = 0, readOnly = false, mediaThreadId = "", localImageUrl }: {
   entry: TimelineEntry;
   onArtifact: (path: string) => void;
   onFileLink?: (path: string) => void;
@@ -169,8 +168,6 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
   readOnly?: boolean;
   mediaThreadId?: string;
   localImageUrl: (path: string) => string;
-  subtasks?: Map<string, ConversationSubtask>;
-  onSubtask?: (id: string) => void;
 }) {
   const item = entry.item;
   const isReview = item.type === "exitedReviewMode";
@@ -302,13 +299,6 @@ function TimelineRow({ entry, onArtifact, onFileLink, onSaveAgent, onLoadDetail,
           : <small>图片预览暂不可用；当前显示公开状态与路径。</small>)}
       </div>}
     </>}
-    {subtasks && subtaskIds(item).map((id) => {
-      const task = subtasks.get(id);
-      return task?.entryKey === entry.key ? <div className="conversation__subtask-card" key={id} data-child-id={id}>
-        <small title="最后已知状态">{subtaskStatus(task.status)}</small>
-        {onSubtask && !readOnly && <button className="conversation__artifact" type="button" onClick={() => onSubtask(id)}>查看子任务</button>}
-      </div> : null;
-    })}
     {!readOnly && paths.map((path) => <button key={path} className="conversation__artifact" onClick={() => onArtifact(path)}>{path.split("/").slice(-1)[0]}</button>)}
   </article>;
 }
@@ -474,7 +464,6 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
   const focusedEntryKey = localFocus?.key ?? requestedEntryKey;
   const focusRequest = localFocus?.request ?? requestedFocusRequest;
   const inspectEntry = (key: string) => setInspected({ key, request: focusRequest + 1, externalKey: requestedEntryKey, externalRequest: requestedFocusRequest });
-  const subtasks = useMemo(() => conversationSubtasks(entries), [entries]);
   const [visibleCount, setVisibleCount] = useState(initialCount);
   useEffect(() => {
     if (!focusedEntryKey) return;
@@ -508,7 +497,7 @@ export function ConversationTimeline({ entries, onArtifact, onFileLink, onSaveAg
     }
     return segments;
   });
-  const row = (entry: TimelineEntry) => <TimelineRow key={entry.key} entry={entry} focused={entry.key === focusedEntryKey} focusRequest={entry.key === focusedEntryKey ? focusRequest : 0} onArtifact={onArtifact} onFileLink={onFileLink} onSaveAgent={onSaveAgent} onLoadDetail={onLoadDetail} subtasks={subtasks} onSubtask={onSubtask} readOnly={readOnly} mediaThreadId={mediaThreadId} localImageUrl={localImageUrl} />;
+  const row = (entry: TimelineEntry) => <TimelineRow key={entry.key} entry={entry} focused={entry.key === focusedEntryKey} focusRequest={entry.key === focusedEntryKey ? focusRequest : 0} onArtifact={onArtifact} onFileLink={onFileLink} onSaveAgent={onSaveAgent} onLoadDetail={onLoadDetail} readOnly={readOnly} mediaThreadId={mediaThreadId} localImageUrl={localImageUrl} />;
   const summaryIndex = groups.findIndex((group) => taskTurnId && group.some((entry) => entry.turnId === taskTurnId));
   const lastInTurn = (index: number) => !groups.slice(index + 1).some(later => later[0].turnId === groups[index][0].turnId);
   const groupRunning = (group: TimelineEntry[], index: number) => running && !group.some((entry) => terminalTurn.has(text(entry.turnStatus))) &&

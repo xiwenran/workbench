@@ -11,6 +11,7 @@ use cap_std::fs::{Dir, OpenOptions};
 use serde_json::{json, Value};
 use std::{error::Error, io::Write, path::Path};
 
+#[allow(dead_code)]
 impl LinkRun {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(crate) fn save_youtube_download<T>(

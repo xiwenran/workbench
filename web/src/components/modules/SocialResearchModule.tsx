@@ -11,7 +11,7 @@ import { TopicRadarDashboardPanel } from '../TopicRadarDashboardPanel.js';
 const pages = [
   { id: 'feedback', label: '账号数据' },
   { id: 'shop', label: '店铺数据' },
-  { id: 'radar', label: '选题监控' }
+  { id: 'radar', label: '选题参考' }
 ] as const;
 
 export interface ShopOpsWorkspaceContext {
@@ -58,18 +58,18 @@ export function SocialResearchModule({ active, projects: _projects, projectId, f
   const shopData = shopWorkspace?.projectId === shopProject?.id ? shopWorkspace?.value : null;
   const shopBinding = shopData?.bindings?.ops;
   const chatPlaceholder = page === 'feedback'
-    ? '告诉我需要更新哪些账号的后台数据、按脚本聚合或分析选题表现…'
-    : '基于上方选题监控数据挑 3 个今天能拍的题、按赛道对比或补充词表…';
+    ? '说明需要更新的账号后台数据、脚本聚合或选题表现分析需求…'
+    : '基于当前选题参考数据筛选候选题目、按主题分组对比或补充关键词…';
 
   const hasAssistant = Boolean(
     (projectId && page !== 'shop') ||
     (page === 'shop' && shopProject && (shopData?.nativeConversations || (shopData && !shopData.nativeConversations && shopBinding?.name && shopBinding.path)))
   );
 
-  const assistantTitle = page === 'shop' ? '店铺数据 · AI 助手' : page === 'radar' ? '选题监控 · AI 助手' : '账号数据 · AI 助手';
+  const assistantTitle = page === 'shop' ? '店铺数据 · AI 助手' : page === 'radar' ? '选题参考 · AI 助手' : '账号数据 · AI 助手';
 
   const assistantNode = <>
-    {projectId && page !== 'shop' && <div className="research-conversation" aria-label="运营数据会话"><ConversationModule key={projectId} embedded active={active && page !== 'shop' && aiOpen}
+    {projectId && page !== 'shop' && <div className="research-conversation" aria-label="运营数据会话"><ConversationModule key={projectId} embedded active={active && aiOpen}
       bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={projectId}
       skillConfigurationRevision={skillConfigurationRevision} composerPlaceholder={chatPlaceholder}
       onTurnCompleted={refresh} onSelectProject={onSelectProject} onAddWorkspaceDirectory={onAddWorkspaceDirectory} /></div>}
@@ -83,7 +83,7 @@ export function SocialResearchModule({ active, projects: _projects, projectId, f
         active={active && page === 'shop' && aiOpen}
         embedded
         productConversation={{ projectId: shopProject.id, task: 'ops', templates: [] }}
-        composerPlaceholder="告诉我需要拉取哪些店铺的订单或千帆数据，拉完自动刷新上方看板…"
+        composerPlaceholder="说明需要拉取的店铺订单或千帆数据，完成后自动刷新看板…"
         onTurnCompleted={refresh}
         onSelectProject={onSelectProject}
         onAddWorkspaceDirectory={onAddWorkspaceDirectory}
@@ -100,7 +100,7 @@ export function SocialResearchModule({ active, projects: _projects, projectId, f
         embedded
         reopenUnfinishedOnEntry
         pinnedSkill={shopBinding}
-        composerPlaceholder="告诉我需要拉取哪些店铺的订单或千帆数据，拉完自动刷新上方看板…"
+        composerPlaceholder="说明需要拉取的店铺订单或千帆数据，完成后自动刷新看板…"
         onTurnCompleted={refresh}
         onSelectProject={onSelectProject}
         onAddWorkspaceDirectory={onAddWorkspaceDirectory}

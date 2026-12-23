@@ -166,7 +166,7 @@ impl Job {
         id: &str,
     ) -> Result<(), String> {
         let encoder =
-            Encoder::load(backend.engine.runtime.resources()).map_err(|error| error.to_string())?;
+            Encoder::load(&backend.engine.resources_dir).map_err(|error| error.to_string())?;
         let mut music_workspace: Option<tempfile::TempDir> = None;
         let mut staged_track: Option<(String, tempfile::NamedTempFile)> = None;
         for group in &self.groups {
@@ -328,7 +328,7 @@ pub(super) fn preview(
     let group = &job.groups[0];
     let template = &job.templates[screen];
     let encoder =
-        Encoder::load(backend.engine.runtime.resources()).map_err(|error| error.to_string())?;
+        Encoder::load(&backend.engine.resources_dir).map_err(|error| error.to_string())?;
     let output = tempfile::Builder::new()
         .suffix(".mp4")
         .tempfile()

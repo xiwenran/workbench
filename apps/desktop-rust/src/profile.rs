@@ -71,10 +71,10 @@ fn legacy_paths(
 
 fn open_production_profile(paths: LegacyPaths) -> Result<ProductionProfile, Box<dyn Error>> {
     let home = existing_directory(paths.home)?;
-    let app_data = existing_directory(paths.app_data)?;
-    let codex_home = existing_directory(app_data.join("codex"))?;
-    existing_directory(app_data.join("state"))?;
-    let user_data = existing_directory(paths.user_data)?;
+    let app_data = ensure_production_directory(paths.app_data)?;
+    let codex_home = safe_subdir(&app_data, "codex")?;
+    safe_subdir(&app_data, "state")?;
+    let user_data = ensure_production_directory(paths.user_data)?;
     let lock = lock_production_profile(&user_data)?;
     let webview = safe_subdir(&user_data, "native-webview")?;
     Ok(ProductionProfile {
@@ -85,6 +85,27 @@ fn open_production_profile(paths: LegacyPaths) -> Result<ProductionProfile, Box<
         webview,
         lock,
     })
+}
+
+fn ensure_production_directory(path: PathBuf) -> Result<PathBuf, Box<dyn Error>> {
+    match fs::symlink_metadata(&path) {
+        Ok(_) => existing_directory(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let expected = canonical_future(&path)?;
+            fs::create_dir_all(&path)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o700));
+            }
+            let verified = existing_directory(path)?;
+            if verified != expected {
+                return Err("工作台数据目录指向了异常位置".into());
+            }
+            Ok(verified)
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 pub(crate) fn system_home() -> Result<PathBuf, Box<dyn Error>> {
@@ -366,8 +387,6 @@ fn production_profile_reuses_the_old_workbench_and_locks_one_process() {
             ))
         };
         fs::create_dir_all(&system_data).unwrap();
-        assert!(open().is_err());
-        assert!(!data.exists());
         fs::create_dir_all(data.join("codex/sessions")).unwrap();
         fs::create_dir_all(data.join("state")).unwrap();
         fs::create_dir_all(&user_data).unwrap();
@@ -381,6 +400,30 @@ fn production_profile_reuses_the_old_workbench_and_locks_one_process() {
         assert!(open().is_err());
         drop(profile);
         assert!(open().is_ok());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn production_profile_bootstraps_fresh_install_without_codex_dir() {
+    for macos in [true, false] {
+        let fixture = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(fixture.path()).unwrap();
+        let system_data = home.join(if macos {
+            "Library/Application Support"
+        } else {
+            "AppData/Roaming"
+        });
+        let documents = home.join("Documents");
+        fs::create_dir_all(&system_data).unwrap();
+        let paths = legacy_paths(home.clone(), system_data.clone(), documents.clone(), macos);
+        let expected_app_data = paths.app_data.clone();
+        assert!(!expected_app_data.exists());
+        let profile = open_production_profile(paths).unwrap();
+        assert_eq!(profile.app_data, expected_app_data);
+        assert!(profile.app_data.join("state").is_dir());
+        assert!(profile.codex_home.is_dir());
+        assert!(profile.webview.is_dir());
     }
 }
 

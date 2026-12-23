@@ -171,11 +171,11 @@ test("选题监控看板支持赛道切换、平台筛选、排序切换、代�
     assert.match(host.textContent ?? "", /高中语文文言文梳理/);
     assert.match(host.textContent ?? "", /2026-10-29/);
     assert.match(host.textContent ?? "", /阅读 \/ 综合热度 8,000/);
-    // 切换到个人 IP 赛道，展示视频号平台与对应选题
-    const trackTrigger = host.querySelector<HTMLButtonElement>('button[aria-label="赛道切换"]')!;
+    // 切换到个人 IP 主题分组，展示视频号平台与对应选题
+    const trackTrigger = host.querySelector<HTMLButtonElement>('button[aria-label="主题分组切换"]')!;
     assert.ok(trackTrigger);
     await act(async () => trackTrigger.click());
-    const ipOption = document.querySelector<HTMLButtonElement>('[role="dialog"][aria-label="选择赛道切换"] [role="option"][data-value="ip"]')!;
+    const ipOption = document.querySelector<HTMLButtonElement>('[role="dialog"][aria-label="选择主题分组切换"] [role="option"][data-value="ip"]')!;
     assert.ok(ipOption);
     await act(async () => ipOption.click());
     assert.match(host.textContent ?? "", /918/);
@@ -213,6 +213,90 @@ test("选题监控看板支持赛道切换、平台筛选、排序切换、代�
     const openBrowserBtn = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "浏览器打开")!;
     await act(async () => openBrowserBtn.click());
     assert.deepEqual(opened, ["https://channels.weixin.qq.com/1"]);
+  } finally {
+    await act(async () => root.unmount());
+    hook.deregister();
+  }
+});
+
+test("选题参考支持 JSON 快照导入（兼容 importedCount）并对缺失 kpi 字段做防御性兜底不白屏", async context => {
+  const hook = registerHooks({
+    load(url, hookContext, nextLoad) {
+      return url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : nextLoad(url, hookContext);
+    },
+  });
+  const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
+  Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:", hostname: "localhost", port: "3722" } });
+  Object.assign(globalThis, {
+    window,
+    document: window.document,
+    React,
+    HTMLElement: window.HTMLElement,
+    HTMLButtonElement: window.HTMLButtonElement,
+    HTMLInputElement: window.HTMLInputElement,
+    Event: window.Event,
+    Node: window.Node,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+
+  const sparseSnapshot = {
+    available: true,
+    refreshing: false,
+    collectorAvailable: false,
+    schedule: { configured: false, label: "本地快照模式" },
+    dashboard: {
+      schemaVersion: 1,
+      updatedAt: "2026-12-23 23:00",
+      platformLabels: { xiaohongshu: "小红书" },
+      runStatus: { status: "ok", api_calls: 0, filtered_noise_count: 0, errors: [], zero_platforms: [] },
+      tracks: {
+        main: {
+          label: "导入分组",
+          // 故意省略 kpi / platforms / topics / cadence / top5 模拟异常或精简后端返回
+        } as any,
+      },
+    },
+    runState: null,
+    hotTopics: null,
+  };
+  let readCount = 0;
+  context.mock.method(socialResearchApi, "radarDashboard", async () => {
+    readCount += 1;
+    return readCount === 1
+      ? { available: false, refreshing: false, collectorAvailable: false, dashboard: null, runState: null, hotTopics: null }
+      : sparseSnapshot;
+  });
+  const importCalls: unknown[] = [];
+  context.mock.method(socialResearchApi, "importRadarSnapshot", async (input: unknown) => {
+    importCalls.push(input);
+    return { ok: true, importedCount: 3 };
+  });
+
+  const { TopicRadarDashboardPanel } = await import("./TopicRadarDashboardPanel.js");
+  const { createRoot } = await import("react-dom/client");
+  const host = document.getElementById("root")!;
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TopicRadarDashboardPanel />));
+    const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    assert.ok(fileInput);
+    const fakeFile = {
+      name: "topics.json",
+      size: 64,
+      text: async () => JSON.stringify([{ title: "样例选题", platform: "xiaohongshu", likes: 12 }]),
+    } as unknown as File;
+    Object.defineProperty(fileInput, "files", { configurable: true, value: [fakeFile] });
+    await act(async () => fileInput.dispatchEvent(new window.Event("change", { bubbles: true })));
+    assert.equal(importCalls.length, 1);
+    assert.deepEqual(importCalls[0], {
+      fileName: "topics.json",
+      format: "json",
+      content: JSON.stringify([{ title: "样例选题", platform: "xiaohongshu", likes: 12 }]),
+      themeGroup: "main",
+    });
+    assert.match(host.textContent ?? "", /已导入 3 条选题快照记录/);
+    assert.match(host.textContent ?? "", /导入分组/);
   } finally {
     await act(async () => root.unmount());
     hook.deregister();

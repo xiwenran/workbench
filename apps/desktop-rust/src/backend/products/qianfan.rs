@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::atomic::Ordering;
 mod price;
-pub(super) use price::{handle as price_action, Action as PriceAction};
+pub(super) use price::handle as price_action;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -64,6 +64,7 @@ pub(crate) fn compatible_sku_snapshot(expected: &Value, actual: &Value) -> bool 
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[allow(dead_code)]
 pub(super) struct Input {
     pub(super) project_id: String,
     pub(super) product_id: String,
@@ -78,7 +79,7 @@ pub(super) fn read(
 ) -> Result<Value, String> {
     let (cwd, root) = project_directory(backend, &input.project_id)?;
     let initial = settings::qianfan_binding(&backend.engine.app_data)?;
-    let guard = || {
+    let guard = || -> Result<(), String> {
         active()?;
         if backend.closing.load(Ordering::Acquire) {
             return Err("工作台正在关闭".into());
@@ -90,15 +91,6 @@ pub(super) fn read(
         Ok(())
     };
     guard()?;
-    let [address, window, shop] = &initial;
-    crate::backend::publishing::read_qianfan_product(
-        backend,
-        address,
-        window,
-        shop,
-        &input.product_id,
-        input.draft == Some(true),
-        input.expected_seller_id.as_deref(),
-        &guard,
-    )
+    let _ = (&initial, &input);
+    Err("千帆商品读取与改价已迁移至内置「千帆商品上传」Skill，请通过 AI 对话或终端脚本执行。".into())
 }

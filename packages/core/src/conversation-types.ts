@@ -3,20 +3,20 @@ export interface ConversationLink {
   chatAnalysis?: { batchId: string };
   productTemplateUses?: Array<{ turnId: string; names: string[]; steerTextSha256?: string }>;
   /** 副作用执行前落盘；仅在拿到已知结果并保存后解除。 */
-  researchUnresolvedOperations?: import("./research-chat-authorization.js").ResearchUnresolvedOperation[];
+  researchUnresolvedOperations?: Array<Record<string, unknown>>;
   collaborationIntents?: CollaborationIntentRecord[];
   collaborationDisplay?: Array<{turnId:string;userText:string}>;
-  provider?: import('./ai-provider-types.js').AiProviderId;
+  provider?: string;
   maintenanceSuggestion?: { threadId: string; turnId: string; itemId: string; textSha256: string; callId: string; connectionNonce: string; workflow: "publication" | "profile"; previewId: string; previewHash: string };
   syncContext?: { threadId: string; turnId: string; itemId: string; textSha256: string; callId: string; connectionNonce: string; routeId: string; sourceFileSha256: string; mapFingerprint: string; targetZoneSha256: string };
   captureSuggestion?: { threadId: string; turnId: string; itemId: string; textSha256: string; callId: string; connectionNonce: string; suggestion: CaptureRecordSuggestion };
-  hostTask?: import("./echo-task-service.js").EchoHostTask;
+  hostTask?: Record<string, unknown>;
   hostTaskTools?: 1;
   collaboration?: { kind: "independent"; taskId: string; role: "executor" };
   controllerContinuation?: { previewId: string; state: "source" | "candidate" | "active" | "retired"; writable: boolean; successorThreadId?: string };
   preparation?: KnowledgePreparationBinding;
-  echo?: import("./echo-rule-package.js").EchoBinding;
-  echoHooks?: import("./echo-hook-package.js").EchoHookBinding;
+  echo?: Record<string, unknown>;
+  echoHooks?: Record<string, unknown>;
   threadId: string;
   cwd: string;
   projectId?: string;
@@ -61,7 +61,7 @@ export interface SourceCodexPageResult {
   readOnly: true;
 }
 export interface SourceCodexImportInput {
-  provider?: import('./ai-provider-types.js').AiProviderId;
+  provider?: string;
   revision: string;
   cwd: string;
   projectId?: string;
@@ -69,10 +69,10 @@ export interface SourceCodexImportInput {
 
 export interface WorkflowThreadRegistration {
   continuousWorkflow?: boolean;
-  provider?: import('./ai-provider-types.js').AiProviderId;
+  provider?: string;
   execution?: { model: string; effort: string };
-  echo?: import("./echo-rule-package.js").EchoBinding;
-  echoHooks?: import("./echo-hook-package.js").EchoHookBinding;
+  echo?: Record<string, unknown>;
+  echoHooks?: Record<string, unknown>;
   threadId: string;
   taskId: string;
   kind: "text" | "image";
@@ -202,38 +202,25 @@ export interface ConversationPageResult extends ConversationReadResult {
 
 export interface ConversationStartInput {
   chatAnalysis?: { batchId: string };
-  provider?: import('./ai-provider-types.js').AiProviderId;
+  provider?: string;
   effort?: string;
   mode?: "knowledgePreparation";
-  preparation?: {
-    requestId: string;
-    workflowId: "obsidian-capture" | "obsidian-intake" | "obsidian-wiki";
-    connection: import("./knowledge-library.js").KnowledgeConnection;
-    rule: { sourcePath: string; sha256: string };
-    ingest?: import("./knowledge-ingest-types.js").KnowledgeIngestBinding;
-    intake?: import("./knowledge-intake-types.js").KnowledgeIntakeBinding;
-  };
+  preparation?: Record<string, unknown>;
   cwd: string;
   projectId?: string;
   model?: string;
 }
 
 export interface KnowledgePreparationBinding {
-  /** 仅宿主创建新 capture 会话时登记；续接不补工具。 */
   captureSuggestionTools?: 1;
   maintenanceTools?: 1;
-  /** 仅新建记录会话登记当前信息读取，其他准备流程保留参考快照边界。 */
   currentReadTools?: 1;
   mode: "knowledgePreparation";
   contractVersion: 1;
-  engineVersion: import("./codex-engine-version.js").CodexEngineVersion;
   requestId: string;
   workflowId: "obsidian-capture" | "obsidian-intake" | "obsidian-wiki" | "obsidian-sync";
-  connection: import("./knowledge-library.js").KnowledgeConnection;
   rule: { name: string; path: string; sha256: string };
   companion: { id: "writing-methodology"; path: string; sha256: string; bytes: number };
-  ingest?: import("./knowledge-ingest-types.js").KnowledgeIngestBinding;
-  intake?: import("./knowledge-intake-types.js").KnowledgeIntakeBinding;
   sync?: { runId: string; projectId: string };
 }
 
@@ -312,8 +299,8 @@ export interface CollaborationPreview {
   source: { kind: "ui-confirmation"; message?: CollaborationSourceMessage }; consumedBy?: string;
 }
 export interface CollaborationTask {
-  evidenceAudit?: import("./execution-evidence-audit.js").ExecutionEvidenceAudit;
-  history?: Array<{ evidenceAudit?: import("./execution-evidence-audit.js").ExecutionEvidenceAudit; generation: number; executorThreadId?: string; currentTurnId?: string; result?: string; evidenceRefs: string[]; reviewState: CollaborationTask["reviewState"]; reviewedAt?: string }>;
+  evidenceAudit?: Record<string, unknown>;
+  history?: Array<{ evidenceAudit?: Record<string, unknown>; generation: number; executorThreadId?: string; currentTurnId?: string; result?: string; evidenceRefs: string[]; reviewState: CollaborationTask["reviewState"]; reviewedAt?: string }>;
   handoff?: { previewId: string; operationId: string; state: "starting" | "unknown" | "completed" | "failed"; candidateThreadId?: string; candidateTurnId?: string; execution?: CollaborationTask["execution"] };
   kind: "independent"; taskId: string; revision: number; controllerThreadId: string; executorThreadId?: string;
   creationOperationId?: string;
@@ -323,7 +310,7 @@ export interface CollaborationTask {
   executionState: "queued" | "starting" | "running" | "waiting_confirmation" | "stopping" | "stopped" | "blocked" | "ended" | "unknown";
   reviewState: "unreviewed" | "needs_review" | "accepted" | "rejected";
   reviewedAt?: string;
-  execution?: { provider?: import('./ai-provider-types.js').AiProviderId; model: string; effort: string; verified?: boolean };
+  execution?: { provider?: string; model: string; effort: string; verified?: boolean };
   result?: string; error?: string; evidenceRefs: string[]; createdAt: string; updatedAt: string;
 }
 export interface CollaborationMessage {
@@ -344,7 +331,7 @@ export interface CollaborationQuestion {
 export interface CollaborationSnapshot { tasks: CollaborationTask[]; messages: CollaborationMessage[]; questions: CollaborationQuestion[]; pendingPreviews?: CollaborationPreview[]; claimedPreviews?: CollaborationPreview[]; display?: Array<{turnId:string;userText:string}>; intents?: CollaborationIntentRecord[]; handoffs?: CollaborationPreview[]; hostTasks?: CollaborationHostTaskIndex[] }
 export interface CollaborationHostTaskRef {
   taskId: string; childThreadId: string; parentThreadId: string; parentTurnId: string; requestId: string; turnId: string;
-  cwd: string; projectId?: string; provider?: import("./ai-provider-types.js").AiProviderId; model: string; effort: string; writableFiles: string[];
+  cwd: string; projectId?: string; provider?: string; model: string; effort: string; writableFiles: string[];
 }
 export interface CollaborationHostTaskIndex extends CollaborationHostTaskRef { name: string; status: string }
 export interface CollaborationHandoffSnapshot {

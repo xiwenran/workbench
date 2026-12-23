@@ -1,5 +1,5 @@
 use super::{
-    bitbrowser, cli_workspace,
+    cli_workspace,
     collation::Collator,
     feishu::{self, ImportWriter, Platform, ProjectAnchor},
     import_confirm, import_schedule,
@@ -455,20 +455,11 @@ pub(super) fn build(
             return Err("发布账号授权已更新，请重新预览".into());
         }
     }
-    for (_, entry) in ready
+    if ready
         .iter()
-        .filter(|(_, entry)| entry.material.input.channel.as_deref() == Some("bitbrowser"))
+        .any(|(_, entry)| entry.material.input.channel.as_deref() == Some("bitbrowser"))
     {
-        let (binding, revision) = bitbrowser::bindings_for_preview(
-            backend,
-            &owner,
-            project,
-            &entry.material.input.account_name,
-        )?;
-        let selected = &entry.binding["account"];
-        if selected["binding"] != binding || selected["revision"] != revision {
-            return Err("比特账号绑定已更新，请重新预览".into());
-        }
+        return Err("比特浏览器发布渠道已停用，请改用蚁小二云发布".into());
     }
     current()?;
     let failures = results
@@ -677,79 +668,15 @@ fn schema(
 }
 
 fn binding(
-    backend: &Backend,
-    owner: &ProjectAnchor,
-    project: &str,
+    _backend: &Backend,
+    _owner: &ProjectAnchor,
+    _project: &str,
     draft: &MaterialEntry,
     accounts: Option<&AccountSnapshot>,
 ) -> Result<Value, String> {
     let input = &draft.input;
-    if let Some(bit) = &input.bitbrowser {
-        if draft.platform != Platform::Xiaohongshu
-            || !draft.material.videos.is_empty()
-            || draft.material.images.is_empty()
-            || draft.material.images.len() > 18
-        {
-            return Err("比特渠道仅支持 1 至 18 张图片的小红书图文".into());
-        }
-        let review = &bit.review;
-        if draft.minute
-            <= time::OffsetDateTime::now_utc()
-                .unix_timestamp()
-                .div_euclid(60)
-            || !review.rights_confirmed
-            || !review.facts_confirmed
-            || !review.platform_rules_confirmed
-        {
-            return Err("比特建档须核对内容声明并选择未来排期".into());
-        }
-        let content = std::iter::once(input.body.as_str())
-            .chain(input.tags.iter().map(String::as_str))
-            .collect::<Vec<_>>()
-            .join("\n");
-        if input.title.encode_utf16().count() > 20
-            || input.title.contains(['\r', '\n'])
-            || content.encode_utf16().count() > 1000
-            || draft.material.images.iter().any(|file| {
-                file.size > 50 * 1024 * 1024
-                    || !std::path::Path::new(&file.name)
-                        .extension()
-                        .and_then(|ext| ext.to_str())
-                        .is_some_and(|ext| {
-                            matches!(
-                                ext.to_ascii_lowercase().as_str(),
-                                "jpg" | "jpeg" | "png" | "webp"
-                            )
-                        })
-            })
-        {
-            return Err("比特图文须符合标题、正文及图片格式和大小限制".into());
-        }
-        if review.commercial
-            && !["广告", "商业合作", "推广"]
-                .iter()
-                .any(|marker| content.contains(*marker))
-            || [
-                "全网第一",
-                "百分之百有效",
-                "保证收益",
-                "稳赚",
-                "包过",
-                "永久不封",
-                "绝不封号",
-                "绝不被检测",
-            ]
-            .iter()
-            .any(|marker| input.title.contains(*marker) || content.contains(*marker))
-        {
-            return Err("请先核对文案中的商业声明或绝对化表述".into());
-        }
-        let (binding, revision) =
-            bitbrowser::bindings_for_preview(backend, owner, project, &input.account_name)?;
-        if binding["id"] != bit.binding_id {
-            return Err("比特账号绑定与当前工作区不符".into());
-        }
-        return Ok(json!({"channel":"bitbrowser","binding":binding,"revision":revision}));
+    if input.bitbrowser.is_some() {
+        return Err("比特浏览器发布渠道已停用，请改用蚁小二云发布".into());
     }
     let accounts = accounts.ok_or("请先在工作台核对蚁小二授权")?;
     let platform = draft.platform.key();

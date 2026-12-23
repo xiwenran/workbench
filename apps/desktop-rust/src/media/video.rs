@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 pub(crate) mod pages;
 pub(crate) mod embed;
 
+#[allow(dead_code)]
 const CLOSING_MARKS: &str = "，。；：、！？…）》」』】〕〉”’％．.,;:!?)]}";
 
 pub(crate) const MP4_COMPAT_FLAGS: [&str; 8] = [
@@ -347,11 +348,13 @@ impl PublicationVideoProbe {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) enum AudioAssetError {
     Runtime,
     Content,
 }
 
+#[allow(dead_code)]
 pub(crate) fn validate_audio_asset(
     resources: &Path,
     input: &Path,
@@ -461,12 +464,14 @@ pub(crate) fn prepare_rongjing_music(
     Ok((duration,codec))
 }
 
+#[allow(dead_code)]
 struct Caption {
     start: f64,
     end: f64,
     text: String,
 }
 
+#[allow(dead_code)]
 pub fn assemble_command(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
     let (Some(resource), Some(manifest), Some(picture), Some(output), Some(fingerprint)) = (
         args.next(),
@@ -511,6 +516,7 @@ pub fn assemble_command(mut args: impl Iterator<Item = OsString>) -> Result<(), 
     Ok(())
 }
 
+#[allow(dead_code)]
 fn assemble(
     tools: &Tools,
     plan: &Value,
@@ -648,6 +654,7 @@ fn assemble(
     Ok(report)
 }
 
+#[allow(dead_code)]
 fn local_media(base: &Path, value: &Value) -> Result<PathBuf, Box<dyn Error>> {
     let value = value
         .as_str()
@@ -662,6 +669,7 @@ fn local_media(base: &Path, value: &Value) -> Result<PathBuf, Box<dyn Error>> {
     Ok(file)
 }
 
+#[allow(dead_code)]
 fn captions(plan: &Value, duration: f64) -> Result<Vec<Caption>, Box<dyn Error>> {
     let entries = plan["captions"]
         .as_array()
@@ -694,6 +702,7 @@ fn captions(plan: &Value, duration: f64) -> Result<Vec<Caption>, Box<dyn Error>>
     Ok(captions)
 }
 
+#[allow(dead_code)]
 fn normalize_caption(text: &str) -> String {
     let mut lines: Vec<String> = Vec::new();
     for raw in text.lines() {
@@ -720,6 +729,7 @@ fn normalize_caption(text: &str) -> String {
     lines.join("\n")
 }
 
+#[allow(dead_code)]
 fn stamp(seconds: f64) -> String {
     let ms = (seconds * 1000.0).round() as u64;
     format!(
@@ -731,6 +741,7 @@ fn stamp(seconds: f64) -> String {
     )
 }
 
+#[allow(dead_code)]
 fn number(value: f64, minimum: f64, maximum: f64) -> Result<f64, Box<dyn Error>> {
     if value.is_finite() && (minimum..=maximum).contains(&value) {
         Ok(value)
@@ -739,6 +750,7 @@ fn number(value: f64, minimum: f64, maximum: f64) -> Result<f64, Box<dyn Error>>
     }
 }
 
+#[allow(dead_code)]
 fn optional_number(
     value: &Value,
     fallback: f64,
@@ -776,6 +788,7 @@ fn digest(path: &Path) -> Result<String, io::Error> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+#[allow(dead_code)]
 fn publish_directory(
     staging: &tempfile::TempDir,
     destination: &Path,

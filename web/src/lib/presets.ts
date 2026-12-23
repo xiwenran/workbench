@@ -50,15 +50,18 @@ export function codexImageProviderTemplate(): ImageProviderSecretConfig {
 }
 
 export function defaultSettingsDraft(settings: AppSettings, _workspaceRoot: string): AppSettings {
+  const providers = Array.isArray(settings?.providers) ? settings.providers : [];
+  const imageProviders = Array.isArray(settings?.imageProviders) ? settings.imageProviders : [];
+  const extensions = Array.isArray(settings?.extensions) ? settings.extensions : [];
   return {
-    projectRoot: settings.projectRoot,
-    providers: settings.providers.length > 0 ? settings.providers : [providerTemplate(1)],
-    imageProviders: settings.imageProviders.length > 0 ? settings.imageProviders : [codexImageProviderTemplate()],
-    defaultImageProviderId: settings.defaultImageProviderId,
-    visualPresetPrefs: settings.visualPresetPrefs,
-    extensions: settings.extensions.length > 0 ? settings.extensions : [extensionTemplate(1)],
-    skillsRepoUrl: settings.skillsRepoUrl,
-    autoPublish: settings.autoPublish
+    projectRoot: settings?.projectRoot ?? "",
+    providers: providers.length > 0 ? providers : [providerTemplate(1)],
+    imageProviders: imageProviders.length > 0 ? imageProviders : [codexImageProviderTemplate()],
+    defaultImageProviderId: settings?.defaultImageProviderId,
+    visualPresetPrefs: settings?.visualPresetPrefs,
+    extensions: extensions.length > 0 ? extensions : [extensionTemplate(1)],
+    skillsRepoUrl: settings?.skillsRepoUrl,
+    autoPublish: settings?.autoPublish
   };
 }
 

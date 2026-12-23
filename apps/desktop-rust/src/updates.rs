@@ -43,8 +43,6 @@ pub(crate) struct UpdateManifest {
     pub(crate) notes: String,
     pub(crate) min_host_version: String,
     #[serde(default)]
-    pub(crate) min_runtime_codex: Option<String>,
-    #[serde(default)]
     pub(crate) requires_host_update: bool,
     #[serde(default)]
     pub(crate) requires_full_installer: bool,
@@ -143,27 +141,17 @@ fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-pub(crate) fn read_bundled_metadata(resources: &Path) -> (Option<String>, Option<String>) {
-    let Ok(bytes) = fs::read(resources.join("candidate.json")) else {
-        return (None, None);
-    };
-    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-        return (None, None);
-    };
-    let commit = val["version"]
+pub(crate) fn read_bundled_commit(resources: &Path) -> Option<String> {
+    let bytes = fs::read(resources.join("candidate.json")).ok()?;
+    let val = serde_json::from_slice::<serde_json::Value>(&bytes).ok()?;
+    val["version"]
         .as_str()
         .and_then(|v| {
             let start = v.find('(')?;
             let end = v[start + 1..].find(')')?;
             Some(v[start + 1..start + 1 + end].trim().to_string())
         })
-        .filter(|s| !s.is_empty());
-    let codex = val["codex"]
-        .as_str()
-        .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    (commit, codex)
 }
 
 pub(crate) fn read_active_manifest(app_data: &Path) -> Option<UpdateManifest> {
@@ -174,7 +162,6 @@ pub(crate) fn read_active_manifest(app_data: &Path) -> Option<UpdateManifest> {
 pub(crate) fn classify_update(
     manifest: &UpdateManifest,
     current_host_version: &str,
-    current_codex_version: Option<&str>,
     current_commit: Option<&str>,
 ) -> UpdateLevel {
     if let Some(cur) = current_commit {
@@ -185,13 +172,9 @@ pub(crate) fn classify_update(
     if manifest.requires_full_installer {
         return UpdateLevel::L3Full;
     }
-    if let Some(required_codex) = manifest.min_runtime_codex.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        match current_codex_version {
-            Some(cur_codex) if cur_codex == required_codex => {}
-            _ => return UpdateLevel::L3Full,
-        }
-    }
-    if manifest.requires_host_update || !host_satisfies(current_host_version, &manifest.min_host_version) {
+    if manifest.requires_host_update
+        || !host_satisfies(current_host_version, &manifest.min_host_version)
+    {
         return UpdateLevel::L2Host;
     }
     if manifest.overlay.is_some() {
@@ -207,9 +190,9 @@ pub(crate) fn classify_update(
 pub(crate) fn resolve_renderer_dir(
     app_data: &Path,
     bundled_renderer: &Path,
-    bundled_resources: &Path,
+    _bundled_resources: &Path,
 ) -> PathBuf {
-    match verify_active_overlay(app_data, bundled_resources, HOST_VERSION) {
+    match verify_active_overlay(app_data, HOST_VERSION) {
         Ok(renderer) => renderer,
         Err(_) => bundled_renderer.to_path_buf(),
     }
@@ -217,7 +200,6 @@ pub(crate) fn resolve_renderer_dir(
 
 pub(crate) fn verify_active_overlay(
     app_data: &Path,
-    bundled_resources: &Path,
     current_host_version: &str,
 ) -> Result<PathBuf, String> {
     let active = active_dir(app_data);
@@ -227,12 +209,6 @@ pub(crate) fn verify_active_overlay(
         serde_json::from_slice(&bytes).map_err(|_| "增量覆盖清单格式无效")?;
     if !host_satisfies(current_host_version, &manifest.min_host_version) {
         return Err("增量覆盖要求更高版本的宿主程序".into());
-    }
-    if let Some(required_codex) = manifest.min_runtime_codex.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let (_, bundled_codex) = read_bundled_metadata(bundled_resources);
-        if bundled_codex.as_deref() != Some(required_codex) {
-            return Err("增量覆盖要求更新的底层运行环境".into());
-        }
     }
     let renderer = active.join("renderer");
     let index_html = renderer.join("index.html");
@@ -295,7 +271,6 @@ pub(crate) fn extract_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<(),
 /// 校验增量包并将其原子切换到 updates/active/，旧版备份至 updates/previous/。
 pub(crate) fn install_overlay_zip(
     app_data: &Path,
-    bundled_resources: &Path,
     manifest: &UpdateManifest,
     zip_path: &Path,
     current_host_version: &str,
@@ -353,7 +328,7 @@ pub(crate) fn install_overlay_zip(
 
     let manifest_bytes =
         serde_json::to_vec_pretty(manifest).map_err(|e| format!("序列化更新清单失败：{e}"))?;
-    fs::write(unpacked.join(MANIFEST_FILE), &manifest_bytes)
+    crate::local_cli::atomic_write_file(&unpacked.join(MANIFEST_FILE), &manifest_bytes)
         .map_err(|e| format!("写入更新清单失败：{e}"))?;
 
     // 原子三槽切换：active -> previous, unpacked -> active
@@ -374,7 +349,7 @@ pub(crate) fn install_overlay_zip(
     }
 
     // 最终验收一次 active 目录完整性
-    if let Err(err) = verify_active_overlay(app_data, bundled_resources, current_host_version) {
+    if let Err(err) = verify_active_overlay(app_data, current_host_version) {
         let _ = fs::remove_dir_all(&active);
         if had_active && previous.exists() {
             let _ = fs::rename(&previous, &active);
@@ -392,7 +367,7 @@ pub(crate) fn install_overlay_zip(
         installed_at: now,
     };
     if let Ok(state_bytes) = serde_json::to_vec_pretty(&installed) {
-        let _ = fs::write(root.join(STATE_FILE), state_bytes);
+        let _ = crate::local_cli::atomic_write_file(&root.join(STATE_FILE), &state_bytes);
     }
     Ok(installed)
 }
@@ -414,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn classifies_update_levels_correctly() {
+    fn classifies_update_levels_without_bundled_codex_gate() {
         let base = UpdateManifest {
             schema_version: 1,
             version: "1.1.0".into(),
@@ -423,7 +398,6 @@ mod tests {
             published_at: "2026-12-09T00:00:00Z".into(),
             notes: "界面优化".into(),
             min_host_version: "1.1.0".into(),
-            min_runtime_codex: Some("0.169.1".into()),
             requires_host_update: false,
             requires_full_installer: false,
             overlay: Some(OverlayAsset {
@@ -436,25 +410,21 @@ mod tests {
             full_installer: None,
         };
         assert_eq!(
-            classify_update(&base, "1.1.0", Some("0.169.1"), Some("abc12345")),
+            classify_update(&base, "1.1.0", Some("abc12345")),
             UpdateLevel::UpToDate
         );
         assert_eq!(
-            classify_update(&base, "1.1.0", Some("0.169.1"), Some("old00000")),
+            classify_update(&base, "1.1.0", Some("old00000")),
             UpdateLevel::L1Overlay
         );
         assert_eq!(
-            classify_update(&base, "1.0.9", Some("0.169.1"), Some("old00000")),
+            classify_update(&base, "1.0.9", Some("old00000")),
             UpdateLevel::L2Host
-        );
-        assert_eq!(
-            classify_update(&base, "1.1.0", Some("0.163.0"), Some("old00000")),
-            UpdateLevel::L3Full
         );
         let mut host_req = base.clone();
         host_req.requires_host_update = true;
         assert_eq!(
-            classify_update(&host_req, "1.1.0", Some("0.169.1"), Some("old00000")),
+            classify_update(&host_req, "1.1.0", Some("old00000")),
             UpdateLevel::L2Host
         );
     }
@@ -468,11 +438,6 @@ mod tests {
         fs::create_dir_all(&app_data).unwrap();
         fs::create_dir_all(bundled_renderer.join("assets")).unwrap();
         fs::write(bundled_renderer.join("index.html"), b"bundled").unwrap();
-        fs::write(
-            resources.join("candidate.json"),
-            r#"{"version":"v1.1.0 (old11111)","codex":"0.169.1","channel":"production"}"#,
-        )
-        .unwrap();
 
         let zip_path = dir.path().join("overlay.zip");
         let index_bytes = b"<html>overlay-v2</html>";
@@ -495,7 +460,6 @@ mod tests {
             published_at: "2026-12-09T00:00:00Z".into(),
             notes: "新界面".into(),
             min_host_version: "1.1.0".into(),
-            min_runtime_codex: Some("0.169.1".into()),
             requires_host_update: false,
             requires_full_installer: false,
             overlay: Some(OverlayAsset {
@@ -508,21 +472,17 @@ mod tests {
             full_installer: None,
         };
 
-        // 安装前应使用随包内置目录
         assert_eq!(
             resolve_renderer_dir(&app_data, &bundled_renderer, &resources),
             bundled_renderer
         );
 
-        let installed =
-            install_overlay_zip(&app_data, &resources, &manifest, &zip_path, "1.1.0").unwrap();
+        let installed = install_overlay_zip(&app_data, &manifest, &zip_path, "1.1.0").unwrap();
         assert_eq!(installed.commit, "new22222");
 
-        // 安装后应优先解析到覆盖层
         let resolved = resolve_renderer_dir(&app_data, &bundled_renderer, &resources);
         assert_eq!(resolved, active_dir(&app_data).join("renderer"));
 
-        // 若覆盖层文件被篡改，自动静默回退到随包内置目录
         fs::write(resolved.join("index.html"), b"tampered").unwrap();
         assert_eq!(
             resolve_renderer_dir(&app_data, &bundled_renderer, &resources),

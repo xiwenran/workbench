@@ -40,9 +40,9 @@ pub(super) fn read(
     }))
 }
 
-#[cfg(all(feature = "desktop", target_os = "macos"))]
+#[cfg(feature = "desktop")]
 pub(in crate::backend) fn status(backend: &super::Backend, project: &str) -> Result<Value, String> {
-    use super::{account_safety, bitbrowser, child, feishu::ProjectAnchor};
+    use super::{account_safety, child, feishu::ProjectAnchor};
     use serde_json::json;
 
     let anchor = ProjectAnchor::open(backend, project).map_err(|(_, message)| message)?;
@@ -54,7 +54,7 @@ pub(in crate::backend) fn status(backend: &super::Backend, project: &str) -> Res
         tasks: Vec::new(),
     });
     let accounts = account_safety::legacy_account_statuses(backend, &saved.bindings)?;
-    let connection = bitbrowser::legacy_connection_status(backend, project)?;
+    let connection = json!({"configured": false, "enabled": false});
     if !anchor.current(backend, project) {
         return Err("原发布工作区已变化，请重新读取".into());
     }

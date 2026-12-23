@@ -14,6 +14,6 @@ export interface PublishingConversationProps {
 }
 
 export function PublishingConversation({ purpose = 'task', ...props }: PublishingConversationProps) {
-  const placeholder = purpose === 'account' ? '告诉我需要登记哪个发布账号，我会整理为待核对草稿…' : purpose === 'settings' ? '描述需要调整的设置，我会整理建议供你核对…' : '告诉我发布哪些内容、使用哪个账号、安排在什么时间…';
+  const placeholder = purpose === 'account' ? '说明需要登记的发布账号，将整理为待核对草稿…' : purpose === 'settings' ? '描述需要调整的设置，将整理建议供核对…' : '说明发布内容、目标账号与排期时间…';
   return <div className="publishing-conversation"><ConversationModule {...props} embedded composerPlaceholder={placeholder} /></div>;
 }

@@ -123,7 +123,6 @@ pub(super) fn upload(
     Ok(result)
 }
 
-#[cfg(target_os = "macos")]
 pub(in crate::backend) fn register(
     backend: &Backend,
     project: &str,

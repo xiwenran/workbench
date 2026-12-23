@@ -45,7 +45,7 @@ export function ZhifaBackupPanel({ projectId, onRestored, slot }: { projectId?: 
       } finally { setPlan(undefined); setClosed(false); }
     });
   }
-  const title = isTauriRuntime() ? "恢复项目排期备份" : "恢复知发迁移备份";
+  const title = isTauriRuntime() ? "恢复项目排期备份" : "恢复发布管理迁移备份";
   const dialog = plan && <WorkbenchModal label={title} onClose={() => { if (!busy) setPlan(undefined); }}>
     <p>项目文件 {plan.view.files} 份，其中素材 {plan.view.media} 份；共享发布事实 {plan.view.facts} 份。</p>
     {plan.view.warnings.map(warning => <p key={warning}>{warning}</p>)}

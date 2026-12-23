@@ -266,7 +266,7 @@ test('单篇统计历史随指标切换，累计与期间分开，元信息北�
   let view=analyticsFixture(),reads=0;
   context.mock.method(api,'view',async()=>{reads++;return view;});
   const updates: unknown[]=[];
-  context.mock.method(api,'updateMetadata',async(project,id,input)=>{updates.push({project,id,input});view={...view,publications:view.publications.map(p=>p.id===id?{...p,...input}:p)};return view.publications.find(p=>p.id===id)!;});
+  context.mock.method(api,'updateMetadata',async(project: string, id: string, input: { topic?: string; publishedAt?: string | null })=>{updates.push({project,id,input});view={...view,publications:view.publications.map(p=>p.id===id?{...p,...input}:p)};return view.publications.find(p=>p.id===id)!;});
   const ui=await mount();
   try {
     await act(async()=>ui.button('AI检索案例').click());

@@ -1,5 +1,4 @@
 use super::super::{ambient, directory_current, ensure_dir, read_limited, write_new, Backend};
-use crate::backend::publishing::{read_saved_qianfan_draft, save_qianfan_draft};
 use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -108,56 +107,8 @@ pub(super) fn run(
     };
     let existing = journal.get::<Attempt>(ATTEMPT)?;
     if existing.is_none() {
-        let skus = write_skus.ok_or("本次商品没有已记录的千帆保存尝试")?;
-        let delivery = skus
-            .iter()
-            .map(|sku| {
-                let link = sku["link"].as_str().ok_or("原规格未核对到发货链接")?;
-                let note = sku["note"].as_str().ok_or("原规格未核对到发货说明")?;
-                Ok::<_, String>(delivery_digest(link, note))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let marked = std::cell::Cell::new(false);
-        let result = save_qianfan_draft(
-            backend,
-            binding,
-            plan,
-            skus,
-            guard,
-            |pictures| {
-                guard()?;
-                journal.write(
-                    ATTEMPT,
-                    &Attempt {
-                        plan_revision: revision.into(),
-                        pictures: pictures.to_vec(),
-                        delivery,
-                    },
-                )?;
-                marked.set(true);
-                Ok(())
-            },
-            |draft| {
-                guard()?;
-                journal.write(
-                    OBSERVED,
-                    &Saved {
-                        plan_revision: revision.into(),
-                        draft_id: draft.into(),
-                    },
-                )
-            },
-        );
-        if let Err(error) = result {
-            if !marked.get() {
-                return Err(error);
-            }
-            if journal.get::<Saved>(OBSERVED)?.is_none() {
-                let mut receipt = response("unknown", None);
-                receipt["reason"] = json!(error);
-                return Ok(receipt);
-            }
-        }
+        let _ = (backend, binding, plan, write_skus, guard, &journal, &response);
+        return Err("千帆商品草稿保存已迁移至内置「千帆商品上传」Skill，请通过 AI 对话或终端脚本执行。".into());
     }
     let attempt = journal
         .get::<Attempt>(ATTEMPT)?
@@ -189,23 +140,10 @@ pub(super) fn run(
         return Err("原千帆草稿编号记录无法核对".into());
     }
     guard()?;
-    match read_saved_qianfan_draft(
-        backend,
-        binding,
-        plan,
-        skus,
-        &saving.draft_id,
-        &attempt.pictures,
-        &attempt.delivery,
-        guard,
-    ) {
-        Ok(()) => Ok(response("verified", Some(&saving.draft_id))),
-        Err(reason) => {
-            let mut receipt = response("saved_needs_readback", Some(&saving.draft_id));
-            receipt["reason"] = json!(reason);
-            Ok(receipt)
-        }
-    }
+    let _ = (backend, binding, plan, skus, &attempt);
+    let mut receipt = response("saved_needs_readback", Some(&saving.draft_id));
+    receipt["reason"] = json!("千帆商品草稿回查已迁移至内置「千帆商品上传」Skill，请通过 AI 对话或终端脚本执行。");
+    Ok(receipt)
 }
 
 #[cfg(test)]

@@ -268,32 +268,8 @@ pub(super) fn handle(backend: &Backend, action: Action) -> Result<Value, String>
                 return Err("特价活动、成员或原价已变化，请重新生成准备计划".into());
             }
         }
-        return crate::backend::publishing::fill_qianfan_promotion(
-            backend,
-            &binding,
-            &plan,
-            &current,
-            prior.as_ref(),
-            || {
-                current()?;
-                if read_limited(&library, &filename, 1_048_576)? != bytes {
-                    return Err("原特价计划文件已变化".into());
-                }
-                write_new(
-                    &library,
-                    &attempt_name,
-                    &serde_json::to_vec(&json!({"planRevision":plan_revision,"state":"started"}))
-                        .map_err(|_| "特价填写记录无法生成")?,
-                )
-                .map_err(|_| "已有原特价填写尝试或目录不可写，请先核对原编辑页".to_owned())
-            },
-            |record| {
-                current()?;
-                let bytes = serde_json::to_vec(record).map_err(|_| "原特价编辑页记录无法生成")?;
-                write_new(&library, &editor_name, &bytes)
-                    .map_err(|_| "原特价编辑页记录无法保存".into())
-            },
-        );
+        let _ = (backend, &binding, &plan, &current, prior, &library, &filename, &bytes, &attempt_name, &editor_name);
+        return Err("千帆单品特价操作已迁移至内置「千帆商品上传」Skill，请通过 AI 对话或终端脚本执行。".into());
     }
     let snapshot = checked_snapshot(backend, &binding, scope, &guard)?;
     let Action::Plan {
@@ -341,27 +317,12 @@ pub(super) fn handle(backend: &Backend, action: Action) -> Result<Value, String>
 }
 
 fn checked_snapshot(
-    backend: &Backend,
-    binding: &[String; 3],
-    scope: &Scope,
-    guard: &impl Fn() -> Result<(), String>,
+    _backend: &Backend,
+    _binding: &[String; 3],
+    _scope: &Scope,
+    _guard: &impl Fn() -> Result<(), String>,
 ) -> Result<Value, String> {
-    let mut snapshot = crate::backend::publishing::read_qianfan_promotion(
-        backend,
-        binding,
-        &scope.product_id,
-        &scope.seller_id,
-        scope.activity_id.as_deref(),
-        guard,
-    )?;
-    for field in ["activities", "members"] {
-        if let Some(rows) = snapshot[field].as_array_mut() {
-            rows.sort_by_cached_key(Value::to_string);
-        }
-    }
-    let revision = fingerprint(&json!([scope.project_id, binding, snapshot]));
-    snapshot["revision"] = json!(revision);
-    Ok(snapshot)
+    Err("千帆单品特价查询已迁移至内置「千帆商品上传」Skill，请通过 AI 对话或终端脚本执行。".into())
 }
 
 fn build_plan(

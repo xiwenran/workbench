@@ -16,8 +16,8 @@ test("同一回合的实时最终回复补齐旧历史，已保存的最终回�
     assert.equal(entries[0].item.text, "本轮结果");
   }
   const stored = { ...message, text: "已保存的结果" };
-  assert.equal(timelineEntries([{ id: "turn", items: [stored] }], live)[0].item.text, "已保存的结果");
-  assert.equal(timelineEntries([{ id: "other", items: [commentary] }], live)[0].item.text, "正在核对");
+  assert.equal(timelineEntries([{ id: "turn", status: "completed", items: [stored] }], live)[0].item.text, "已保存的结果");
+  assert.equal(timelineEntries([{ id: "other", status: "completed", items: [commentary] }], live)[0].item.text, "正在核对");
 });
 
 test("没有协作快照时也隐藏附加规则和范围建议，保留本人输入及工具原文", () => {

@@ -1,7 +1,4 @@
-import type { AuxJob, AuxStatus, AuxWorker } from "@core/aux-worker-types.js";
-import type { ConversationService } from "@core/conversation-service.js";
 import type { RecoveryCandidate } from "@core/conversation-recovery.js";
-import { getNativeBridge } from "./native-bridge.js";
 import { isTauriRuntime, setActiveTauriThread } from "./tauri-bridge.js";
 import type { nativeProductTurn, ProductAttachment } from "./xiaohongshu-product-api.js";
 import type {
@@ -9,13 +6,6 @@ import type {
   ConversationPageResult, ConversationReadResult, ConversationStartInput, ConversationTurnInput,
   NativeSkillsResult, RegisteredSkill, SourceCodexSession, SourceCodexListResult, SourceCodexPageResult, ConversationLink
 } from "@core/conversation-types.js";
-
-export type KnowledgePreparationHandoff = {
-  requestId: string;
-  thread: CodexThread;
-  link: ConversationLink;
-  intent: string;
-};
 
 export type ConversationPublishingImportPreview = import('@core/zhifa-integration-types.js').ZhifaImportPreview & { jobId?: string };
 
@@ -41,7 +31,6 @@ async function request<T>(url: string, method = "GET", body?: unknown, signal?: 
   return response.json() as Promise<T>;
 }
 
-export interface KnowledgeMaintenanceHandoff { requestId: string; projectId: string; workflow: "publication" | "profile"; preview: import("./knowledge-maintenance-api.js").MaintenancePreview }
 const continuedListeners = new Set<(threadId: string) => void>();
 export function onConversationContinued(listener: (threadId: string) => void) {
   continuedListeners.add(listener);
@@ -157,54 +146,6 @@ export const conversationApi = {
   recoveryCandidates: (signal?: AbortSignal) => request<RecoveryCandidate[]>(`${base}/recovery`, "GET", undefined, signal),
   resumeRecovery: (id: string) => request<{ turnId: string }>(`${base}/recovery/${encodeURIComponent(id)}`, "POST", { confirmed: true }),
   dismissRecovery: (ids: string[]) => request<{ dismissed: string[] }>(`${base}/recovery/dismiss`, "POST", { ids, confirmed: true }),
-  auxWorkerStatus: () => isTauriRuntime() ? Promise.resolve([] as AuxStatus[]) : request<AuxStatus[]>(`${base}/aux-workers/status`),
-  connectAuxWorker: (worker: AuxWorker, executorPath: string) => request<AuxStatus[]>(`${base}/aux-workers/connection`, "PUT", {worker, executorPath}),
-  prepareAuxWorker: (id: string, input: {turnId: string}) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/prepare`, "POST", input),
-  auxWorkerJobs: (id: string, turnId = "") => isTauriRuntime() ? Promise.resolve({ jobs: [] as AuxJob[], request: null as { turnId: string } | null }) : request<{jobs: AuxJob[]; request: {turnId: string} | null}>(`${base}/${encodeURIComponent(id)}/aux-workers?turnId=${encodeURIComponent(turnId)}`),
-  confirmAuxWorker: (id: string, runId: string) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/${encodeURIComponent(runId)}/confirm`, "POST", {confirmRunId: runId, nonSensitive: true}),
-  collectAuxWorker: (id: string, runId: string) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/${encodeURIComponent(runId)}/collect`, "POST", {}),
-  stopAuxWorker: (id: string, runId: string) => request<AuxJob>(`${base}/${encodeURIComponent(id)}/aux-workers/${encodeURIComponent(runId)}/stop`, "POST", {}),
-  listCollaborationOutcomes(id: string) {
-    return request<Awaited<ReturnType<ConversationService["listCollaborationOutcomes"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/outcomes`, "GET");
-  },
-  prepareCollaborationOutcome(id: string, taskId: string, input: Parameters<ConversationService["prepareCollaborationOutcome"]>[2]) {
-    return request<Awaited<ReturnType<ConversationService["prepareCollaborationOutcome"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/tasks/${encodeURIComponent(taskId)}/outcomes/prepare`, "POST", input);
-  },
-  saveCollaborationOutcome(id: string, taskId: string, input: Parameters<ConversationService["saveCollaborationOutcome"]>[2]) {
-    return request<Awaited<ReturnType<ConversationService["saveCollaborationOutcome"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/tasks/${encodeURIComponent(taskId)}/outcomes/save`, "POST", input);
-  },
-  prepareCollaboration(id: string, input: Parameters<ConversationService["prepareCollaboration"]>[1]) {
-    return request<Awaited<ReturnType<ConversationService["prepareCollaboration"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/prepare`, "POST", input);
-  },
-  async confirmCollaboration(id: string, input: Parameters<ConversationService["confirmCollaboration"]>[1]): Promise<import("@core/conversation-types.js").CollaborationConfirmResult> {
-    const confirm = getNativeBridge()?.confirmCollaboration;
-    if (!confirm) throw Object.assign(new Error("请在桌面应用中确认创建与派发"), { status: 403 });
-    const task = await confirm(id, input);
-    if (!task) throw Object.assign(new Error("已取消本次创建与派发"), { status: 403 });
-    if ("rejected" in task) throw Object.assign(new Error(task.error), { status: 403 });
-    return task;
-  },
-  claimCollaborationPreview(id:string,input:Parameters<ConversationService["claimCollaborationPreview"]>[1]) {
-    return request<{claimed:true}>(`${base}/${encodeURIComponent(id)}/collaboration/claim-preview`,"POST",input);
-  },
-  cancelCollaborationPreview(id: string, previewId: string) {
-    return request<{cancelled:true}>(`${base}/${encodeURIComponent(id)}/collaboration/cancel-preview`, "POST", {previewId});
-  },
-  readCollaboration(id: string, signal?: AbortSignal) {
-    return request<Awaited<ReturnType<ConversationService["readCollaboration"]>>>(`${base}/${encodeURIComponent(id)}/collaboration`, "GET", undefined, signal);
-  },
-  sendCollaboration(id: string, taskId: string, input: Parameters<ConversationService["sendCollaboration"]>[2]) {
-    return request<Awaited<ReturnType<ConversationService["sendCollaboration"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/tasks/${encodeURIComponent(taskId)}/messages`, "POST", input);
-  },
-  stopCollaboration(id: string, taskId: string, input: Parameters<ConversationService["stopCollaboration"]>[2]) {
-    return request<Awaited<ReturnType<ConversationService["stopCollaboration"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/tasks/${encodeURIComponent(taskId)}/stop`, "POST", input);
-  },
-  answerCollaboration(id: string, questionId: string, input: Parameters<ConversationService["answerCollaboration"]>[2]) {
-    return request<Awaited<ReturnType<ConversationService["answerCollaboration"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/questions/${encodeURIComponent(questionId)}/answer`, "POST", input);
-  },
-  verifyCollaboration(id: string, taskId: string, input: Parameters<ConversationService["verifyCollaboration"]>[2]) {
-    return request<Awaited<ReturnType<ConversationService["verifyCollaboration"]>>>(`${base}/${encodeURIComponent(id)}/collaboration/tasks/${encodeURIComponent(taskId)}/verify`, "POST", input);
-  },
   sources(cursor?: string) {
     return request<SourceCodexListResult>(`${base}/sources${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
   },
@@ -242,27 +183,8 @@ export const conversationApi = {
     if (isTauriRuntime()) recordLegacyPolicy(id, result);
     return result;
   },
-  readCaptureSuggestion(id: string, input: { turnId: string; itemId: string; expectedTextSha256: string }) {
-    if (isTauriRuntime()) return Promise.resolve({ suggestion: null as import("@core/conversation-types.js").CaptureRecordSuggestion | null });
-    return request<{ suggestion: import("@core/conversation-types.js").CaptureRecordSuggestion | null }>(`${base}/${encodeURIComponent(id)}/capture-suggestion?${new URLSearchParams(input)}`);
-  },
-  readMaintenanceSuggestion(id: string, input: { turnId: string; itemId: string; expectedTextSha256: string }) {
-    if (isTauriRuntime()) return Promise.resolve({ suggestion: null as { workflow: "publication" | "profile"; preview: import("./knowledge-maintenance-api.js").MaintenancePreview } | null });
-    return request<{ suggestion: { workflow: "publication" | "profile"; preview: import("./knowledge-maintenance-api.js").MaintenancePreview } | null }>(`${base}/${encodeURIComponent(id)}/maintenance-suggestion?${new URLSearchParams(input)}`);
-  },
-  prepareCapturePlan(id: string, input: { projectId: string; turnId: string; itemId: string; expectedTextSha256: string; recordType: string; title: string; candidatePaths: string[]; planCategory?: string; concepts?: { name: string; reason: string }[] }) {
-    return request<import("@core/knowledge-capture-plan.js").CapturePlanPreview>(`${base}/${encodeURIComponent(id)}/capture-plan`, "POST", input);
-  },
-  cancelCapturePlan(id: string, planId: string) { return request<{ cancelled: true }>(`${base}/${encodeURIComponent(id)}/capture-plan/cancel`, "POST", { planId }); },
-  saveCaptureDraft(id: string, input: { projectId: string; turnId: string; itemId: string; expectedTextSha256: string; confirmed: true; planId?: string }) {
-    return request<import("../components/KnowledgeSavePanel.js").KnowledgeSaveHandoff>(`${base}/${encodeURIComponent(id)}/capture-draft`, "POST", input);
-  },
   usage(id: string, signal?: AbortSignal) {
     return request<import("@core/conversation-usage.js").ConversationUsageSnapshot>(`${base}/${encodeURIComponent(id)}/usage`, "GET", undefined, signal);
-  },
-  syncAudit(id: string, signal?: AbortSignal) {
-    if (isTauriRuntime()) return Promise.resolve(null);
-    return request<import("@core/echo-sync-audit.js").EchoSyncAudit | null>(`${base}/${encodeURIComponent(id)}/sync-audit`, "GET", undefined, signal);
   },
   async readPage(id: string, options: { cursor?: string; signal?: AbortSignal; activate?: boolean } = {}): Promise<ConversationPageResult> {
     if (options.activate !== false) setActiveTauriThread(id);

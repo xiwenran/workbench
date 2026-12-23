@@ -29,8 +29,8 @@ test("原工作台接真实typed业务桥：恢复项目草稿、审批阻断、
   workbenchApi.previewZhifaImport = async (_project, records) => { previewCalls++; assert.equal(records[0]?.title, "已编辑标题"); assert.equal(records[0]?.body, "已编辑正文"); assert.equal(records[0]?.sourceId, "source-1"); return { previewId: "preview-1", records: [{ noteKey: "note-1", status: "preview" }], summary: { total: 1, ready: 1, skipped: 0, failed: 0 } }; };
   workbenchApi.confirmZhifaImport = async () => { confirmCalls++; return { jobId: "job-1" }; };
   workbenchApi.getZhifaImportJob = async () => ({ id: "job-1", state: "completed", progress: { done: 1, total: 1, imageDone: 1, imageTotal: 1 }, results: [{ noteKey: "note-1", status: "created", recordId: "r1" }] });
-  workbenchApi.startZhifaScheduler = async (_project, platforms) => { assert.deepEqual(platforms, ["xiaohongshu"]); startCalls++; return {}; };
-  workbenchApi.publishZhifaRecord = async () => { publishCalls++; return {}; };
+  workbenchApi.startZhifaScheduler = async (_project, platforms) => { assert.deepEqual(platforms, ["xiaohongshu"]); startCalls++; return {} as any; };
+  workbenchApi.publishZhifaRecord = async () => { publishCalls++; return {} as any; };
   const uploaded: string[] = []; let uploadComplete = 0;
   workbenchApi.createZhifaUploadSession = async (_project, label) => { assert.equal(label, "教学"); return { uploadId: "upload-1", sourceId: "source-1" }; };
   workbenchApi.uploadZhifaSourceFile = async (_project, uploadId, relativePath) => { assert.equal(uploadId, "upload-1"); uploaded.push(relativePath); return {}; };
@@ -46,7 +46,7 @@ test("原工作台接真实typed业务桥：恢复项目草稿、审批阻断、
     await act(async () => root.render(<Harness projectId="p1" tab="overview" />));
     assert.equal(scanCalls, 0);
     assert.doesNotMatch(document.body.textContent!, /比特/);
-    assert.match(document.querySelector(".zf-toolbar-status")!.textContent!, /排队 2/);
+    assert.match(document.querySelector(".zf-toolbar-status")!.textContent!, /待发布 2/);
     await act(async () => root.render(<Harness projectId="p1" tab="publish" />));
     assert.equal(scanCalls, 0);
     await act(async () => root.render(<Harness projectId="p1" />));
@@ -59,10 +59,10 @@ test("原工作台接真实typed业务桥：恢复项目草稿、审批阻断、
     await act(async () => button("校验并预览导入").click()); assert.equal(previewCalls, 1);
     await act(async () => button("确认导入飞书").click()); assert.equal(confirmCalls, 0); assert.ok(document.querySelector('[role="dialog"]'));
     await act(async () => (document.querySelector('[role="dialog"] .workbench-modal__actions button:last-child') as HTMLButtonElement).click()); assert.equal(confirmCalls, 1); assert.match(document.body.textContent!, /已创建飞书记录/);
-    assert.match(document.body.textContent!, /蚁小二 已停止/);
+    assert.match(document.body.textContent!, /自动发布 已暂停/);
     assert.doesNotMatch(document.body.textContent!, /比特/);
-    assert.equal(button("启动").disabled, false);
-    await act(async () => button("启动").click()); assert.equal(startCalls, 0);
+    assert.equal(button("开启发布").disabled, false);
+    await act(async () => button("开启发布").click()); assert.equal(startCalls, 0);
     await act(async () => button("取消").click()); assert.equal(startCalls, 0);
     await act(async () => button("立即补发").click()); assert.equal(publishCalls, 0);
     await act(async () => button("取消").click()); assert.equal(publishCalls, 0);

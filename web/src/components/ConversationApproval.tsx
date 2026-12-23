@@ -22,7 +22,7 @@ export function ConversationApproval({ approval, onRespond }: { approval: Approv
     catch (cause) { setLocalError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   }
-  const header = <><strong>需要你确认</strong><p>{asText(params.reason) || asText(params.message) || approval.method}</p></>;
+  const header = <><strong>需要确认</strong><p>{asText(params.reason) || asText(params.message) || approval.method}</p></>;
   const legacy = approval.method === "execCommandApproval" || approval.method === "applyPatchApproval";
   if (commandMethods.has(approval.method)) return <div className="conversation__approval" role="group" aria-label="需要确认">
     {header}<pre>{JSON.stringify(params, null, 2)}</pre>

@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use std::io::Write;
 
 const MAX_INPUT: u64 = 2 * 1024 * 1024;
+#[allow(dead_code)]
 pub(crate) const REQUEST_LIMIT: usize = MAX_INPUT as usize * 6 + 4096;
 
 fn projects(workspace: &Workspace) -> Result<Vec<Value>, Box<dyn Error>> {
@@ -18,6 +19,7 @@ fn projects(workspace: &Workspace) -> Result<Vec<Value>, Box<dyn Error>> {
     Ok(projects)
 }
 
+#[allow(dead_code)]
 pub(crate) fn choices(workspace: &Workspace) -> Result<Value, Box<dyn Error>> {
     let items: Vec<_> = projects(workspace)?
         .into_iter()
@@ -537,6 +539,7 @@ pub(super) fn create(dir: &Dir, name: &str, data: &[u8]) -> io::Result<()> {
     create_with_mode(dir, name, data, false)
 }
 
+#[allow(dead_code)]
 pub(super) fn create_private(dir: &Dir, name: &str, data: &[u8]) -> io::Result<()> {
     create_with_mode(dir, name, data, true)
 }

@@ -18,6 +18,8 @@ test("发布排期以 2x2 四宫格展示：账号分布联动排期明细、左
   const methods = ["getZhifaStatus", "getZhifaWorkspaceState", "saveZhifaWorkspaceState", "cancelZhifaScheduledJob"] as const;
   const originals = Object.fromEntries(methods.map(name => [name, workbenchApi[name]]));
   const now = Date.now();
+  const beijingDay = (ms: number) => new Date(ms + 8 * 3600_000).toISOString().slice(0, 10);
+  const todayPublishTime = beijingDay(now + 15 * 60_000) === beijingDay(now) ? now + 15 * 60_000 : now;
   const cancelledIds: string[] = [];
   let reviewDismissed = false;
   workbenchApi.getZhifaStatus = async () => ({
@@ -29,7 +31,7 @@ test("发布排期以 2x2 四宫格展示：账号分布联动排期明细、左
       nextCheck: new Date(now + 600_000).toISOString(),
       scheduledCount: 2,
       scheduledTasks: [
-        { recordId: "r1", title: "语文拼音课件", account: "示例账号A", platform: "xiaohongshu", publishTime: now + 15 * 60_000, remainingMs: 15 * 60_000 },
+        { recordId: "r1", title: "语文拼音课件", account: "示例账号A", platform: "xiaohongshu", publishTime: todayPublishTime, remainingMs: 15 * 60_000 },
         { recordId: "r2", title: "英语语法课件", account: "示例账号B", platform: "xiaohongshu", publishTime: now + 24 * 3600_000, remainingMs: 24 * 3600_000 },
       ],
       activeJobs: [
@@ -54,7 +56,7 @@ test("发布排期以 2x2 四宫格展示：账号分布联动排期明细、左
       schedule: { periods: [{ startTime: "06:00", endTime: "23:52", intervalMinutes: 10 }] },
     },
     imports: [],
-  } as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
+  } as unknown as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
   workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 0, state: null });
   workbenchApi.saveZhifaWorkspaceState = async (_project, revision, state) => ({ revision: revision + 1, state });
   workbenchApi.cancelZhifaScheduledJob = async (_project, id) => {
@@ -158,7 +160,7 @@ test("无执行任务且无待核对异常时，左下宫格渲染固定空态�
       schedule: { periods: [] },
     },
     imports: [],
-  } as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
+  } as unknown as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
   workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 0, state: null });
   workbenchApi.saveZhifaWorkspaceState = async (_project, revision, state) => ({ revision: revision + 1, state });
   const root = createRoot(document.getElementById("root")!);
@@ -199,7 +201,7 @@ test("待核对异常点击「确认未发 · 补发」经确认后调用单条�
     configured: { feishu: true, yixiaoer: true },
     scheduler: baseScheduler,
     imports: [],
-  } as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
+  } as unknown as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
   workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 0, state: null });
   workbenchApi.saveZhifaWorkspaceState = async (_project, revision, state) => ({ revision: revision + 1, state });
   workbenchApi.cancelZhifaScheduledJob = async (...args) => {
@@ -272,7 +274,7 @@ test("待核对异常 >= 2 条时展示一键批量补发与批量收口按钮�
     configured: { feishu: true, yixiaoer: true },
     scheduler: makeScheduler(),
     imports: [],
-  } as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
+  } as unknown as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
   workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 0, state: null });
   workbenchApi.saveZhifaWorkspaceState = async (_project, revision, state) => ({ revision: revision + 1, state });
   workbenchApi.publishZhifaRecord = async (...args) => {
@@ -323,6 +325,8 @@ test("排期账号在无具名账号时不再显示加载中，且仅对非 Revi
   const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, HTMLButtonElement: window.HTMLButtonElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
   const now = Date.now();
+  const beijingDay = (ms: number) => new Date(ms + 8 * 3600_000).toISOString().slice(0, 10);
+  const todayPublishTime = beijingDay(now + 15 * 60_000) === beijingDay(now) ? now + 15 * 60_000 : now;
   const methods = ["getZhifaStatus", "getZhifaWorkspaceState", "saveZhifaWorkspaceState"] as const;
   const originals = Object.fromEntries(methods.map(name => [name, workbenchApi[name]])) as Record<typeof methods[number], unknown>;
   workbenchApi.getZhifaStatus = async () => ({
@@ -346,7 +350,7 @@ test("排期账号在无具名账号时不再显示加载中，且仅对非 Revi
       currentProgress: null,
     },
     imports: [],
-  } as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
+  } as unknown as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
   workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 0, state: null });
   workbenchApi.saveZhifaWorkspaceState = async (_project, revision, state) => ({ revision: revision + 1, state });
   const root = createRoot(document.getElementById("root")!);
@@ -400,7 +404,7 @@ test("批量补发若后端返回仍停留在 review 态，前端必须报错而
     configured: { feishu: true, yixiaoer: true },
     scheduler: makeScheduler(),
     imports: [],
-  } as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
+  } as unknown as Awaited<ReturnType<typeof workbenchApi.getZhifaStatus>>);
   workbenchApi.getZhifaWorkspaceState = async () => ({ revision: 0, state: null });
   workbenchApi.saveZhifaWorkspaceState = async (_project, revision, state) => ({ revision: revision + 1, state });
   workbenchApi.publishZhifaRecord = async () => makeScheduler() as Awaited<ReturnType<typeof workbenchApi.publishZhifaRecord>>;

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       full_regression:
-        description: 额外运行源码与原生协议回归
+        description: 额外运行完整 Rust 单元测试
         type: boolean
         default: false
 permissions:
@@ -37,58 +37,29 @@ jobs:
         with:
           node-version: '24.14.0'
           cache: npm
-      - name: 安装依赖并构建新版 React 界面
+      - name: 安装依赖、运行前端与技能单测并构建 React 界面
         run: |
           npm ci
-          if ($LASTEXITCODE -ne 0) { throw 'Node 依赖安装失败' }
+          if ($LASTEXITCODE -ne 0) { throw 'Node.js 依赖安装失败' }
+          npm run check
+          if ($LASTEXITCODE -ne 0) { throw '前端类型检查失败' }
+          node scripts/check-ui-spec.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'UI 规范门禁失败' }
+          npm test
+          if ($LASTEXITCODE -ne 0) { throw '核心与网页单测失败' }
+          node --test scripts/check-agent-skills.test.mjs apps/desktop-rust/build-windows-installer.test.mjs apps/desktop-rust/build-incremental-update.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw '技能契约与打包单测失败' }
           npm run build:web
-          if ($LASTEXITCODE -ne 0) { throw '新版 React 界面构建失败' }
-      - name: 回归 Rust/WASM 会话界面
+          if ($LASTEXITCODE -ne 0) { throw 'React 界面构建失败' }
+      - name: 运行完整 Rust 单元测试
         if: inputs.full_regression
         run: |
-          rustup target add wasm32-unknown-unknown
-          if ($LASTEXITCODE -ne 0) { throw 'WASM 目标准备失败' }
-          cargo build --locked --release --manifest-path apps/desktop-rust/renderer/Cargo.toml --target wasm32-unknown-unknown
-          if ($LASTEXITCODE -ne 0) { throw 'Rust/WASM 界面构建失败' }
-          $wasm = Join-Path $env:CARGO_TARGET_DIR wasm32-unknown-unknown/release/workbench_renderer.wasm
-          node apps/desktop-rust/renderer/tests/session-actions.mjs $wasm
-          if ($LASTEXITCODE -ne 0) { throw 'Rust/WASM 会话操作回归失败' }
-      - name: 准备固定版本 Codex 与电脑操作组件
-        run: |
-          $run = (Resolve-Path .tmp/windows-rust-check).Path
-          $resources = Join-Path $run resources
-          node apps/desktop-rust/prepare-candidate-runtime.mjs win32-x64 $resources
-          if ($LASTEXITCODE -ne 0) { throw '固定版本 Codex 准备失败' }
-          node scripts/prepare-computer-use-runtime.mjs $resources win32 x64
-          if ($LASTEXITCODE -ne 0) { throw '电脑操作组件准备失败' }
-      - name: 回归项目接口和 Codex 原生协议
-        if: inputs.full_regression
-        run: |
-          $run = (Resolve-Path .tmp/windows-rust-check).Path
-          $manifest = Get-Content vendor/codex/manifest.json -Raw | ConvertFrom-Json
-          $resources = Join-Path $run baseline
-          node scripts/prepare-codex-runtime.mjs win32 x64
-          if ($LASTEXITCODE -ne 0) { throw 'Codex 回归基线准备失败' }
-          New-Item -ItemType Directory -Path (Join-Path $resources vendor/codex) -Force | Out-Null
-          Copy-Item -Path "vendor/codex/$($manifest.version)/win32-x64" -Destination (Join-Path $resources vendor/codex) -Recurse
-          $exe = Join-Path $env:CARGO_TARGET_DIR x86_64-pc-windows-msvc/release/workbench-desktop.exe
-          $stdout = Join-Path $run codex-output.json
-          $stderr = Join-Path $run codex-errors.log
-          $profile = Join-Path $run 'isolated profile'
-          $process = Start-Process -FilePath $exe -ArgumentList @('--check-codex', ('"' + $resources + '"'), ('"' + $profile + '"')) `
-            -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
-          if ($process.ExitCode -ne 0) { Get-Content $stderr; throw 'Codex 回读失败' }
-          $result = Get-Content $stdout -Raw | ConvertFrom-Json
-          if ($result.engineVersion -ne $manifest.version -or $result.accountPresent -or -not $result.requiresOpenaiAuth) {
-            throw '隔离账号或内置引擎状态不符'
-          }
-          Get-Content $stdout
-          $env:WORKBENCH_TEST_CODEX_RESOURCES = $resources
-          cargo test --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc -- --include-ignored
-          if ($LASTEXITCODE -ne 0) { throw '项目接口或 Codex 原生协议检查失败' }
+          cargo test --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Rust 单元测试失败' }
       - name: 组装 Windows x64 开发候选
         id: candidate
         run: |
+          New-Item -ItemType Directory -Path '.tmp/windows-rust-check/resources' -Force | Out-Null
           $run = (Resolve-Path .tmp/windows-rust-check).Path
           $resources = Join-Path $run resources
           $exe = Join-Path $env:CARGO_TARGET_DIR x86_64-pc-windows-msvc/release/workbench-desktop.exe

@@ -41,20 +41,25 @@ def main(argv=None):
     playwright_ok = importlib.util.find_spec('playwright') is not None
     pillow_ok = importlib.util.find_spec('PIL') is not None
     lark_ok = shutil.which('lark-cli') is not None
+    durable_control_supported = os.name in ('posix', 'nt')
     if args.command == 'doctor':
-        result = {'python_3_10_or_later':python_ok, 'runtime_missing':missing,
-                  'playwright_installed':playwright_ok, 'pillow_installed':pillow_ok, 'lark_cli_on_path':lark_ok,
-                  'durable_control_supported':os.name == 'posix',
-                  'real_connections_checked':False,
-                  'connection_steps':['飞书授权及表权限', '比特本机API与指定店铺窗口', '千帆店铺登录', '百度网盘Skill的独立MCP授权']}
+        result = {'python_3_10_or_later': python_ok, 'runtime_missing': missing,
+                  'playwright_installed': playwright_ok, 'pillow_installed': pillow_ok, 'lark_cli_on_path': lark_ok,
+                  'durable_control_supported': durable_control_supported,
+                  'lark_cli_required_for': ['create', 'update', 'sku (非 snapshot 模式)', 'promotion'],
+                  'real_connections_checked': False,
+                  'connection_steps': ['飞书授权及表权限（涉及飞书读写命令时）', '比特本机 API 与指定店铺窗口', '千帆店铺登录', '百度网盘 Skill 的独立 MCP 授权']}
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0 if python_ok and not missing and playwright_ok and pillow_ok and lark_ok and os.name == 'posix' else 2
+        return 0 if python_ok and not missing and playwright_ok and pillow_ok and durable_control_supported else 2
     local_change = args.command == 'prepare-main-change'
     control_command = args.command in ('control-status', 'acknowledge-stop')
+    needs_lark = args.command in ('create', 'update', 'promotion') or (args.command == 'sku' and not snapshot)
     if not local_change and (args.sync_result or args.output):
-        raise ValueError('--sync-result和--output仅用于prepare-main-change')
-    if missing or not python_ok or (not (local_change or control_command) and (not playwright_ok or (not snapshot and (not pillow_ok or not lark_ok)))):
-        raise ValueError('本机依赖不完整，先运行 doctor')
+        raise ValueError('--sync-result 和 --output 仅用于 prepare-main-change')
+    if missing or not python_ok or (not (local_change or control_command) and (not playwright_ok or (not snapshot and not pillow_ok))):
+        raise ValueError('本机依赖不完整，请先运行 doctor')
+    if needs_lark and not lark_ok:
+        raise ValueError('当前命令涉及飞书多维表读写，但 PATH 中未找到 lark-cli')
     if not args.workdir or not args.config: raise ValueError('需显式 --workdir 和 --config')
     work = Path(args.workdir).expanduser().resolve()
     if work == PACKAGE or work.is_relative_to(PACKAGE): raise ValueError('工作目录必须在Skill目录之外')

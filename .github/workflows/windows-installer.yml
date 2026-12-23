@@ -21,7 +21,7 @@ on:
         type: boolean
         default: false
       requires_full_installer:
-        description: 是否包含 Codex/媒体等底层底座变更（勾选则提示完整安装包）
+        description: 是否包含随包运行时变更（勾选则提示完整安装包）
         type: boolean
         default: false
       run_full_tests:
@@ -77,35 +77,31 @@ jobs:
           cargo build --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Windows x64 桌面程序编译失败' }
 
-      - name: 运行安装与增量脚本单元测试及可选 Rust 测试
+      - name: 运行前端、技能契约与打包单测及可选 Rust 测试
         run: |
-          node --test apps/desktop-rust/build-windows-installer.test.mjs
-          if ($LASTEXITCODE -ne 0) { throw '安装脚本单元测试失败' }
-          node --test apps/desktop-rust/build-incremental-update.test.mjs
-          if ($LASTEXITCODE -ne 0) { throw '增量更新脚本单元测试失败' }
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'Node.js 依赖安装失败' }
+          npm run check
+          if ($LASTEXITCODE -ne 0) { throw '前端类型检查失败' }
+          node scripts/check-ui-spec.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'UI 规范门禁失败' }
+          npm test
+          if ($LASTEXITCODE -ne 0) { throw '核心与网页单测失败' }
+          node --test scripts/check-agent-skills.test.mjs apps/desktop-rust/build-windows-installer.test.mjs apps/desktop-rust/build-incremental-update.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw '技能契约或打包单测失败' }
           if ('${{ inputs.run_full_tests }}' -eq 'true') {
             cargo test --locked --release --manifest-path apps/desktop-rust/Cargo.toml --target x86_64-pc-windows-msvc
             if ($LASTEXITCODE -ne 0) { throw 'Rust 单元测试失败' }
           }
 
-      - name: 构建新版 React 界面
+      - name: 构建 React 界面
         run: |
-          npm ci
-          if ($LASTEXITCODE -ne 0) { throw 'Node 依赖安装失败' }
           npm run build:web
           if ($LASTEXITCODE -ne 0) { throw 'React 界面构建失败' }
 
-      - name: 准备固定版本 Codex 与电脑操作组件
-        run: |
-          New-Item -ItemType Directory -Path '.tmp/windows-installer/resources' -Force | Out-Null
-          $resources = (Resolve-Path '.tmp/windows-installer/resources').Path
-          node apps/desktop-rust/prepare-candidate-runtime.mjs win32-x64 $resources
-          if ($LASTEXITCODE -ne 0) { throw '固定版本 Codex 准备失败' }
-          node scripts/prepare-computer-use-runtime.mjs $resources win32 x64
-          if ($LASTEXITCODE -ne 0) { throw '电脑操作组件准备失败' }
-
       - name: 组装 Windows 随包目录
         run: |
+          New-Item -ItemType Directory -Path '.tmp/windows-installer/resources' -Force | Out-Null
           $run = (Resolve-Path '.tmp/windows-installer').Path
           $resources = Join-Path $run 'resources'
           $exe = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release/workbench-desktop.exe'
@@ -131,7 +127,6 @@ jobs:
           $distDir = Join-Path $run 'dist'
           New-Item -ItemType Directory -Path $distDir -Force | Out-Null
           $pkgVersion = (Get-Content 'apps/desktop-rust/tauri.conf.json' -Raw | ConvertFrom-Json).version
-          $codexVersion = (Get-Content 'apps/desktop-rust/codex-manifest.json' -Raw | ConvertFrom-Json).version
           $shortSha = (git rev-parse --short=8 HEAD).Trim()
           $channel = if ('${{ github.event_name }}' -eq 'push') { 'production' } else { '${{ inputs.channel }}' }
           $updateChannel = if ($channel -eq 'production') { 'release' } else { 'main' }
@@ -162,7 +157,6 @@ jobs:
             '--commit', $shortSha,
             '--channel', $updateChannel,
             '--min-host-version', $pkgVersion,
-            '--min-runtime-codex', $codexVersion,
             '--notes', $notes,
             '--host-exe', $exe,
             '--full-installer', $installerPath
@@ -205,7 +199,7 @@ jobs:
           if ($env:EFFECTIVE_CHANNEL -eq 'production') {
             foreach ($dir in @(
               (Join-Path $env:APPDATA 'content-workbench\state'),
-              (Join-Path $env:APPDATA 'content-workbench\codex'),
+              (Join-Path $env:APPDATA 'content-workbench\bridge'),
               (Join-Path $env:APPDATA '工作台')
             )) {
               if (-not (Test-Path -LiteralPath $dir)) { throw "正式版安装后未初始化数据目录：$dir" }
@@ -221,14 +215,14 @@ jobs:
             throw '安装后的工作台 WebView2 启动检查失败'
           }
 
-          # 3. 静默卸载并验证安装文件清除且用户数据保留
+          # 3. 静默卸载并验证安装文件清除且本地数据保留
           $uninstallProc = Start-Process -FilePath $uninstaller -ArgumentList @('/S', "_?=$installRoot") -PassThru -Wait
           if ($uninstallProc.ExitCode -ne 0) { throw "静默卸载失败，退出码：$($uninstallProc.ExitCode)" }
           if (Test-Path -LiteralPath $installedExe) { throw '卸载后主程序仍残留' }
           if (Test-Path -LiteralPath (Join-Path $installRoot 'resources')) { throw '卸载后 resources 目录仍残留' }
           if ($env:EFFECTIVE_CHANNEL -eq 'production') {
             if (-not (Test-Path -LiteralPath (Join-Path $env:APPDATA 'content-workbench\state'))) {
-              throw '卸载误删了用户数据目录'
+              throw '卸载误删了本地数据目录'
             }
           }
           Write-Host 'Windows 安装包静默安装、启动自检与卸载验收全部通过'
@@ -241,7 +235,7 @@ jobs:
           $run = (Resolve-Path '.tmp/windows-installer').Path
           $distDir = Join-Path $run 'dist'
           if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
-            Write-Host '未配置 PUBLIC_RELEASES_TOKEN，跳过自动跨仓发布，改由下一步暂存产物供本机一键发布。'
+            Write-Host '未配置 PUBLIC_RELEASES_TOKEN，跳过自动跨仓发布，改由下一步暂存产物供本机发布。'
             'published=false' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
             exit 0
           }
@@ -249,7 +243,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw '发布到公开成品仓 xiwenran/workbench-runtime-components 失败' }
           'published=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
-      - name: 未配置跨仓 Token 时暂存构建产物供本机一键发布
+      - name: 未配置跨仓 Token 时暂存构建产物供本机发布
         if: ${{ steps.publish_public.outputs.published != 'true' && !cancelled() }}
         uses: actions/upload-artifact@v4
         with:

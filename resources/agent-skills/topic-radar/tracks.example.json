@@ -3,7 +3,7 @@
   "daily_search_budget": 120,
   "tracks": {
     "main": {
-      "label": "主赛道示例",
+      "label": "主主题分组示例",
       "required_platforms": ["xiaohongshu", "douyin", "wechat"],
       "xhs_keywords_hint": ["干货", "教程", "模板"],
       "douyin_keywords": ["效率工具", "实用模板"],
@@ -11,11 +11,11 @@
       "include_douyin_hot_topics": true
     },
     "secondary": {
-      "label": "副赛道示例",
+      "label": "副主题分组示例",
       "required_platforms": ["douyin", "wechat"],
       "xhs_keywords_hint": ["AI", "效率"],
-      "douyin_keywords": ["AI工具", "办公提效"],
-      "wechat_keywords": ["AI工作流", "效率工具"],
+      "douyin_keywords": ["AI 工具", "办公提效"],
+      "wechat_keywords": ["AI 工作流", "效率工具"],
       "include_douyin_hot_topics": true
     }
   },

@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useLocalCliStatus } from "../lib/local-cli-api.js";
+import { LocalCliHeaderBar } from "./LocalCliEngineBar.js";
 
 const DEFAULT_WIDTH = 380;
 const MIN_WIDTH = 300;
@@ -78,6 +80,7 @@ export function ModuleAiDrawer({
 }) {
   const generatedId = useId();
   const id = drawerId ?? generatedId;
+  const localCli = useLocalCliStatus(open);
   const [width, setWidth] = useState(() => readSavedWidth(widthKey));
   const [dragging, setDragging] = useState(false);
   const startRef = useRef<{ x: number; width: number } | null>(null);
@@ -145,7 +148,15 @@ export function ModuleAiDrawer({
           }}
         />
         <header className="ai-drawer__header">
-          <h3 className="ai-drawer__title">{title}</h3>
+          <div className="ai-drawer__header-main">
+            <h3 className="ai-drawer__title">{title}</h3>
+            <LocalCliHeaderBar
+              compact
+              snapshot={localCli.snapshot}
+              busy={localCli.refreshing}
+              onSelectCli={cli => void localCli.select({ cli })}
+            />
+          </div>
           <button type="button" className="ai-drawer__close" aria-label="收起 AI 助手" onClick={onClose}>×</button>
         </header>
         <div className="ai-drawer__body">{assistant}</div>

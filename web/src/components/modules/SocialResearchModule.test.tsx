@@ -11,8 +11,8 @@ import { codexAccountApi } from "../../lib/codex-account-api.js";
 import { SocialResearchModule } from "./SocialResearchModule.js";
 
 test("运营数据按账号数据、店铺数据与选题监控三页签展示，只读看板并由底部 AI 对话触发更新", async context => {
-  const project = { id: "p", path: "/project", name: "运营数据项目", status: "available" } as BootstrapState["projects"][number];
-  const productProject = { id: "prod", path: "/product", name: "商品项目", status: "available" } as BootstrapState["projects"][number];
+  const project = { id: "p", path: "/project", name: "运营数据项目", status: "available" } as unknown as BootstrapState["projects"][number];
+  const productProject = { id: "prod", path: "/product", name: "商品项目", status: "available" } as unknown as BootstrapState["projects"][number];
   const radarRead = context.mock.method(socialResearchApi, "radarDashboard", async () => ({
     available: true,
     refreshing: false,
@@ -57,7 +57,7 @@ test("运营数据按账号数据、店铺数据与选题监控三页签展示�
     runState: { status: "ok", api_calls: 88, filtered_noise_count: 2, errors: [], zero_platforms: [] },
     hotTopics: { total: 1, items: [{ rank: 1, title: "抖音测试热榜", hot: 1200000, url: "https://www.douyin.com/hot/1" }] }
   }));
-  const radarRefresh = context.mock.method(socialResearchApi, "refreshRadarDashboard", async () => radarRead.mock.calls[0]?.result as Awaited<ReturnType<typeof socialResearchApi.radarDashboard>>);
+  const radarRefresh = context.mock.method(socialResearchApi, "refreshRadarDashboard", async () => (await radarRead.mock.calls[0]?.result) as unknown as Awaited<ReturnType<typeof socialResearchApi.radarDashboard>>);
   context.mock.method(operationsFeedbackApi, "view", async () => ({
     accounts: [], publications: [], imports: [], collectionPlans: []
   }));
@@ -121,7 +121,7 @@ test("运营数据按账号数据、店铺数据与选题监控三页签展示�
       workspaceDirectories={[]} skillConfigurationRevision={0} onSelectProject={() => {}}
     />));
     const tabs = [...host.querySelectorAll<HTMLButtonElement>(".research-nav__items button")];
-    assert.deepEqual(tabs.map(b => b.textContent), ["账号数据", "店铺数据", "选题监控"]);
+    assert.deepEqual(tabs.map(b => b.textContent), ["账号数据", "店铺数据", "选题参考"]);
     assert.doesNotMatch(host.textContent ?? "", /热点与选题|作品采集|动态监控/);
 
     // 默认进入账号数据：主区完整呈现看板，右侧 AI 助手分栏默认收起

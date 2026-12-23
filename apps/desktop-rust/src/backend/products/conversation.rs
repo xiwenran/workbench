@@ -128,7 +128,7 @@ pub(super) fn start(backend: &Backend, input: Start) -> Result<Value, String> {
     }
     let (cwd, root) = project_directory(backend, &input.project_id)?;
     let engine = &backend.engine;
-    let resources = engine.runtime.resources();
+    let resources = &engine.resources_dir;
     let groups = if input.template_ids.is_empty() {
         Vec::new()
     } else {
@@ -184,8 +184,6 @@ pub(super) fn start(backend: &Backend, input: Start) -> Result<Value, String> {
         if !matches!(input.task, Task::Upload) || !is_thread_id(id) {
             return Err("原商品会话接续参数无效".into());
         }
-        let server = engine.server()?;
-        conversations::sending::verify_product_handoff(engine, &backend.workspace, &server, &input.project_id, id)?;
         source["sourceProductThreadId"] = id.as_str().into();
     }
     let mut reply = open_project_draft(
@@ -310,75 +308,4 @@ fn sync_bundled_product_skills_copies_all_three_and_skips_pycache() {
         );
         assert!(!codex_home.join("skills").join(name).join("runtime/__pycache__").exists());
     }
-}
-
-#[cfg(test)]
-#[test]
-#[ignore = "requires the pinned bundled Codex runtime"]
-fn products_conversation_opens_one_native_draft_on_retry() {
-    use crate::{
-        backend::{Engine, Server},
-        codex::Runtime,
-        profile::safe_subdir,
-    };
-    use std::{fs, path::PathBuf, sync::Mutex};
-
-    let resources = PathBuf::from(std::env::var_os("WORKBENCH_TEST_CODEX_RESOURCES").unwrap());
-    let fixture = tempfile::tempdir().unwrap();
-    let root = dunce::canonicalize(fixture.path()).unwrap();
-    let app_data = safe_subdir(&root, "appData").unwrap();
-    let codex_home = safe_subdir(&app_data, "codex").unwrap();
-    let home = safe_subdir(&root, "home").unwrap();
-    let renderer = safe_subdir(&root, "renderer").unwrap();
-    fs::write(renderer.join("index.html"), "<!doctype html>").unwrap();
-    fs::write(renderer.join("workbench.wasm"), []).unwrap();
-    let skill = codex_home.join("skills/baidu-netdisk/SKILL.md");
-    fs::create_dir_all(skill.parent().unwrap()).unwrap();
-    fs::write(&skill, "---\nname: baidu-netdisk\ndescription: Fixture for a native product conversation.\n---\n\nRead the fixture.\n").unwrap();
-    let server = Server::start(
-        renderer,
-        Engine {
-            app_data,
-            codex_home,
-            home,
-            runtime: Runtime::load(&resources).unwrap(),
-            connection: Mutex::new(None),
-        },
-    )
-    .unwrap();
-    let backend = &server.backend;
-    let workspace = backend.workspace.bootstrap().unwrap();
-    let product = &workspace["businessWorkspaces"]["products"];
-    let project = product["id"].as_str().unwrap();
-    let request = Start {
-        project_id: project.into(),
-        request_id: uuid::Uuid::new_v4().to_string(),
-        task: Task::Drive,
-        template_ids: Vec::new(),
-        source_thread_id: None,
-    };
-    let first = start(backend, request).unwrap();
-    assert_eq!(first["link"]["cwd"], product["path"]);
-    assert_eq!(first["link"]["rustReadOnly"], true);
-    assert_eq!(first["link"]["rustProductTool"], true);
-    assert_eq!(first["draftState"]["attachments"], json!([]));
-    let replay = start(
-        backend,
-        Start {
-            project_id: project.into(),
-            request_id: first["link"]["historySource"]["submissionId"]
-                .as_str()
-                .unwrap()
-                .into(),
-            task: Task::Drive,
-            template_ids: Vec::new(),
-            source_thread_id: None,
-        },
-    )
-    .unwrap();
-    assert_eq!(first["thread"]["id"], replay["thread"]["id"]);
-    assert_eq!(
-        first["draftState"]["attachments"],
-        replay["draftState"]["attachments"]
-    );
 }

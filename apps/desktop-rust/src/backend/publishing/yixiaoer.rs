@@ -20,10 +20,12 @@ mod trend;
 mod products;
 pub(super) mod music_library;
 pub(in crate::backend) use products::handle as product_cards;
-pub(super) use products::scoped_products;
+#[cfg(feature = "desktop")]
 pub(in crate::backend::publishing) use products::{
     preview_card, read_approved_card, save_approved_card, ApprovedCard, CardQuery, CardSelection,
 };
+#[cfg(not(feature = "desktop"))]
+pub(in crate::backend::publishing) use products::read_approved_card;
 #[cfg(feature = "desktop")]
 pub(in crate::backend) use trend::trend as feedback_trend;
 #[cfg(feature = "desktop")]

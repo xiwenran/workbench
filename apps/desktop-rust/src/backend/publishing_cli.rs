@@ -1,286 +1,426 @@
 use super::{publishing, Backend, Body};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use cap_std::{ambient_authority, fs::Dir};
-use http_body_util::{BodyExt, Limited};
-use hyper::{Response, Uri};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::{
+    body::{Bytes, Incoming},
+    header::{self, HeaderMap, HeaderValue},
+    server::conn::http1,
+    service::service_fn,
+    Method, Request, Response, StatusCode, Uri,
+};
+use hyper_util::rt::TokioIo;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    convert::Infallible,
     fs,
-    io::{self, ErrorKind},
-    os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
+    io::{self, ErrorKind, Write},
+    net::{Ipv4Addr, TcpListener as StdTcpListener},
     path::{Path, PathBuf},
     sync::{atomic::Ordering, Arc},
     time::Duration,
 };
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{UnixListener, UnixStream},
-    sync::Semaphore,
-    time::timeout,
-};
+use subtle::ConstantTimeEq;
+use tokio::{sync::Semaphore, time::timeout};
 
 mod notes;
 
 const REQUEST_LIMIT: u64 = 28 * 1024 * 1024;
 const JSON_LIMIT: usize = 64 * 1024;
 const RESPONSE_LIMIT: usize = 20 * 1024 * 1024;
+const INVOKE_PATH: &str = "/api/local-cli/invoke";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Identity(u64, u64);
-
-fn identity(path: &Path, uid: u32, directory: bool) -> io::Result<Identity> {
-    let meta = fs::symlink_metadata(path)?;
-    let expected = if directory {
-        meta.is_dir()
-    } else {
-        meta.file_type().is_socket()
-    };
-    if !expected || meta.uid() != uid || meta.mode() & 0o077 != 0 {
-        return Err(io::Error::new(
-            ErrorKind::PermissionDenied,
-            "工作台命令入口类型或权限无效",
-        ));
-    }
-    Ok(Identity(meta.dev(), meta.ino()))
+struct BridgeHandle {
+    handshake_path: PathBuf,
+    pid: u32,
+    port: u16,
+    token: String,
 }
 
-fn private_directory(path: &Path, uid: u32) -> io::Result<Identity> {
-    match fs::DirBuilder::new().mode(0o700).create(path) {
-        Ok(()) => (),
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
-        Err(error) => return Err(error),
+impl Drop for BridgeHandle {
+    fn drop(&mut self) {
+        if let Ok(bytes) = fs::read(&self.handshake_path) {
+            if let Ok(val) = serde_json::from_slice::<Value>(&bytes) {
+                let same_pid = val["pid"].as_u64() == Some(u64::from(self.pid));
+                let same_token = val["token"]
+                    .as_str()
+                    .is_some_and(|t| bool::from(t.as_bytes().ct_eq(self.token.as_bytes())));
+                if same_pid && same_token {
+                    let _ = fs::remove_file(&self.handshake_path);
+                }
+            }
+        }
     }
-    let owned = identity(path, uid, true)?;
-    if dunce::canonicalize(path)? != path {
-        return Err(io::Error::new(
-            ErrorKind::PermissionDenied,
-            "工作台命令目录指向其他位置",
-        ));
-    }
-    Ok(owned)
 }
 
-fn retire(path: &Path, uid: u32, root: Identity, expected: Identity) -> io::Result<()> {
-    use crate::file_identity::{identify, rename_relative_noclobber_to};
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::other("工作台命令目录无效"))?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::other("工作台命令名称无效"))?;
-    let anchored = Dir::open_ambient_dir(parent, ambient_authority())?;
-    let opened = identify(&anchored.try_clone()?.into_std_file())?;
-    if Identity(opened.device, opened.inode) != root
-        || identity(parent, uid, true)? != root
-        || identity(path, uid, false)? != expected
+fn random_bridge_token() -> io::Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes)
+        .map_err(|err| io::Error::other(format!("无法生成本地桥令牌：{err}")))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn ensure_private_bridge_dir(app_data: &Path) -> io::Result<PathBuf> {
+    fs::create_dir_all(app_data)?;
+    let bridge_dir = app_data.join("bridge");
+
+    #[cfg(unix)]
     {
-        return Err(io::Error::other("工作台命令入口已变化"));
-    }
-    let slot = format!(".retired-{}", uuid::Uuid::new_v4().simple());
-    rename_relative_noclobber_to(&anchored, &anchored, name, slot.as_ref())?;
-    if identity(parent, uid, true).ok() != Some(root)
-        || identity(&parent.join(&slot), uid, false).ok() != Some(expected)
-    {
-        rename_relative_noclobber_to(&anchored, &anchored, slot.as_ref(), name)?;
-        return Err(io::Error::other("工作台命令入口已变化"));
-    }
-    anchored.remove_file(slot)
-}
-
-struct Endpoint {
-    uid: u32,
-    directory: PathBuf,
-    root: Identity,
-    instance: PathBuf,
-    public: PathBuf,
-    socket: Identity,
-}
-
-impl Endpoint {
-    fn verify_directory(&self) -> io::Result<()> {
-        if identity(&self.directory, self.uid, true)? != self.root {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+        match fs::DirBuilder::new().mode(0o700).create(&bridge_dir) {
+            Ok(()) => {}
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+        let meta = fs::symlink_metadata(&bridge_dir)?;
+        let uid = unsafe { libc::geteuid() };
+        if !meta.is_dir() || meta.file_type().is_symlink() || meta.uid() != uid {
             return Err(io::Error::new(
                 ErrorKind::PermissionDenied,
-                "工作台命令目录已变化",
+                "本地桥目录类型或归属无效",
             ));
         }
-        Ok(())
-    }
-
-    async fn open(directory: PathBuf, name: &str) -> io::Result<(Self, UnixListener)> {
-        let uid = unsafe { libc::geteuid() };
-        let root = private_directory(&directory, uid)?;
-        let public = directory.join(name);
-        match identity(&public, uid, false) {
-            Ok(previous) => {
-                match timeout(Duration::from_millis(1500), UnixStream::connect(&public)).await {
-                    Ok(Err(error))
-                        if matches!(
-                            error.kind(),
-                            ErrorKind::ConnectionRefused | ErrorKind::NotFound
-                        ) =>
-                    {
-                        ()
-                    }
-                    _ => {
-                        return Err(io::Error::new(
-                            ErrorKind::AddrInUse,
-                            "原工作台命令入口正在使用或未能核对",
-                        ))
-                    }
-                }
-                retire(&public, uid, root, previous)?;
+        if meta.mode() & 0o077 != 0 {
+            fs::set_permissions(&bridge_dir, fs::Permissions::from_mode(0o700))?;
+            let recheck = fs::symlink_metadata(&bridge_dir)?;
+            if recheck.mode() & 0o077 != 0 {
+                return Err(io::Error::new(
+                    ErrorKind::PermissionDenied,
+                    "本地桥目录权限未能锁定为仅当前用户可访问",
+                ));
             }
-            Err(error) if error.kind() == ErrorKind::NotFound => (),
-            Err(error) => return Err(error),
         }
-
-        let nonce = uuid::Uuid::new_v4().simple().to_string();
-        let instance = directory.join(format!(".rust-{}", &nonce[..10]));
-        let listener = UnixListener::bind(&instance)?;
-        // The directory is already private. The socket itself is made private before publication.
-        fs::set_permissions(&instance, fs::Permissions::from_mode(0o600))?;
-        let socket = identity(&instance, uid, false)?;
-        let endpoint = Self {
-            uid,
-            directory,
-            root,
-            instance,
-            public,
-            socket,
-        };
-        endpoint.verify_directory()?;
-        fs::hard_link(&endpoint.instance, &endpoint.public)?;
-        if identity(&endpoint.public, uid, false)? != socket {
+        let canonical = dunce::canonicalize(&bridge_dir)?;
+        let app_canonical = dunce::canonicalize(app_data)?;
+        if canonical != app_canonical.join("bridge") {
             return Err(io::Error::new(
-                ErrorKind::AddrInUse,
-                "工作台命令入口未确认发布",
+                ErrorKind::PermissionDenied,
+                "本地桥目录指向其他位置",
             ));
         }
-        Ok((endpoint, listener))
+        Ok(canonical)
+    }
+
+    #[cfg(windows)]
+    {
+        match fs::create_dir(&bridge_dir) {
+            Ok(()) => {}
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+        let meta = fs::symlink_metadata(&bridge_dir)?;
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Err(io::Error::new(
+                ErrorKind::PermissionDenied,
+                "本地桥目录类型无效",
+            ));
+        }
+        let canonical = dunce::canonicalize(&bridge_dir)?;
+        lock_windows_private_dir(&canonical)?;
+        Ok(canonical)
     }
 }
 
-impl Drop for Endpoint {
-    fn drop(&mut self) {
-        if self.verify_directory().is_err() {
-            return;
-        }
-        for path in [&self.public, &self.instance] {
-            if identity(path, self.uid, false).ok() == Some(self.socket) {
-                let _ = retire(path, self.uid, self.root, self.socket);
-            }
+#[cfg(windows)]
+fn lock_windows_private_dir(dir: &Path) -> io::Result<()> {
+    use std::process::{Command, Stdio};
+    let whoami = Command::new("whoami")
+        .args(["/user", "/fo", "csv", "/nh"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()?;
+    if !whoami.status.success() {
+        return Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "无法获取当前 Windows 用户 SID",
+        ));
+    }
+    let line = String::from_utf8_lossy(&whoami.stdout);
+    let sid = line
+        .trim()
+        .rsplit(',')
+        .next()
+        .map(|s| s.trim().trim_matches('"'))
+        .filter(|s| s.starts_with("S-1-") && s.bytes().all(|b| b.is_ascii_digit() || b == b'-' || b == b'S'))
+        .ok_or_else(|| {
+            io::Error::new(
+                ErrorKind::PermissionDenied,
+                "解析当前 Windows 用户 SID 失败",
+            )
+        })?;
+    let grant_arg = format!("*{sid}:(OI)(CI)(F)");
+    let status = Command::new("icacls")
+        .arg(dir)
+        .args(["/inheritance:r", "/grant:r", &grant_arg])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .status()?;
+    if !status.success() {
+        return Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "无法锁定本地桥目录的 Windows 私有访问权限",
+        ));
+    }
+    Ok(())
+}
+
+fn write_handshake_atomic(
+    bridge_dir: &Path,
+    channel: &str,
+    pid: u32,
+    port: u16,
+    token: &str,
+    app_data: &Path,
+) -> io::Result<PathBuf> {
+    let payload = json!({
+        "protocolVersion": 1,
+        "channel": channel,
+        "pid": pid,
+        "port": port,
+        "token": token,
+        "appData": app_data.display().to_string(),
+    });
+    let bytes = serde_json::to_vec_pretty(&payload)
+        .map_err(|err| io::Error::other(format!("本地桥握手信息编码失败：{err}")))?;
+    let dest = bridge_dir.join(format!("{channel}.json"));
+    let mut tmp = tempfile::NamedTempFile::new_in(bridge_dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    tmp.write_all(&bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(&dest).map_err(|e| e.error)?;
+    Ok(dest)
+}
+
+fn verify_bridge_request(
+    headers: &HeaderMap,
+    expected_port: u16,
+    expected_token: &str,
+) -> Result<(), (StatusCode, &'static str)> {
+    // 1. 强制校验 Host 精确等于 127.0.0.1:<port>
+    let expected_host = format!("127.0.0.1:{expected_port}");
+    let host_ok = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|h| h == expected_host);
+    if !host_ok {
+        return Err((StatusCode::FORBIDDEN, "本地桥请求主机头校验未通过"));
+    }
+
+    // 2. 硬拒绝任何携带 Origin 或 Sec-Fetch-* 请求头的请求（防浏览器跨站访问）
+    if headers.contains_key(header::ORIGIN) {
+        return Err((StatusCode::FORBIDDEN, "本地桥不接受浏览器来源请求"));
+    }
+    for name in headers.keys() {
+        if name.as_str().to_ascii_lowercase().starts_with("sec-fetch-") {
+            return Err((StatusCode::FORBIDDEN, "本地桥不接受浏览器 Fetch 头部请求"));
         }
     }
+
+    // 3. 恒定时间校验 Authorization: Bearer <bridgeToken>
+    let presented = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| raw.strip_prefix("Bearer "));
+    let authorized = presented
+        .is_some_and(|token| bool::from(token.as_bytes().ct_eq(expected_token.as_bytes())));
+    if !authorized {
+        return Err((StatusCode::UNAUTHORIZED, "本地桥认证令牌无效"));
+    }
+
+    Ok(())
 }
 
-pub(super) async fn run(backend: Arc<Backend>, channel: &'static str) {
-    let open = async {
-        let uid = unsafe { libc::geteuid() };
-        let dir = dunce::canonicalize("/tmp")?.join(format!("workbench-publish-{uid}"));
-        Endpoint::open(dir, &format!("{channel}.sock")).await
-    };
-    let Ok((endpoint, listener)) = open.await else {
-        eprintln!("工作台命令入口未启动，请检查对应通道是否已在使用");
-        return;
-    };
-    serve(&endpoint, &listener, move |request| {
-        dispatch(Arc::clone(&backend), request)
-    })
-    .await;
+fn json_bridge_response(status: StatusCode, value: Value) -> Response<Body> {
+    let mut res = Response::new(Full::new(Bytes::from(value.to_string())).boxed_unsync());
+    *res.status_mut() = status;
+    let headers = res.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    res
 }
 
-async fn serve<F, R>(endpoint: &Endpoint, listener: &UnixListener, operation: F)
+async fn handle_bridge_http<F, R>(
+    req: Request<Incoming>,
+    port: u16,
+    token: Arc<String>,
+    slots: Arc<Semaphore>,
+    operation: F,
+) -> Result<Response<Body>, Infallible>
 where
-    F: Fn(Command) -> R + Clone + Send + 'static,
+    F: FnOnce(Command) -> R + Send + 'static,
     R: std::future::Future<Output = Result<Value, String>> + Send + 'static,
 {
-    let slots = Arc::new(Semaphore::new(4));
-    while let Ok((socket, _)) = listener.accept().await {
-        if endpoint.verify_directory().is_err()
-            || identity(&endpoint.public, endpoint.uid, false).ok() != Some(endpoint.socket)
-        {
-            break;
-        }
-        if socket
-            .peer_cred()
-            .ok()
-            .is_none_or(|peer| peer.uid() != endpoint.uid)
-        {
-            continue;
-        }
-        let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
-            continue;
-        };
-        let operation = operation.clone();
-        tokio::spawn(async move {
-            let _slot = slot;
-            connection(socket, operation).await;
-        });
+    if req.method() != Method::POST || req.uri().path() != INVOKE_PATH {
+        return Ok(json_bridge_response(
+            StatusCode::NOT_FOUND,
+            json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":"未找到对应的本地桥接口"}),
+        ));
     }
-}
+    if let Err((status, message)) = verify_bridge_request(req.headers(), port, &token) {
+        return Ok(json_bridge_response(
+            status,
+            json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":message}),
+        ));
+    }
+    let Ok(_slot) = slots.try_acquire_owned() else {
+        return Ok(json_bridge_response(
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":"本地桥并发请求过多，请稍后重试"}),
+        ));
+    };
 
-async fn connection<F, R>(mut socket: UnixStream, operation: F)
-where
-    F: FnOnce(Command) -> R,
-    R: std::future::Future<Output = Result<Value, String>>,
-{
-    let mut bytes = Vec::new();
-    if !matches!(
-        timeout(
-            Duration::from_secs(15),
-            (&mut socket)
-                .take(REQUEST_LIMIT + 1)
-                .read_to_end(&mut bytes)
-        )
-        .await,
-        Ok(Ok(_))
-    ) {
-        return;
-    }
-    let request = if bytes.len() as u64 > REQUEST_LIMIT {
-        Err("工作台命令参数过大".into())
-    } else {
-        match serde_json::from_slice::<Command>(&bytes) {
-            Ok(command)
-                if command.command == "upload-file"
-                    || bytes.len() <= JSON_LIMIT
-                    || matches!(
-                        command.command.as_str(),
-                        "validate"
-                            | "preview"
-                            | "save-workspace"
-                            | "notes:batch"
-                            | "notes:operation"
-                    ) && bytes.len() <= 2 * 1024 * 1024 =>
-            {
-                Ok(command)
-            }
-            Ok(_) => Err("工作台命令参数过大".into()),
-            Err(_) => Err("工作台命令参数无效".into()),
+    let bytes = match timeout(
+        Duration::from_secs(15),
+        Limited::new(req.into_body(), REQUEST_LIMIT as usize).collect(),
+    )
+    .await
+    {
+        Ok(Ok(collected)) => collected.to_bytes(),
+        Ok(Err(_)) => {
+            return Ok(json_bridge_response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":"工作台命令参数过大"}),
+            ))
+        }
+        Err(_) => {
+            return Ok(json_bridge_response(
+                StatusCode::REQUEST_TIMEOUT,
+                json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":"读取命令请求超时"}),
+            ))
         }
     };
+
+    let request = match serde_json::from_slice::<Command>(&bytes) {
+        Ok(command)
+            if command.command == "upload-file"
+                || bytes.len() <= JSON_LIMIT
+                || matches!(
+                    command.command.as_str(),
+                    "validate"
+                        | "preview"
+                        | "save-workspace"
+                        | "notes:batch"
+                        | "notes:operation"
+                ) && bytes.len() <= 2 * 1024 * 1024 =>
+        {
+            Ok(command)
+        }
+        Ok(_) => Err("工作台命令参数过大".to_owned()),
+        Err(_) => Err("工作台命令参数无效".to_owned()),
+    };
     drop(bytes);
+
     let result = match request {
         Ok(command) => timeout(Duration::from_secs(300), operation(command))
             .await
             .unwrap_or_else(|_| Err("工作台命令结果未确认，请沿用原编号核对".into())),
         Err(error) => Err(error),
     };
+
     let response = match result {
         Ok(value) => json!({"backend":"workbench","protocolVersion":1,"ok":true,"value":value}),
         Err(error) => json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":error}),
     };
-    if let Ok(reply) = serde_json::to_vec(&response) {
-        let overflow = r#"{"backend":"workbench","protocolVersion":1,"ok":false,"error":"工作台返回过大，请缩小查询范围"}"#;
-        let payload = if reply.len() > RESPONSE_LIMIT {
-            overflow.as_bytes()
-        } else {
-            &reply
-        };
-        let _ = timeout(Duration::from_secs(15), socket.write_all(payload)).await;
+    let serialized = response.to_string();
+    if serialized.len() > RESPONSE_LIMIT {
+        return Ok(json_bridge_response(
+            StatusCode::OK,
+            json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":"工作台返回过大，请缩小查询范围"}),
+        ));
     }
+    Ok(json_bridge_response(StatusCode::OK, response))
+}
+
+fn open_bridge(app_data: &Path, channel: &str) -> io::Result<(BridgeHandle, StdTcpListener)> {
+    let bridge_dir = ensure_private_bridge_dir(app_data)?;
+    let listener = StdTcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    let token = random_bridge_token()?;
+    let pid = std::process::id();
+    let handshake_path = write_handshake_atomic(&bridge_dir, channel, pid, port, &token, app_data)?;
+    Ok((
+        BridgeHandle {
+            handshake_path,
+            pid,
+            port,
+            token,
+        },
+        listener,
+    ))
+}
+
+pub(super) async fn run(backend: Arc<Backend>, channel: &'static str) {
+    let Ok((handle, std_listener)) = open_bridge(&backend.engine.app_data, channel) else {
+        eprintln!("工作台本地回环桥未启动，请检查数据目录权限");
+        return;
+    };
+    let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) else {
+        return;
+    };
+    serve_bridge(handle, listener, backend.closing.clone(), move |request| {
+        dispatch(Arc::clone(&backend), request)
+    })
+    .await;
+}
+
+async fn serve_bridge<F, R>(
+    handle: BridgeHandle,
+    listener: tokio::net::TcpListener,
+    closing: Arc<std::sync::atomic::AtomicBool>,
+    operation: F,
+) where
+    F: Fn(Command) -> R + Clone + Send + 'static,
+    R: std::future::Future<Output = Result<Value, String>> + Send + 'static,
+{
+    let port = handle.port;
+    let token = Arc::new(handle.token.clone());
+    let slots = Arc::new(Semaphore::new(4));
+
+    loop {
+        if closing.load(Ordering::Acquire) {
+            break;
+        }
+        let accept_res = timeout(Duration::from_millis(500), listener.accept()).await;
+        let Ok(Ok((socket, _))) = accept_res else {
+            continue;
+        };
+        let token = Arc::clone(&token);
+        let slots = Arc::clone(&slots);
+        let operation = operation.clone();
+        tokio::spawn(async move {
+            let _ = http1::Builder::new()
+                .timer(hyper_util::rt::TokioTimer::new())
+                .header_read_timeout(Duration::from_secs(10))
+                .serve_connection(
+                    TokioIo::new(socket),
+                    service_fn(move |req| {
+                        handle_bridge_http(
+                            req,
+                            port,
+                            Arc::clone(&token),
+                            Arc::clone(&slots),
+                            operation.clone(),
+                        )
+                    }),
+                )
+                .await;
+        });
+    }
+    drop(handle);
 }
 
 #[derive(Deserialize)]
@@ -318,7 +458,9 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
     let command = request.command.as_str();
     let payload = request.input.unwrap_or_default();
     let allowed: &[&str] = match command {
-        "context" | "notes:context" | "status" | "workspace" | "accounts" | "publication-status" => &[],
+        "context" | "notes:context" | "status" | "workspace" | "accounts" | "publication-status" => {
+            &[]
+        }
         "records" => &["platform", "cursor", "limit", "status"],
         "recover-records" => &["recordIds"],
         "product-cards" => &["accountName", "keyword", "cursor", "productId"],
@@ -337,10 +479,13 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
         "upload-start" => &["label"],
         "upload-complete" => &["uploadId"],
         "upload-file" => &["uploadId", "relativePath", "base64"],
-        _ => notes::allowed_fields(command, &payload).ok_or("当前工作台命令入口尚未支持该操作")?,
+        _ => notes::allowed_fields(command, &payload)
+            .ok_or("当前工作台命令入口尚未支持该操作")?,
     };
     let shared_write = notes::requires_confirmation(command);
-    if (command == "confirm" || command == "recover-records" || shared_write) != (request.confirmed == Some(true)) {
+    if (command == "confirm" || command == "recover-records" || shared_write)
+        != (request.confirmed == Some(true))
+    {
         return Err(if shared_write {
             "保存共享制作设置须显式 --confirm"
         } else {
@@ -370,10 +515,12 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
     match command {
         "recover-records" => {
             let project = actual.to_owned();
-            let ids: Vec<String> = serde_json::from_value(payload.get("recordIds").cloned().unwrap_or_default())
-                .map_err(|_| "请选择原飞书记录编号")?;
+            let ids: Vec<String> =
+                serde_json::from_value(payload.get("recordIds").cloned().unwrap_or_default())
+                    .map_err(|_| "请选择原飞书记录编号")?;
             tokio::task::spawn_blocking(move || publishing::recover_records(&backend, &project, &ids))
-                .await.map_err(|_| "原记录核对未完成")?
+                .await
+                .map_err(|_| "原记录核对未完成")?
         }
         "save-workspace" => {
             let project = actual.to_owned();
@@ -475,9 +622,11 @@ async fn dispatch(backend: Arc<Backend>, request: Command) -> Result<Value, Stri
         }
         "publication-status" => {
             let project = actual.to_owned();
-            tokio::task::spawn_blocking(move || publishing::legacy_publication_status(&backend, &project))
-                .await
-                .map_err(|_| "原发布任务状态读取失败")?
+            tokio::task::spawn_blocking(move || {
+                publishing::legacy_publication_status(&backend, &project)
+            })
+            .await
+            .map_err(|_| "原发布任务状态读取失败")?
         }
         "workspace" | "status" => {
             let project = actual.to_owned();
@@ -573,54 +722,133 @@ async fn decode(response: Response<Body>) -> Result<Value, String> {
 }
 
 #[cfg(test)]
-#[test]
-fn publishing_cli_preserves_the_private_socket_and_protocol() {
-    let fixture = tempfile::tempdir_in("/private/tmp").unwrap();
-    let root = dunce::canonicalize(fixture.path()).unwrap();
-    let workspace = crate::workspace::Workspace::new(root.join("app"), root.join("projects"));
-    assert!(business_owner(&workspace, "publishing", Some("wrong-project")).is_err());
-    assert!(!root.join("app").exists() && !root.join("projects").exists());
-    let directory = root.join("cli");
-    let path = directory.join("candidate.sock");
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    runtime.block_on(async {
-        let (endpoint, listener) = Endpoint::open(directory.clone(), "candidate.sock").await.unwrap();
-        assert_eq!(fs::symlink_metadata(&directory).unwrap().mode() & 0o777, 0o700);
-        assert_eq!(fs::symlink_metadata(&path).unwrap().mode() & 0o777, 0o600);
-        let original = endpoint.socket;
-        let worker = tokio::spawn(async move {
-            serve(&endpoint, &listener, |request| async move {
-                if request.command == "context" { Ok(json!({"project":{"id":"fixture"}})) }
-                else { Err("尚未支持".into()) }
-            }).await
-        });
-        assert!(Endpoint::open(directory.clone(), "candidate.sock").await.is_err());
-        assert_eq!(identity(&path, unsafe { libc::geteuid() }, false).unwrap(), original);
-        let request = |body: &'static [u8]| {
-            let path = path.clone();
-            async move {
-                let mut socket = UnixStream::connect(path).await.unwrap();
-                socket.write_all(body).await.unwrap();
-                socket.shutdown().await.unwrap();
-                let mut text = Vec::new();
-                socket.read_to_end(&mut text).await.unwrap();
-                serde_json::from_slice::<Value>(&text).unwrap()
-            }
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::net::TcpStream;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn loopback_bridge_enforces_host_origin_sec_fetch_and_bearer_token() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(fixture.path()).unwrap();
+        let app_data = root.join("appData");
+        let (handle, std_listener) = open_bridge(&app_data, "candidate").unwrap();
+        let port = handle.port;
+        let token = handle.token.clone();
+        let handshake_path = handle.handshake_path.clone();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = fs::symlink_metadata(app_data.join("bridge"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            let file_mode = fs::symlink_metadata(&handshake_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+        }
+
+        let meta: Value = serde_json::from_slice(&fs::read(&handshake_path).unwrap()).unwrap();
+        assert_eq!(meta["protocolVersion"], 1);
+        assert_eq!(meta["channel"], "candidate");
+        assert_eq!(meta["port"], port);
+        assert_eq!(meta["token"], token);
+
+        let closing = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::clone(&closing);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let listener = {
+            let _guard = runtime.enter();
+            tokio::net::TcpListener::from_std(std_listener).unwrap()
         };
-        let read = request(br#"{"command":"context","input":{}}"#).await;
-        assert_eq!(read, json!({"backend":"workbench","protocolVersion":1,"ok":true,"value":{"project":{"id":"fixture"}}}));
-        assert_eq!(request(br#"{"command":"context","token":"fixture"}"#).await["ok"], false);
-        worker.abort();
-        let _ = worker.await;
-        assert!(!path.exists());
-        let stale = UnixListener::bind(&path).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        drop(stale);
-        let recovered = Endpoint::open(directory, "candidate.sock").await.unwrap();
-        drop(recovered);
-        assert!(!path.exists());
-    });
+        let worker = std::thread::spawn(move || {
+            runtime.block_on(serve_bridge(handle, listener, stop_flag, |req| async move {
+                if req.command == "context" {
+                    Ok(json!({"project":{"id":"fixture"}}))
+                } else {
+                    Err("尚未支持".into())
+                }
+            }));
+        });
+
+        let send_raw = |host_header: &str, extra_headers: &str, body: &str| -> String {
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            write!(
+                stream,
+                "POST {INVOKE_PATH} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra_headers}\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            response
+        };
+
+        let body = r#"{"command":"context","input":{}}"#;
+        let auth = format!("Authorization: Bearer {token}\r\n");
+
+        // 1. 合法请求
+        let ok = send_raw(&format!("127.0.0.1:{port}"), &auth, body);
+        assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+        let parsed: Value = serde_json::from_str(ok.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(
+            parsed,
+            json!({"backend":"workbench","protocolVersion":1,"ok":true,"value":{"project":{"id":"fixture"}}})
+        );
+
+        // 2. 携带 Origin 拒绝
+        let with_origin = send_raw(
+            &format!("127.0.0.1:{port}"),
+            &format!("{auth}Origin: http://127.0.0.1:{port}\r\n"),
+            body,
+        );
+        assert!(with_origin.starts_with("HTTP/1.1 403"), "{with_origin}");
+
+        // 3. 携带 Sec-Fetch-Site 拒绝
+        let with_fetch = send_raw(
+            &format!("127.0.0.1:{port}"),
+            &format!("{auth}Sec-Fetch-Site: same-origin\r\n"),
+            body,
+        );
+        assert!(with_fetch.starts_with("HTTP/1.1 403"), "{with_fetch}");
+
+        // 4. 错误 Host 拒绝
+        let bad_host = send_raw(&format!("localhost:{port}"), &auth, body);
+        assert!(bad_host.starts_with("HTTP/1.1 403"), "{bad_host}");
+
+        // 5. 错误 Bearer Token 拒绝
+        let bad_token = send_raw(
+            &format!("127.0.0.1:{port}"),
+            "Authorization: Bearer wrong-token\r\n",
+            body,
+        );
+        assert!(bad_token.starts_with("HTTP/1.1 401"), "{bad_token}");
+
+        // 6. 未知字段拒绝
+        let bad_field = send_raw(
+            &format!("127.0.0.1:{port}"),
+            &auth,
+            r#"{"command":"context","token":"extra"}"#,
+        );
+        let parsed_bad: Value =
+            serde_json::from_str(bad_field.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(parsed_bad["ok"], false);
+
+        closing.store(true, Ordering::Release);
+        worker.join().unwrap();
+        assert!(!handshake_path.exists());
+    }
 }

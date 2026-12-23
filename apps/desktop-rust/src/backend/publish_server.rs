@@ -65,20 +65,10 @@ pub(crate) struct ServeConfig {
     pub host_label: String,
 }
 
-pub(crate) struct MinimalRuntime {
-    resources: PathBuf,
-}
-
-impl MinimalRuntime {
-    pub(crate) fn resources(&self) -> &Path {
-        &self.resources
-    }
-}
-
 pub(crate) struct Engine {
     pub app_data: PathBuf,
     pub home: PathBuf,
-    pub runtime: MinimalRuntime,
+    pub resources_dir: PathBuf,
 }
 
 pub(crate) struct Backend {
@@ -316,7 +306,7 @@ fn init_backend(config: &ServeConfig) -> Result<(Arc<Backend>, String), Box<dyn 
         engine: Engine {
             app_data,
             home,
-            runtime: MinimalRuntime { resources },
+            resources_dir: resources,
         },
         workspace,
         yixiaoer_connection_gate: Mutex::new(()),

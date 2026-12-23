@@ -6,12 +6,18 @@ import { parseHTML } from "linkedom";
 import { ZhifaSettings } from "./ZhifaSettings.js";
 import { workbenchApi } from "../lib/workbench-api.js";
 import type { ZhifaSettings as Settings, ZhifaSettingsPatch } from "@core/integration-settings-types.js";
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { IntegrationSettingsService } from "@core/integration-settings.js";
-import { SettingsStore } from "@core/settings-store.js";
 import type { ZhifaWorkspaceState, ZhifaMusicItem, ZhifaMusicLibrary } from "@core/zhifa-integration-types.js";
+
+function defaultZhifaSettings(): Settings {
+  return {
+    yixiaoer: { teamId: "", clientId: "", apiKeyConfigured: false },
+    feishu: { appId: "", appSecretConfigured: false, appTokenConfigured: false, tableId: "", wikiUrl: "", tables: { xiaohongshu: { tableId: "", appTokenConfigured: false }, douyin: { tableId: "", appTokenConfigured: false } } },
+    schedule: { periods: [{ startTime: "06:00", endTime: "22:00", intervalMinutes: 30 }], isMasterPublisher: false },
+    defaultMusic: null,
+    aiWriting: { enabled: false, provider: "openai", apiBaseUrl: "", apiKeyConfigured: false, model: "" },
+    capabilities: { secretStorage: true, publisherControl: true, remoteAccounts: true, musicValidation: true, backup: true, agentInstall: true },
+  };
+}
 
 test("知发设置保留原分组，普通保存剔除密钥状态，未接入动作禁用", async () => {
   const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
@@ -38,7 +44,7 @@ test("知发设置保留原分组，普通保存剔除密钥状态，未接入�
     await act(async () => root.render(<ZhifaSettings />));
     await act(async () => button("定时任务").click());
     assert.equal((document.querySelector('input[type="checkbox"]') as HTMLInputElement).disabled, false);
-    await act(async () => button("保存更改").click()); assert.equal(patch?.schedule?.isMasterPublisher, false);
+    await act(async () => button("保存更改").click()); assert.equal((patch as ZhifaSettingsPatch | undefined)?.schedule?.isMasterPublisher, false);
     await act(async () => button("默认音乐").click()); assert.ok(button("选择").disabled);
     assert.equal([...document.querySelectorAll("button")].some(entry => ["AI 写作", "测试写作"].includes(entry.textContent || "")), false);
     await act(async () => button("Agent 技能").click()); assert.ok(button("打开技能管理").disabled);
@@ -53,8 +59,7 @@ test("设置连接检查只用已保存配置，选音乐先验证再由用户�
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 }); Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
   window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 10, top: 10, right: 210, bottom: 46, width: 200, height: 36, x: 10, y: 10, toJSON() {} });
-  const store = new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-settings-music-ui-")) });
-  const settings = await new IntegrationSettingsService(store).read("zhifa");
+  const settings = defaultZhifaSettings();
   const original = { get: workbenchApi.getZhifaSettings, test: workbenchApi.testZhifaConnection, accounts: workbenchApi.listZhifaAccounts, library: workbenchApi.getZhifaMusicLibrary, validate: workbenchApi.validateZhifaMusic, patch: workbenchApi.updateZhifaSettings };
   const checks: string[] = []; let validations = 0; let saved: ZhifaSettingsPatch | undefined;
   workbenchApi.getZhifaSettings = async () => settings;
@@ -82,7 +87,7 @@ test("设置连接检查只用已保存配置，选音乐先验证再由用户�
 test("工作草稿恢复限定同项目并先确认，版本冲突不重试且仅成功发送刷新事件", async () => {
   const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
-  const settings = await new IntegrationSettingsService(new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-settings-restore-ui-")) })).read("zhifa");
+  const settings = defaultZhifaSettings();
   const state: ZhifaWorkspaceState = { schemaVersion: 1, sourceIds: [], activeTopic: "", selectedNoteKey: "", accounts: [], windows: [], intervalMin: 30, startDate: "2026-10-17", assignments: {}, topicOverrides: {}, noteDrafts: {} };
   const original = { get: workbenchApi.getZhifaSettings, read: workbenchApi.getZhifaWorkspaceState, save: workbenchApi.saveZhifaWorkspaceState };
   let saves = 0; let conflict = false; const events: unknown[] = [];
@@ -113,7 +118,7 @@ async function hotMusicFixture() {
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 }); Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
   window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 10, top: 10, right: 210, bottom: 46, width: 200, height: 36, x: 10, y: 10, toJSON() {} });
-  const settings = await new IntegrationSettingsService(new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-hot-music-")) })).read("zhifa");
+  const settings = defaultZhifaSettings();
   const original = { get: workbenchApi.getZhifaSettings, accounts: workbenchApi.listZhifaAccounts, categories: workbenchApi.getZhifaMusicCategories, library: workbenchApi.getZhifaMusicLibrary, validate: workbenchApi.validateZhifaMusic, patch: workbenchApi.updateZhifaSettings };
   workbenchApi.getZhifaSettings = async () => settings;
   workbenchApi.listZhifaAccounts = async () => ({ accounts: ["账号甲", "账号乙"].map((name, index) => ({ id: `account-${index}`, platformName: "douyin", platformAccountName: name, aliases: [] })), authorization: { xiaohongshu: [], douyin: [] } });
@@ -146,7 +151,7 @@ test("热门榜使用实际分类对与绑定分页，选曲验证后仍须明�
 
 test("页内音乐选择离开当前设置分组时取消读取，晚响应不恢复选择区", async () => {
   const f = await hotMusicFixture(); let signal: AbortSignal | undefined;
-  let finish!: (items: unknown[]) => void;
+  let finish!: (items: ZhifaMusicItem[]) => void;
   workbenchApi.getZhifaMusicCategories = (_project, _account, value) => { signal = value; return new Promise(resolve => { finish = resolve; }); };
   try {
     await f.open(); await f.click("查看热门榜"); await f.click("Agent 技能");
@@ -196,7 +201,7 @@ test("热门榜取消/模式账号项目切换隔离晚响应，分页不能跨�
 test("会话与数据·导入备份分块：项目工作草稿同样先核对再确认", async () => {
   const { window } = parseHTML("<html><body><div id='root'></div></body></html>");
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, Node: window.Node, React, IS_REACT_ACT_ENVIRONMENT: true });
-  const settings = await new IntegrationSettingsService(new SettingsStore({ appDataDir: await fs.mkdtemp(path.join(os.tmpdir(), "tuyan-settings-restore-ui-")) })).read("zhifa");
+  const settings = defaultZhifaSettings();
   const state: ZhifaWorkspaceState = { schemaVersion: 1, sourceIds: [], activeTopic: "", selectedNoteKey: "", accounts: [], windows: [], intervalMin: 30, startDate: "2026-10-17", assignments: {}, topicOverrides: {}, noteDrafts: {} };
   const original = { get: workbenchApi.getZhifaSettings, read: workbenchApi.getZhifaWorkspaceState, save: workbenchApi.saveZhifaWorkspaceState };
   let saves = 0; let conflict = false; const events: unknown[] = [];

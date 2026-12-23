@@ -4,22 +4,16 @@ import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpa
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stageBundledNode } from './stage-bundled-node.mjs';
-import { stageYouTubeRuntime } from './stage-youtube-runtime.mjs';
-import { stageLegacyEcho } from './stage-legacy-echo.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const desktop = path.join(root, 'apps/desktop-rust');
 const config = JSON.parse(await readFile(path.join(desktop, 'tauri.conf.json'), 'utf8'));
-const manifests = await Promise.all([
-  readFile(path.join(desktop, 'codex-manifest.json'), 'utf8').then(JSON.parse),
-  readFile(path.join(root, 'vendor/codex/manifest.json'), 'utf8').then(JSON.parse),
-]);
 const args = process.argv.slice(2);
 const production = args.at(-1) === '--production';
 if (production) args.pop();
-const [target, executable, wasm, source, output, media, ...extra] = args;
-if (!['darwin-arm64', 'win32-x64'].includes(target) || !executable || !wasm || !source || !output || extra.length) {
-  throw new Error('用法：node apps/desktop-rust/stage-candidate.mjs <darwin-arm64|win32-x64> <Rust 可执行文件> <WASM> <引擎资源目录> <新候选目录> [媒体资源目录]');
+const [target, executable, frontendDirArg, source, output, media, ...extra] = args;
+if (!['darwin-arm64', 'win32-x64'].includes(target) || !executable || !frontendDirArg || !source || !output || extra.length) {
+  throw new Error('用法：node apps/desktop-rust/stage-candidate.mjs <darwin-arm64|win32-x64> <Rust 可执行文件> <React 前端目录> <附加资源目录> <新候选目录> [媒体资源目录] [--production]');
 }
 
 const mac = target === 'darwin-arm64';
@@ -29,45 +23,40 @@ if (production && path.basename(output) !== productionName) {
 }
 const bundleName = production ? '工作台' : config.productName;
 const bundleIdentifier = production ? 'com.xili.contentworkbench' : config.identifier;
-const sourceRoot = await realpath(source);
-const mediaRoot = media ? await realpath(media) : sourceRoot;
+const sourceRoot = await realpath(source).catch(() => null);
+const mediaRoot = media ? await realpath(media).catch(() => null) : sourceRoot;
 const destination = path.resolve(output);
 if (mac && (process.platform !== 'darwin' || !destination.endsWith('.app'))) {
   throw new Error('请在 macOS 组装 .app 候选');
 }
 const sourceCommit = execFileSync('git', ['rev-parse', '--short=8', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 const sourceModified = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal', '--',
-  'apps/desktop-rust', 'web/src', 'web/index.html', 'web/vite.config.ts', 'vendor/codex/manifest.json', 'web/public/branding',
+  'apps/desktop-rust', 'web/src', 'web/index.html', 'web/vite.config.ts', 'web/public/branding',
   'resources/product-workspace/skills',
-  'resources/agent-skills', 'scripts/workbench-notes.mjs', 'scripts/workbench-publish.mjs',
-  'resources/echo-hook-sources', 'packages/core/src/echo-hook-package.ts', 'packages/core/src/echo-hook-runner.py',
-  'packages/core/src/social-research/youtube-runtime-pins.json'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
+  'resources/agent-skills', 'scripts/workbench-notes.mjs', 'scripts/workbench-publish.mjs'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
 const version = `v${config.version} (${sourceCommit})`;
-const engine = JSON.parse(await readFile(await bundledFile(`vendor/codex/${target}/codex-package.json`), 'utf8'));
-if (production && (sourceModified || engine.version !== manifests[0].version)) {
-  throw new Error('正式更新包需要已提交的源码和轻量版固定 Codex');
+if (production && sourceModified) {
+  throw new Error('正式更新包需要已提交的源码');
 }
-const codex = manifests.find(manifest => manifest.version === engine.version);
-if (!codex) throw new Error('候选引擎版本不在固定清单内');
-const files = codex.targets[target].files;
-const videoMarker = path.join(mediaRoot, 'video/runtime-manifest.json');
-const video = await readFile(videoMarker, 'utf8').then(JSON.parse, error => {
-  if (error.code === 'ENOENT') return null;
-  throw error;
-});
+
+const videoMarker = mediaRoot ? path.join(mediaRoot, 'video/runtime-manifest.json') : null;
+const video = videoMarker
+  ? await readFile(videoMarker, 'utf8').then(JSON.parse, error => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    })
+  : null;
 const availableVideo = video?.available === true && video.target === target;
 const binary = name => `bin/${name}${mac ? '' : '.exe'}`;
-const videoFiles = [
-  binary('ffmpeg'), binary('ffprobe'),
-];
-const candidate = { version, target, sourceModified, codex: codex.version, video: availableVideo, signing: mac ? 'ad-hoc' : 'unsigned' };
+const videoFiles = [binary('ffmpeg'), binary('ffprobe')];
+const candidate = { version, target, sourceModified, video: availableVideo, signing: mac ? 'ad-hoc' : 'unsigned' };
 
 function safeRelative(relative) {
   return typeof relative === 'string' && relative.split('/').every(part => part && part !== '.' && part !== '..' && !/[\\:\0]/.test(part));
 }
 
 async function bundledFile(relative, resourceRoot = sourceRoot) {
-  if (!safeRelative(relative)) throw new Error('随包资源路径无效');
+  if (!resourceRoot || !safeRelative(relative)) throw new Error('随包资源路径无效');
   const file = path.join(resourceRoot, relative);
   if (await realpath(file) !== file) throw new Error(`随包资源路径指向其他位置：${relative}`);
   return file;
@@ -97,16 +86,17 @@ if (mac) {
     throw new Error('需要 Windows x64 Rust 可执行文件');
   }
 }
-const frontendStat = await lstat(wasm);
-const reactFrontendDir = frontendStat.isDirectory() ? path.resolve(wasm) : null;
-if (reactFrontendDir) {
-  const indexCheck = await lstat(path.join(reactFrontendDir, 'index.html')).catch(() => null);
-  if (!indexCheck?.isFile()) {
-    throw new Error('React 前端构建目录缺少 index.html');
-  }
-} else if (!(await header(wasm, 8)).equals(Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]))) {
-  throw new Error('Rust/WASM 界面文件无效');
+
+const frontendStat = await lstat(frontendDirArg);
+if (!frontendStat.isDirectory()) {
+  throw new Error('前端输入必须为 React 构建目录（web/dist）');
 }
+const reactFrontendDir = path.resolve(frontendDirArg);
+const indexCheck = await lstat(path.join(reactFrontendDir, 'index.html')).catch(() => null);
+if (!indexCheck?.isFile()) {
+  throw new Error('React 前端构建目录缺少 index.html');
+}
+
 if (await lstat(destination).then(() => true, error => {
   if (error.code === 'ENOENT') return false;
   throw error;
@@ -114,6 +104,7 @@ if (await lstat(destination).then(() => true, error => {
 
 const stage = await mkdtemp(path.join(path.dirname(destination), '.workbench-stage-'));
 const bundle = mac ? path.join(stage, '工作台候选.app') : stage;
+
 async function copy(from, to) {
   const stat = await lstat(from);
   if (!stat.isFile()) throw new Error(`候选输入必须为普通文件：${path.basename(from)}`);
@@ -164,33 +155,9 @@ try {
   const resources = mac ? path.join(bundle, 'Contents/Resources') : path.join(bundle, 'resources');
   const exe = mac ? path.join(bundle, 'Contents/MacOS/workbench-desktop') : path.join(bundle, 'workbench-desktop.exe');
   await copy(executable, exe);
-  if (reactFrontendDir) {
-    await copyTree(reactFrontendDir, path.join(resources, 'renderer'));
-    candidate.frontend = 'react';
-  } else {
-    for (const name of ['loader.js', 'workbench.css']) {
-      await copy(path.join(desktop, 'renderer', name), path.join(resources, 'renderer', name));
-    }
-    const indexHtml = (await readFile(path.join(desktop, 'renderer/index.html'), 'utf8'))
-      .replaceAll('__WORKBENCH_VERSION__', version);
-    await mkdir(path.join(resources, 'renderer'), { recursive: true });
-    await writeFile(path.join(resources, 'renderer/index.html'), indexHtml, { flag: 'wx' });
-    await copy(wasm, path.join(resources, 'renderer/workbench.wasm'));
-    for (const rel of [
-      'animation-effects/runtime.js',
-      'animation-effects/catalog.json',
-      ...['camera', 'lp', 'motion', 'motion2', 'photo', 'ui'].map(pack => `animation-effects/packs/${pack}/pack.js`),
-    ]) {
-      await copy(path.join(desktop, 'renderer', rel), path.join(resources, 'renderer', rel));
-    }
-    candidate.frontend = 'wasm';
-  }
-  const previews = path.join(resources, 'renderer/workflow-previews');
-  if (!reactFrontendDir) {
-    execFileSync(path.resolve(executable), ['--prepare-visual-previews', path.join(root, 'web/public/workflow-previews'), previews]);
-  }
-  candidate.previewCount = (await readdir(previews)).length;
-  candidate.previewBytes = await logicalSize(previews);
+  await copyTree(reactFrontendDir, path.join(resources, 'renderer'));
+  candidate.frontend = 'react';
+
   const productTemplates = path.join(resources, 'product-templates');
   for (const id of ['blue-orange', 'purple-yellow', 'teal-coral', 'college', 'college-panel', 'college-note', 'editorial']) {
     const file = id + '.png';
@@ -199,6 +166,7 @@ try {
     ), path.join(productTemplates, file));
   }
   candidate.productTemplateBytes = await logicalSize(productTemplates);
+
   const productSkillsRoot = path.join(resources, 'product-workspace/skills');
   for (const skill of ['xiaohongshu-product-upload', 'xiaohongshu-shop-ops', 'baidu-netdisk']) {
     const srcSkill = path.join(root, 'resources/product-workspace/skills', skill);
@@ -206,29 +174,27 @@ try {
     await copySkillTree(srcSkill, path.join(productSkillsRoot, skill));
   }
   candidate.productSkills = ['xiaohongshu-product-upload', 'xiaohongshu-shop-ops', 'baidu-netdisk'];
+
   const agentSkillsRoot = path.join(resources, 'agent-skills');
   for (const skill of ['workbench-notes', 'workbench-publish', 'topic-radar']) {
     const srcSkill = path.join(root, 'resources/agent-skills', skill);
     if (await realpath(srcSkill) !== srcSkill) throw new Error(`随包 Agent 技能路径无效：${skill}`);
     await copySkillTree(srcSkill, path.join(agentSkillsRoot, skill));
   }
-  await copy(path.join(root, 'scripts/workbench-publish.mjs'), path.join(agentSkillsRoot, 'workbench-publish/scripts/workbench-publish.mjs'));
-  await copy(path.join(root, 'scripts/workbench-publish.mjs'), path.join(agentSkillsRoot, 'workbench-notes/scripts/workbench-publish.mjs'));
-  await copy(path.join(root, 'scripts/workbench-notes.mjs'), path.join(agentSkillsRoot, 'workbench-notes/scripts/workbench-notes.mjs'));
+  for (const [dstRel, srcRel] of [
+    ['workbench-publish/scripts/workbench-publish.mjs', 'scripts/workbench-publish.mjs'],
+    ['workbench-notes/scripts/workbench-publish.mjs', 'scripts/workbench-publish.mjs'],
+    ['workbench-notes/scripts/workbench-notes.mjs', 'scripts/workbench-notes.mjs'],
+  ]) {
+    const dst = path.join(agentSkillsRoot, dstRel);
+    await rm(dst, { force: true });
+    await copy(path.join(root, srcRel), dst);
+  }
   candidate.agentSkills = ['workbench-notes', 'workbench-publish', 'topic-radar'];
-  for (const name of Object.keys(files)) {
-    const relative = `vendor/codex/${target}/${name}`;
-    await copy(await bundledFile(relative), path.join(resources, relative));
-  }
-  for (const name of ['LICENSE', 'NOTICE']) {
-    await copy(path.join(root, 'vendor/codex', name), path.join(resources, 'vendor/codex', name));
-  }
+
   candidate.bundledNode = await stageBundledNode(resources, target);
-  await copyTree(path.join(root, 'resources/echo-hook-sources'), path.join(resources, 'echo/hook-sources'));
-  if (mac && production) {
-    await stageLegacyEcho(mediaRoot, resources);
-  }
-  if (availableVideo) {
+
+  if (availableVideo && mediaRoot) {
     const included = {};
     for (const name of videoFiles) {
       if (!/^[a-f0-9]{64}$/.test(video.files?.[name] ?? '')) throw new Error(`媒体工具清单缺项：${name}`);
@@ -245,10 +211,10 @@ try {
     const marker = JSON.stringify({ ...video, files: included }, null, 2);
     await writeFile(path.join(resources, 'video/runtime-manifest.json'), marker, { flag: 'wx' });
   }
-  const youtubeRuntime = await stageYouTubeRuntime(mediaRoot, resources, target);
-  if (youtubeRuntime) candidate.youtubeRuntime = youtubeRuntime;
+
   const info = JSON.stringify({ ...candidate, channel: production ? 'production' : 'candidate' }, null, 2);
   await writeFile(path.join(resources, 'candidate.json'), info, { flag: 'wx' });
+
   if (mac) {
     const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -260,14 +226,11 @@ try {
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>workbench-desktop</string>
 <key>CFBundleIconFile</key><string>app-icon.icns</string>
-<key>NSAppleEventsUsageDescription</key><string>将你选中的 PowerPoint 或 Word 资料导出为页图。</string>
+<key>NSAppleEventsUsageDescription</key><string>将选中的 PowerPoint 或 Word 资料导出为页图。</string>
 </dict></plist>`;
     await writeFile(path.join(bundle, 'Contents/Info.plist'), plist, { flag: 'wx' });
     await copy(path.join(root, 'web/public/branding/app-icon.icns'), path.join(resources, 'app-icon.icns'));
     execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--timestamp=none', bundle], { stdio: 'inherit' });
-    if (candidate.wechatShare) {
-      execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle], { stdio: 'inherit' });
-    }
   }
   const logicalBytes = await logicalSize(bundle);
   await rename(bundle, destination);

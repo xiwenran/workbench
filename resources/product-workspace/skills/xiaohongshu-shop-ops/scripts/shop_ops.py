@@ -137,22 +137,23 @@ def _run_doctor():
     missing = [f'{name}.py' for name in RUNTIME_MODULES if not (RUNTIME_DIR / f'{name}.py').is_file()]
     python_ok = sys.version_info >= (3, 10)
     playwright_ok = importlib.util.find_spec('playwright') is not None
-    posix_ok = os.name == 'posix'
+    lock_ok = os.name in ('posix', 'nt')
     result = {
         'python_3_10_or_later': python_ok,
         'python_version': '.'.join(map(str, sys.version_info[:3])),
         'playwright_installed': playwright_ok,
         'runtime_missing': missing,
-        'posix_lock_supported': posix_ok,
+        'posix_lock_supported': os.name == 'posix',
+        'durable_control_supported': lock_ok,
         'real_connections_checked': False,
         'next_steps': [
-            '在外部工作目录准备店铺 config.json（可与商品上传包共用 shop_name/window_id/bit_api）',
+            '在外部工作目录准备店铺 config.json（可与商品上传包共用 shop_name、window_id、bit_api）',
             '确认目标店铺比特浏览器窗口已打开且无同店商品上架任务在运行',
-            '先拿单个店铺试跑 orders-export 或 datacenter-export',
+            '先使用单个店铺试跑 orders-export 或 datacenter-export',
         ],
     }
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if (python_ok and playwright_ok and not missing and posix_ok) else 2
+    return 0 if (python_ok and playwright_ok and not missing and lock_ok) else 2
 
 
 def build_parser():

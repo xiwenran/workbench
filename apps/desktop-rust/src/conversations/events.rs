@@ -2,7 +2,7 @@ use super::{public_history_item, public_value};
 use crate::conversation_text::ProtocolFilter;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use tokio::sync::broadcast;
 
 const LIMIT: usize = 100;
@@ -28,6 +28,7 @@ pub struct Subscription {
     thread: String,
     initial: VecDeque<Value>,
     receiver: broadcast::Receiver<Value>,
+    #[allow(dead_code)]
     app_data: Option<PathBuf>,
 }
 
@@ -36,6 +37,7 @@ impl Journal {
         self.sequence
     }
 
+    #[allow(dead_code)]
     pub fn completed(&self, thread: &str, turn: &str) -> bool {
         self.events.iter().rev().any(|event| event["method"] == "turn/completed"
             && event["params"]["threadId"] == thread && event["params"]["turn"]["id"] == turn)
@@ -168,7 +170,8 @@ impl Journal {
         paged_history: bool,
         requests: Vec<Value>,
         receiver: broadcast::Receiver<Value>,
-        app_data: Option<PathBuf>,
+        #[allow(dead_code)]
+    app_data: Option<PathBuf>,
     ) -> Subscription {
         let mut initial = VecDeque::new();
         let cursor = after.map(|cursor| {
@@ -265,14 +268,7 @@ impl Subscription {
                     let event = event.ok()?; // A lagged client reconnects using its last delivered id.
                     if event.is_null() { return None; }
                     if event["params"]["threadId"] == self.thread && event["eventId"].is_string() {
-                        if let Some(mut display) = projection(&event) {
-                            if let Some(root) = self.app_data.as_ref().filter(|_| has_write_preview(&event)) {
-                                let root = root.clone();
-                                display = tokio::task::spawn_blocking(move || {
-                                    super::approval_preview::hydrate(&root, &event["params"], &mut display["params"]);
-                                    display
-                                }).await.ok()?;
-                            }
+                        if let Some(display) = projection(&event) {
                             return Some(frame(display));
                         }
                     }
@@ -291,7 +287,6 @@ fn projection(event: &Value) -> Option<Value> {
     }
     let mut display = event.clone();
     display["params"] = public_value(params, 0);
-    project_approval_url(method, params, &mut display["params"]);
     if params["item"]["type"] == "userMessage" {
         display["params"]["item"] = public_history_item(&params["item"]);
     }
@@ -311,51 +306,6 @@ fn projection(event: &Value) -> Option<Value> {
         }
     }
     Some(display)
-}
-
-pub fn snapshot_request(
-    root: &Path,
-    id: &str,
-    nonce: &str,
-    method: &str,
-    params: &Value,
-) -> Option<Value> {
-    if !visible_request(method) {
-        return None;
-    }
-    let mut display = public_value(params, 0);
-    project_approval_url(method, params, &mut display);
-    if method == "item/tool/requestUserInput" {
-        super::approval_preview::hydrate(root, params, &mut display);
-    }
-    Some(json!({"requestId":id,"connectionNonce":nonce,"method":method,"params":display}))
-}
-
-fn project_approval_url(method: &str, raw: &Value, display: &mut Value) {
-    use super::approvals::{verification_host, verification_url, MCP_ELICITATION};
-    if method == MCP_ELICITATION && raw["mode"] == "url" {
-        if let Some(fields) = display.as_object_mut() {
-            fields.remove("url");
-            fields.remove("verificationHost");
-            if let Some(url) = verification_url(raw) {
-                fields.insert("verificationHost".into(), verification_host(&url).into());
-            }
-        }
-    }
-}
-
-fn has_write_preview(event: &Value) -> bool {
-    event["method"] == "item/tool/requestUserInput"
-        && event["requestId"].is_string()
-        && event["params"]["questions"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|question| {
-                question["id"]
-                    .as_str()
-                    .is_some_and(|id| id.starts_with("echo_write_"))
-            })
 }
 
 fn visible_request(method: &str) -> bool {
@@ -401,24 +351,6 @@ mod tests {
         }}});
         let visible = projection(&event).unwrap();
         assert_eq!(visible["params"]["item"]["content"], json!([{"type":"text","text":"补充信息"}]));
-    }
-
-    #[test]
-    fn mcp_verification_projects_the_host_for_live_and_restored_approval() {
-        let method = super::super::approvals::MCP_ELICITATION;
-        let mut params = json!({"threadId":"fixture-thread","mode":"url","elicitationId":"fixture",
-            "url":"https://example.invalid/verify?state=fixture","verificationHost":"spoof.invalid"});
-        let live = projection(&json!({"method":method,"requestId":"test","params":params})).unwrap();
-        let restored = snapshot_request(Path::new("."), "test", "nonce", method, &params).unwrap();
-        for view in [live, restored] {
-            assert_eq!(view["params"]["verificationHost"], "example.invalid");
-            assert!(view["params"].get("url").is_none());
-        }
-        for invalid in ["file:///tmp/file", "javascript:void(0)", "http://example.invalid/", "https://label@example.invalid/", "https://example.invalid/\n"] {
-            params["url"] = invalid.into();
-            let restored = snapshot_request(Path::new("."), "test", "nonce", method, &params).unwrap();
-            assert!(restored["params"].get("verificationHost").is_none());
-        }
     }
 
     #[tokio::test]

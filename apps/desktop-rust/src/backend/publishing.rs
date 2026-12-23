@@ -23,10 +23,8 @@ mod account_safety;
 mod audit_log;
 #[cfg(feature = "publish-server")]
 pub(super) use account_safety::verify_ledger_home;
-#[cfg(feature = "desktop")]
-pub(super) use conversation::{import_route, handle_import as handle_conversation_import};
 mod legacy_tasks;
-#[cfg(all(feature = "desktop", target_os = "macos"))]
+#[cfg(feature = "desktop")]
 pub(super) use legacy_tasks::status as legacy_publication_status;
 #[cfg(feature = "desktop")]
 pub(super) mod backup;
@@ -46,28 +44,28 @@ mod import_confirm;
 mod workspace_state;
 #[cfg(feature = "desktop")]
 pub(super) use workspace_state::{read as cli_workspace, handle as handle_workspace_state};
-#[cfg(all(feature = "desktop", target_os = "macos"))]
+#[cfg(feature = "desktop")]
 pub(super) use workspace_state::save as save_cli_workspace;
 #[cfg(feature = "desktop")]
 pub(super) use import_confirm::{handle_confirm, handle_job, job_route, Jobs as ImportJobs};
-#[cfg(all(feature = "desktop", target_os = "macos"))]
+#[cfg(feature = "desktop")]
 pub(super) use import_confirm::{confirm as confirm_import_command, job as import_job_command};
 mod collation;
 #[cfg(feature = "desktop")]
 pub(super) use import_preview::{handle as handle_import_preview, Previews as ImportPreviews};
-#[cfg(all(feature = "desktop", target_os = "macos"))]
+#[cfg(feature = "desktop")]
 pub(super) use import_preview::preview as preview_import_command;
 #[cfg(feature = "desktop")]
 pub(super) use import_schedule::handle as validate_import_schedule;
-#[cfg(all(feature = "desktop", target_os = "macos"))]
+#[cfg(feature = "desktop")]
 pub(super) use import_schedule::validate as validate_import_schedule_command;
 #[cfg(feature = "desktop")]
 pub(super) use sources::{handle as handle_sources, media as source_media, Action as SourceAction, Scans as SourceScans};
 #[cfg(feature = "desktop")]
 pub(super) use sources::handle_file as handle_source_upload;
-#[cfg(all(feature = "desktop", target_os = "macos"))]
+#[cfg(feature = "desktop")]
 pub(super) use sources::{receive_file as receive_source_file, MAX_FILE_BYTES as SOURCE_UPLOAD_LIMIT};
-#[cfg(all(feature = "desktop", target_os = "macos"))]
+#[cfg(feature = "desktop")]
 pub(super) use sources::execute as execute_source_command;
 #[cfg(feature = "desktop")]
 pub(super) use local::{handle as local_handle, route as local_route};
@@ -76,45 +74,13 @@ mod schedule_scan;
 mod yixiaoer;
 pub(super) mod settings_routes;
 #[cfg(feature = "desktop")]
-mod conversation;
-#[cfg(feature = "desktop")]
-mod bitbrowser;
-#[cfg(feature = "desktop")]
-pub(super) use bitbrowser::{feedback_contents as bit_feedback_contents,
-    with_feedback_binding as with_bit_feedback_binding, FeedbackSourceError};
-#[cfg(feature = "desktop")]
-pub(super) use bitbrowser::verify_local_product_browser;
-#[cfg(feature = "desktop")]
-pub(super) use bitbrowser::read_qianfan_product;
-#[cfg(feature = "desktop")]
-pub(super) use bitbrowser::read_qianfan_promotion;
-#[cfg(feature = "desktop")]
-pub(super) use bitbrowser::fill_qianfan_promotion;
-#[cfg(feature = "desktop")]
-pub(super) use bitbrowser::{submit_qianfan_promotion,observe_qianfan_promotion_task,verify_qianfan_promotion};
-#[cfg(feature = "desktop")]
-pub(super) use bitbrowser::apply_qianfan_sku;
-#[cfg(feature = "desktop")]
-pub(super) use bitbrowser::open_qianfan_draft_editor;
-#[cfg(feature = "desktop")]
-pub(super) use bitbrowser::upload_qianfan_draft_images;
-#[cfg(feature = "desktop")]
-pub(super) use bitbrowser::{save_qianfan_draft,read_saved_qianfan_draft};
-#[cfg(feature = "desktop")]
 pub(super) use feishu::product_records;
 #[cfg(feature = "desktop")]
 pub(super) use feishu::ProductRecords;
-pub(super) use feishu::{account_slot, persist_account_slot, private_new_file, read_settings_root, system_command, verify_system_curl};
 #[cfg(feature = "desktop")]
-pub(crate) use bitbrowser::Action as BitBrowserSettingsAction;
-#[cfg(feature = "desktop")]
-pub(super) use bitbrowser::{apply as update_bitbrowser_settings, Settings as BitBrowserSettings};
-#[cfg(feature = "desktop")]
-pub(crate) use conversation::spec as conversation_tool_spec;
-#[cfg(feature = "desktop")]
-pub(super) use conversation::bind as bind_conversation_tool;
-#[cfg(feature = "desktop")]
-pub(super) use conversation::{approval_route, handle_approval as handle_conversation_approval, Board as PublishingApprovals};
+pub(super) use feishu::{account_slot, persist_account_slot, private_new_file, read_settings_root, system_command};
+#[cfg(not(feature = "desktop"))]
+pub(super) use feishu::{private_new_file, verify_system_curl};
 pub(super) use feishu::handle as feishu_records;
 pub(super) use yixiaoer::{apply_settings as update_yixiaoer_settings, handle as yixiaoer_accounts};
 pub(super) use yixiaoer::product_cards as yixiaoer_product_cards;
@@ -126,9 +92,39 @@ pub(super) use feishu::{apply_settings as update_feishu_settings, ConnectionStat
 pub(crate) use feishu::SettingsAction as FeishuSettingsAction;
 pub(super) use schedule_scan::{handle as scan_schedule,latest as schedule_scan_latest,
     route as schedule_scan_route,State as ScheduleScanState};
+#[cfg(feature = "desktop")]
 pub(super) use schedule_scan::{cancel_preparation, check_receipt, create_preparation, list_preparations, preparation_route,download_materials,submit_preparation,ReceiptAction,manage_schedule,recover_records,start_schedule,ScheduleAction};
+#[cfg(not(feature = "desktop"))]
+pub(super) use schedule_scan::{cancel_preparation, check_receipt, create_preparation, list_preparations, preparation_route,download_materials,submit_preparation,ReceiptAction,manage_schedule,start_schedule,ScheduleAction};
 #[cfg(feature = "publish-server")]
 pub(super) use schedule_scan::{queue_summary, scheduler_state};
+
+#[cfg(feature = "desktop")]
+#[derive(Debug)]
+pub(super) enum FeedbackSourceError {
+    Paused(String),
+    Failed(String),
+}
+
+#[cfg(feature = "desktop")]
+impl FeedbackSourceError {
+    pub(super) fn unavailable(message: impl Into<String>) -> Self {
+        Self::Failed(message.into())
+    }
+
+    pub(super) fn message(&self) -> &str {
+        match self {
+            Self::Paused(message) | Self::Failed(message) => message,
+        }
+    }
+}
+
+#[cfg(feature = "desktop")]
+impl From<String> for FeedbackSourceError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
 
 pub(super) fn route(method: &Method, path: &str) -> Option<String> {
     let id = path
@@ -137,7 +133,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<String> {
     (method == Method::GET && is_thread_id(id)).then(|| id.to_owned())
 }
 
-#[cfg(all(feature = "desktop", target_os = "macos"))]
+#[cfg(feature = "desktop")]
 pub(super) fn cli_status(backend: &Backend, project: &str) -> Result<Value, String> {
     let owner = feishu::ProjectAnchor::open(backend, project).map_err(|(_, message)| message)?;
     let feishu = feishu::cli_configured(backend);

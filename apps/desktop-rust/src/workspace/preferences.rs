@@ -8,7 +8,6 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const FILE: &str = "codex-managed-conversation-preferences.json";
-const MODEL_FILE: &str = "codex-managed-model-preference.json";
 const RONGJING_DIRECTORIES: &str = "rongjing-directories.json";
 const BATCH_OUTPUT_IDENTITY: &str = "batch-output-identity";
 const LIMIT: usize = 500;
@@ -121,6 +120,7 @@ impl Workspace {
     }
 
     #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) fn authorized_rongjing_batch_output(&self) -> Result<Option<(PathBuf, Identity)>, Box<dyn Error>> {
         self.authorized_rongjing_output(RongjingOutputSlot::Batch)
     }
@@ -149,18 +149,6 @@ impl Workspace {
         write_json(&path, &Value::Object(values))
     }
 
-    pub fn model_preference(&self) -> Result<Value, Box<dyn Error>> {
-        model_preference_at(&self.app_data)
-    }
-
-    pub fn save_model_preference(&self, value: Value) -> Result<Value, Box<dyn Error>> {
-        let _guard = self
-            .settings_guard
-            .lock()
-            .map_err(|_| "模型偏好暂不可保存")?;
-        write_json(&self.app_data.join(MODEL_FILE), &value)?;
-        Ok(value)
-    }
     pub fn preferences(&self) -> Result<Value, Box<dyn Error>> {
         let _guard = self
             .settings_guard
@@ -219,19 +207,6 @@ fn rongjing_output_memory_reads_electron_paths_and_preserves_other_slots() {
     assert_eq!(reopened.rongjing_output_directory(RongjingOutputSlot::Batch).unwrap(), Some(batch));
     assert_eq!(read_rongjing_directories(&file).unwrap()["office-input"], json!(input));
     assert!(reopened.remember_rongjing_output_directory(RongjingOutputSlot::Office, Path::new("relative")).is_err());
-}
-
-pub(crate) fn model_preference_at(app_data: &Path) -> Result<Value, Box<dyn Error>> {
-    let path = app_data.join(MODEL_FILE);
-    if !exists_as_scoped_file(&path)? {
-        return Ok(Value::Null);
-    }
-    let value: Value = serde_json::from_reader(File::open(path)?)?;
-    model_preference(&value).ok_or_else(|| "模型偏好文件无效".into())
-}
-
-pub fn model_preference(value: &Value) -> Option<Value> {
-    Some(json!({"model":value["model"].as_str()?,"effort":value["effort"].as_str()?}))
 }
 
 pub fn normalize_preferences(input: &Value) -> Result<Value, String> {

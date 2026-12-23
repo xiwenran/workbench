@@ -1,33 +1,29 @@
 import { ModuleConversationHistory } from "../ModuleConversationHistory.js";
 import { notifyTurnCompleted, readDefaultApproval } from "../../lib/ui-preferences.js";
-import { AuxWorkerTaskPanel } from "../AuxWorkerConnectionPanel.js";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type KeyboardEvent, type ClipboardEvent, type CSSProperties, type ReactNode } from "react";
 import type { CodexThread, CodexTurn, ConversationApprovalInput, ConversationEvent, ConversationLink, ConversationTurnInput, ConversationTurnResult, NativeSkill } from "@core/conversation-types.js";
 import type { OpenedHistoryDraft } from "../../lib/project-content-api.js";
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
-import { conversationApi, onConversationContinued, OPEN_LINKED_CONVERSATION, type ConversationPreferences, type KnowledgePreparationHandoff } from "../../lib/conversation-api.js";
+import { conversationApi, onConversationContinued, OPEN_LINKED_CONVERSATION, type ConversationPreferences } from "../../lib/conversation-api.js";
 import { nativeProductTurn, xiaohongshuProductApi, type ProductAttachment, type ProductEntry, type ProductTemplate } from "../../lib/xiaohongshu-product-api.js";
 import { isTauriRuntime, setActiveTauriThread } from "../../lib/tauri-bridge.js";
 import { groupSkills } from "../../lib/skill-groups.js";
 import { toFileUrl } from "../../lib/helpers.js";
-import { ConversationCollaboration, useCollaboration, collaborationExecutor } from "../ConversationCollaboration.js";
 import { ConversationTimeline } from "../ConversationTimeline.js";
 import { ConversationFilePreview, readFilePreview, type FilePreview } from "../ConversationFilePreview.js";
 import { WorkbenchMark } from "../WorkbenchMark.js";
-import { ConversationSubtaskViewer } from "../ConversationSubtaskViewer.js";
 import { ConversationTaskSummary, conversationMediaUrl, currentTaskTurnId, newestTaskPlan, taskPlanView } from "../ConversationTaskSummary.js";
 import { WorkbenchModal } from "../WorkbenchModal.js";
 import { WorkbenchSelect } from "../WorkbenchSelect.js";
 import { WorkbenchContextMenu, type ContextMenuAction } from "../WorkbenchContextMenu.js";
 import { conversationWorkflowContext, type ConversationWorkflow } from "@core/conversation-workflow.js";
-import { messageWithKnowledgeReference } from '../../lib/knowledge-reference.js';
 import { ConversationApproval, ConversationQuestion, type ApprovalRequest } from "../ConversationApproval.js";
 import { ConversationControlBar } from "../ConversationControlBar.js";
 import { ConversationSidebar } from "../ConversationSidebar.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { emptyRuntime, runtimeEvent, runtimeTerminalTurn, type ConversationControls } from "../../lib/conversation-controls.js";
-import { aiProviderApi } from "../../lib/ai-provider-client.js";
-import type { AiProviderId } from "@core/ai-provider-types.js";
+import { isCliNeedsLoginError, useLocalCliStatus } from "../../lib/local-cli-api.js";
+import { LocalCliHeaderBar, LocalCliLoginCard } from "../LocalCliEngineBar.js";
 import { getNativeBridge } from "../../lib/native-bridge.js";
 import { pastedAttachment, pastedFiles } from "../../lib/clipboard-attachments.js";
 import { ImagePreview, type PreviewImage } from "../ImagePreview.js";
@@ -72,11 +68,11 @@ function contentText(value: unknown): string {
   return "";
 }
 
-function originalThreadTitle(thread: CodexThread): string {
+function originalThreadTitle(thread: { id?: string; name?: string | null; preview?: string | null }): string {
   return sessionTitle(thread, "", false);
 }
 
-export function threadTitle(thread: CodexThread): string {
+export function threadTitle(thread: { id?: string; name?: string | null; preview?: string | null }): string {
   return sessionTitle(thread);
 }
 
@@ -151,7 +147,7 @@ function sameDraft(left: ConversationDraft, right: ConversationDraft) {
     && JSON.stringify(left.attachments ?? []) === JSON.stringify(right.attachments ?? []);
 }
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, preparationHandoff, onPreparationConsumed, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onReviewKnowledgeIngest, onReviewKnowledgeIntake, onPrepareKnowledge, onCaptureOutcome, onContinueKnowledgeSave, onReviewKnowledgeMaintenance, onReviewPipelineTopic, embedded = false, reopenUnfinishedOnEntry = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplates = [], onClearProductTemplate, attachmentLimit = 16, messageReference, onValidateReference, onClearMessageReference, onReferenceSent, draftScope, controlledWorkflow, productConversation, researchJobId }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, embedded = false, reopenUnfinishedOnEntry = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplates = [], onClearProductTemplate, attachmentLimit = 16, controlledWorkflow, productConversation, researchJobId }: {
   controlledWorkflow?: { threadId:string;disabled:boolean;start?:(text:string)=>Promise<void>;send:(text:string)=>Promise<{turnId:string}>;stop:()=>Promise<unknown>;formatEntries?:(entries:import('../../lib/conversation-timeline.js').TimelineEntry[])=>import('../../lib/conversation-timeline.js').TimelineEntry[];results?:ReactNode;attachmentPreview?:ReactNode;attachFiles?:(files:File[])=>void };
   bootstrap: BootstrapState | null;
   embedded?: boolean;
@@ -170,11 +166,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   productTemplates?: Array<{ id: string; name: string }>;
   onClearProductTemplate?: () => void;
   attachmentLimit?: 16 | 18;
-  messageReference?: import('../../lib/knowledge-reference.js').KnowledgeMessageReference | null;
-  draftScope?: 'knowledge';
-  onValidateReference?: (reference: import('../../lib/knowledge-reference.js').KnowledgeMessageReference) => Promise<void>;
-  onClearMessageReference?: () => void;
-  onReferenceSent?: (id: string) => void;
   workflow?: ConversationWorkflow;
   active?: boolean;
   openThreadRequest?: { requestId: string; threadId: string; cwd: string; draftState?: OpenedHistoryDraft["draftState"] } | null;
@@ -187,20 +178,13 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   selectedProjectId: string;
   initialSourcePath?: string;
   skillConfigurationRevision?: number;
-  preparationHandoff?: KnowledgePreparationHandoff | null;
-  onPreparationConsumed?: (requestId: string) => void;
   onActivate?: () => void;
   onSelectProject?: (projectId: string) => void;
   onCwdChange?: (cwd: string) => void;
   onAddWorkspaceDirectory?: () => Promise<string | null>;
-  onReviewKnowledgeIngest?: (value: import("../KnowledgeIngestPanel.js").KnowledgeIngestHandoff) => void;
-  onReviewKnowledgeIntake?: (value: import("../KnowledgeIntakePanel.js").KnowledgeIntakeHandoff) => void;
-  onPrepareKnowledge?: (kind: "intake" | "ingest") => void;
-  onCaptureOutcome?: (record: import("@core/conversation-outcome.js").ConversationOutcome) => void;
-  onReviewKnowledgeMaintenance?: (value: import("../../lib/conversation-api.js").KnowledgeMaintenanceHandoff) => void;
-  onContinueKnowledgeSave?: (value: import("../KnowledgeSavePanel.js").KnowledgeSaveHandoff) => void;
-  onReviewPipelineTopic?: (value: Extract<import('@core/echo-pipeline-review.js').PipelineReviewHandoff, { kind: 'topic' }>) => void;
 }) {
+  const localCli = useLocalCliStatus(active);
+  const cliBlocked = Boolean(localCli.snapshot && (localCli.allNotInstalled || (localCli.activeClient && localCli.activeClient.status !== "ready")));
   const productTemplate = productTemplates.length > 0;
   const projects = bootstrap?.projects ?? [];
   const businessDirectories = Object.entries(bootstrap?.businessWorkspaces ?? {})
@@ -247,18 +231,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [threadId, setThreadId] = useState("");
   useEffect(() => { onThreadChange?.(threadId); }, [threadId]);
   const [threadLink, setThreadLink] = useState<ConversationLink | null>(null);
-  const [syncAudit, setSyncAudit] = useState<import("@core/echo-sync-audit.js").EchoSyncAudit | null>(null);
-  useEffect(() => { setSyncAudit(null); }, [threadId]);
   const preparation = threadLink?.threadId === threadId ? threadLink.preparation : undefined;
   const chatAnalysis = threadLink?.threadId === threadId ? threadLink.chatAnalysis : undefined;
-  const [collaborationRevision, setCollaborationRevision] = useState(0);
-  const ordinaryHostTask = threadLink?.threadId === threadId && Boolean(threadLink.hostTask);
   const controllerContinuation = threadLink?.threadId === threadId ? threadLink.controllerContinuation : undefined;
   const controllerUnavailable = Boolean(controllerContinuation && controllerContinuation.state !== "active");
-  const collaborationSupported = !isTauriRuntime();
-  const collaboration = useCollaboration(threadId, collaborationSupported && !preparation && !chatAnalysis && !ordinaryHostTask, collaborationRevision);
-  const independentExecutor = Boolean((threadLink?.threadId === threadId && threadLink.collaboration?.role === "executor") || collaborationExecutor(collaboration.snapshot.tasks, threadId));
-  const consumedPreparations = useRef(new Set<string>());
+  const independentExecutor = Boolean(threadLink?.threadId === threadId && threadLink.collaboration?.role === "executor");
   const [turns, setTurns] = useState<CodexTurn[]>([]);
   const [threadLoading, setThreadLoading] = useState(false);
   const [threadError, setThreadError] = useState("");
@@ -273,7 +250,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [draft, setDraftState] = useState("");
   const [working, setWorking] = useState(false);
   const draftSource = useRef<ComposerDraftSource>({text:"",mask:""});
-  const knowledgePaste = useRef(false);
   const sourceCache = useRef(new Map<string,ComposerDraftSource>());
   function setDraft(value: string | ((current:string)=>string)) {
     setDraftState(current=>{
@@ -289,7 +265,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     setDraftState(text);
   }
   const composerTextarea = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { if (active && messageReference) composerTextarea.current?.focus(); }, [active, messageReference?.id]);
   useLayoutEffect(() => {
     const input = composerTextarea.current;
     if (!input) return;
@@ -316,7 +291,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [clientStateLoaded, setClientStateLoaded] = useState(false);
   const draftCache = useRef<Record<string, { draft: string; controls?: ConversationControls; attachments?: NonNullable<ConversationTurnInput["attachments"]> }>>({});
   const productDraftScope = productConversation ? `product:${productConversation.task}:` : "";
-  const draftKey = threadId || `new:${productDraftScope}${workflow ? workflow.kind + ":" + workflow.tool + ":" : draftScope ? draftScope + ':' : ""}${cwd}`;
+  const draftKey = threadId || `new:${productDraftScope}${workflow ? workflow.kind + ":" + workflow.tool + ":" : ""}${cwd}`;
+  const lastSubmittedDraft = useRef<{ threadId: string; text: string; attachments: typeof attachments } | null>(null);
   const sharedDraftKey = isTauriRuntime() ? threadId : "";
   const sharedDraft = useSyncExternalStore(subscribeDesktopDrafts, () => desktopDrafts.get(sharedDraftKey));
   const observedDraft = useRef<{ key: string; shared: SharedDraft | undefined; local: ConversationDraft; sending: boolean } | null>(null);
@@ -370,12 +346,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [draftOwner, setDraftOwner] = useState(draftKey);
   const currentDraftKey = useRef(draftKey);
   currentDraftKey.current = draftKey;
-  const [defaultProvider, setDefaultProvider] = useState<AiProviderId>("openai");
-  useEffect(() => {
-    let active = true;
-    void aiProviderApi.status().then(snapshot => { if (active) setDefaultProvider(snapshot.defaultProvider); }).catch(() => {if(active)setError('AI 服务状态读取失败，请刷新状态。');});
-    return () => { active = false; };
-  }, []);
   const savedControls = controlsByThread[draftKey];
   const nativeDesktop = isTauriRuntime();
   const approvalLocked = Boolean(preparation || chatAnalysis || controllerContinuation || controlledWorkflow || independentExecutor
@@ -388,15 +358,13 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     : defaultApproval === "request" || defaultApproval === "custom"
       ? defaultApproval
       : "auto";
-  const controls: ConversationControls = { ...(savedControls ?? EMPTY_CONTROLS), provider: savedControls ? savedControls.provider ?? "openai" : threadId ? "openai" : defaultProvider,
+  const controls: ConversationControls = { ...(savedControls ?? EMPTY_CONTROLS), provider: savedControls?.provider ?? localCli.snapshot?.activeCli ?? "codex",
     ...(nativeDesktop && !controlledWorkflow && !preparation && !chatAnalysis && !controllerContinuation && !independentExecutor ? { mode: savedControls?.mode ?? "default" } : {}),
     ...(nativeDesktop ? { desktopApprovalMode: approvalLocked ? undefined : savedControls?.desktopApprovalMode ?? fallbackDesktopApproval }
       : savedControls?.approvalMode || preparation ? {} : { approvalMode: defaultApproval === "custom" ? "auto" : defaultApproval, ...(defaultApproval === "full" && !savedControls?.permissions ? { permissions: ":danger-full-access" } : {}) }) };
   function matchesProductWorkspace(link: ConversationLink | null | undefined, directory: string) {
     return link?.cwd === directory && (!link.projectId || link.projectId === productConversation?.projectId);
   }
-  const appliedDefault=useRef('');
-  useEffect(()=>{const key=draftKey+':'+defaultProvider;if(threadId||!clientStateLoaded||draftOwner!==draftKey||draft.trim()||attachments.length||appliedDefault.current===key)return;appliedDefault.current=key;setControlsByThread(old=>({...old,[draftKey]:{...old[draftKey],provider:defaultProvider,model:undefined,effort:undefined,serviceTier:undefined}}));},[defaultProvider,clientStateLoaded,draftOwner,draftKey,threadId]);
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
   const [directoryPicking, setDirectoryPicking] = useState(false);
   const directoryAnchor = useRef<HTMLDivElement | null>(null);
@@ -469,8 +437,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }, [clientStateLoaded, productTemplates.map(template => template.id).join("|")]);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [subtaskView, setSubtaskView] = useState<{ parentId: string; childId: string } | null>(null);
-  useEffect(() => { setSubtaskView(null); }, [threadId]);
   const [selectedArtifact, setSelectedArtifact] = useState("");
   const [filePreview,setFilePreview]=useState<FilePreview | null>(null);
   const previewRequest=useRef(0);
@@ -506,7 +472,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     void conversationApi.clientState().then((state) => {
       if (!active) return;
       draftCache.current = {...state,...draftCache.current};
-      setControlsByThread(old=>({...Object.fromEntries(Object.entries(state).filter(([, value]) => value.controls).map(([id, value]) =>
+      setControlsByThread(old=>({...Object.fromEntries(Object.entries(state ?? {}).filter(([, value]) => value?.controls).map(([id, value]) =>
         [id, isTauriRuntime() && value.controls?.mode === "plan" ? { ...value.controls, mode: "default" } : value.controls!])),...old}));
       const initial = state[currentDraftKey.current];
       if (initial) { setDraft((current) => current || initial.draft); setAttachments(initial.attachments ?? []); }
@@ -582,30 +548,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }, [draftKey, draftOwner, clientStateLoaded]);
   useEffect(() => {
     setRuntime(emptyRuntime(threadId)); setLastExecution(null); setQueuedMessage(null); setVisualInput(null);
-    let active = true;
-    if (threadId) void conversationApi.queued(threadId).then((result) => {
-      if (!active) return;
-      setQueuedMessage(result.queued?.input ?? result.failed?.input ?? null);
-      if (result.error) setError(`待发送消息未执行：${result.error}`);
-    }).catch((cause) => { if (active) setError(`待发送消息读取失败：${conversationError(cause)}`); });
-    return () => { active = false; };
   }, [threadId]);
-
-  useEffect(() => {
-    if (!preparationHandoff || consumedPreparations.current.has(preparationHandoff.requestId)) return;
-    consumedPreparations.current.add(preparationHandoff.requestId);
-    const { thread, link, intent, requestId } = preparationHandoff;
-    void chooseThread(thread.id);
-    setCwd(link.cwd);
-    setThreadLink(link);
-    setDraft(intent);
-    setSelectedSource("");
-    setSelectedSkills([]);
-    setSkillMenuOpen(false);
-    setSlashStart(null);
-    setThreads((current) => [thread, ...current.filter((entry) => entry.id !== thread.id)]);
-    onPreparationConsumed?.(requestId);
-  }, [preparationHandoff, onPreparationConsumed]);
 
   const handledOpenRequests = useRef(new Set<string>());
   const handledDraftRequests = useRef(new Set<string>());
@@ -772,8 +715,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
   function updateDraft(value: string) {
     const previous=draftSource.current.text===draft?draftSource.current:{text:draft,mask:"0".repeat(draft.length)};
-    draftSource.current=editComposerDraft(previous,value,!knowledgePaste.current);
-    knowledgePaste.current=false;
+    draftSource.current=editComposerDraft(previous,value,true);
     setDraftState(value);
     if (preparation||chatAnalysis||controlledWorkflow) return;
     const match = /(?:^|\s)\/([^\s/]*)$/.exec(value);
@@ -846,12 +788,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         ...current.filter((entry) => entry.id !== id)];
       });
       session.dispatch({ type: "read", threadId: id, turns: result.turns });
-      if (result.link?.echo && !result.link.preparation) void conversationApi.syncAudit(id, controller.signal).then((audit) => {
-        if (seq === readSeq.current && audit?.threadId === id && audit.turnId === result.turns.at(-1)?.id) setSyncAudit(audit);
-      }).catch((cause) => {
-        const turnId = result.turns.at(-1)?.id;
-        if (seq === readSeq.current && !controller.signal.aborted && turnId) setSyncAudit({ threadId: id, turnId, checkedAt: new Date().toISOString(), state: "unavailable", checks: [{ id: "audit-readback", state: "unavailable", detail: `同步审计未读取：${conversationError(cause)}` }] });
-      });
       const usageSequence = usageEventSeq.current;
       void conversationApi.usage(id, controller.signal).then((snapshot) => {
         if (seq !== readSeq.current || snapshot.threadId !== id || usageSequence !== usageEventSeq.current) return;
@@ -861,7 +797,20 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       });
       const latestTurn = result.turns.at(-1);
       if (latestTurn && turnIsTerminal(latestTurn)) setRuntime((state) => runtimeTerminalTurn(state, latestTurn));
-      setControlsByThread(current => ({ ...current, [id]: { ...(current[id] ?? (typeof result.thread.model === "string" && typeof result.thread.reasoningEffort === "string" ? { model: result.thread.model, effort: result.thread.reasoningEffort } : {})), provider: result.thread.modelProvider === "gemini" ? "gemini" : result.thread.modelProvider === "deepseek" ? "deepseek" : "openai" } }));
+      setControlsByThread(current => {
+        const mp = result.thread.modelProvider;
+        const resolvedProvider =
+          mp === "codex" || mp === "agy" || mp === "grok"
+            ? mp
+            : current[id]?.provider ?? localCli.snapshot?.activeCli ?? "codex";
+        return {
+          ...current,
+          [id]: {
+            ...(current[id] ?? (typeof result.thread.model === "string" && typeof result.thread.reasoningEffort === "string" ? { model: result.thread.model, effort: result.thread.reasoningEffort } : {})),
+            provider: resolvedProvider,
+          },
+        };
+      });
       taskTurnRef.current = currentTaskTurnId(session.ref.current.activeTurn, result.turns.at(-1)?.id ?? "");
       if (!session.ref.current.activeTurn && result.turns.some(turnIsTerminal)) freshThreadIds.current.delete(id);
       return true;
@@ -930,22 +879,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         const turnId = (params.turn as { id?: unknown } | undefined)?.id;
         if (typeof turnId === "string" && turnId) submission.accept(turnId);
       }
-      if (event.method === "conversation/collaborationUpdated" || event.method === "conversation/eventsGap" || event.method === "history/gap" || event.method === "conversation/connectionLost") setCollaborationRevision(value => value + 1);
-      if (event.method === "conversation/syncAuditCompleted") {
-        const audit = params.audit as import("@core/echo-sync-audit.js").EchoSyncAudit | undefined;
-        if (audit?.threadId === threadId && audit.turnId === params.turnId) setSyncAudit(audit);
-        return;
-      }
-      if (event.method === "conversation/syncAuditUnavailable" && typeof params.turnId === "string") {
-        setSyncAudit({ threadId, turnId: params.turnId, checkedAt: new Date().toISOString(), state: "unavailable", checks: [{ id: "audit-readback", state: "unavailable", detail: String(params.message ?? "同步审计未核实，请在设置中核对来源") }] });
-        return;
-      }
       if (event.method === "thread/tokenUsage/updated") ++usageEventSeq.current;
       setRuntime((state) => runtimeEvent(state, event));
       if (event.method === "conversation/queueStarted") { setQueuedMessage(null); if (params.execution) setLastExecution(params.execution as { model: string; effort: string }); void refresh(threadId); }
       if (event.method === "conversation/queueFailed") { setQueuedMessage(params.input as ConversationTurnInput); setError(`待发送消息未执行：${String(params.message)}`); }
       const incomingEpoch = event.epoch ?? event.eventId?.split(":")[0] ?? "";
-      if (eventEpochRef.current && incomingEpoch && incomingEpoch !== eventEpochRef.current) { void refresh(threadId); setCollaborationRevision(value => value + 1); }
+      if (eventEpochRef.current && incomingEpoch && incomingEpoch !== eventEpochRef.current) { void refresh(threadId); }
       if (incomingEpoch) eventEpochRef.current = incomingEpoch;
       if (event.method === "conversation/eventsGap" || event.method === "history/gap") { void refresh(threadId); return; }
       const metadata = params.thread as CodexThread | undefined;
@@ -981,7 +920,74 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       }
       setLiveTimeline((current) => applyTimelineEvent(current, event));
       session.dispatch({ type: "event", threadId, event });
+      if (event.method === "turn/error") {
+        const rawErr = params.error ?? (params.turn as { error?: unknown } | undefined)?.error ?? params.message;
+        const errCode =
+          typeof params.code === "string"
+            ? params.code
+            : rawErr && typeof rawErr === "object" && typeof (rawErr as { code?: unknown }).code === "string"
+              ? (rawErr as { code: string }).code
+              : "";
+        const errMsg =
+          typeof rawErr === "string"
+            ? rawErr
+            : rawErr && typeof rawErr === "object" && typeof (rawErr as { message?: unknown }).message === "string"
+              ? (rawErr as { message: string }).message
+              : typeof params.message === "string"
+                ? params.message
+                : "执行失败，请检查本机 CLI 状态。";
+        const errCli =
+          typeof params.cli === "string"
+            ? params.cli
+            : rawErr && typeof rawErr === "object" && typeof (rawErr as { cli?: unknown }).cli === "string"
+              ? (rawErr as { cli: string }).cli
+              : undefined;
+        setError(errMsg);
+        if (errCode === "CLI_NEEDS_LOGIN" || isCliNeedsLoginError({ code: errCode, message: errMsg })) {
+          const targetCli = errCli === "codex" || errCli === "agy" || errCli === "grok" ? errCli : undefined;
+          localCli.markNeedsLogin(targetCli, errMsg);
+          void localCli.refresh(true);
+          const saved = lastSubmittedDraft.current;
+          if (saved && saved.threadId === threadId) {
+            setDraft(current => (current.trim() ? current : saved.text));
+            if (saved.attachments.length) {
+              setAttachments(current => (current.length ? current : saved.attachments));
+            }
+          }
+        }
+        void refresh(threadId);
+      }
       if (event.method === "turn/completed") {
+        const completedTurn = params.turn as { status?: unknown; error?: unknown } | undefined;
+        if (completedTurn?.status === "failed") {
+          const rawErr = completedTurn.error;
+          const errCode =
+            rawErr && typeof rawErr === "object" && typeof (rawErr as { code?: unknown }).code === "string"
+              ? (rawErr as { code: string }).code
+              : "";
+          const errMsg =
+            typeof rawErr === "string"
+              ? rawErr
+              : rawErr && typeof rawErr === "object" && typeof (rawErr as { message?: unknown }).message === "string"
+                ? (rawErr as { message: string }).message
+                : "";
+          if (errCode === "CLI_NEEDS_LOGIN" || isCliNeedsLoginError({ code: errCode, message: errMsg })) {
+            const errCli =
+              rawErr && typeof rawErr === "object" && typeof (rawErr as { cli?: unknown }).cli === "string"
+                ? (rawErr as { cli: string }).cli
+                : undefined;
+            const targetCli = errCli === "codex" || errCli === "agy" || errCli === "grok" ? errCli : undefined;
+            localCli.markNeedsLogin(targetCli, errMsg || "登录已失效，请重新登录。");
+            void localCli.refresh(true);
+            const saved = lastSubmittedDraft.current;
+            if (saved && saved.threadId === threadId) {
+              setDraft(current => (current.trim() ? current : saved.text));
+              if (saved.attachments.length) {
+                setAttachments(current => (current.length ? current : saved.attachments));
+              }
+            }
+          }
+        }
         void refresh(threadId);
         onTurnCompleted?.();
         notifyTurnCompleted();
@@ -1156,12 +1162,12 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
   async function send(override?: ConversationTurnInput) {
+    if (cliBlocked) { setError("当前所选官方 CLI 尚未就绪或未登录，请完成登录后再发送。"); return; }
     if(controlledWorkflow&&(controlledWorkflow.disabled||threadId!==controlledWorkflow.threadId||attachments.length||effectiveSkills.length)){setError('请先保存视频修改并等待制作结束；参考素材从视频工作区添加。');return;}
     if (controllerUnavailable) { setError("本会话已交出主控或交接仍待核实，请打开接续会话。"); return; }
     if (controllerContinuation && (attachments.length || effectiveSkills.length || override?.attachments?.length || override?.skillPaths?.length || productTemplate)) { setError("接续主控保持既定权限，请用文字补充当前任务。"); return; }
-    if (independentExecutor || (threadId && threadLoading)) { setError("请通过协作任务卡补充本任务要求。"); return; }
+    if (independentExecutor || (threadId && threadLoading)) { setError("当前会话正在读取，请稍后重试。"); return; }
     if (productConversation && threadId && !matchesProductWorkspace(threadLink, cwd)) { setError("商品会话归属未核对，请重新打开。"); return; }
-    const referenceSnapshot = messageReference;
     const draftSnapshot = draft;
     const text = override?.text ?? (draft.trim() || selectedSkills.map((skill) => `$${skill.name}`).join(" ") || (productTemplate ? "请使用已选商品模板制作图片。" : attachments.length ? "请查看所附文件。" : ""));
     if (!text || pasteBusyRef.current || sendLock.current || working || running || session.ref.current.activeTurn?.threadId === threadId) return;
@@ -1188,12 +1194,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         if (epoch === threadEpoch.current) setDraft(current => current === draftSnapshot ? "" : current);
         return;
       }
-      pending = { threadId, text: messageWithKnowledgeReference(text, referenceSnapshot), attachments: override?.attachments ?? attachments, productTemplateNames: productTemplates.map(template => template.name) };
+      pending = { threadId, text, attachments: override?.attachments ?? attachments, productTemplateNames: productTemplates.map(template => template.name) };
+      lastSubmittedDraft.current = { threadId, text: draftSnapshot, attachments: override?.attachments ?? attachments };
       session.dispatch({ type: "begin", pending });
-      if (referenceSnapshot) {
-        if (!onValidateReference) throw new Error('引用来源尚未核验，请重新选择文字。');
-        await onValidateReference(referenceSnapshot);
-      }
       let id = threadId;
       if (!id) {
         const associatedProject = projects.find((entry) => entry.path === cwd && entry.status !== "missing");
@@ -1227,6 +1230,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         setThreads((current) => [{ ...result.thread, workbenchProjectId: result.link?.projectId }, ...current]);
         owner = id;
         pending = { ...pending, threadId: id };
+        lastSubmittedDraft.current = { threadId: id, text: draftSnapshot, attachments: override?.attachments ?? attachments };
         session.dispatch({ type: "begin", pending });
       }
       const sourceHint = selectedSource && !preparation && !chatAnalysis ? `\n\n参考本地文件：${selectedSource}。请按需要读取，不修改原文。` : "";
@@ -1239,7 +1243,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         ...(productTemplate ? { productTemplateIds: productTemplates.map(template => template.id) } : {}),
         skillPaths: effectiveSkills.map(({ name, path }) => ({ name, path }))
       };
-      input.text = messageWithKnowledgeReference(input.text, referenceSnapshot);
       const sentThreadId = id;
       const sentPending = pending;
       const productInput = productConversation ? nativeProductTurn(input, productFiles(id)) : undefined;
@@ -1268,7 +1271,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         if (!session.ref.current.activeTurn) freshThreadIds.current.delete(sentThreadId);
         setDraft((current) => current === draftSnapshot ? "" : current);
         setAttachments(current => current === attachments ? [] : current.filter(file => !attachments.includes(file)));
-        if (referenceSnapshot) onReferenceSent?.(referenceSnapshot.id);
         setSkillSelectionNotice("");
         setSelectedSource("");
         onClearProductTemplate?.();
@@ -1284,6 +1286,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
 
     } catch (cause) {
       if (epoch !== threadEpoch.current) return;
+      if (isCliNeedsLoginError(cause)) {
+        localCli.markNeedsLogin(undefined, conversationError(cause));
+      }
       const reason = conversationError(cause);
       setError(accepted ? `消息已发送，后续确认失败：${reason}`
         : restoreDraftOnFailure && sentSource.text ? `发送失败，草稿已恢复：${reason}` : reason);
@@ -1304,10 +1309,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
   async function submitInput() {
+    if (cliBlocked) { setError("当前所选官方 CLI 尚未就绪或未登录，请完成登录后再发送。"); return; }
     if(controlledWorkflow&&(running||session.ref.current.activeTurn?.threadId===threadId)){setError('当前视频回合尚未结束，请等待或停止后继续。');return;}
     if (controllerUnavailable) { setError("本会话已交出主控或交接仍待核实，请打开接续会话。"); return; }
     if (controllerContinuation && (attachments.length || effectiveSkills.length || productTemplate)) { setError("接续主控保持既定权限，请用文字补充当前任务。"); return; }
-    if (independentExecutor || (threadId && threadLoading)) { setError("请通过协作任务卡补充本任务要求。"); return; }
+    if (independentExecutor || (threadId && threadLoading)) { setError("当前会话正在读取，请稍后重试。"); return; }
     if (productConversation && threadId && !matchesProductWorkspace(threadLink, cwd)) { setError("商品会话归属未核对，请重新打开。"); return; }
     if (!running && session.ref.current.activeTurn?.threadId !== threadId) { await send(); return; }
     const id = threadId;
@@ -1318,7 +1324,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     if (effectiveSkills.length && (skillsPending || skillsError || effectiveSkills.some((selected) => !skills.some((skill) => skill.name === selected.name && skill.path === selected.path && skill.enabled !== false)))) {
       setError("所选技能未在本次清单中可用，请刷新后重新选择。"); return;
     }
-    const epoch = threadEpoch.current, referenceSnapshot = messageReference;
+    const epoch = threadEpoch.current;
     const input: ConversationTurnInput = { ...controls, ...(draft.trim() && !preparation ? {composerSource:composerSource(editComposerDraft(draftSource.current,text,false))} : {}), ...workflowInput(text + (selectedSource && !preparation && !chatAnalysis ? `\n\n参考本地文件：${selectedSource}` : "")), ...(productTemplate ? { productTemplateIds: productTemplates.map(template => template.id) } : {}), skillPaths: effectiveSkills };
     const action = runningInputAction;
     if (isTauriRuntime() && researchJobId && action !== "steer") input.researchJobId = researchJobId;
@@ -1328,11 +1334,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     const restoreDraftOnFailure = clearDraftForSend(editComposerDraft(draftSource.current, draft, false), epoch);
     let accepted = false;
     try {
-      if (referenceSnapshot) {
-        if (!onValidateReference) throw new Error('引用来源尚未核验，请重新选择文字。');
-        await onValidateReference(referenceSnapshot);
-        input.text = messageWithKnowledgeReference(input.text, referenceSnapshot);
-      }
       if (action === "steer") {
         if (productConversation) await conversationApi.followProduct(id, turnId, nativeProductTurn(input, productFiles(id), true), true);
         else await conversationApi.steer(id, controllerContinuation || chatAnalysis ? { expectedTurnId: turnId, text: input.text, ...(input.composerSource ? {composerSource:input.composerSource} : {}) } : {
@@ -1352,7 +1353,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       accepted = true;
       if (isTauriRuntime() && action !== "steer" && input.mode === "plan") setControlsByThread(old => ({ ...old, [id]: { ...old[id], mode: "default" } }));
       consumeSubmittedDraft(id, draft, attachments, action !== "steer" && input.mode === "plan");
-      if (referenceSnapshot) onReferenceSent?.(referenceSnapshot.id);
       if (epoch !== threadEpoch.current) return;
       setDraft(current => current === draft ? "" : current);
       setAttachments(current => current === attachments ? [] : current.filter(file => !attachments.includes(file)));
@@ -1362,6 +1362,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       if (action === "steer" && input.productTemplateIds?.length) await refresh(id);
     } catch (cause) {
       if (epoch === threadEpoch.current) {
+        if (isCliNeedsLoginError(cause)) {
+          localCli.markNeedsLogin(undefined, conversationError(cause));
+        }
         const reason = conversationError(cause);
         setError(!accepted && draft ? `发送失败，草稿已恢复：${reason}` : reason);
       }
@@ -1423,16 +1426,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
   async function attachPastedFiles(event: ClipboardEvent<HTMLTextAreaElement>) {
     const files = pastedFiles(event.clipboardData);
-    if (!files.length) {
-      if (draftScope === 'knowledge' && event.clipboardData.getData('text/plain')) {
-        knowledgePaste.current = true;
-        const { selectionStart, selectionEnd } = event.currentTarget;
-        const source = draftSource.current;
-        if (Number.isInteger(selectionStart) && Number.isInteger(selectionEnd)) draftSource.current = { text: source.text, mask: source.mask.slice(0, selectionStart) + '0'.repeat(Math.max(0, selectionEnd - selectionStart)) + source.mask.slice(selectionEnd) };
-        else draftSource.current = { text: source.text, mask: '0'.repeat(source.text.length) };
-      }
-      return;
-    }
+    if (!files.length) return;
     event.preventDefault();
     await attachIncomingFiles(files);
   }
@@ -1532,21 +1526,8 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
 
-  const displayedUserTurns = new Set<string>();
   const [historyEpoch, historyCursor] = eventAfterRef.current.split(":");
-  const items = sessionMessages(threadId, turns, liveTimeline, activeTurn, Number(historyCursor ?? -1), historyEpoch).map(entry => {
-    const intent = (collaboration.snapshot.display ?? collaboration.snapshot.intents)?.find(value => value.turnId === entry.turnId);
-    if (intent && entry.item.type === "userMessage") {
-      const first = !displayedUserTurns.has(entry.turnId);
-      displayedUserTurns.add(entry.turnId);
-      if (!first) return entry;
-      const content = Array.isArray(entry.item.content) ? entry.item.content : [];
-      return {...entry,item:{...entry.item,truncated:false,detailUrl:undefined,
-        ...(typeof entry.item.text === "string" ? {text:intent.userText} : {}),
-        content:[{type:"text",text:intent.userText},...content.filter(part => part && typeof part === "object" && part.type !== "text")]}};
-    }
-    return entry;
-  });
+  const items = sessionMessages(threadId, turns, liveTimeline, activeTurn, Number(historyCursor ?? -1), historyEpoch);
   const taskTurnId = currentTaskTurnId(activeTurn, lastTurn?.id ?? "");
   taskTurnRef.current = taskTurnId;
   const previewPaths = [...new Set(items.flatMap(({ item }) => artifactPaths(item)))];
@@ -1638,12 +1619,10 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const rowMenuKey = (event: KeyboardEvent<HTMLElement>, id: string, directory: string, title: string) => {
     if (event.key === "ContextMenu" || event.key === "F10" && event.shiftKey) openConversationMenu(event, id, directory, title);
   };
-  const executorThreadIds = new Set(collaboration.snapshot.tasks.flatMap(task => task.executorThreadId ? [task.executorThreadId] : []));
+  const executorThreadIds = new Set<string>();
   const isHiddenInternalThread = (id: string, title: string) =>
     id !== threadId && /^Use the native image gen/i.test(title.trim());
-  const relatedTasks = (controllerId: string) => [...new Map(collaboration.snapshot.tasks
-    .filter(task => task.controllerThreadId === controllerId && task.executorThreadId)
-    .map(task => [task.executorThreadId, task])).values()];
+  const relatedTasks = (_controllerId: string) => [];
   const visibleThreadsForDirectory = (directory: string) => {
     const page = directoryPages[directory];
     const directoryRecent = recentThreads.filter((entry) => listDirectory(entry) === directory);
@@ -1709,7 +1688,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       ...(conversationMenu.header ? [{ id: "goal-set", label: "持续目标", disabled: !!preparation || running }, { id: "review", label: "代码审查", disabled: !!preparation || running }] : [])] : []),
     { id: "archive", label: "归档", separatorBefore: true }
   ].filter(action => (!chatAnalysis || conversationMenu.id !== threadId || action.id === "pin") && (!independentExecutor || conversationMenu.id !== threadId || !["fork", "goal-set", "review"].includes(action.id))) : [];
-  const rightPanelOpen = previewOpen || subtaskView?.parentId === threadId;
+  const rightPanelOpen = previewOpen;
   useEffect(() => {
     const node = messagesRef.current;
     if (!node) return;
@@ -1748,12 +1727,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     ++previewRequest.current;
     setFilePreview(null);
     setManageOpen(false);
-    setSubtaskView(null);
     setSelectedArtifact(path);
     setPreviewOpen(true);
   };
   async function showFile(path:string){
-    if(!threadId)return;setInspectorTab("preview");const request=++previewRequest.current;releasePreviewImage();setManageOpen(false);setSubtaskView(null);setFilePreview({path,kind:"loading"});setPreviewOpen(true);
+    if(!threadId)return;setInspectorTab("preview");const request=++previewRequest.current;releasePreviewImage();setManageOpen(false);setFilePreview({path,kind:"loading"});setPreviewOpen(true);
     try{
       const response=await fetch(`/api/conversations/${encodeURIComponent(threadId)}/file-preview?path=${encodeURIComponent(path)}`);
       if(!response.ok){const value=await response.json().catch(()=>null);throw new Error(value?.error||'文件无法预览，请稍后重试。');}
@@ -1783,14 +1761,13 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     } catch (cause) { if (request === productHistoryRequest.current) setError(conversationError(cause)); }
   }
   const moduleActions = embedded && !controlledWorkflow ? <ModuleConversationHistory cwd={cwd} projectId={businessHistoryId} threadId={threadId} active={active} onSelect={thread => void openModuleHistory(thread)} onNew={() => { void chooseThread(""); setThreadLoading(false); setThreadError(""); }} /> : null;
-  const pendingQuestion = !independentExecutor && approvals.find(approval => approval.method === "item/tool/requestUserInput" &&
-    !collaboration.snapshot.questions.some(question => question.origin.requestId === approval.requestId && question.origin.connectionNonce === approval.connectionNonce));
+  const pendingQuestion = !independentExecutor && approvals.find(approval => approval.method === "item/tool/requestUserInput");
   return <div className={`conversation${embedded ? " conversation--embedded" : ""}`} aria-hidden={!active}>
     {!embedded && nav}
     <section ref={mainRef} style={{ "--conversation-panel-width": `${visiblePanelWidth}px` } as CSSProperties} className={`conversation__main${rightPanelOpen ? " conversation__main--preview" : ""}${mainWidth >= 840 ? " conversation__main--split" : ""}`}
       onDragOver={event=>{if(Array.from(event.dataTransfer.types).includes('Files'))event.preventDefault();}}
       onDrop={event=>{const files=pastedFiles(event.dataTransfer);if(!files.length)return;event.preventDefault();void attachIncomingFiles(files);}}>
-<header className={`conversation__header${threadId ? "" : " conversation__header--new"}`} onContextMenu={(event) => openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}><div className="conversation__header-title">{threadId && !embedded && directoryLabel(cwd) && <><span className="conversation__header-project" title={cwd}>{directoryLabel(cwd)}</span><span className="conversation__header-sep" aria-hidden="true">/</span></>}<strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : emptyTitle ?? "新会话"}</strong></div><button type="button" className="conversation__env-toggle" aria-pressed={environmentOpen} aria-label="环境信息" title="环境信息" onClick={() => { setEnvironmentOpen((open) => !open); if (!environmentOpen) void refreshEnvironment(); }}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button><button className="conversation__preview-toggle" onClick={() => { setConversationMenu(null); setManageOpen(false); setSubtaskView(null); setEnvironmentOpen(false); if (!rightPanelOpen) setInspectorTab("preview"); setPreviewOpen(!rightPanelOpen); }} aria-pressed={rightPanelOpen} aria-label={rightPanelOpen ? "收起检查器" : "打开检查器"} title={rightPanelOpen ? "收起检查器" : "文件、任务和预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button><button type="button" className="conversation__menu-trigger" aria-label="当前会话的更多操作" aria-haspopup="menu" aria-expanded={!!conversationMenu?.header} disabled={!threadId} onClick={(event) => conversationMenu?.header ? setConversationMenu(null) : openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}>⋯</button>
+<header className={`conversation__header${threadId ? "" : " conversation__header--new"}`} onContextMenu={(event) => openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}><div className="conversation__header-title">{threadId && !embedded && directoryLabel(cwd) && <><span className="conversation__header-project" title={cwd}>{directoryLabel(cwd)}</span><span className="conversation__header-sep" aria-hidden="true">/</span></>}<strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : emptyTitle ?? "新会话"}</strong></div>{!embedded && <LocalCliHeaderBar snapshot={localCli.snapshot} busy={localCli.refreshing} onSelectCli={cli => void localCli.select({ cli })} onSelectMode={executionMode => void localCli.select({ executionMode })} onRefresh={() => void localCli.refresh(true)} />}<button type="button" className="conversation__env-toggle" aria-pressed={environmentOpen} aria-label="环境信息" title="环境信息" onClick={() => { setEnvironmentOpen((open) => !open); if (!environmentOpen) void refreshEnvironment(); }}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button><button className="conversation__preview-toggle" onClick={() => { setConversationMenu(null); setManageOpen(false); setEnvironmentOpen(false); if (!rightPanelOpen) setInspectorTab("preview"); setPreviewOpen(!rightPanelOpen); }} aria-pressed={rightPanelOpen} aria-label={rightPanelOpen ? "收起检查器" : "打开检查器"} title={rightPanelOpen ? "收起检查器" : "文件、任务和预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button><button type="button" className="conversation__menu-trigger" aria-label="当前会话的更多操作" aria-haspopup="menu" aria-expanded={!!conversationMenu?.header} disabled={!threadId} onClick={(event) => conversationMenu?.header ? setConversationMenu(null) : openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}>⋯</button>
       {environmentOpen && <WorkspaceEnvironment snapshot={environment} loading={environmentLoading} error={environmentError} notice={environmentNotice} busy={environmentBusy} records={items.length} sessionBusy={runtime.busy} sources={attachments.map((item) => item.name || item.path.split(/[\\/]/).at(-1) || "附件")} onClose={() => setEnvironmentOpen(false)} onRefresh={() => void refreshEnvironment()} onOpen={(target) => void runEnvironment("open", () => workspaceEnvironmentApi.open(cwd, target), "已打开")} onCommit={(message) => void runEnvironment("commit", () => workspaceEnvironmentApi.commit(cwd, message), "提交已创建")} onPush={() => void runEnvironment("push", () => workspaceEnvironmentApi.push(cwd), "推送已完成")} onSwitch={(branch) => void runEnvironment("switch", () => workspaceEnvironmentApi.switchBranch(cwd, branch), "已切换分支")} onCreateWorktree={(name) => void runEnvironment("worktree", () => workspaceEnvironmentApi.addWorktree(cwd, name), "工作树已创建")} onUseWorktree={(directory) => void runEnvironment("open-tree", async () => { await workspaceEnvironmentApi.registerDirectory(directory); applyCwd(directory); setEnvironmentOpen(false); }, "已打开工作树")} onRemoveWorktree={(directory, force) => runEnvironment("remove", () => workspaceEnvironmentApi.removeWorktree(cwd, directory, force), "工作树已移除")} onAddFiles={(files) => void attachIncomingFiles(files)} />}</header>
       {conversationMenu && <WorkbenchContextMenu anchor={{ x: conversationMenu.x, y: conversationMenu.y }} trigger={conversationMenu.trigger} actions={contextActions} onClose={() => setConversationMenu(null)} onSelect={(action) => {
         if (action === "pin") { setPinnedThreads((current) => { const next = { ...current }; if (next[conversationMenu.id]) delete next[conversationMenu.id]; else next[conversationMenu.id] = { cwd: conversationMenu.cwd, title: conversationMenu.title }; return next; }); return; }
@@ -1840,7 +1817,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {olderError && <p className="conversation__load-state conversation__load-state--error" role="alert">较早记录读取失败：{olderError}<button onClick={() => void loadOlder()}>重试</button></p>}
         {!items.length && !threadId && !controlledWorkflow?.results && emptyMessage && <div className="conversation__empty-message">{emptyTitle && <h2>{emptyTitle}</h2>}<p>{emptyMessage}</p></div>}{!items.length && !threadId && !controlledWorkflow?.results && !emptyMessage && (workflow ? <div className="conversation__empty"><h2 className={workflow?.kind === "visual" ? "conversation__empty-title--gradient" : undefined}>{workflow ? workflow.kind === "visual" ? "把材料变成成套图片" : "开始处理内容" : workspaceName}</h2><p>{workflow ? workflow.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕。此入口仅支持 YouTube。" : workflow.kind === "visual" ? "拖入 Word 或正文，说说张数、风格和要求。" : "添加内容或文件，说明处理要求。" : "选择项目，描述创作或处理要求。"}</p></div> : <div className="conversation__empty"><h2>{workspaceName || "开始新对话"}</h2><p>选择项目，描述创作或处理要求。</p></div>)}
         {turns.some((turn) => (turn.historyWarnings?.length ?? 0) > 0) && <p className="conversation__load-state" role="status">导入历史只展示公开文字，旧工具和图片记录尚未完整还原；过长文字会标为摘录。</p>}
-        {!isTauriRuntime() && threadId && <AuxWorkerTaskPanel key={`aux:${threadId}`} threadId={threadId} turnId={lastTurn?.id ?? ""} turnStatus={lastTurn?.status} onHandoff={text => setDraft(current => current.trim() ? `${current.trimEnd()}\n\n${text}` : text)} />}
         <ConversationTimeline key={threadId} entries={controlledWorkflow?.formatEntries?controlledWorkflow.formatEntries(items):items} taskTurnId={taskTurnId} focusedEntryKey={taskDetailFocus.key} focusRequest={taskDetailFocus.request} afterTurn={workflow?.kind === "visual" ? (turnId) => {
           const generated = items.filter((entry) => entry.turnId === turnId && entry.item.type === "imageGeneration" && entry.item.status === "completed").filter((entry) => conversationMediaUrl(entry.item.mediaUrl) || artifactPaths(entry.item).some(isImage));
           if (!generated.length) return null;
@@ -1849,7 +1825,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
             return <article key={entry.key}><button onClick={() => showArtifact(src || file || "")}>{src ? <img src={src} alt={`成品图片 ${index + 1}`} loading="lazy" /> : (file?.split("/").at(-1) || "查看图片")}</button><button disabled={!file} title={file ? "把此图附加到下一条消息" : "该记录没有可引用的本地文件"} onClick={() => { if (file) addAttachments([{ type: "localImage", path: file, name: file.split(/[\\/]/).at(-1) || "成品图片" }]); }}>选择此图继续修改</button></article>;
           })}</section>;
         } : undefined}
-          onSubtask={(childId) => { setManageOpen(false); setSubtaskView({ parentId: threadId, childId }); setPreviewOpen(false); }}
           running={timelineRunning} runningStatus={status} sessionKey={threadId} localImageUrl={path => attachmentUrl({ path })}
           onArtifact={showArtifact} onFileLink={threadId ? path=>void showFile(path) : undefined} onLoadDetail={({ turnId, item }, offset) => {
           if (!item.id || !threadId) throw new Error("这条记录没有可读取的详情标识。");
@@ -1858,7 +1833,6 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {followupSendingThread && followupSendingThread === threadId && <p className="conversation__process-waiting" role="status">发送中</p>}
         {controlledWorkflow?.results}
         {approvals.filter(approval => approval.method !== "item/tool/requestUserInput").map((approval) => <ConversationApproval key={`${approval.connectionNonce}:${approval.requestId}`} approval={approval} onRespond={(input) => respond(approval, input)} />)}
-        {collaborationSupported && threadId && !preparation && !chatAnalysis && !ordinaryHostTask && <ConversationCollaboration key={`collaboration:${threadId}`} active={active} threadId={threadId} snapshot={collaboration.snapshot} loading={collaboration.loading} error={collaboration.error} executor={independentExecutor} onCaptureOutcome={onCaptureOutcome} onRefresh={collaboration.refresh} onOpen={(id, directory) => selectDirectoryThread(directory, id)} />}
         {(timelineRunning ? !items.length : !!status) && <div className="conversation__running" role="status"><WorkbenchMark size={16} mood={timelineRunning ? "busy" : "still"} />{status || "正在处理"}</div>}
       </div>
       </div>
@@ -1913,7 +1887,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         {controlledWorkflow?.attachmentPreview}
         {controlledWorkflow?.attachFiles && <input ref={controlledFilePicker} hidden type="file" multiple accept=".png,.jpg,.jpeg,.webp,.mp4,.mov,.webm,.m4v" onChange={event => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ''; if (files.length) controlledWorkflow.attachFiles?.(files); }} />}
         {productTemplate && <div className="conversation__template-binding" role="status"><span>使用 {productTemplates.length} 组模板：{productTemplates.map(template => `「${template.name}」`).join("、")}</span><button type="button" aria-label="移除商品模板" onClick={onClearProductTemplate}>×</button></div>}
-        {messageReference && <div className="conversation__knowledge-reference"><div><span>引用 · {messageReference.title}</span><button type="button" aria-label="移除知识库引用" onClick={onClearMessageReference}>×</button></div><blockquote>{messageReference.text}</blockquote></div>}
+        <LocalCliLoginCard activeClient={localCli.activeClient} allNotInstalled={localCli.allNotInstalled} refreshing={localCli.refreshing} onOpenLogin={cli => localCli.openLogin(cli)} onRefresh={() => void localCli.refresh(true)} />
         <textarea ref={composerTextarea} value={draft} onChange={(event) => updateDraft(event.target.value)} onPaste={(event) => { void attachPastedFiles(event); }} onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }} onKeyDown={(event) => {
           if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (skillMenuOpen && !chatAnalysis) {
@@ -1925,7 +1899,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         }} placeholder={chatAnalysis ? "确认聊天中的本人身份，或继续补充分析要求…" : composerPlaceholder ?? (preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? `添加内容或文件，描述${workflow.title}的主题和制作要求…` : workflow?.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "输入消息，或输入 / 选择操作与技能…")} rows={2} />
 {visualInput && <ConversationVisualInput key={`${draftKey}:${visualInput}`} kind={visualInput} onClose={() => setVisualInput(null)} onAttach={attachVisual} />}
 <div className="conversation__composer-footer conversation__composer-footer--sample">
-<ConversationControlBar value={controls} approvalLocked={approvalLocked} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!chatAnalysis || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setSubtaskView(null); setPreviewOpen(false); setManageOpen(true); }} addActions={controlledWorkflow?.attachFiles ? <button type="button" disabled={controlledWorkflow.disabled} onClick={() => controlledFilePicker.current?.click()}><ComposerMenuIcon kind="file"/><span>截图或录屏</span><small>录屏提取一帧作为参考</small></button> : controlledWorkflow||chatAnalysis?null:<>
+<ConversationControlBar value={controls} approvalLocked={approvalLocked} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!chatAnalysis || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setPreviewOpen(false); setManageOpen(true); }} addActions={controlledWorkflow?.attachFiles ? <button type="button" disabled={controlledWorkflow.disabled} onClick={() => controlledFilePicker.current?.click()}><ComposerMenuIcon kind="file"/><span>截图或录屏</span><small>录屏提取一帧作为参考</small></button> : controlledWorkflow||chatAnalysis?null:<>
   <button aria-label="文件和图片" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("files")}><ComposerMenuIcon kind="file"/><span>文件和图片</span><small>添加参考资料</small></button>
   <button aria-label="参考文件夹" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("folders")}><ComposerMenuIcon kind="folder"/><span>参考文件夹</span><small>引用文件夹中的资料</small></button>
   {project && <button aria-label="引用项目正文" onClick={() => setSelectedSource(`${project.path}/content/normalized.md`)}><ComposerMenuIcon kind="quote"/><span>引用项目正文</span></button>}
@@ -1933,11 +1907,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   <button aria-label="附加应用快照" disabled={!!preparation} onClick={() => setVisualInput("snapshot")}><ComposerMenuIcon kind="snapshot"/><span>应用快照</span><small>选择窗口并预览</small></button>
   {!isTauriRuntime() && <button aria-label="持续目标" disabled={!threadId || !!preparation || running} title="选择空闲会话后设置持续目标" onClick={() => { setManageTarget(null); setManageAction("goal-set"); setManageOpen(true); }}><ComposerMenuIcon kind="goal"/><span>目标</span><small>设置要持续推进的目标</small></button>}
   <button aria-label="选择技能" disabled={!!preparation} onClick={()=>{setSkillsRequested(true);setSkillMenuOpen(true);setSlashStart(null);}}><ComposerMenuIcon kind="skill"/><span>技能</span><small>选择已接入的技能</small></button>
-</>} sendAction={<>{(running || ownActiveTurn) && hasComposerInput && <WorkbenchSelect label="运行中输入方式" value={runningInputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={[{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<button className="conversation__send" disabled={showComposerStop ? working || stopPending || !threadId || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId) : controlledWorkflow?.disabled || pasteBusy || !hasComposerInput || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId)} onClick={() => showComposerStop ? stopCurrentTurn() : void submitInput()} aria-label={sendLabel} title={showComposerStop ? sendLabel : `${sendLabel} · Enter 发送，Shift+Enter 换行`}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{showComposerStop ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" /> : <path d="M12 19V5m-6 6 6-6 6 6"/>}</svg></button></>} />
+</>} sendAction={<>{(running || ownActiveTurn) && hasComposerInput && <WorkbenchSelect label="运行中输入方式" value={runningInputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={[{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<button className="conversation__send" disabled={showComposerStop ? working || stopPending || !threadId || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId) : cliBlocked || controlledWorkflow?.disabled || pasteBusy || !hasComposerInput || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId)} onClick={() => showComposerStop ? stopCurrentTurn() : void submitInput()} aria-label={sendLabel} title={cliBlocked ? "当前官方 CLI 未登录或未就绪" : showComposerStop ? sendLabel : `${sendLabel} · Enter 发送，Shift+Enter 换行`}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{showComposerStop ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" /> : <path d="M12 19V5m-6 6 6-6 6 6"/>}</svg></button></>} />
 </div>
       </div>}
 {manageOpen && !independentExecutor && <WorkbenchModal compact label={({ rename: "重命名会话", fork: "创建会话分支", archive: "归档会话", restore: "恢复会话", "goal-set": "持续目标", review: "代码审查" } as Record<string, string>)[manageAction] ?? "会话操作"} onClose={() => setManageOpen(false)}><ConversationNativePanel key={`${manageTarget?.id ?? threadId}:${manageAction}`} initialAction={manageAction} onlyActions={[manageAction]} reviewOnly={manageAction === "review"} threadId={manageTarget?.id ?? threadId} onClose={() => setManageOpen(false)} onThread={(id) => { if (manageTarget) selectDirectoryThread(manageTarget.cwd, id); else void chooseThread(id); }} onRefresh={(action) => { const targetId = manageTarget?.id ?? threadId; if (action === "delete" || action === "archive") { setThreads((old) => old.filter((entry) => entry.id !== targetId)); setRecentThreads((old) => old.filter((entry) => entry.id !== targetId)); setPinnedThreads((old) => { const next = { ...old }; delete next[targetId]; return next; }); if (targetId === threadId) void chooseThread(""); } else if (targetId === threadId) void refresh(threadId, action === "revert"); setDirectoryPages({}); setReloadKey((value) => value + 1); setManageOpen(false); }} onReview={async (target) => { const result = await conversationApi.review(threadId, target); setRuntime((state) => ({ ...state, busy: state.turnId === result.turn.id ? state.busy : true, turnId: result.turn.id })); void refresh(threadId); }} /></WorkbenchModal>}
-{subtaskView?.parentId === threadId ? <ConversationSubtaskViewer key={`${threadId}:${subtaskView.childId}`} childId={subtaskView.childId} parentId={threadId} width={visiblePanelWidth} maxWidth={panelMax} onResize={setPanelWidth} parentCwd={preparation ? undefined : cwd} onOpen={preparation ? undefined : (id) => void chooseThread(id)} onClose={() => setSubtaskView(null)} /> : previewOpen && inspectorTab !== "preview" ? <ConversationInspector tab={inspectorTab} onTab={(tab) => { setInspectorTab(tab); if (tab === "files") void refreshEnvironment(); }} onClose={() => setPreviewOpen(false)} files={(environment?.files ?? []).map((file) => ({ ...file, path: file.path.startsWith("/") ? file.path : `${cwd.replace(/\/$/, "")}/${file.path}` }))} onOpenFile={(file) => { setInspectorTab("preview"); if (!threadId) { setPreviewOpen(true); setFilePreview({ path: file, kind: "error", message: "先打开一个会话，再预览这个文件。" }); return; } void showFile(file); }} task={taskTurnId ? <ConversationTaskSummary entries={items} turnId={taskTurnId} livePlan={taskPlanView(liveTaskPlan, taskTurnId, eventAfterRef.current)} pendingConfirmations={approvals.length} getArtifactPaths={artifactPaths} onInspect={(entry) => setTaskDetailFocus((current) => ({ key: entry.key, request: current.request + 1 }))} onArtifact={showArtifact} /> : null} busy={runtime.busy} /> : previewOpen && <aside className="conversation__preview"><header><strong>结果预览</strong><InspectorTabs tab="preview" onTab={(tab) => { setInspectorTab(tab); if (tab === "files") void refreshEnvironment(); }} /><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{filePreview ? <ConversationFilePreview file={filePreview} open={path => void showFile(path)} imageFailed={() => { releasePreviewImage(); setFilePreview({ path: filePreview.path, kind: "error", message: "图片无法解码，请在本机查看。" }); }} /> : selectedArtifact ? <img src={selectedArtifact} alt="会话结果" /> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => showArtifact(path)}>{path.split("/").at(-1)}</button>)}</aside>}
+{previewOpen && inspectorTab !== "preview" ? <ConversationInspector tab={inspectorTab} onTab={(tab) => { setInspectorTab(tab); if (tab === "files") void refreshEnvironment(); }} onClose={() => setPreviewOpen(false)} files={(environment?.files ?? []).map((file) => ({ ...file, path: file.path.startsWith("/") ? file.path : `${cwd.replace(/\/$/, "")}/${file.path}` }))} onOpenFile={(file) => { setInspectorTab("preview"); if (!threadId) { setPreviewOpen(true); setFilePreview({ path: file, kind: "error", message: "先打开一个会话，再预览这个文件。" }); return; } void showFile(file); }} task={taskTurnId ? <ConversationTaskSummary entries={items} turnId={taskTurnId} livePlan={taskPlanView(liveTaskPlan, taskTurnId, eventAfterRef.current)} pendingConfirmations={approvals.length} getArtifactPaths={artifactPaths} onInspect={(entry) => setTaskDetailFocus((current) => ({ key: entry.key, request: current.request + 1 }))} onArtifact={showArtifact} /> : null} busy={runtime.busy} /> : previewOpen && <aside className="conversation__preview"><header><strong>结果预览</strong><InspectorTabs tab="preview" onTab={(tab) => { setInspectorTab(tab); if (tab === "files") void refreshEnvironment(); }} /><button onClick={() => setPreviewOpen(false)}>关闭</button></header>{filePreview ? <ConversationFilePreview file={filePreview} open={path => void showFile(path)} imageFailed={() => { releasePreviewImage(); setFilePreview({ path: filePreview.path, kind: "error", message: "图片无法解码，请在本机查看。" }); }} /> : selectedArtifact ? <img src={selectedArtifact} alt="会话结果" /> : <p>选择会话中的结果文件查看。</p>}{previewPaths.map((path) => <button key={path} onClick={() => showArtifact(path)}>{path.split("/").at(-1)}</button>)}</aside>}
       {attachmentPreview && <ImagePreview images={attachmentPreview.images} initialIndex={attachmentPreview.index} onClose={() => setAttachmentPreview(null)} />}
     </section>
   </div>;

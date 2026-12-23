@@ -1,7 +1,5 @@
 use super::{netdisk, product_scope, project_directory, Backend};
-use crate::backend::publishing::{
-    account_slot, persist_account_slot, read_settings_root, verify_local_product_browser,
-};
+use crate::backend::publishing::{account_slot, persist_account_slot, read_settings_root};
 use cap_std::fs::Dir;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -10,6 +8,30 @@ use std::{path::Path, sync::atomic::Ordering};
 use tauri::Url;
 
 const MCP: &str = "https://mcp-pan.baidu.com/sse";
+
+fn verify_local_product_browser(address: &str) -> Result<(), String> {
+    let url = Url::parse(address).map_err(|_| "本机比特接口地址无效")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    {
+        return Err("仅允许连接本机回环地址的比特服务".into());
+    }
+    let port = url.port_or_known_default().ok_or("比特接口缺少有效端口")?;
+    let host = match url.host_str() {
+        Some("[::1]") => "::1",
+        _ => "127.0.0.1",
+    };
+    let addr: std::net::SocketAddr = format!(
+        "{}:{}",
+        if host.contains(':') { format!("[{host}]") } else { host.to_owned() },
+        port
+    )
+    .parse()
+    .map_err(|_| "本机比特接口地址无效")?;
+    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(2))
+        .map(|_| ())
+        .map_err(|_| "本机比特接口未响应".to_owned())
+}
 const FIELDS: &[(&str, &[&str])] = &[
     ("mcp", &["url"]),
     ("upload", &["clientId"]),

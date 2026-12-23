@@ -36,11 +36,7 @@ pub(crate) fn sync_codex_config(codex_home: &Path, app_data: &Path) -> Result<bo
 }
 
 pub(crate) fn sync_and_reload(engine: &Engine) {
-    if sync_codex_config(&engine.codex_home, &engine.app_data).is_ok() {
-        if let Ok(server) = engine.server() {
-            let _ = server.request("config/mcpServer/reload", Value::Null);
-        }
-    }
+    let _ = sync_codex_config(&engine.codex_home, &engine.app_data);
 }
 
 fn has_valid_credentials(app_data: &Path) -> bool {

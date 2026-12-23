@@ -7,6 +7,8 @@ on:
       - 'web/**'
       - 'apps/desktop-rust/**'
       - 'packages/core/**'
+      - 'resources/**'
+      - 'scripts/**'
       - 'package.json'
       - 'package-lock.json'
   workflow_dispatch:
@@ -17,7 +19,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   web-and-scripts:
-    name: 前端构建与增量脚本检查
+    name: 前端构建、UI 门禁与技能脚本检查
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -28,13 +30,15 @@ jobs:
         with:
           node-version: '24.14.0'
           cache: npm
-      - name: 安装依赖并核对前端类型与构建
+      - name: 安装依赖并核对前端类型、UI 门禁与构建
         run: |
           npm ci
           npm run check
+          node scripts/check-ui-spec.mjs
+          npm test
           npm run build:web
-      - name: 运行增量打包脚本单测
-        run: node --test apps/desktop-rust/build-incremental-update.test.mjs
+      - name: 运行技能契约与打包脚本单测
+        run: node --test scripts/check-agent-skills.test.mjs apps/desktop-rust/build-windows-installer.test.mjs apps/desktop-rust/build-incremental-update.test.mjs
 
   windows-rust-check:
     name: Windows x64 Rust 语法与编译检查

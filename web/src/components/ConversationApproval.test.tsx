@@ -14,7 +14,7 @@ test("permission approval waits for a click and keeps the requested scope", asyn
   globalThis.HTMLElement = window.HTMLElement;
   globalThis.Event = window.Event;
   (globalThis as typeof globalThis & { React: typeof React }).React = React;
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = window.document.createElement("div");
   window.document.body.append(host);
   const { createRoot } = await import("react-dom/client");
@@ -40,7 +40,7 @@ test("unsupported MCP form offers cancellation without accepting it", async () =
   globalThis.HTMLElement = window.HTMLElement;
   globalThis.Event = window.Event;
   (globalThis as typeof globalThis & { React: typeof React }).React = React;
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = window.document.createElement("div");
   window.document.body.append(host);
   const { createRoot } = await import("react-dom/client");

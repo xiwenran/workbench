@@ -37,6 +37,7 @@ pub(in crate::backend::publishing) struct Submit {
     pub(super) approved_music: Option<MusicChoice>,
 }
 
+#[allow(dead_code)]
 pub(in crate::backend::publishing) fn conversation_preview(
     backend: &Backend,
     project: &str,
@@ -619,7 +620,7 @@ fn submit_inner(
                     Some(meta) => meta,
                     None => {
                         let loaded = crate::media::video::PublicationVideoProbe::load(
-                            backend.engine.runtime.resources(),
+                            &backend.engine.resources_dir,
                         )?;
                         let info = loaded.check(video_path)?;
                         probe = Some(loaded);
@@ -634,7 +635,7 @@ fn submit_inner(
                     let loaded = match probe.take() {
                         Some(loaded) => loaded,
                         None => crate::media::video::PublicationVideoProbe::load(
-                            backend.engine.runtime.resources(),
+                            &backend.engine.resources_dir,
                         )?,
                     };
                     extracted_cover = Some(loaded.extract_cover_jpeg(video_path)?);
@@ -645,7 +646,7 @@ fn submit_inner(
                     let loaded = match probe.take() {
                         Some(loaded) => Ok(loaded),
                         None => crate::media::video::PublicationVideoProbe::load(
-                            backend.engine.runtime.resources(),
+                            &backend.engine.resources_dir,
                         ),
                     };
                     if let Ok(loaded) = loaded {

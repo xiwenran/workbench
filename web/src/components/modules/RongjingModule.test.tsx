@@ -88,9 +88,9 @@ test("桌面资料导出只选文件夹，筛选 PPT 并重开复用目标目录
     },
   } });
   context.mock.method(workbenchApi, "getRongjingOfficeBackends", async () => ({ backends: ["libreoffice"] }));
-  context.mock.method(workbenchApi, "uploadRongjingAsset", async (_project, file, kind) => ({ assetId: "fixture", name: file.name, kind, bytes: file.size }));
+  context.mock.method(workbenchApi, "uploadRongjingAsset", async (_project: string, file: File, kind: string) => ({ assetId: "fixture", name: file.name, kind, bytes: file.size }));
   const calls: unknown[] = [];
-  context.mock.method(workbenchApi, "runRongjingOperation", async (projectId, input) => {
+  context.mock.method(workbenchApi, "runRongjingOperation", async (projectId: string, input: unknown) => {
     calls.push(input);
     return { id: "job", projectId, status: "completed", total: 1, completed: 1, results: [], outputDirectory: destination };
   });
@@ -180,7 +180,7 @@ test("拼图精简：移除四项冗余控件、改名删除模板并规范化�
   const legacyTemplate = { ...teacherCoverTemplate, name: "旧版模板", padding: 24, cellAspectRatio: 1, outputCount: 5 };
   const savedPayloads: unknown[] = [];
   workbenchApi.getRongjingCollageTemplates = async () => ({ templates: [legacyTemplate] });
-  workbenchApi.saveRongjingCollageTemplate = async (_name, payload) => { savedPayloads.push(payload); return { saved: true }; };
+  workbenchApi.saveRongjingCollageTemplate = async (_name, payload) => { savedPayloads.push(payload); return { ok: true }; };
   try {
     await act(async () => dom.root.render(<RongjingOperationPage page="拼图" projectId="one" capabilities={rongjingCapabilities} onOpenSettings={() => undefined} onBackground={() => undefined} />));
     const text = dom.host.textContent ?? "";
@@ -238,12 +238,12 @@ test("融景补齐：恢复先预览默认合并，覆盖与退出确认后仅�
   workbenchApi.commitRongjingRestore = async input => { commits.push(input); return { transactionId: "transaction", status: "recovery_required", recoveryId: "recovery", counts: { templates: 1, backgrounds: 1, collages: 0 } }; };
   try {
     await act(async () => dom.root.render(<RongjingSettings />));
-    await dom.file(dom.host.querySelector('[aria-label="导入融景备份"]') as HTMLInputElement, "fixture.zip");
+    await dom.file(dom.host.querySelector('[aria-label="导入笔记制作备份"]') as HTMLInputElement, "fixture.zip");
     assert.deepEqual(modes, ["merge"]); assert.equal(commits.length, 0);
     assert.ok([...document.querySelectorAll<HTMLButtonElement>("button")].find(value => value.textContent === "确认合并并恢复")?.disabled);
-    const mode = document.querySelector('[aria-label="恢复方式"]') as HTMLButtonElement; await act(async () => mode.click()); await dom.click("覆盖融景管理的数据");
+    const mode = document.querySelector('[aria-label="恢复方式"]') as HTMLButtonElement; await act(async () => mode.click()); await dom.click("覆盖笔记制作管理的数据");
     assert.deepEqual(modes, ["merge", "replace"]); assert.equal(commits.length, 0);
-    const gate = document.querySelector('[aria-label="预览恢复融景数据"] input[type="checkbox"]') as HTMLInputElement;
+    const gate = document.querySelector('[aria-label="预览恢复笔记制作数据"] input[type="checkbox"]') as HTMLInputElement;
     await dom.check(gate); await dom.click("确认覆盖并恢复");
     assert.deepEqual(commits, [{ planId: "replace", confirm: true, otherInstancesClosed: true }]);
     assert.match(document.body.textContent ?? "", /恢复需要检查.*恢复副本/);
@@ -273,12 +273,12 @@ test("会话与数据·导入备份分块：图文合成恢复同样先预览默
   workbenchApi.commitRongjingRestore = async input => { commits.push(input); return { transactionId: "transaction", status: "recovery_required", recoveryId: "recovery", counts: { templates: 1, backgrounds: 1, collages: 0 } }; };
   try {
     await act(async () => dom.root.render(<RongjingSettings slot="import" />));
-    await dom.file(dom.host.querySelector('[aria-label="导入融景备份"]') as HTMLInputElement, "fixture.zip");
+    await dom.file(dom.host.querySelector('[aria-label="导入笔记制作备份"]') as HTMLInputElement, "fixture.zip");
     assert.deepEqual(modes, ["merge"]); assert.equal(commits.length, 0);
     assert.ok([...document.querySelectorAll<HTMLButtonElement>("button")].find(value => value.textContent === "确认合并并恢复")?.disabled);
-    const mode = document.querySelector('[aria-label="恢复方式"]') as HTMLButtonElement; await act(async () => mode.click()); await dom.click("覆盖融景管理的数据");
+    const mode = document.querySelector('[aria-label="恢复方式"]') as HTMLButtonElement; await act(async () => mode.click()); await dom.click("覆盖笔记制作管理的数据");
     assert.deepEqual(modes, ["merge", "replace"]); assert.equal(commits.length, 0);
-    const gate = document.querySelector('[aria-label="预览恢复融景数据"] input[type="checkbox"]') as HTMLInputElement;
+    const gate = document.querySelector('[aria-label="预览恢复笔记制作数据"] input[type="checkbox"]') as HTMLInputElement;
     await dom.check(gate); await dom.click("确认覆盖并恢复");
     assert.deepEqual(commits, [{ planId: "replace", confirm: true, otherInstancesClosed: true }]);
     assert.match(document.body.textContent ?? "", /恢复需要检查.*恢复副本/);
@@ -426,9 +426,9 @@ test("融景保留六页、草稿与宿主设置；桌面选择 JPG 后可分配
   const click = async (label: string) => { const node = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label)!; assert.ok(node, label); await act(async () => node.click()); };
   try {
     await act(async () => root.render(<RongjingModule projectId="project-a" onOpenSettings={() => undefined} />));
-    assert.equal(host.querySelectorAll('.rj-nav button').length, 6);
+    assert.equal(host.querySelectorAll('.rj-nav button').length, 5);
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="模板库"] button')].find(node => node.textContent?.includes("教室模板"))!.click()); assert.ok(host.querySelector('[aria-label="模板角点画布"]'));
-    for (const page of ["资料导出", "拼图", "AI 背景", "去水印"]) { await click(page); const visible = [...host.querySelectorAll<HTMLElement>('.rj-page-content')].find(node => !node.hasAttribute("hidden")); assert.ok(visible?.textContent?.includes(page === "AI 背景" ? "AI 背景图" : page === "资料导出" ? "资料类型" : page)); }
+    for (const page of ["资料导出", "拼图", "去水印"]) { await click(page); const visible = [...host.querySelectorAll<HTMLElement>('.rj-page-content')].find(node => !node.hasAttribute("hidden")); assert.ok(visible?.textContent?.includes(page === "资料导出" ? "资料类型" : page)); }
     await click("模板配置"); assert.equal((host.querySelector('input[placeholder="例如：手机竖屏"]') as HTMLInputElement).value, "教室模板");
     assert.equal([...host.querySelectorAll(".rj-nav button")].some(button => button.textContent === "设置"), false);
     await click("批量导出"); await click("图片批量");
@@ -549,12 +549,7 @@ test("新增原业务页按类型提交受控任务，模板检测预览与移�
     await click("资料导出"); const office = [...host.querySelectorAll<HTMLElement>('.rj-page-content')].find(node => !node.hidden)!;
     await fileChange(office.querySelector('input[type="file"]') as HTMLInputElement, "fixture.pptx"); await click("开始导出");
     assert.ok(calls.some(value => typeof value === "object" && value !== null && "kind" in value && value.kind === "office"));
-    await click("AI 背景"); await click("开始生成"); assert.ok(calls.some(value => typeof value === "object" && value !== null && "kind" in value && value.kind === "ai-background"));
-    const selectResult = host.querySelector('.rj-ai-selection input') as HTMLInputElement;
-    Object.defineProperty(selectResult, "checked", { configurable: true, writable: true, value: true });
-    await act(async () => selectResult.dispatchEvent(new window.Event("click", { bubbles: true }))); await click("保存选中 → 跳转标注角点");
-    assert.equal(host.querySelector('.rj-nav [aria-current="page"]')?.textContent, "模板配置");
-    assert.equal(host.querySelector('[aria-label="模板角点画布"] image')?.getAttribute("href"), "/fixture/generated.png");
+    assert.equal([...host.querySelectorAll('.rj-nav button')].some(node => node.textContent === "AI 背景"), false);
   } finally { await act(async () => root.unmount()); Object.assign(workbenchApi, original); Object.assign(globalThis, { FileReader: priorReader }); }
 });
 
@@ -711,7 +706,7 @@ test("翻页视频音乐库导入直接传 File 二进制流，不再先传 kind
   let assetUploads = 0;
   workbenchApi.listRongjingMusic = async () => ({ tracks: [] });
   workbenchApi.uploadRongjingAsset = async (_p, file, kind) => { assetUploads++; return { assetId: file.name, name: file.name, kind, bytes: 10 }; };
-  workbenchApi.importRongjingMusic = async (_p, fileOrId) => { received.push(fileOrId); return { tracks: [{ id: "t1", name: "课堂轻音乐.mp3", duration: 60 }] }; };
+  workbenchApi.importRongjingMusic = async (_p, fileOrId) => { received.push(fileOrId); return { tracks: [{ id: "t1", name: "课堂轻音乐.mp3", duration: 60 }] } as any; };
   const host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"), root = createRoot(host);
   const click = async (label: string) => { const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === label)!; assert.ok(button, label); await act(async () => button.click()); };
   try {

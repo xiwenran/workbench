@@ -3,9 +3,7 @@ use super::{
     online::{collection_control, with_current, Flight},
     Backend,
 };
-use crate::backend::publishing::{
-    bit_feedback_contents, feedback_contents_checked, FeedbackSourceError,
-};
+use crate::backend::publishing::{feedback_contents_checked, FeedbackSourceError};
 use feedback::schedule;
 use serde_json::{json, Value};
 use std::{
@@ -87,12 +85,10 @@ fn perform(
     claim: &schedule::Claim,
 ) -> Result<Value, FeedbackSourceError> {
     let account = &claim.account;
-    let (batch, source) = if let Some(key) = &claim.binding_key {
-        let (batch, binding) =
-            bit_feedback_contents(backend, &account.external, Some(key), || {
-                flight.ensure_running()
-            })?;
-        (batch, feedback::RemoteSource::BitBrowser(binding))
+    let (batch, source) = if claim.binding_key.is_some() {
+        return Err(FeedbackSourceError::Paused(
+            "比特浏览器数据采集通道已下线，请改用蚁小二或本地导入。".into(),
+        ));
     } else {
         let (batch, connection) =
             feedback_contents_checked(backend, &account.platform, &account.external, || {

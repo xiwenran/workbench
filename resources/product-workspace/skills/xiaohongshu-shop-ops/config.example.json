@@ -1,7 +1,8 @@
 {
   "shop_name": "YOUR_PLATFORM_SHOP_NAME",
   "window_id": "YOUR_BITBROWSER_PROFILE_ID",
-  "bit_api": "http://127.0.0.1:54354",
+  "bit_api": "http://127.0.0.1:54345",
+  "bit_api_note": "默认端口为 54345；若比特客户端本地接口端口不同，请按客户端实际配置填写",
   "archive_orders_dir": "~/Downloads/小红书订单",
   "archive_datacenter_dir": "exports/datacenter",
   "read_interval_seconds": 2,

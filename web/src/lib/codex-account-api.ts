@@ -75,12 +75,14 @@ export const codexAccountApi = {
 
 export function accountPreference(status: CodexAccountStatus | null): CodexModelPreference | null {
   if (status?.preference) return status.preference;
-  const actualDefault = status?.models.find((model) => model.isDefault && model.defaultReasoningEffort && model.supportedReasoningEfforts.includes(model.defaultReasoningEffort));
+  const models = Array.isArray(status?.models) ? status.models : [];
+  const actualDefault = models.find((model) => model.isDefault && model.defaultReasoningEffort && model.supportedReasoningEfforts?.includes(model.defaultReasoningEffort));
   return actualDefault ? { model: actualDefault.model, effort: actualDefault.defaultReasoningEffort! } : null;
 }
 
 export function validPreference(status: CodexAccountStatus | null, preference = accountPreference(status)): boolean {
-  return Boolean(preference && status?.models.some((model) => model.model === preference.model && model.supportedReasoningEfforts.includes(preference.effort)));
+  const models = Array.isArray(status?.models) ? status.models : [];
+  return Boolean(preference && models.some((model) => model.model === preference.model && model.supportedReasoningEfforts?.includes(preference.effort)));
 }
 
 export function remainingPercent(window: CodexRateLimitWindow): string {

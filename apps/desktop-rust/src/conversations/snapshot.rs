@@ -34,7 +34,7 @@ pub(crate) struct SnapshotWindow {
 pub(crate) fn windows() -> Result<Vec<SnapshotWindow>, Box<dyn Error>> {
     use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
     use objc2_core_graphics::*;
-    if !unsafe { CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() } {
+    if !(CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()) {
         return Err("请允许工作台使用系统屏幕录制权限，再选择应用窗口".into());
     }
     let entries = CGWindowListCopyWindowInfo(

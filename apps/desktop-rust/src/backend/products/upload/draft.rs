@@ -93,6 +93,7 @@ impl Board {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[allow(dead_code)]
 pub(in crate::backend::products) struct Suggestion {
     source_path: String,
     remote_directory: String,
@@ -111,6 +112,7 @@ pub(in crate::backend::products) struct Confirmation {
     confirmed: bool,
 }
 
+#[allow(dead_code)]
 pub(in crate::backend::products) fn offer(
     backend: &Backend,
     thread: &str,

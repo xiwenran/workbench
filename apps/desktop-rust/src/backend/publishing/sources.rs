@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     backend::{
-        error, history::file_response, json_response,
+        error, json_response, media_stream::file_response,
     },
     conversations::is_thread_id,
     file_identity::Identity,
@@ -450,6 +450,7 @@ pub(super) fn registered_source_ids(owner: &ProjectAnchor) -> Result<HashSet<Str
     Ok(read_registry(runtime.as_ref())?.all().map(|source| source.source_id.clone()).collect())
 }
 
+#[allow(dead_code)]
 pub(super) fn registered_source_labels(owner: &ProjectAnchor) -> Result<Vec<Value>, String> {
     let runtime = registry(owner, false)?;
     Ok(read_registry(runtime.as_ref())?

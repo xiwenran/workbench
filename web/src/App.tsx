@@ -1,59 +1,24 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { switchWithTransition } from "./lib/motion.js";
-import { businessWorkspaceContext, keepBusinessWorkspace } from './lib/business-workspace-context.js';
-import type { KnowledgeSaveHandoff } from "./components/KnowledgeSavePanel.js";
-import { KnowledgeCapturePanel } from "./components/KnowledgeCapturePanel.js";
-import type { KnowledgeIngestHandoff } from "./components/KnowledgeIngestPanel.js";
-import type { KnowledgeIntakeHandoff } from "./components/KnowledgeIntakePanel.js";
-
-import type {
-  AppSettings,
-  ImageProviderSecretConfig,
-  ProviderSecretConfig
-} from "@core/types.js";
+import { businessWorkspaceContext, keepBusinessWorkspace } from "./lib/business-workspace-context.js";
+import type { AppSettings } from "@core/types.js";
 import { SIDEBAR_MODULES, type SidebarModule } from "@core/sidebar-navigation.js";
-import type { BootstrapState, ProjectGroup, WorkspaceDirectory } from "./shared/contracts.js";
-import type { SettingsSection } from "./lib/helpers.js";
-import {
-  defaultImageProviderLabel,
-  defaultProviderLabel,
-  humanizeErrorMessage
-} from "./lib/helpers.js";
-import {
-  buildImageProviderPreset,
-  buildProviderPreset,
-  defaultSettingsDraft,
-  EMPTY_SETTINGS,
-  imageProviderTemplate,
-  initialImageProviderId,
-  initialProviderId,
-  providerTemplate
-} from "./lib/presets.js";
+import type { BootstrapState, WorkspaceDirectory } from "./shared/contracts.js";
+import { humanizeErrorMessage } from "./lib/helpers.js";
+import { defaultSettingsDraft, EMPTY_SETTINGS } from "./lib/presets.js";
 import { getWorkbenchApi, waitForWorkbenchApi } from "./lib/workbench-api.js";
 import { conversationApi, OPEN_LINKED_CONVERSATION } from "./lib/conversation-api.js";
-import type { OpenedHistoryDraft } from "./lib/project-content-api.js";
-import { isTauriRuntime } from "./lib/tauri-bridge.js";
-import { useCodexAccount } from "./lib/use-codex-account.js";
-import { aiProviderApi } from './lib/ai-provider-client.js';
-import type { AiProvidersSnapshot } from '@core/ai-provider-types.js';
-import { validPreference } from "./lib/codex-account-api.js";
-import { CONTENT_CREATION_TOOLS } from "./components/modules/ContentCreationModule.js";
+import { LOCAL_CLI_STATUS_LABEL, useLocalCliStatus } from "./lib/local-cli-api.js";
 import { ConversationModule } from "./components/modules/ConversationModule.js";
-import { NativeWorkflowModule, type WorkflowHistoryHandoff } from "./components/modules/NativeWorkflowModule.js";
-import "./animation-effects.css";
-import type { KnowledgePreparationHandoff } from "./lib/conversation-api.js";
-import { WorkbenchModal } from "./components/WorkbenchModal.js";
 import { ConversationRecovery } from "./components/ConversationRecovery.js";
 import { RuntimeComponentsProvider } from "./components/RuntimeComponents.js";
 import "./components/RuntimeComponents.css";
-import type { KnowledgeMaintenanceHandoff } from "./lib/conversation-api.js";
 import { ModuleIcon } from "./components/ModuleIcon.js";
+import type { SettingsNavSection } from "./components/modules/SettingsModule.js";
 
 const SettingsModule = lazy(() => import("./components/modules/SettingsModule.js").then(m => ({ default: m.SettingsModule })));
 const RongjingModule = lazy(() => import("./components/modules/RongjingModule.js").then(m => ({ default: m.RongjingModule })));
 const ZhifaModule = lazy(() => import("./components/modules/ZhifaModule.js").then(m => ({ default: m.ZhifaModule })));
-const KnowledgeContentModule = lazy(() => import("./components/modules/KnowledgeContentModule.js").then(m => ({ default: m.KnowledgeContentModule })));
-const SkillsModule = lazy(() => import("./components/modules/SkillsModule.js").then(m => ({ default: m.SkillsModule })));
 const SocialResearchModule = lazy(() => import("./components/modules/SocialResearchModule.js").then(m => ({ default: m.SocialResearchModule })));
 const XiaohongshuProductModule = lazy(() => import("./components/modules/XiaohongshuProductModule.js").then(m => ({ default: m.XiaohongshuProductModule })));
 import "./components/xiaohongshu-product.css";
@@ -63,80 +28,56 @@ import "./components/ConversationTimeline.css";
 import "./settings.css";
 import "./components/rongjing.css";
 import "./components/zhifa.css";
-import './components/publishing-workspace.css';
-import type { VisualHistoryItem } from "./components/VisualArtifactsPanel.js";
-import {
-  createDraftImageProviderId,
-  createDraftProviderId
-} from "./lib/studio-copy.js";
-
-// ── 导航类型 ────────────────────────────────────────────────────
+import "./components/publishing-workspace.css";
 
 const SIDEBAR_GROUPS = [
-  [["content-creation", "visual"], ["rongjing", "collage"]],
-  [["zhifa", "clock"]],
+  [["rongjing", "collage"], ["zhifa", "clock"]],
   [["products", "products"], ["research", "research"]],
-  [["knowledge", "knowledge"], ["skills", "skills"]]
 ] as const satisfies ReadonlyArray<ReadonlyArray<readonly [SidebarModule, Parameters<typeof ModuleIcon>[0]["kind"]]>>;
 const MODULE_ORDER: string[] = ["conversation", ...SIDEBAR_GROUPS.flatMap(group => group.map(([id]) => id)), "settings"];
 
-type AppModule =
-  | "research"
-  | "products"
-  | "rongjing"
-  | "zhifa"
-  | "settings"
-  | "conversation"
-  | "skills"
-  | "knowledge"
-  | "content-creation";   // 内容做图
-
-type VisualKind = "cover" | "infographic" | "xhs" | "illustrator" | "comic" | "slides";
-
-// ── 导航配置 ────────────────────────────────────────────────────
+type AppModule = "conversation" | "rongjing" | "zhifa" | "products" | "research" | "settings";
 
 export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
   const [workspaceDirectories, setWorkspaceDirectories] = useState<WorkspaceDirectory[]>([]);
-  const managedCodex = bootstrap?.managedCodex === true;
   const publishServerMode = bootstrap?.publishServerMode === true;
-  const codexAccount = useCodexAccount(managedCodex);
-  const [aiProviders,setAiProviders]=useState<AiProvidersSnapshot|null>(null);
-  const [aiProvidersDisconnected,setAiProvidersDisconnected]=useState(false);
-  useEffect(()=>{if(!managedCodex)return;let active=true;const receive=(snapshot:AiProvidersSnapshot)=>{if(active){setAiProviders(snapshot);setAiProvidersDisconnected(false);}};void aiProviderApi.status().then(receive).catch(()=>{if(active)setAiProvidersDisconnected(true);});const stop=typeof EventSource==='undefined'?()=>{}:aiProviderApi.subscribe(receive,()=>{if(active)setAiProvidersDisconnected(true);});return()=>{active=false;stop();};},[managedCodex]);
-  const [groups, setGroups] = useState<ProjectGroup[]>([]);
-  const [settingsDraft, setSettingsDraft] = useState<AppSettings>(
-    defaultSettingsDraft(EMPTY_SETTINGS, "")
-  );
+  const localCli = useLocalCliStatus(!publishServerMode && Boolean(bootstrap));
+  const [settingsDraft, setSettingsDraft] = useState<AppSettings>(defaultSettingsDraft(EMPTY_SETTINGS, ""));
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [selectedCwd, setSelectedCwd] = useState("");
+
   const business = useMemo(() => ({
-    creation: businessWorkspaceContext(bootstrap, 'creation'),
-    research: businessWorkspaceContext(bootstrap, 'research'),
-    feedback: businessWorkspaceContext(bootstrap, 'feedback'),
-    rongjing: businessWorkspaceContext(bootstrap, 'rongjing'),
-    publishing: businessWorkspaceContext(bootstrap, 'publishing'),
-    products: businessWorkspaceContext(bootstrap, 'products'),
-    knowledge: businessWorkspaceContext(bootstrap, 'knowledge')
+    research: businessWorkspaceContext(bootstrap, "research"),
+    feedback: businessWorkspaceContext(bootstrap, "feedback"),
+    rongjing: businessWorkspaceContext(bootstrap, "rongjing"),
+    publishing: businessWorkspaceContext(bootstrap, "publishing"),
+    products: businessWorkspaceContext(bootstrap, "products"),
   }), [bootstrap]);
+
   const onConversationCwdChange = useCallback((cwd: string) => {
     setSelectedCwd(cwd);
-    setSelectedProjectId([...(bootstrap?.projects ?? []), ...Object.values(bootstrap?.businessWorkspaces ?? {})].find((project) => project.path === cwd && project.status !== "missing")?.id ?? "");
+    setSelectedProjectId(
+      [...(bootstrap?.projects ?? []), ...Object.values(bootstrap?.businessWorkspaces ?? {})]
+        .find(project => project.path === cwd && project.status !== "missing")?.id ?? "",
+    );
   }, [bootstrap?.projects, bootstrap?.businessWorkspaces]);
+
   const [activeModule, setActiveModuleState] = useState<AppModule>("conversation");
   const activeModuleRef = useRef(activeModule);
   activeModuleRef.current = activeModule;
-  // 模块切换按导航上下顺序决定动效方向：往下的模块从下方进入，往上的从上方进入。
   const setActiveModule = useCallback((next: AppModule) => {
     const current = activeModuleRef.current;
     if (next === current) return;
-    switchWithTransition(() => setActiveModuleState(next), MODULE_ORDER.indexOf(next) >= MODULE_ORDER.indexOf(current) ? 1 : -1);
+    switchWithTransition(
+      () => setActiveModuleState(next),
+      MODULE_ORDER.indexOf(next) >= MODULE_ORDER.indexOf(current) ? 1 : -1,
+    );
   }, []);
+
   const [researchVisited, setResearchVisited] = useState(false);
-  const [knowledgeVisited, setKnowledgeVisited] = useState(false);
-  useEffect(() => { if (activeModule === 'knowledge') setKnowledgeVisited(true); }, [activeModule]);
-  const [visualToolsExpanded, setVisualToolsExpanded] = useState(false);
-  const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | "products" | 'publishing' | undefined>();
+  const [settingsSectionRequested, setSettingsSectionRequested] = useState<SettingsNavSection | undefined>();
+  const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | "products" | "publishing" | undefined>();
   const [visitedIntegrations, setVisitedIntegrations] = useState<{ rongjing?: boolean; zhifa?: boolean; products?: boolean }>({});
   const [sidebarPending, setSidebarPending] = useState<{ module: SidebarModule; visible: boolean } | null>(null);
   const sidebarSaving = useRef(false);
@@ -146,14 +87,15 @@ export function App() {
     if (sidebarPending.visible) hiddenSidebarModules.delete(sidebarPending.module);
     else hiddenSidebarModules.add(sidebarPending.module);
   }
+
   async function handleSidebarVisibility(module: SidebarModule, visible: boolean) {
     if (sidebarSaving.current) return;
     sidebarSaving.current = true;
     setSidebarPending({ module, visible });
     setSidebarError("");
     try {
-      const { hiddenSidebarModules } = await getWorkbenchApi().setSidebarVisibility(module, visible);
-      setBootstrap(current => current && { ...current, settings: { ...current.settings, hiddenSidebarModules } });
+      const { hiddenSidebarModules: nextHidden } = await getWorkbenchApi().setSidebarVisibility(module, visible);
+      setBootstrap(current => current && { ...current, settings: { ...current.settings, hiddenSidebarModules: nextHidden } });
     } catch (cause) {
       setSidebarError(`侧栏导航未保存。${humanizeErrorMessage(cause instanceof Error ? cause.message : String(cause))}`);
     } finally {
@@ -161,25 +103,23 @@ export function App() {
       setSidebarPending(null);
     }
   }
+
   function openIntegration(kind: "rongjing" | "zhifa" | "products") {
     setVisitedIntegrations(current => ({ ...current, [kind]: true }));
     setActiveModule(kind);
   }
-  const sidebarActions: Partial<Record<SidebarModule, () => void>> = {
-    "content-creation": () => {
-      setVisualToolsExpanded(activeModule !== "content-creation" || !visualToolsExpanded);
-      setActiveModule("content-creation");
-    },
+
+  const sidebarActions: Record<SidebarModule, () => void> = {
     rongjing: () => openIntegration("rongjing"),
     zhifa: () => openIntegration("zhifa"),
     products: () => openIntegration("products"),
-    research: () => { setResearchVisited(true); setActiveModule("research"); },
-    knowledge: () => setActiveModule("knowledge"),
-    skills: () => setActiveModule("skills")
+    research: () => {
+      setResearchVisited(true);
+      setActiveModule("research");
+    },
   };
-  const [conversationSourcePath, setConversationSourcePath] = useState("");
-  const [sourceInsertRequest, setSourceInsertRequest] = useState<{ requestId: string; text: string; threadId: string; cwd: string } | null>(null);
-  const [openConversation, setOpenConversation] = useState<{ requestId: string; threadId: string; cwd: string; draftState?: OpenedHistoryDraft["draftState"] } | null>(null);
+
+  const [openConversation, setOpenConversation] = useState<{ requestId: string; threadId: string; cwd: string } | null>(null);
   useEffect(() => {
     const open = (event: Event) => {
       const detail = (event as CustomEvent<{ threadId: string; cwd: string }>).detail;
@@ -190,296 +130,43 @@ export function App() {
     window.addEventListener(OPEN_LINKED_CONVERSATION, open);
     return () => window.removeEventListener(OPEN_LINKED_CONVERSATION, open);
   }, [setActiveModule]);
-  const [workflowHistory, setWorkflowHistory] = useState<WorkflowHistoryHandoff | null>(null);
-  const [knowledgeDialog, setKnowledgeDialog] = useState<"capture" | "intake" | "ingest" | "save" | "publication" | "profile" | null>(null);
-  const [outcomeCapture, setOutcomeCapture] = useState<import("@core/conversation-outcome.js").ConversationOutcome | null>(null);
-  const [knowledgeCaptureSeed, setKnowledgeCaptureSeed] = useState<{ id: string; text: string; cwd: string } | null>(null);
-  function openCapture(text = "", cwd = "") {
-    setKnowledgeIntakeHandoff(null);
-    setKnowledgeCaptureSeed(text ? { id: crypto.randomUUID(), text, cwd } : null);
-    setKnowledgeDialog(isTauriRuntime() ? 'intake' : 'capture');
-  }
-  const [knowledgeSettingsRequested, setKnowledgeSettingsRequested] = useState(false);
-  const [knowledgePreparation, setKnowledgePreparation] = useState<KnowledgePreparationHandoff | null>(null);
-  const [knowledgeMaintenanceHandoff, setKnowledgeMaintenanceHandoff] = useState<KnowledgeMaintenanceHandoff | null>(null);
-  const [pipelineKnowledgeDraft, setPipelineKnowledgeDraft] = useState<Extract<import('@core/echo-pipeline-review.js').PipelineReviewHandoff, { kind: 'topic' }> | null>(null);
-  const [knowledgeSaveHandoff, setKnowledgeSaveHandoff] = useState<KnowledgeSaveHandoff | null>(null);
-  const [knowledgeIngestHandoff, setKnowledgeIngestHandoff] = useState<KnowledgeIngestHandoff | null>(null);
-  const [knowledgeIntakeHandoff, setKnowledgeIntakeHandoff] = useState<KnowledgeIntakeHandoff | null>(null);
-  const [skillConfigurationRevision, setSkillConfigurationRevision] = useState(0);
+
   const [loading, setLoading] = useState(true);
   const [busyLabel, setBusyLabel] = useState("");
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const toastTimerRef = useRef<number | null>(null);
+  const [newProjectName, setNewProjectName] = useState("新内容项目");
+  const [preparationRequest, setPreparationRequest] = useState<string>();
 
-  async function prepareSourceHandoff(input: { root: string; prompt: string; planId: string }) {
-    const listed = await conversationApi.list(input.root);
-    const thread = listed.threads.find(value => value.cwd === input.root);
-    if (!thread) throw new Error('来源项目还没有已有会话。请先在 AI 对话中打开该项目和会话，再回来交接。');
-    const requestId = crypto.randomUUID();
-    setOpenConversation({ requestId, threadId: thread.id, cwd: input.root });
-    setSourceInsertRequest({ requestId, threadId: thread.id, cwd: input.root, text: input.prompt });
-    setActiveModule('conversation');
-  }
   function showToast(msg: string) {
     setToast(msg);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => {
       setToast("");
       toastTimerRef.current = null;
     }, 2400);
   }
 
-  // Content
-  const [newProjectName, setNewProjectName] = useState("新内容项目");
-
-  // Normalize / translate / format
-  const [normalizedPreview, setNormalizedPreview] = useState("");
-  const [normalizedProjectId, setNormalizedProjectId] = useState("");
-  const [translationProviderId, setTranslationProviderId] = useState("");
-
-  // Visual
-  const [visualPromptPreview, setVisualPromptPreview] = useState("");
-  const [visualPreviewPath, setVisualPreviewPath] = useState("");
-  const [visualKind, setVisualKind] = useState<VisualKind>("xhs");
-  function selectVisualTool(nextTool: VisualKind) {
-    if (nextTool !== visualKind || workflowHistory) {
-      pinnedHistory.current = null;
-      setRestoredSourceText(null);
-      setHistoryNotice("");
-      setHistoryRecordId("");
-      setHistoryPptxPath("");
-      setWorkflowHistory(null);
-      setVisualKind(nextTool);
-    }
-  }
-  // Publish platform removed (dead placeholder)
-  const [visualProviderId, setVisualProviderId] = useState("");
-  const [visualImagePath, setVisualImagePath] = useState("");
-  const [visualImagePaths, setVisualImagePaths] = useState<string[]>([]);
-  const [sourceMode, setSourceMode] = useState<"project" | "paste">("project");
-  const [pasteText, setPasteText] = useState("");
-  const [restoredSourceText, setRestoredSourceText] = useState<string | null>(null);
-  const [historyNotice, setHistoryNotice] = useState("");
-  const [historyRecordId, setHistoryRecordId] = useState("");
-  const [historyExtraRequirements, setHistoryExtraRequirements] = useState("");
-  const [historyPptxPath, setHistoryPptxPath] = useState("");
-  const previewRequestId = useRef(0);
-  const pinnedHistory = useRef<{ projectId: string; skillName: string } | null>(null);
-  const currentVisualSelection = useRef({ projectId: selectedProjectId, kind: visualKind });
-  currentVisualSelection.current = { projectId: selectedProjectId, kind: visualKind };
-  const [visualHistory, setVisualHistory] = useState<VisualHistoryItem[]>([]);
-  const [activeHistoryTimestamp, setActiveHistoryTimestamp] = useState<number | null>(null);
-  const [catalogDimensions, setCatalogDimensions] = useState<
-    Record<string, Record<string, string>>
-  >(() => {
-    try {
-      const raw = localStorage.getItem("catalogDimensions");
-      return raw ? (JSON.parse(raw) as Record<string, Record<string, string>>) : {};
-    } catch {
-      return {};
-    }
-  });
-  const [catalogAspectRatios, setCatalogAspectRatios] = useState<Record<string, string>>(
-    () => {
-      try {
-        const raw = localStorage.getItem("catalogAspectRatios");
-        return raw ? (JSON.parse(raw) as Record<string, string>) : {};
-      } catch {
-        return {};
-      }
-    }
-  );
-
-  useEffect(() => {
-    try {
-      localStorage.setItem("catalogDimensions", JSON.stringify(catalogDimensions));
-    } catch {
-      // ignore quota / serialization errors
-    }
-  }, [catalogDimensions]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem("catalogAspectRatios", JSON.stringify(catalogAspectRatios));
-    } catch {
-      // ignore
-    }
-  }, [catalogAspectRatios]);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
-    };
+  useEffect(() => () => {
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
   }, []);
-
-  function setCatalogDimension(skillName: string, key: string, value: string) {
-    setCatalogDimensions((current) => ({
-      ...current,
-      [skillName]: {
-        ...(current[skillName] ?? {}),
-        [key]: value
-      }
-    }));
-  }
-
-  function setCatalogDimensionsBulk(skillName: string, dimensions: Record<string, string>) {
-    setCatalogDimensions((current) => ({
-      ...current,
-      [skillName]: { ...dimensions }
-    }));
-  }
-
-  function setCatalogAspectRatio(skillName: string, value: string) {
-    setCatalogAspectRatios((current) => ({
-      ...current,
-      [skillName]: value
-    }));
-  }
-
-  function clearCatalogDimensions(skillName: string) {
-    setCatalogDimensions((current) => {
-      const next = { ...current };
-      delete next[skillName];
-      return next;
-    });
-  }
-
-  function selectVisualProject(id: string) {
-    pinnedHistory.current = null;
-    setRestoredSourceText(null);
-    setHistoryNotice("");
-    setHistoryRecordId("");
-    setHistoryPptxPath("");
-    setSelectedProjectId(id);
-  }
-
-  // Settings
-  const [activeSettingsSection, setActiveSettingsSection] = useState<SettingsSection>("workspace");
-  const [preparationRequest, setPreparationRequest] = useState<string>();
-  const [settingsTestPrompt, setSettingsTestPrompt] = useState(
-    "A warm editorial-style cover image for a Chinese content creator workspace, clean typography, soft natural lighting."
-  );
-  const [settingsTestImagePath, setSettingsTestImagePath] = useState("");
 
   async function refreshBootstrap(preferredProjectId?: string) {
     const workbenchApi = await waitForWorkbenchApi();
     const [next, directories] = await Promise.all([workbenchApi.bootstrap(), workbenchApi.listWorkspaceDirectories()]);
     setBootstrap(next);
     setWorkspaceDirectories(directories);
-    setGroups(next.groups ?? []);
     setSettingsDraft(defaultSettingsDraft(next.settings, next.settings.projectRoot || ""));
-    setTranslationProviderId((current) => current || initialProviderId(next.settings));
-    setVisualProviderId((current) => current || initialImageProviderId(next.settings));
-    setSelectedProjectId((current) => {
-      const valid = next.projects.filter((project) => project.status !== "missing");
-      if (!preferredProjectId && !current && selectedCwd && !valid.some((project) => project.path === selectedCwd)) return "";
-      return valid.find((project) => project.id === preferredProjectId)?.id
-        ?? valid.find((project) => project.id === current)?.id
-        ?? valid.find((project) => project.path === next.settings.projectRoot)?.id
+    setSelectedProjectId(current => {
+      const valid = next.projects.filter(project => project.status !== "missing");
+      if (!preferredProjectId && !current && selectedCwd && !valid.some(project => project.path === selectedCwd)) return "";
+      return valid.find(project => project.id === preferredProjectId)?.id
+        ?? valid.find(project => project.id === current)?.id
+        ?? valid.find(project => project.path === next.settings.projectRoot)?.id
         ?? valid[0]?.id ?? "";
     });
     return next;
-  }
-
-  function updateBootstrapProjects(
-    updater: (projects: BootstrapState["projects"]) => BootstrapState["projects"]
-  ) {
-    setBootstrap((current) => {
-      if (!current) {
-        return current;
-      }
-      return {
-        ...current,
-        projects: updater(current.projects)
-      };
-    });
-  }
-
-  async function hydrateProjectPreview(projectId: string, bootstrap_: BootstrapState | null) {
-    const requestId = ++previewRequestId.current;
-    const keepHistory = pinnedHistory.current?.projectId === projectId &&
-      pinnedHistory.current.skillName === CONTENT_CREATION_TOOLS.find((tool) => tool.kind === visualKind)?.skillName;
-    if (!keepHistory) {
-      setVisualImagePath("");
-      setVisualImagePaths([]);
-    }
-    setNormalizedProjectId("");
-    if (!keepHistory) {
-      setVisualHistory([]);
-      setActiveHistoryTimestamp(null);
-    }
-
-    const projects = bootstrap_?.projects ?? [];
-    const project = projects.find((p) => p.id === projectId) ?? null;
-    if (!project) {
-      setNormalizedPreview("");
-      setVisualPromptPreview("");
-      setVisualPreviewPath("");
-      return;
-    }
-
-    const readIfExists = async (filePath: string) => {
-      try {
-        return await getWorkbenchApi().readTextFile(filePath);
-      } catch {
-        return "";
-      }
-    };
-
-    const normalized = await readIfExists(`${project.path}/content/normalized.md`);
-    if (requestId !== previewRequestId.current) return;
-    const prompt = await readIfExists(`${project.path}/visual/${visualKind}/prompt.txt`);
-    if (requestId !== previewRequestId.current) return;
-    setNormalizedPreview(normalized);
-    setNormalizedProjectId(projectId);
-    if (!keepHistory) setVisualPromptPreview(prompt);
-    if (keepHistory) return;
-
-    try {
-      const skillName = CONTENT_CREATION_TOOLS.find((tool) => tool.kind === visualKind)?.skillName;
-      const artifacts = await getWorkbenchApi().listProjectArtifacts(projectId);
-      if (requestId !== previewRequestId.current) return;
-      const latest = artifacts.find((item) => item.kind === "visual" && item.skillName === skillName && item.imagePaths.length);
-      if (latest?.kind === "visual") {
-        setVisualImagePaths(latest.imagePaths);
-        setVisualImagePath(latest.imagePaths[0] ?? "");
-        const latestPrompt = latest.promptPaths[0] ? await readIfExists(latest.promptPaths[0]) : "";
-        if (requestId !== previewRequestId.current) return;
-        setVisualPromptPreview(latestPrompt);
-        return;
-      }
-    } catch (cause) {
-      setError(humanizeErrorMessage(cause instanceof Error ? cause.message : String(cause)));
-    }
-
-    const visualPath = `${project.path}/visual/${visualKind}/preview.svg`;
-    const generatedPngPath = `${project.path}/visual/${visualKind}/generated.png`;
-    const generatedSvgPath = `${project.path}/visual/${visualKind}/generated.svg`;
-
-    try {
-      await getWorkbenchApi().readTextFile(visualPath);
-      if (requestId === previewRequestId.current) setVisualPreviewPath(visualPath);
-    } catch {
-      if (requestId === previewRequestId.current) setVisualPreviewPath("");
-    }
-
-    try {
-      await getWorkbenchApi().readTextFile(generatedPngPath);
-      if (requestId === previewRequestId.current) setVisualImagePath(generatedPngPath);
-    } catch {
-      try {
-        await getWorkbenchApi().readTextFile(generatedSvgPath);
-        if (requestId === previewRequestId.current) setVisualImagePath(generatedSvgPath);
-      } catch {
-        if (requestId === previewRequestId.current) setVisualImagePath("");
-      }
-    }
   }
 
   useEffect(() => {
@@ -493,6 +180,7 @@ export function App() {
           setVisitedIntegrations(current => ({ ...current, zhifa: true }));
           setActiveModule("zhifa");
         } else if (!next.settings.projectRoot) {
+          setSettingsSectionRequested("about");
           setActiveModule("settings");
         }
       } catch (cause) {
@@ -504,12 +192,6 @@ export function App() {
     })();
     return () => { active = false; };
   }, []);
-
-  useEffect(() => {
-    if (activeModule !== "content-creation") return;
-    void hydrateProjectPreview(selectedProjectId, bootstrap);
-    return () => { ++previewRequestId.current; };
-  }, [activeModule, selectedProjectId, visualKind, bootstrap]);
 
   async function withBusy<T>(label: string, action: () => Promise<T>) {
     try {
@@ -528,123 +210,42 @@ export function App() {
   async function handleSaveSettings() {
     await withBusy("正在保存设置", async () => {
       const sanitized: AppSettings = {
+        ...settingsDraft,
         projectRoot: settingsDraft.projectRoot.trim(),
-        providers: settingsDraft.providers
-          .filter(
-            (p) =>
-              p.kind === "claude-cli" ||
-              p.kind === "codex-cli" ||
-              (p.apiKey ?? "").trim() ||
-              p.model?.trim() ||
-              p.endpoint?.trim()
-          )
-          .map((p, i) => ({
-            ...p,
-            id: p.id.trim() || `provider-${i + 1}`,
-            label: defaultProviderLabel(p, i)
-          })),
-        imageProviders: settingsDraft.imageProviders
-          .filter(
-            (p) =>
-              p.kind === "codex-cli" ||
-              (p.apiKey ?? "").trim() ||
-              p.model?.trim() ||
-              p.endpoint?.trim()
-          )
-          .map((p, i) => ({
-            ...p,
-            id: p.id.trim() || `image-provider-${i + 1}`,
-            label: defaultImageProviderLabel(p, i)
-          })),
-        defaultImageProviderId: settingsDraft.defaultImageProviderId,
-        visualPresetPrefs: settingsDraft.visualPresetPrefs,
-        extensions: settingsDraft.extensions.filter((e) => e.url.trim()),
-        skillsRepoUrl: settingsDraft.skillsRepoUrl,
-        autoPublish: settingsDraft.autoPublish
+        providers: [],
+        imageProviders: [],
+        extensions: (settingsDraft.extensions ?? []).filter(e => e.url.trim()),
       };
-
-      if (sanitized.defaultImageProviderId &&
-          !sanitized.imageProviders.some((provider) => provider.id === sanitized.defaultImageProviderId)) {
-        setError("默认出图连接未保存在连接列表中，请重新选择默认连接。");
-        return;
-      }
-
       await getWorkbenchApi().saveSettings(sanitized);
-      const next = await refreshBootstrap(selectedProjectId);
-      setTranslationProviderId(initialProviderId(next.settings));
-      setVisualProviderId(initialImageProviderId(next.settings));
-      if (next.settings.projectRoot.trim()) {
-        setActiveModule("content-creation");
-      }
+      await refreshBootstrap(selectedProjectId);
       showToast("设置已保存");
     });
   }
 
+  async function setConversationDirectoryHidden(cwd: string, hidden: boolean) {
+    const current = await conversationApi.preferences();
+    const hiddenCwds = hidden
+      ? [...new Set([...(current.hiddenCwds ?? []), cwd])]
+      : (current.hiddenCwds ?? []).filter(entry => entry !== cwd);
+    await conversationApi.savePreferences({ ...current, hiddenCwds });
+    window.dispatchEvent(new Event("workbench:conversation-directories-changed"));
+  }
+
   async function handleCreateProject() {
-    await withBusy("正在创建内容", async () => {
-      const project = await getWorkbenchApi().createProject({
-        name: newProjectName,
-        primaryLanguage: "zh-CN"
-      });
+    await withBusy("正在创建项目", async () => {
+      const project = await getWorkbenchApi().createProject({ name: newProjectName, primaryLanguage: "zh-CN" });
       await refreshBootstrap(project.id);
       setSelectedProjectId(project.id);
       try { await setConversationDirectoryHidden(project.path, false); }
-      catch (error) { setError(`项目已创建，但会话目录显示状态未更新：${humanizeErrorMessage(error instanceof Error ? error.message : String(error))}`); }
+      catch (cause) { setError(`项目已创建，但会话目录显示状态未更新：${humanizeErrorMessage(cause instanceof Error ? cause.message : String(cause))}`); }
       showToast(`「${newProjectName}」已创建`);
-    });
-  }
-
-  async function handleCreateGroup(name: string) {
-    const nextName = name.trim();
-    if (!nextName) return;
-    await withBusy("正在创建分类", async () => {
-      const group = await getWorkbenchApi().createProjectGroup({ name: nextName });
-      setGroups((current) => [...current, group]);
-      showToast(`分类「${nextName}」已创建`);
-    });
-  }
-
-  async function handleRenameGroup(id: string, name: string) {
-    const nextName = name.trim();
-    if (!nextName) return;
-    await withBusy("正在重命名分类", async () => {
-      await getWorkbenchApi().renameProjectGroup({ id, name: nextName });
-      setGroups((current) =>
-        current.map((group) => (group.id === id ? { ...group, name: nextName } : group))
-      );
-      showToast("分类已重命名");
-    });
-  }
-
-  async function handleDeleteGroup(id: string) {
-    await withBusy("正在删除分类", async () => {
-      await getWorkbenchApi().deleteProjectGroup({ id });
-      setGroups((current) => current.filter((group) => group.id !== id));
-      updateBootstrapProjects((projects) =>
-        projects.map((project) =>
-          project.groupId === id ? { ...project, groupId: null } : project
-        )
-      );
-      showToast("分类已删除");
-    });
-  }
-
-  async function handleMoveToGroup(projectId: string, groupId: string | null) {
-    await withBusy("正在移动项目", async () => {
-      await getWorkbenchApi().moveProjectToGroup({ projectId, groupId });
-      updateBootstrapProjects((projects) =>
-        projects.map((project) =>
-          project.id === projectId ? { ...project, groupId } : project
-        )
-      );
-      showToast(groupId ? "项目已移动到分类" : "项目已移到未分类");
     });
   }
 
   async function handlePickProjectDirectory() {
     const picked = await getWorkbenchApi().pickProjectDirectory();
     if (!picked) return;
-    setSettingsDraft((current) => ({ ...current, projectRoot: picked.path }));
+    setSettingsDraft(current => ({ ...current, projectRoot: picked.path }));
   }
 
   async function addPickedWorkspaceDirectory(): Promise<string | null> {
@@ -662,7 +263,7 @@ export function App() {
 
   async function handleRemoveWorkspaceDirectory(cwd: string) {
     await withBusy("正在移出目录登记", async () => {
-      if (workspaceDirectories.some((directory) => directory.cwd === cwd)) {
+      if (workspaceDirectories.some(directory => directory.cwd === cwd)) {
         setWorkspaceDirectories(await getWorkbenchApi().removeWorkspaceDirectory({ cwd }));
       }
       await setConversationDirectoryHidden(cwd, true);
@@ -676,7 +277,7 @@ export function App() {
   }
 
   function handleSelectProjectFolder(projectId: string) {
-    const project = bootstrap?.projects.find((entry) => entry.id === projectId && entry.status !== "missing");
+    const project = bootstrap?.projects.find(entry => entry.id === projectId && entry.status !== "missing");
     if (!project) return;
     setSelectedProjectId(projectId);
     setSelectedCwd(project.path);
@@ -684,7 +285,7 @@ export function App() {
   }
 
   function handleSelectWorkspaceFolder(cwd: string) {
-    if (workspaceDirectories.some((entry) => entry.cwd === cwd && entry.status !== "available")) return;
+    if (workspaceDirectories.some(entry => entry.cwd === cwd && entry.status !== "available")) return;
     setSelectedProjectId("");
     setSelectedCwd(cwd);
     openProjectFolder(cwd);
@@ -697,15 +298,8 @@ export function App() {
     });
   }
 
-  async function setConversationDirectoryHidden(cwd: string, hidden: boolean) {
-    const current = await conversationApi.preferences();
-    const hiddenCwds = hidden ? [...new Set([...(current.hiddenCwds ?? []), cwd])] : (current.hiddenCwds ?? []).filter((entry) => entry !== cwd);
-    await conversationApi.savePreferences({ ...current, hiddenCwds });
-    window.dispatchEvent(new Event("workbench:conversation-directories-changed"));
-  }
-
   async function handleRevealProject(projectId: string) {
-    const project = bootstrap?.projects.find((item) => item.id === projectId);
+    const project = bootstrap?.projects.find(item => item.id === projectId);
     if (!project) return;
     await withBusy("正在打开项目位置", async () => {
       await getWorkbenchApi().revealPath(project.path);
@@ -715,194 +309,80 @@ export function App() {
 
   async function handleRemoveProject(projectId: string) {
     const currentProjects = bootstrap?.projects ?? [];
-    const removedPath = currentProjects.find((project) => project.id === projectId)?.path;
-    const remainingProjects = currentProjects.filter((project) => project.id !== projectId);
-    const nextSelectedProjectId =
-      projectId === selectedProjectId ? (remainingProjects[0]?.id ?? "") : selectedProjectId;
-
+    const removedPath = currentProjects.find(project => project.id === projectId)?.path;
+    const remainingProjects = currentProjects.filter(project => project.id !== projectId);
+    const nextSelectedProjectId = projectId === selectedProjectId ? (remainingProjects[0]?.id ?? "") : selectedProjectId;
     await withBusy("正在移除项目", async () => {
       const result = await getWorkbenchApi().removeProject({ projectId });
-      const next = await refreshBootstrap(nextSelectedProjectId);
-      if (nextSelectedProjectId === "") {
-        await hydrateProjectPreview("", next);
+      await refreshBootstrap(nextSelectedProjectId);
+      if (removedPath) {
+        try { await setConversationDirectoryHidden(removedPath, true); }
+        catch (cause) { setError(`项目已移出，但会话目录显示状态未更新：${humanizeErrorMessage(cause instanceof Error ? cause.message : String(cause))}`); }
       }
-      if (removedPath) try { await setConversationDirectoryHidden(removedPath, true); }
-      catch (error) { setError(`项目已移出，但会话目录显示状态未更新：${humanizeErrorMessage(error instanceof Error ? error.message : String(error))}`); }
       showToast(`「${result.removedProject.name}」已从列表移除`);
     });
   }
 
   async function handleDeleteProject(projectId: string) {
     const currentProjects = bootstrap?.projects ?? [];
-    const removedPath = currentProjects.find((project) => project.id === projectId)?.path;
-    const remainingProjects = currentProjects.filter((project) => project.id !== projectId);
-    const nextSelectedProjectId =
-      projectId === selectedProjectId ? (remainingProjects[0]?.id ?? "") : selectedProjectId;
-
+    const removedPath = currentProjects.find(project => project.id === projectId)?.path;
+    const remainingProjects = currentProjects.filter(project => project.id !== projectId);
+    const nextSelectedProjectId = projectId === selectedProjectId ? (remainingProjects[0]?.id ?? "") : selectedProjectId;
     await withBusy("正在删除项目", async () => {
       const result = await getWorkbenchApi().deleteProject({ projectId });
-      const next = await refreshBootstrap(nextSelectedProjectId);
-      if (nextSelectedProjectId === "") {
-        await hydrateProjectPreview("", next);
+      await refreshBootstrap(nextSelectedProjectId);
+      if (removedPath) {
+        try { await setConversationDirectoryHidden(removedPath, true); }
+        catch (cause) { setError(`项目已移到废纸篓，但会话目录显示状态未更新：${humanizeErrorMessage(cause instanceof Error ? cause.message : String(cause))}`); }
       }
-      if (removedPath) try { await setConversationDirectoryHidden(removedPath, true); }
-      catch (error) { setError(`项目已移到废纸篓，但会话目录显示状态未更新：${humanizeErrorMessage(error instanceof Error ? error.message : String(error))}`); }
-      showToast(`「${result.deletedProject.name}」已删除，文件夹已移到废纸篓`);
+      showToast(`「${result.deletedProject.name}」已删除，文件夹已移入废纸篓`);
     });
   }
 
-  function applyProviderPreset(
-    template: "openai-compatible" | "claude-cli" | "codex-cli" | "volcano-ark"
-  ) {
-    let nextProvider: ProviderSecretConfig;
-    if (template === "claude-cli") {
-      nextProvider = {
-        id: createDraftProviderId(),
-        kind: "claude-cli",
-        label: "Claude 本机订阅",
-        model: "sonnet",
-      };
-    } else if (template === "codex-cli") {
-      nextProvider = {
-        id: createDraftProviderId(),
-        kind: "codex-cli",
-        label: "Codex 本机订阅",
-        model: "",
-      };
-    } else {
-      nextProvider = {
-        ...buildProviderPreset(template, 0),
-        id: createDraftProviderId()
-      };
-    }
-    setSettingsDraft((current) => {
-      const nextProviders = [...current.providers];
-      nextProviders[0] = nextProvider;
-      return { ...current, providers: nextProviders };
-    });
-    setTranslationProviderId(nextProvider.id);
-    setActiveSettingsSection("llm");
-  }
+  const cliReady = localCli.activeClient?.status === "ready";
+  const cliFooterLabel = localCli.loading
+    ? "正在检查 CLI…"
+    : localCli.allNotInstalled
+      ? "未检测到 CLI"
+      : localCli.activeClient
+        ? `${localCli.activeClient.label} ${LOCAL_CLI_STATUS_LABEL[localCli.activeClient.status]}`
+        : "CLI 待检查";
 
-  function applyImageProviderPreset(
-    template: "openai-compatible" | "volcano-ark" | "codex-cli"
-  ) {
-    const nextProvider: ImageProviderSecretConfig =
-      template === "codex-cli"
-        ? {
-            id: createDraftImageProviderId(),
-            kind: "codex-cli",
-            label: "Codex 本机订阅",
-            model: ""
-          }
-        : {
-            ...buildImageProviderPreset(template, 0),
-            id: createDraftImageProviderId()
-          };
-    setSettingsDraft((current) => {
-      const nextProviders = [...current.imageProviders];
-      nextProviders[0] = nextProvider;
-      return { ...current, imageProviders: nextProviders };
-    });
-    setVisualProviderId(nextProvider.id);
-    setActiveSettingsSection("image");
-  }
-
-  async function handleCompressImage() {
-    if (!visualImagePath) return;
-    await withBusy("正在压缩图片...", async () => {
-      const result = await getWorkbenchApi().compressImage({ imagePath: visualImagePath });
-      const saved = Math.round((1 - result.compressedSize / result.originalSize) * 100);
-      setVisualImagePath(result.outputPath);
-      showToast(`压缩完成，节省 ${saved}%`);
-    });
-  }
-
-  async function handleGenerateSettingsTestImage() {
-    const providerId = visualProviderId || settingsDraft.imageProviders[0]?.id;
-    if (!providerId) {
-      setError("请先连接一个出图服务。");
-      return;
-    }
-    const result = await withBusy("正在生成测试图", () =>
-      getWorkbenchApi().generateTestImage({ providerId, prompt: settingsTestPrompt })
-    );
-    setSettingsTestImagePath(result.outputPath);
-  }
-
-  function updateProvider(index: number, patch: Partial<ProviderSecretConfig>) {
-    setSettingsDraft((current) => ({
-      ...current,
-      providers: current.providers.map((p, i) => (i === index ? { ...p, ...patch } : p))
-    }));
-  }
-
-  function updateImageProvider(index: number, patch: Partial<ImageProviderSecretConfig>) {
-    setSettingsDraft((current) => ({
-      ...current,
-      imageProviders: current.imageProviders.map((p, i) => (i === index ? { ...p, ...patch } : p))
-    }));
-  }
-
-  function removeProvider(index: number) {
-    setSettingsDraft((current) => ({
-      ...current,
-      providers: current.providers.filter((_, i) => i !== index)
-    }));
-  }
-
-  function removeImageProvider(index: number) {
-    setSettingsDraft((current) => {
-      const removed = current.imageProviders[index];
-      const imageProviders = current.imageProviders.filter((_, i) => i !== index);
-      return {
-        ...current,
-        imageProviders,
-        defaultImageProviderId: removed?.id === current.defaultImageProviderId
-          ? imageProviders[0]?.id : current.defaultImageProviderId
-      };
-    });
-  }
-
-  const usesLocalCodex = !managedCodex && Boolean(bootstrap?.settings.providers.some((provider) => provider.kind === "codex-cli") ||
-    bootstrap?.settings.imageProviders.some((provider) => provider.kind === "codex-cli"));
-  const defaultDeepSeek=aiProviders?.defaultProvider==='deepseek';
-  const remoteTextReady = managedCodex ? defaultDeepSeek ? !aiProvidersDisconnected && aiProviders.providers.find(p=>p.id==='deepseek')?.state==='ready' : codexAccount.status?.state === "ready" && !codexAccount.disconnected && validPreference(codexAccount.status) : Boolean(bootstrap?.environment.providers.items.some((provider) => provider.kind !== "codex-cli" && provider.hasCredential));
-  const remoteImageReady = managedCodex ? codexAccount.status?.imageGeneration === "available" && codexAccount.status.state === "ready" && !codexAccount.disconnected : Boolean(bootstrap?.environment.imageProviders.items.some((provider) => provider.kind !== "codex-cli" && provider.hasCredential));
-  const accountPending = managedCodex && !defaultDeepSeek && codexAccount.status === null && !codexAccount.disconnected;
-  const accountNeedsLogin = codexAccount.status?.state === "signed-out" || codexAccount.status?.state === "logging-in";
-
-  // splash screen
   if (loading) {
     return (
       <div className="splash-screen">
         <div className="splash-card">
           <img className="splash-logo" src="/branding/app-icon.png" alt="业务工作台" />
           <h1 className="splash-title">业务工作台</h1>
-          <div className="splash-loader">
-            <span /><span /><span />
-          </div>
+          <div className="splash-loader"><span /><span /><span /></div>
         </div>
       </div>
     );
   }
 
   if (!bootstrap) {
-    return <div className="splash-screen"><div className="splash-card">
-      <img className="splash-logo" src="/branding/app-icon.png" alt="业务工作台" />
-      <h1 className="splash-title">业务工作台暂时无法连接</h1>
-      <p role="alert">{error || "启动信息未加载，请确认工作台后台已启动。"}</p>
-      <button onClick={() => {
-        setLoading(true);
-        setError("");
-        void refreshBootstrap().catch((cause: unknown) => {
-          setError(humanizeErrorMessage(cause instanceof Error ? cause.message : String(cause)));
-        }).finally(() => setLoading(false));
-      }}>重试连接</button>
-    </div></div>;
+    return (
+      <div className="splash-screen">
+        <div className="splash-card">
+          <img className="splash-logo" src="/branding/app-icon.png" alt="业务工作台" />
+          <h1 className="splash-title">业务工作台暂时无法连接</h1>
+          <p role="alert">{error || "启动信息未加载，请确认工作台后台已启动。"}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              setError("");
+              void refreshBootstrap()
+                .catch((cause: unknown) => setError(humanizeErrorMessage(cause instanceof Error ? cause.message : String(cause))))
+                .finally(() => setLoading(false));
+            }}
+          >
+            重试连接
+          </button>
+        </div>
+      </div>
+    );
   }
-
-  // ── 渲染 ────────────────────────────────────────────────────────
 
   if (publishServerMode) {
     const publishTitle = bootstrap.hostLabel ? `发布主机 · ${bootstrap.hostLabel}` : "发布主机";
@@ -941,7 +421,7 @@ export function App() {
           {error && (
             <div className="error-banner">
               <span>{error}</span>
-              <button className="error-dismiss" onClick={() => setError("")}>✕</button>
+              <button type="button" className="error-dismiss" onClick={() => setError("")}>✕</button>
             </div>
           )}
           <Suspense fallback={null}>
@@ -956,7 +436,6 @@ export function App() {
               <div className="main-stage__content" key="publish-settings">
                 <SettingsModule
                   initialIntegration={integrationSettingsRequested}
-                  onRefreshAccount={async () => undefined}
                   bootstrap={bootstrap}
                   selectedProjectId={selectedProjectId}
                   selectedCwd={selectedCwd}
@@ -971,26 +450,9 @@ export function App() {
                   onDeleteProject={() => undefined}
                   onManageProject={() => undefined}
                   settingsDraft={settingsDraft}
-                  activeSection={activeSettingsSection}
-                  selectedImageProvider={null}
-                  settingsTestPrompt=""
-                  settingsTestImagePath=""
-                  onSectionChange={setActiveSettingsSection}
                   onSettingsChange={setSettingsDraft}
                   onPickProjectDirectory={async () => undefined}
-                  onApplyProviderPreset={() => undefined}
-                  onApplyImageProviderPreset={() => undefined}
-                  onProviderChange={() => undefined}
-                  onImageProviderChange={() => undefined}
-                  onAddProvider={() => undefined}
-                  onAddImageProvider={() => undefined}
-                  onRemoveProvider={() => undefined}
-                  onRemoveImageProvider={() => undefined}
                   onSaveSettings={() => undefined}
-                  onSettingsTestPromptChange={() => undefined}
-                  onGenerateSettingsTestImage={() => undefined}
-                  onOpenImageSettings={() => undefined}
-                  onOpenLlmSettings={() => undefined}
                 />
               </div>
             )}
@@ -1001,189 +463,215 @@ export function App() {
   }
 
   return (
-    <RuntimeComponentsProvider onOpenSettings={() => { setPreparationRequest(crypto.randomUUID()); setActiveSettingsSection("workspace"); setActiveModule("settings"); }}><div className="app-shell-v2">
-      {/* ── 左侧导航 ── */}
-      <nav className="nav-rail">
-        <div className="nav-rail__toolbar"><strong>业务工作台</strong></div>
-        {/* 功能分组 */}
-        <div className="nav-rail__groups">
-          <p className="nav-rail__section-label">功能</p>
+    <RuntimeComponentsProvider
+      onOpenSettings={() => {
+        setPreparationRequest(crypto.randomUUID());
+        setSettingsSectionRequested("about");
+        setActiveModule("settings");
+      }}
+    >
+      <div className="app-shell-v2">
+        <nav className="nav-rail" aria-label="主导航">
+          <div className="nav-rail__toolbar"><strong>业务工作台</strong></div>
+          <div className="nav-rail__groups">
+            <p className="nav-rail__section-label">功能</p>
 
-          <div className="nav-rail__group">
-          {/* 会话是默认工作入口；导入仍可从内容做图进入。 */}
-          <button
-            className={`nav-rail__group-btn${activeModule === "conversation" ? " is-active" : ""}`}
-            onClick={() => { setConversationSourcePath(""); setActiveModule("conversation"); }}
-          >
-            <ModuleIcon kind="conversation" />
-            <span className="nav-rail__group-label">AI 对话</span>
-          </button>
-          </div>
+            <div className="nav-rail__group">
+              <button
+                type="button"
+                className={`nav-rail__group-btn${activeModule === "conversation" ? " is-active" : ""}`}
+                onClick={() => setActiveModule("conversation")}
+              >
+                <ModuleIcon kind="conversation" />
+                <span className="nav-rail__group-label">AI 对话</span>
+              </button>
+            </div>
 
-          {SIDEBAR_GROUPS.map(group => {
-            const visible = group.filter(([id]) => !hiddenSidebarModules.has(id));
-            if (!visible.length) return null;
-            return <div key={group[0][0]} className="nav-rail__group">
-              {visible.map(([id, icon]) => {
-                const className = `nav-rail__group-btn${activeModule === id ? " is-active" : ""}`;
-                if (id === "content-creation") {
-                  const expanded = activeModule === id && visualToolsExpanded;
-                  return <div key={id} className="cc-sidebar__section">
-                    <button type="button" className={className} aria-expanded={expanded} aria-controls="visual-tool-navigation" onClick={sidebarActions[id]}>
-                      <ModuleIcon kind={icon} /><span className="nav-rail__group-label">{SIDEBAR_MODULES[id]}</span><span className="nav-rail__chevron" aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+            {SIDEBAR_GROUPS.map(group => {
+              const visible = group.filter(([id]) => !hiddenSidebarModules.has(id));
+              if (!visible.length) return null;
+              return (
+                <div key={group[0][0]} className="nav-rail__group">
+                  {visible.map(([id, icon]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`nav-rail__group-btn${activeModule === id ? " is-active" : ""}`}
+                      onClick={sidebarActions[id]}
+                    >
+                      <ModuleIcon kind={icon} />
+                      <span className="nav-rail__group-label">{SIDEBAR_MODULES[id]}</span>
                     </button>
-                    {expanded && <div id="visual-tool-navigation" className="cc-sidebar__tools" role="group" aria-label="图类选择">
-                      {CONTENT_CREATION_TOOLS.map(option => <button key={option.kind} type="button" className={`cc-tool-card${visualKind === option.kind ? " is-active" : ""}`} aria-pressed={visualKind === option.kind} onClick={() => selectVisualTool(option.kind)}><span className="cc-tool-card__name">{option.name}</span></button>)}
-                    </div>}
-                  </div>;
-                }
-                return <button key={id} type="button" className={className} onClick={sidebarActions[id]}>
-                  <ModuleIcon kind={icon} /><span className="nav-rail__group-label">{SIDEBAR_MODULES[id]}</span>
-                </button>;
-              })}
-            </div>;
-          })}
-
-        </div>
-
-        {/* 底部：连接状态 + 设置 */}
-        <div className="nav-rail__footer">
-          <div
-            className="nav-rail__connection-dots"
-            title={managedCodex ? `账号${remoteTextReady ? "已连接" : "尚未连接"}；图片生成${remoteImageReady ? "可用" : "尚未验证"}` : "显示已保存的 AI 服务配置；实际可用性以运行结果为准。"}
-          >
-            <span
-              className={`nav-rail__dot${remoteTextReady || remoteImageReady ? " is-on" : ""}`}
-              aria-hidden="true"
-            />
-            <span className="nav-rail__dot-label">
-              {managedCodex ? remoteTextReady ? "AI 已连接" : accountPending ? "正在连接…" : "AI 未连接" : remoteTextReady || remoteImageReady ? "AI 已配置" : usesLocalCodex ? "使用本机 Codex" : "AI 未配置"}
-            </span>
+                  ))}
+                </div>
+              );
+            })}
           </div>
-          <button
-            className={`nav-rail__group-btn nav-rail__settings-btn${activeModule === "settings" ? " is-active" : ""}`}
-            onClick={() => { setIntegrationSettingsRequested(undefined); setKnowledgeSettingsRequested(false); setActiveModule("settings"); }}
-            title="设置"
-          >
-            <ModuleIcon kind="settings" />
-            <span className="nav-rail__group-label">设置</span>
-          </button>
-        </div>
-      </nav>
 
-      {knowledgeDialog === "capture" && <WorkbenchModal label="记录信息" onClose={() => { setKnowledgeDialog(null); setKnowledgeMaintenanceHandoff(null); setKnowledgeCaptureSeed(null); }}>
-        <KnowledgeCapturePanel key={knowledgeCaptureSeed?.id ?? outcomeCapture?.id ?? "manual"} initialText={knowledgeCaptureSeed?.text ?? outcomeCapture?.markdown} initialSource={knowledgeCaptureSeed ? '知识库阅读会话；引用选文仅作资料' : outcomeCapture ? `任务 ${outcomeCapture.taskId}，执行轮次 ${outcomeCapture.generation}，成品 ${outcomeCapture.contentId}` : undefined} initialCwd={knowledgeCaptureSeed?.cwd ?? outcomeCapture?.cwd} directories={[...new Set([...workspaceDirectories.map(value => value.cwd), ...(bootstrap?.projects.filter(value => value.status !== "missing").map(value => value.path) ?? []), ...(knowledgeCaptureSeed ? [knowledgeCaptureSeed.cwd] : [])])]} onPreparation={value => { setKnowledgePreparation(value); setKnowledgeDialog(null); setKnowledgeCaptureSeed(null); setActiveModule("conversation"); }} />
-      </WorkbenchModal>}
-
-      {/* ── 主内容区 ── */}
-      <main className="main-stage">
-        {bootstrap.businessWorkspaceError && activeModule !== "conversation" && <p className="research-notice" role="alert">业务资料暂不可用：{bootstrap.businessWorkspaceError}。AI 会话仍可使用。</p>}
-        {/* 全局提示 */}
-        {toast && <div className="toast-message">{toast}</div>}
-        {managedCodex && <ConversationRecovery onOpen={(threadId, cwd) => {
-          setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd });
-          setActiveModule("conversation");
-        }} />}
-        {busyLabel && <div className="busy-banner">{busyLabel}</div>}
-        {error && (
-          <div className="error-banner">
-            <span>{error}</span>
-            <button className="error-dismiss" onClick={() => setError("")}>✕</button>
+          <div className="nav-rail__footer">
+            <button
+              type="button"
+              className="nav-rail__connection-dots"
+              title="查看本机官方 CLI（Codex / AGY / Grok）状态"
+              onClick={() => {
+                setIntegrationSettingsRequested(undefined);
+                setSettingsSectionRequested("ai");
+                setActiveModule("settings");
+              }}
+            >
+              <span className={`nav-rail__dot${cliReady ? " is-on" : ""}`} aria-hidden="true" />
+              <span className="nav-rail__dot-label">{cliFooterLabel}</span>
+            </button>
+            <button
+              type="button"
+              className={`nav-rail__group-btn nav-rail__settings-btn${activeModule === "settings" ? " is-active" : ""}`}
+              onClick={() => {
+                setIntegrationSettingsRequested(undefined);
+                setSettingsSectionRequested(undefined);
+                setActiveModule("settings");
+              }}
+              title="设置"
+            >
+              <ModuleIcon kind="settings" />
+              <span className="nav-rail__group-label">设置</span>
+            </button>
           </div>
-        )}
+        </nav>
 
-          {managedCodex && !accountPending && ["conversation", "content-creation"].includes(activeModule) &&
-            !remoteTextReady && (
-              <div role="status" className="studio-settings-status">
-                <span>{defaultDeepSeek ? '请在 AI 服务中配置并测试 DeepSeek 连接。本地工具仍可使用。' : codexAccount.disconnected ? "账号连接中断，请刷新状态。" : codexAccount.status?.state === "ready" ? "请先选择模型和思考强度，再使用 AI。" : accountNeedsLogin ? "请先登录 ChatGPT，再使用 AI。本地工具仍可使用。" : codexAccount.status?.error || "账号状态暂不可用，请刷新状态。"}</span>
-                <button className="ghost-button" onClick={() => { setIntegrationSettingsRequested(undefined); setKnowledgeSettingsRequested(false); setActiveModule("settings"); setActiveSettingsSection("llm"); }}>设置账号</button>
+        <main className="main-stage">
+          {bootstrap.businessWorkspaceError && activeModule !== "conversation" && (
+            <p className="research-notice" role="alert">
+              业务资料暂不可用：{bootstrap.businessWorkspaceError}。其余功能仍可使用。
+            </p>
+          )}
+          {toast && <div className="toast-message">{toast}</div>}
+          <ConversationRecovery
+            onOpen={(threadId, cwd) => {
+              setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd });
+              setActiveModule("conversation");
+            }}
+          />
+          {busyLabel && <div className="busy-banner">{busyLabel}</div>}
+          {error && (
+            <div className="error-banner">
+              <span>{error}</span>
+              <button type="button" className="error-dismiss" onClick={() => setError("")}>✕</button>
+            </div>
+          )}
+
+          <Suspense fallback={null}>
+            <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
+              <ConversationModule
+                onAddWorkspaceDirectory={addPickedWorkspaceDirectory}
+                openThreadRequest={openConversation}
+                onThreadRequestConsumed={() => setOpenConversation(null)}
+                active={activeModule === "conversation"}
+                bootstrap={bootstrap}
+                workspaceDirectories={workspaceDirectories}
+                selectedProjectId={selectedProjectId}
+                onCwdChange={onConversationCwdChange}
+                onActivate={() => setActiveModule("conversation")}
+                onSelectProject={setSelectedProjectId}
+              />
+            </div>
+
+            {visitedIntegrations.rongjing && (
+              <div className="main-stage__content" hidden={activeModule !== "rongjing"} style={{ display: activeModule === "rongjing" ? undefined : "none" }}>
+                <RongjingModule
+                  active={activeModule === "rongjing"}
+                  projectId={business.rongjing.projectId || null}
+                  projectPath={business.rongjing.bootstrap?.projects.find(item => item.id === business.rongjing.projectId)?.path}
+                  onOpenSettings={() => { setIntegrationSettingsRequested("rongjing"); setActiveModule("settings"); }}
+                />
               </div>
             )}
 
-        {/* ── 页面内容 ── */}
-        <Suspense fallback={null}>
-        <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
-          <ConversationModule onReviewPipelineTopic={value => { setPipelineKnowledgeDraft(value); setKnowledgeVisited(true); setActiveModule("knowledge"); }} onCaptureOutcome={record => { setOutcomeCapture(record); openCapture(record.markdown, record.cwd); }} onAddWorkspaceDirectory={addPickedWorkspaceDirectory} onReviewKnowledgeMaintenance={value => { setKnowledgeMaintenanceHandoff(value); setKnowledgeDialog(value.workflow); }} onContinueKnowledgeSave={value => { setKnowledgeSaveHandoff(value); setKnowledgeDialog("save"); }} insertTextRequest={sourceInsertRequest} openThreadRequest={openConversation} onThreadRequestConsumed={() => setOpenConversation(null)} active={activeModule === "conversation"} bootstrap={bootstrap} workspaceDirectories={workspaceDirectories} selectedProjectId={selectedProjectId} onCwdChange={onConversationCwdChange} initialSourcePath={conversationSourcePath} skillConfigurationRevision={skillConfigurationRevision} preparationHandoff={knowledgePreparation} onPreparationConsumed={(requestId) => setKnowledgePreparation((current) => current?.requestId === requestId ? null : current)} onActivate={() => setActiveModule("conversation")} onSelectProject={setSelectedProjectId} onPrepareKnowledge={kind => { setKnowledgeIngestHandoff(null); setKnowledgeIntakeHandoff(null); setKnowledgeDialog(kind); }} onReviewKnowledgeIntake={(value) => { setKnowledgeIntakeHandoff(value); setKnowledgeDialog("intake"); }} onReviewKnowledgeIngest={(value) => { setKnowledgeIngestHandoff(value); setKnowledgeDialog("ingest"); }} />
-        </div>
-        <div className="main-stage__content" style={{ display: activeModule === "content-creation" ? undefined : "none" }}><NativeWorkflowModule kind="visual" toolOptions={CONTENT_CREATION_TOOLS.map(option => ({ value: option.kind, label: option.name }))} onToolChange={value => selectVisualTool(value as VisualKind)} historyHandoff={workflowHistory} onHistoryConsumed={() => setWorkflowHistory(null)} tool={visualKind} bootstrap={business.creation.bootstrap} workspaceDirectories={business.creation.workspaceDirectories} selectedProjectId={business.creation.projectId} active={activeModule === "content-creation"} /></div>
-        {visitedIntegrations.rongjing && <div className="main-stage__content" hidden={activeModule !== "rongjing"} style={{ display: activeModule === "rongjing" ? undefined : "none" }}><RongjingModule active={activeModule === "rongjing"} projectId={business.rongjing.projectId || null} projectPath={business.rongjing.bootstrap?.projects.find(item => item.id === business.rongjing.projectId)?.path} onOpenSettings={() => { setIntegrationSettingsRequested("rongjing"); setActiveModule("settings"); }} /></div>}
-        {visitedIntegrations.zhifa && <div className="main-stage__content" hidden={activeModule !== "zhifa"} style={{ display: activeModule === "zhifa" ? undefined : "none" }}><ZhifaModule projectId={business.publishing.projectId || null} conversation={{ ...business.publishing, selectedProjectId: business.publishing.projectId, skillConfigurationRevision, active: activeModule === 'zhifa', onSelectProject: keepBusinessWorkspace }} onOpenLegacySettings={() => { setIntegrationSettingsRequested('zhifa'); setActiveModule('settings'); }} onOpenSettings={() => { setIntegrationSettingsRequested('publishing'); setActiveModule('settings'); }} /></div>}
-        {researchVisited && <div className="main-stage__content" hidden={activeModule !== "research"} style={{ display: activeModule === "research" ? undefined : "none" }}><SocialResearchModule active={activeModule === "research"} projects={business.research.bootstrap?.projects ?? []} projectId={business.research.projectId} feedbackProjectId={business.feedback.projectId} productWorkspace={{ bootstrap: business.products.bootstrap, workspaceDirectories: business.products.workspaceDirectories, projectId: business.products.projectId }} bootstrap={business.research.bootstrap!} workspaceDirectories={business.research.workspaceDirectories} skillConfigurationRevision={skillConfigurationRevision} onSelectProject={keepBusinessWorkspace} /></div>}
-        {visitedIntegrations.products && <div className="main-stage__content" hidden={activeModule !== "products"} style={{ display: activeModule === "products" ? undefined : "none" }}><XiaohongshuProductModule bootstrap={business.products.bootstrap} workspaceDirectories={business.products.workspaceDirectories} selectedProjectId={business.products.projectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === "products"} onSelectProject={keepBusinessWorkspace} onOpenSettings={() => { setIntegrationSettingsRequested("products"); setActiveModule("settings"); }} /></div>}
-        {knowledgeVisited && <div className="main-stage__content" hidden={activeModule !== 'knowledge'} style={{ display: activeModule === 'knowledge' ? undefined : 'none' }}><KnowledgeContentModule pipelineDraft={pipelineKnowledgeDraft} onPipelineDraftConsumed={requestId => setPipelineKnowledgeDraft(current => current?.requestId === requestId ? null : current)} onReviewPipelineTopic={value => setPipelineKnowledgeDraft(value)} bootstrap={business.knowledge.bootstrap} workspaceDirectories={business.knowledge.workspaceDirectories} selectedProjectId={business.knowledge.projectId} skillConfigurationRevision={skillConfigurationRevision} active={activeModule === 'knowledge'} onSelectProject={keepBusinessWorkspace} /></div>}
-        <div className="main-stage__content" key={activeModule} style={{ display: ["conversation", "content-creation", "rongjing", "zhifa", "research", "products", "knowledge"].includes(activeModule) ? "none" : undefined }}>
-          {activeModule === "skills" && <SkillsModule bootstrap={business.creation.bootstrap} workspaceDirectories={business.creation.workspaceDirectories} selectedProjectId={business.creation.projectId} skillConfigurationRevision={skillConfigurationRevision} onSkillConfigurationChanged={() => setSkillConfigurationRevision((value) => value + 1)} />}
+            {visitedIntegrations.zhifa && (
+              <div className="main-stage__content" hidden={activeModule !== "zhifa"} style={{ display: activeModule === "zhifa" ? undefined : "none" }}>
+                <ZhifaModule
+                  projectId={business.publishing.projectId || null}
+                  conversation={{ ...business.publishing, selectedProjectId: business.publishing.projectId, skillConfigurationRevision: 0, active: activeModule === "zhifa", onSelectProject: keepBusinessWorkspace }}
+                  onOpenLegacySettings={() => { setIntegrationSettingsRequested("zhifa"); setActiveModule("settings"); }}
+                  onOpenSettings={() => { setIntegrationSettingsRequested("publishing"); setActiveModule("settings"); }}
+                />
+              </div>
+            )}
 
-          {/* 设置 */}
-          {activeModule === "settings" && (
-            <SettingsModule
-              preparationRequest={preparationRequest}
-              initialIntegration={integrationSettingsRequested}
-              conversation={{ ...business.publishing, selectedProjectId: business.publishing.projectId, skillConfigurationRevision, active: activeModule === 'settings', onSelectProject: keepBusinessWorkspace }}
-              initialKnowledge={knowledgeSettingsRequested}
-              onImportedConversation={(threadId, cwd) => { setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd }); setActiveModule("conversation"); }}
-              accountStatus={codexAccount.status}
-              accountDisconnected={codexAccount.disconnected}
-              onRefreshAccount={codexAccount.refresh}
-              bootstrap={bootstrap}
-              sidebarNavigation={{ hiddenModules: hiddenSidebarModules, saving: Boolean(sidebarPending), error: sidebarError, onChange: handleSidebarVisibility }}
-              selectedProjectId={selectedProjectId}
-              selectedCwd={selectedCwd}
-              newProjectName={newProjectName}
-              onSelectProject={handleSelectProjectFolder}
-              onNewProjectNameChange={setNewProjectName}
-              onCreateProject={() => void handleCreateProject()}
-              onRemoveProject={(projectId) => void handleRemoveProject(projectId)}
-              workspaceDirectories={workspaceDirectories}
-              onAddWorkspaceDirectory={() => void handleAddWorkspaceDirectory()}
-              onRemoveWorkspaceDirectory={(cwd) => void handleRemoveWorkspaceDirectory(cwd)}
-              onSelectWorkspaceDirectory={handleSelectWorkspaceFolder}
-              onManageWorkspaceDirectory={(cwd) => void handleRevealWorkspaceFolder(cwd)}
-              onDeleteProject={(projectId) => void handleDeleteProject(projectId)}
-              onManageProject={(projectId) => void handleRevealProject(projectId)}
-              settingsDraft={settingsDraft}
-              activeSection={activeSettingsSection}
-              selectedImageProvider={
-                settingsDraft.imageProviders.find((p) => p.id === visualProviderId) ??
-                settingsDraft.imageProviders[0] ??
-                null
-              }
-              settingsTestPrompt={settingsTestPrompt}
-              settingsTestImagePath={settingsTestImagePath}
-              onSectionChange={setActiveSettingsSection}
-              onSettingsChange={setSettingsDraft}
-              onPickProjectDirectory={() => handlePickProjectDirectory()}
-              onApplyProviderPreset={applyProviderPreset}
-              onApplyImageProviderPreset={applyImageProviderPreset}
-              onProviderChange={updateProvider}
-              onImageProviderChange={updateImageProvider}
-              onAddProvider={() =>
-                setSettingsDraft((current) => ({
-                  ...current,
-                  providers: [...current.providers, providerTemplate(current.providers.length + 1)]
-                }))
-              }
-              onAddImageProvider={() =>
-                setSettingsDraft((current) => ({
-                  ...current,
-                  imageProviders: [
-                    ...current.imageProviders,
-                    imageProviderTemplate(current.imageProviders.length + 1)
-                  ]
-                }))
-              }
-              onRemoveProvider={removeProvider}
-              onRemoveImageProvider={removeImageProvider}
-              onSaveSettings={() => void handleSaveSettings()}
-              onSettingsTestPromptChange={setSettingsTestPrompt}
-              onGenerateSettingsTestImage={() => void handleGenerateSettingsTestImage()}
-              onOpenImageSettings={() => setActiveSettingsSection("image")}
-              onOpenLlmSettings={() => setActiveSettingsSection("llm")}
-            />
-          )}
-        </div>
-        </Suspense>
-      </main>
-    </div></RuntimeComponentsProvider>
+            {visitedIntegrations.products && (
+              <div className="main-stage__content" hidden={activeModule !== "products"} style={{ display: activeModule === "products" ? undefined : "none" }}>
+                <XiaohongshuProductModule
+                  bootstrap={business.products.bootstrap}
+                  workspaceDirectories={business.products.workspaceDirectories}
+                  selectedProjectId={business.products.projectId}
+                  skillConfigurationRevision={0}
+                  active={activeModule === "products"}
+                  onSelectProject={keepBusinessWorkspace}
+                  onOpenSettings={() => { setIntegrationSettingsRequested("products"); setActiveModule("settings"); }}
+                />
+              </div>
+            )}
+
+            {researchVisited && (
+              <div className="main-stage__content" hidden={activeModule !== "research"} style={{ display: activeModule === "research" ? undefined : "none" }}>
+                <SocialResearchModule
+                  active={activeModule === "research"}
+                  projects={business.research.bootstrap?.projects ?? []}
+                  projectId={business.research.projectId}
+                  feedbackProjectId={business.feedback.projectId}
+                  productWorkspace={{
+                    bootstrap: business.products.bootstrap,
+                    workspaceDirectories: business.products.workspaceDirectories,
+                    projectId: business.products.projectId,
+                  }}
+                  bootstrap={business.research.bootstrap!}
+                  workspaceDirectories={business.research.workspaceDirectories}
+                  skillConfigurationRevision={0}
+                  onSelectProject={keepBusinessWorkspace}
+                />
+              </div>
+            )}
+
+            {activeModule === "settings" && (
+              <div className="main-stage__content" key="settings">
+                <SettingsModule
+                  preparationRequest={preparationRequest}
+                  initialSection={settingsSectionRequested}
+                  initialIntegration={integrationSettingsRequested}
+                  onImportedConversation={(threadId, cwd) => {
+                    setOpenConversation({ requestId: crypto.randomUUID(), threadId, cwd });
+                    setActiveModule("conversation");
+                  }}
+                  bootstrap={bootstrap}
+                  sidebarNavigation={{
+                    hiddenModules: hiddenSidebarModules,
+                    saving: Boolean(sidebarPending),
+                    error: sidebarError,
+                    onChange: handleSidebarVisibility,
+                  }}
+                  selectedProjectId={selectedProjectId}
+                  selectedCwd={selectedCwd}
+                  newProjectName={newProjectName}
+                  onSelectProject={handleSelectProjectFolder}
+                  onNewProjectNameChange={setNewProjectName}
+                  onCreateProject={() => void handleCreateProject()}
+                  onRemoveProject={projectId => void handleRemoveProject(projectId)}
+                  workspaceDirectories={workspaceDirectories}
+                  onAddWorkspaceDirectory={() => void handleAddWorkspaceDirectory()}
+                  onRemoveWorkspaceDirectory={cwd => void handleRemoveWorkspaceDirectory(cwd)}
+                  onSelectWorkspaceDirectory={handleSelectWorkspaceFolder}
+                  onManageWorkspaceDirectory={cwd => void handleRevealWorkspaceFolder(cwd)}
+                  onDeleteProject={projectId => void handleDeleteProject(projectId)}
+                  onManageProject={projectId => void handleRevealProject(projectId)}
+                  settingsDraft={settingsDraft}
+                  onSettingsChange={setSettingsDraft}
+                  onPickProjectDirectory={() => handlePickProjectDirectory()}
+                  onSaveSettings={() => void handleSaveSettings()}
+                />
+              </div>
+            )}
+          </Suspense>
+        </main>
+      </div>
+    </RuntimeComponentsProvider>
   );
 }

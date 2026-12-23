@@ -7,7 +7,6 @@ import { conversationApi } from "../lib/conversation-api.js";
 import { codexAccountApi } from "../lib/codex-account-api.js";
 import { ConversationModule } from "./modules/ConversationModule.js";
 import { ConversationTimeline } from "./ConversationTimeline.js";
-import { NativeWorkflowModule } from "./modules/NativeWorkflowModule.js";
 import { nativeActions } from "@core/conversation-native-actions.js";
 import type { BootstrapState } from "../shared/contracts.js";
 import type { CodexAccountStatus } from "@core/codex-account-types.js";
@@ -63,7 +62,7 @@ test("composer sends selected per-turn configuration and steers or queues the ow
   conversationApi.clientState = async () => ({});
   conversationApi.saveClientState = async () => ({ saved: true });
   conversationApi.queued = async () => ({ queued: null });
-  conversationApi.skills = async () => ({ skills: [{ name: "sample", path: "/work/sample/SKILL.md", enabled: true }], errors: [] });
+  conversationApi.skills = async () => ({ cwd: "/work", skills: [{ name: "sample", description: "样例技能", path: "/work/sample/SKILL.md", enabled: true }], errors: [] });
   conversationApi.start = async () => ({ thread: { id: "thread", cwd: "/work" } });
   conversationApi.send = async (_id, input) => { sends.push(input); return { turnId: "active", execution: { model: input.model!, effort: input.effort! } }; };
   conversationApi.steer = async (_id, input) => { steers.push(input); return { turnId: "active" }; };
@@ -107,31 +106,8 @@ test("composer sends selected per-turn configuration and steers or queues the ow
     assert.deepEqual((steers[1] as { skillPaths: unknown[] }).skillPaths, [{ name: "sample", path: "/work/sample/SKILL.md" }]);
     await select("会话模型", "one"); await input("继续剩余任务"); await select("运行中输入方式", "switch"); await clickSend();
     assert.equal((queues[0] as { input: { model: string } }).input.model, "one"); assert.deepEqual(interrupts, ["active"]); assert.equal(sends.length, 1);
-    const states = {
-      "new:visual:xhs:/work": { draft: "卡片草稿", attachments: [{ type: "mention" as const, path: "/work/cards.docx", name: "cards.docx" }] },
-      "new:visual:cover:/work": { draft: "封面草稿", attachments: [{ type: "mention" as const, path: "/work/cover.docx", name: "cover.docx" }] }
-    };
-    conversationApi.clientState = async () => states;
-    const persisted: Array<{ key: string; draft: string }> = [];
-    conversationApi.saveClientState = async (key, value) => { persisted.push({ key, draft: value.draft }); return { saved: true }; };
     const bootstrap = { managedCodex: true, screenshotBase: "/work/vendor/screenshots", settings: { projectRoot: "/work" }, projects: [] } as unknown as BootstrapState;
-    await act(async () => root.render(<NativeWorkflowModule key="workflow" kind="visual" tool="xhs" bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="" active />));
-    assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "卡片草稿");
-    assert.match(host.querySelector(".conversation__skill-chips")!.textContent!, /cards.docx/);
-    await act(async () => root.render(<NativeWorkflowModule key="workflow" kind="visual" tool="cover" bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="" active />));
-    assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "封面草稿");
-    assert.match(host.querySelector(".conversation__skill-chips")!.textContent!, /cover.docx/);
-    assert.ok(persisted.some((entry) => entry.key === "new:visual:xhs:/work" && entry.draft === "卡片草稿"));
-    await clickSend();
-    assert.match((sends[1] as { text: string }).text, /封面草稿/);
-    assert.equal(host.querySelector(".conversation__send")?.getAttribute("aria-label"), "暂停");
-    assert.match(host.querySelector(".native-workflow__continuation")?.textContent ?? "", /封面/);
-    await input("改成漫画"); await clickSend();
-    assert.equal((steers.at(-1) as { text: string }).text, "改成漫画");
-    await act(async () => root.render(<NativeWorkflowModule key="workflow" kind="visual" tool="xhs" bootstrap={bootstrap} workspaceDirectories={[]} selectedProjectId="" active />));
-    assert.ok(!host.querySelector(".native-workflow__continuation"));
-    assert.equal((host.querySelector("textarea") as HTMLTextAreaElement).value, "卡片草稿");
-    conversationApi.readPage = async (id) => ({ thread: { id, cwd: "/target" }, turns: [], nextCursor: null, eventEpoch: "import", eventCursor: "0" });
+    conversationApi.readPage = async (id) => ({ thread: { id, cwd: "/target" }, turns: [], nextCursor: null, eventEpoch: "import", eventCursor: "0" } as any);
     await act(async () => root.render(<ConversationModule key="import" bootstrap={bootstrap} workspaceDirectories={[{ cwd: "/work", name: "旧目录", status: "missing", error: "旧目录不存在" }, { cwd: "/target", name: "导入目标", status: "available" }]} selectedProjectId="" openThreadRequest={{ requestId: "import-1", threadId: "imported", cwd: "/target" }} />));
     await input("继续导入的会话"); await clickSend();
     assert.equal((sends.at(-1) as { text: string }).text, "继续导入的会话");
@@ -151,7 +127,7 @@ test("composer sends selected per-turn configuration and steers or queues the ow
     assert.ok(dialog.querySelector('textarea[aria-label="完整任务目标"]'));
     assert.equal(dialog.querySelector('input[aria-label="会话名称"]'), null, "持续目标不能展示重命名字段");
     assert.ok((dialog.querySelector(".conversation__artifact") as HTMLButtonElement).disabled, "目标未填时不能提交");
-    conversationApi.readPage = async (id) => ({ thread: { id, cwd: "/target" }, turns: [{ id: "reply", status: "completed", items: [{ id: "answer", type: "agentMessage", phase: "final_answer", text: "这是会话正文" }] }], nextCursor: null, eventEpoch: "plain", eventCursor: "0" });
+    conversationApi.readPage = async (id) => ({ thread: { id, cwd: "/target" }, turns: [{ id: "reply", status: "completed", items: [{ id: "answer", type: "agentMessage", phase: "final_answer", text: "这是会话正文" }] }], nextCursor: null, eventEpoch: "plain", eventCursor: "0" } as any);
     const contentBootstrap = { ...bootstrap, projects: [{ id: "content", name: "测试内容", path: "/target", status: "ready" }] } as unknown as BootstrapState;
     conversationApi.list = async () => ({ threads: [{ id: "other", cwd: "/target", name: "另一个会话", preview: "另一个会话" }], nextCursor: null });
     await act(async () => root.render(<ConversationModule key="plain" bootstrap={contentBootstrap} workspaceDirectories={[]} selectedProjectId="content" openThreadRequest={{ requestId: "plain-1", threadId: "plain", cwd: "/target" }} />));

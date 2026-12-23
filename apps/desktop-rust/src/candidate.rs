@@ -4,12 +4,6 @@ use std::path::{Path, PathBuf};
 
 const CANDIDATE_PROFILE: &str = "com.xili.contentworkbench.tauri-candidate";
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-#[path = "candidate_youtube.rs"]
-mod youtube;
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-pub(crate) use youtube::download_root as youtube_download_root;
-
 pub(crate) fn launch(check_profile: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
     launch_bundle(check_profile, false)
 }
@@ -25,11 +19,12 @@ fn launch_bundle(check_profile: Option<PathBuf>, share_background: bool) -> Resu
     if !is_react && !is_wasm {
         return Err("候选应用的界面文件不完整".into());
     }
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    if check_profile.is_some() {
-        youtube::verify_packaged(&resources)?;
-    }
-    if launch_production(&resources, check_profile.is_some(), share_background, cfg!(target_os = "macos"))? {
+    if launch_production(
+        &resources,
+        check_profile.is_some(),
+        share_background,
+        cfg!(target_os = "macos"),
+    )? {
         return crate::native_window::run_production(resources, renderer, share_background);
     }
     let check = check_profile.is_some();
@@ -43,11 +38,15 @@ fn launch_bundle(check_profile: Option<PathBuf>, share_background: bool) -> Resu
     crate::native_window::run(args, check, (!check).then_some("candidate"))
 }
 
-fn launch_production(resources: &Path, check: bool, share_background: bool, macos: bool)
-    -> Result<bool, Box<dyn Error>> {
+fn launch_production(
+    resources: &Path,
+    check: bool,
+    share_background: bool,
+    macos: bool,
+) -> Result<bool, Box<dyn Error>> {
     let production = !check && production_bundle(resources)?;
     if share_background && (!macos || !production) {
-        return Err("微信分享后台接收需要 Mac 正式版工作台".into());
+        return Err("微信分享后台接收需要 macOS 正式版工作台".into());
     }
     Ok(production)
 }

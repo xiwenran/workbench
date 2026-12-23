@@ -36,9 +36,9 @@ test("插件仅选择本地来源，查看说明和准备安装不自动执行�
     return action === "plugins" ? { marketplaces: [{ name: "local-source", path: "/fixture/marketplace.json", plugins: [local] }, { name: "openai-curated-remote", plugins: [plugin] }] }
       : action === "plugin-read" ? { plugin: { marketplaceName: "local-source", marketplacePath: input.marketplacePath, summary: local } } : {};
   };
-  view.window.confirm = (message) => { prompts.push(message); return allow; };
+  view.window.confirm = (message) => { prompts.push(message ?? ""); return allow; };
   const click = async (label: string) => act(async () => {
-    const button = [...view.host.querySelectorAll("button:not(.workbench-select)")].find((node) => node.textContent === label); assert.ok(button, label); button.click();
+    const button = [...view.host.querySelectorAll<HTMLButtonElement>("button:not(.workbench-select)")].find((node) => node.textContent === label); assert.ok(button, label); button.click();
   });
   try {
     await act(async () => view.root.render(<ConversationNativePanel threadId="thread" initialAction="plugins" onClose={() => {}} onThread={() => {}} onRefresh={() => {}} onReview={async () => {}} />));
@@ -77,7 +77,7 @@ test("管理列表真实游标能读第二页，切换操作不会沿用旧字�
     await act(async () => { const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.textContent?.startsWith(nativeActions.find(entry => entry.id === id)!.label)); assert.ok(option, document.body.innerHTML); option.click(); });
   };
   const click = async (label: string) => act(async () => {
-    const node = [...view.host.querySelectorAll("button:not(.workbench-select)")].find((entry) => entry.textContent === label); assert.ok(node, label); node.click();
+    const node = [...view.host.querySelectorAll<HTMLButtonElement>("button:not(.workbench-select)")].find((entry) => entry.textContent === label); assert.ok(node, label); node.click();
   });
   try {
     await act(async () => view.root.render(<ConversationNativePanel threadId="thread" onClose={() => {}} onThread={() => {}} onRefresh={() => {}} onReview={async () => {}} />));
@@ -146,7 +146,8 @@ test("窗口快照需明确读取并预览，关闭中的保存不自动附加",
     await act(async () => view.root.render(<ConversationVisualInput kind="snapshot" onClose={() => {}} onAttach={async (_data, _kind, active) => { await new Promise<void>((resolve) => { finish = resolve; }); if (active()) attached++; return active(); }} />));
     assert.equal(enumerated, 0); assert.equal(captured, 0);
     await click("选择应用窗口");
-    await act(async () => { const node = view.host.querySelector("select")!; Object.defineProperty(node, "value", { value: "fixture-ticket", configurable: true }); node.dispatchEvent(new view.window.Event("change", { bubbles: true })); });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('button[aria-label="快照窗口"]')!.click());
+    await act(async () => { const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(node => node.textContent?.includes("合成窗口")); assert.ok(option); option.click(); });
     await click("读取一次快照"); assert.equal(captured, 1); assert.equal(view.host.querySelector("img")?.getAttribute("src"), image);
     await click("保存并附加");
     await act(async () => view.root.unmount()); assert.equal(closed, 1);

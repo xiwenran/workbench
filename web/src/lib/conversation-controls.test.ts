@@ -10,7 +10,7 @@ test("public summary updates replace incomplete snapshots but not completed nati
   live = applyTimelineEvent(live, event("item/reasoning/summaryTextDelta", 2, { summaryIndex: 0, delta: "first" }));
   live = applyTimelineEvent(live, event("item/reasoning/summaryPartAdded", 3, { summaryIndex: 1 }));
   live = applyTimelineEvent(live, event("item/reasoning/summaryTextDelta", 4, { summaryIndex: 1, delta: "second" }));
-  const turns = [{ id: "t", status: "inProgress", items: [{ id: "reason", type: "reasoning", summary: [] }] }];
+  const turns: Array<{ id: string; status: string; items: Array<{ type: string; [key: string]: unknown }> }> = [{ id: "t", status: "inProgress", items: [{ id: "reason", type: "reasoning", summary: [] }] }];
   const visible = sessionMessages("a", turns, live, null, 1);
   assert.equal(timelineItemText(visible[0].item), "first\nsecond"); assert.equal(visible.length, 1);
   turns[0] = { ...turns[0], status: "completed", items: [{ id: "reason", type: "reasoning", summary: ["final"] }] };

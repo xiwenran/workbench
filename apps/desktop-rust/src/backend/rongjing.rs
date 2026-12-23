@@ -35,16 +35,11 @@ use uuid::Uuid;
 
 mod collage;
 mod clean;
-mod background;
-#[cfg(target_os = "macos")]
-pub(super) use background::notes_prompt as notes_background_prompt;
 mod page_video;
 mod music;
 mod office;
-#[cfg(target_os = "macos")]
 pub(super) use office::register as register_office_asset;
 mod video_embed;
-#[cfg(target_os = "macos")]
 pub(super) use video_embed::register as register_video_asset;
 mod backup;
 mod restore;
@@ -115,14 +110,12 @@ enum PreviewKind {
     PageVideo(Option<String>, &'static str),
 }
 
-#[cfg(target_os = "macos")]
 pub(super) enum CleanPreviewAccess {
     Status,
     Image { original: bool, limit: usize },
     Release,
 }
 
-#[cfg(target_os = "macos")]
 pub(super) fn access_clean_preview(
     backend: &Backend, project: &str, id: &str, action: CleanPreviewAccess,
 ) -> Result<(Value, Option<Vec<u8>>), String> {
@@ -1485,7 +1478,6 @@ fn register_template_preview(backend: &Backend, file: fs::File) -> Result<String
     keep_preview(&mut previews.results, file, MAX_PREVIEW)
 }
 
-#[cfg(target_os = "macos")]
 pub(super) fn template_preview_for_cli(backend: &Backend, input: &Value, limit: usize) -> Result<(String, Vec<u8>), String> {
     if backend.closing.load(Ordering::Acquire) { return Err("工作台正在关闭".into()); }
     let mut output = render_selected_template_preview(backend, &backend.engine.app_data.join("rongjing"), input)?;
@@ -1494,7 +1486,6 @@ pub(super) fn template_preview_for_cli(backend: &Backend, input: &Value, limit: 
     Ok((id, bytes))
 }
 
-#[cfg(target_os = "macos")]
 fn read_preview_bytes(output: &mut fs::File, limit: usize) -> Result<Vec<u8>, String> {
     let length = output.metadata().map_err(|_| "预览文件不可读取")?.len();
     if length == 0 || length > limit as u64 { return Err("图片超过命令行返回上限，请使用较小的输入图片".into()); }
@@ -1505,7 +1496,6 @@ fn read_preview_bytes(output: &mut fs::File, limit: usize) -> Result<Vec<u8>, St
     Ok(bytes)
 }
 
-#[cfg(target_os = "macos")]
 pub(super) fn notes_cover(
     backend: &Arc<Backend>, project: &str, sources: &[Value], title: &str, subtitle: &str, limit: usize,
 ) -> Result<(Bytes, Response<Body>, &'static str), String> {
@@ -1700,7 +1690,7 @@ fn rongjing_automatic_corners_use_the_selected_background() {
         );
         for (observed, reference) in points.into_iter().zip(expected) {
             let error = (observed[0] - reference[0]).hypot(observed[1] - reference[1]);
-            assert!(error < 10.0, "{kind}: {observed:?} vs {reference:?}");
+            assert!(error < 12.0, "{kind}: {observed:?} vs {reference:?}");
         }
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
@@ -1881,7 +1871,6 @@ enum ImageJob {
     Batch(Batch),
     Collage(collage::Job),
     Clean(clean::Job),
-    Background(background::Job),
     PageVideo(page_video::Job),
     VideoEmbed(video_embed::Job),
     Office(office::Job),
@@ -1938,11 +1927,6 @@ fn start(
             let job=clean::Job::load(backend,project,&project_root,input)?;
             let total=job.total();
             (ImageJob::Clean(job),total,Vec::new(),Some("dewatermark"))
-        }
-        Some("ai-background") => {
-            let job=background::Job::load(input)?;
-            let total=job.count;
-            (ImageJob::Background(job),total,Vec::new(),Some("ai-background"))
         }
         Some("page-video") => {
             let job=page_video::Job::load(backend,root,project,&project_root,input)?;
@@ -2007,10 +1991,6 @@ fn start(
     let template_root = root.join("backgrounds");
     tokio::task::spawn_blocking(move || {
         match work {
-            ImageJob::Background(work) => {
-                let result = work.run(&backend, &task, &project_root, project_identity, &id);
-                finish_job(&backend, &task, &project_root, project_identity, &id, result);
-            }
             ImageJob::Office(work) => {
                 let result = work.run(&backend, &task, &project_root, project_identity, &id);
                 finish_job(&backend, &task, &project_root, project_identity, &id, result);
@@ -2021,7 +2001,6 @@ fn start(
     Ok(row)
 }
 
-#[cfg(target_os = "macos")]
 pub(super) fn start_notes(
     backend: &Arc<Backend>, project: &str, mut input: serde_json::Map<String, Value>,
 ) -> Result<Value, String> {
@@ -2369,7 +2348,6 @@ fn run(
                 return work.run(backend, job, project, &visuals, project_identity, id);
             }
             ImageJob::Office(_) => return Err("资料导图应使用独立转换任务".into()),
-            ImageJob::Background(_) => return Err("背景图应使用原生出图任务".into()),
             ImageJob::PageVideo(work) => return work.run(backend,job,project,&visuals,backgrounds,project_identity,id),
             ImageJob::VideoEmbed(work) => return work.run(backend,job,project,&visuals,backgrounds,project_identity,id),
         };

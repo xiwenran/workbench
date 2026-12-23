@@ -1,265 +1,146 @@
-use super::{index, is_thread_id, sending::read_linked_thread};
-use crate::{backend::Engine, codex::AppServer, workspace::Workspace};
+use crate::{backend::Engine, local_cli, workspace::Workspace};
 use serde_json::{json, Value};
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-};
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
 
-pub(crate) fn catalogue(
+fn scan_skills_in_dir(root: &Path, scope: &str, seen: &mut HashSet<String>, out: &mut Vec<Value>) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let skill_file = path.join("SKILL.md");
+        if !skill_file.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+            continue;
+        };
+        let key = format!("{scope}:{name}");
+        if !seen.insert(key) {
+            continue;
+        }
+        let description = fs::read_to_string(&skill_file)
+            .ok()
+            .and_then(|text| extract_description(&text))
+            .unwrap_or_default();
+        out.push(json!({
+            "name": name,
+            "description": description,
+            "path": skill_file.display().to_string(),
+            "scope": scope,
+            "enabled": true,
+        }));
+    }
+}
+
+fn extract_description(markdown: &str) -> Option<String> {
+    for line in markdown.lines().take(24) {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("description:") {
+            let value = rest.trim().trim_matches('"').trim_matches('\'');
+            if !value.is_empty() {
+                return Some(value.chars().take(240).collect());
+            }
+        }
+    }
+    None
+}
+
+pub fn catalogue(
+    engine: &Engine,
+    _workspace: &Workspace,
+    _thread: Option<&str>,
+) -> Result<Value, String> {
+    let mut seen = HashSet::new();
+    let mut skills = Vec::new();
+    let active_overlay = engine.app_data.join("updates/active");
+    for (base, scope) in [
+        (active_overlay.join("agent-skills"), "bundled"),
+        (engine.resources_dir.join("agent-skills"), "bundled"),
+        (engine.resources_dir.join("product-workspace/skills"), "bundled"),
+    ] {
+        scan_skills_in_dir(&base, scope, &mut seen, &mut skills);
+    }
+    let home = local_cli::user_home_for_cli(&engine.home);
+    for cli in local_cli::CliId::ALL {
+        scan_skills_in_dir(&cli.skills_dir(&home), cli.as_str(), &mut seen, &mut skills);
+    }
+    skills.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    Ok(json!({
+        "skills": skills,
+        "errors": []
+    }))
+}
+
+pub fn configure(
     engine: &Engine,
     workspace: &Workspace,
-    thread: Option<&str>,
+    _input: &Value,
 ) -> Result<Value, String> {
-    let server = engine.server()?;
-    if let Some(id) = thread {
-        if !is_thread_id(id) {
-            return Err("会话编号无效".into());
-        }
-        let link = index::links(engine)?.remove(id).ok_or("会话尚未登记")?;
-        read_linked_thread(&server, id, &link)?;
-        return read(
-            &server,
-            Path::new(link["cwd"].as_str().ok_or("会话目录无效")?),
-            false,
-        );
-    }
-    let cwd = workspace_cwd(workspace)?;
-    read(&server, &cwd, false)
-}
-
-fn workspace_cwd(workspace: &Workspace) -> Result<PathBuf, String> {
-    let cwd = workspace
-        .skill_directory()
-        .map_err(|error| error.to_string())?;
-    dunce::canonicalize(cwd).map_err(|_| "技能工作目录不可用".into())
-}
-
-pub(crate) fn configure(
-    engine: &Engine,
-    workspace: &Workspace,
-    input: &Value,
-) -> Result<Value, String> {
-    let fields = input.as_object().ok_or("技能启停参数无效")?;
-    if fields.len() != 3 {
-        return Err("技能启停参数无效".into());
-    }
-    let (Some(path), Some(previous), Some(enabled)) = (
-        input["path"].as_str(),
-        input["previous"].as_bool(),
-        input["enabled"].as_bool(),
-    ) else {
-        return Err("技能启停参数无效".into());
-    };
-    let cwd = workspace_cwd(workspace)?;
-    let server = engine.server()?;
-    set_enabled(&server, &cwd, path, previous, enabled)
-}
-
-fn set_enabled(
-    server: &AppServer,
-    cwd: &Path,
-    path: &str,
-    previous: bool,
-    enabled: bool,
-) -> Result<Value, String> {
-    let before = read(server, cwd, true)?;
-    let skill = find_skill(&before, path)
-        .filter(|skill| skill["configWritable"] == true)
-        .ok_or("该技能已变更或由系统管理，请重新读取清单")?;
-    if skill["enabled"] == enabled {
-        return Ok(before);
-    }
-    if skill["enabled"] != previous {
-        return Err("技能状态已变更，请重新读取清单".into());
-    }
-    if !Path::new(path).is_file() {
-        return Err("技能源文件不可用，请重新读取清单".into());
-    }
-    let written = server.request(
-        "skills/config/write",
-        json!({"path":path, "enabled":enabled}),
-    )?;
-    let after = read(server, cwd, true)?;
-    if written["effectiveEnabled"] != enabled
-        || !find_skill(&after, path).is_some_and(|skill| skill["enabled"] == enabled)
-    {
-        return Err("技能状态未按请求生效，请重新读取清单".into());
-    }
-    Ok(after)
-}
-
-fn find_skill<'a>(catalogue: &'a Value, path: &str) -> Option<&'a Value> {
-    catalogue["skills"]
-        .as_array()?
-        .iter()
-        .find(|skill| skill["path"] == path)
-}
-
-pub(super) fn project_skill(
-    engine: &Engine,
-    workspace: Option<&Workspace>,
-    link: &Value,
-    input: &[Value],
-) -> Result<Option<Value>, String> {
-    let (Some(workspace), Some(project), Some(cwd)) =
-        (workspace, link["projectId"].as_str(), link["cwd"].as_str())
-    else { return Ok(None); };
-    let name = if workspace.registered_business_id("products").map_err(|error| error.to_string())?.as_deref() == Some(project) {
-        match link["historySource"]["productWorkspace"]["task"].as_str() {
-            Some("drive") => return Ok(None),
-            Some("ops") => "xiaohongshu-shop-ops",
-            _ => "xiaohongshu-product-upload",
-        }
-    } else if workspace.registered_business_id("research").map_err(|error| error.to_string())?.as_deref() == Some(project) {
-        "social-research"
-    } else {
-        return Ok(None);
-    };
-    if input.iter().any(|item| item["type"] == "skill" && item["name"] == name) {
-        return Ok(None);
-    }
-    managed_skill(engine, Path::new(cwd), name)
+    catalogue(engine, workspace, None)
 }
 
 pub(crate) fn managed_skill(
     engine: &Engine,
-    cwd: &Path,
+    _cwd: &Path,
     name: &str,
 ) -> Result<Option<Value>, String> {
-    let path = engine.codex_home.join("skills").join(name).join("SKILL.md");
-    if dunce::canonicalize(&path).ok().as_ref() != Some(&path) {
-        return Ok(None);
+    let candidates: [PathBuf; 4] = [
+        engine
+            .app_data
+            .join("updates/active/agent-skills")
+            .join(name)
+            .join("SKILL.md"),
+        engine
+            .resources_dir
+            .join("product-workspace/skills")
+            .join(name)
+            .join("SKILL.md"),
+        engine
+            .resources_dir
+            .join("agent-skills")
+            .join(name)
+            .join("SKILL.md"),
+        engine
+            .codex_home
+            .join("skills")
+            .join(name)
+            .join("SKILL.md"),
+    ];
+    for path in candidates {
+        if path.is_file() {
+            return Ok(Some(json!({
+                "type": "skill",
+                "name": name,
+                "path": path.display().to_string(),
+            })));
+        }
     }
-    let server = engine.server()?;
-    let catalogue = read(&server, cwd, true)?;
-    find_skill(&catalogue, path.to_str().ok_or("技能路径无效")?)
-        .filter(|skill| skill["name"] == name && skill["enabled"] == true)
-        .map(skill_item)
-        .transpose()
+    Ok(None)
 }
 
-pub(super) fn skill_item(value: &Value) -> Result<Value, String> {
-    let name = value["name"]
+pub(crate) fn skill_item(attachment: &Value) -> Result<Value, String> {
+    let name = attachment["name"]
         .as_str()
-        .filter(|name| !name.trim().is_empty() && !name.contains('\0'))
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))
         .ok_or("技能名称无效")?;
-    let path = value["path"]
+    let path = attachment["path"]
         .as_str()
-        .filter(|path| {
-            !path.contains('\0')
-                && Path::new(path).is_absolute()
-                && Path::new(path)
-                    .file_name()
-                    .is_some_and(|name| name == "SKILL.md")
-        })
+        .filter(|p| Path::new(p).is_absolute() && !p.contains('\0'))
         .ok_or("技能路径无效")?;
-    Ok(json!({"type":"skill", "name":name, "path":path}))
-}
-
-pub(super) fn verify_selected(
-    server: &AppServer,
-    link: &Value,
-    input: &[Value],
-) -> Result<(), String> {
-    if !input.iter().any(|item| item["type"] == "skill") {
-        return Ok(());
+    let resolved = dunce::canonicalize(path).map_err(|_| "技能文件不可访问")?;
+    if !resolved.is_file() {
+        return Err("技能路径必须指向有效的说明文件".into());
     }
-    let cwd = link["cwd"].as_str().ok_or("会话目录无效")?;
-    let catalogue = read(server, Path::new(cwd), true)?;
-    let skills = catalogue["skills"].as_array().ok_or("原生技能清单无效")?;
-    for item in input.iter().filter(|item| item["type"] == "skill") {
-        if !skills.iter().any(|skill| {
-            skill["name"] == item["name"]
-                && skill["path"] == item["path"]
-                && skill["enabled"] == true
-        }) {
-            return Err("所选技能已停用或不在此会话的技能清单，请重新选择".into());
-        }
-    }
-    Ok(())
-}
-
-fn read(server: &AppServer, cwd: &Path, refresh: bool) -> Result<Value, String> {
-    if !cwd.is_absolute() || !cwd.is_dir() {
-        return Err("技能工作目录不可用".into());
-    }
-    let result = server.request("skills/list", json!({"cwds":[cwd], "forceReload":refresh}))?;
-    let entry = result["data"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|entry| {
-            entry["cwd"]
-                .as_str()
-                .and_then(|path| dunce::canonicalize(path).ok())
-                .as_deref()
-                == Some(cwd)
-        })
-        .ok_or("原生技能清单未返回当前工作目录")?;
-    let mut seen = HashSet::new();
-    let mut skills = Vec::new();
-    for skill in entry["skills"].as_array().ok_or("原生技能清单格式无效")? {
-        let item = skill_item(skill)?;
-        let path = item["path"].as_str().ok_or("技能路径无效")?;
-        if seen.insert(path.to_owned()) {
-            let config_writable = skill["enabled"].is_boolean()
-                && !skill["pluginId"].is_string()
-                && matches!(skill["scope"].as_str(), Some("user" | "repo" | "admin"));
-            skills.push(
-                json!({"name":item["name"], "path":path, "description":skill["description"],
-                "scope":skill["scope"], "pluginId":skill["pluginId"], "enabled":skill["enabled"],
-                "configWritable":config_writable}),
-            );
-        }
-    }
-    let errors = entry["errors"]
-        .as_array()
-        .ok_or("原生技能错误清单格式无效")?;
-    Ok(json!({"cwd":cwd, "skills":skills, "errors":errors}))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{codex::Runtime, profile::safe_subdir};
-    use std::{fs, path::PathBuf};
-
-    #[test]
-    #[ignore = "requires the pinned bundled Codex runtime"]
-    fn native_catalogue_validates_the_selected_skill() {
-        let resources = PathBuf::from(std::env::var_os("WORKBENCH_TEST_CODEX_RESOURCES").unwrap());
-        let fixture = tempfile::tempdir().unwrap();
-        let root = dunce::canonicalize(fixture.path()).unwrap();
-        let codex = safe_subdir(&root, "codex").unwrap();
-        let home = safe_subdir(&root, "home").unwrap();
-        let cwd = safe_subdir(&root, "project").unwrap();
-        let source = codex.join("skills/candidate-catalogue/SKILL.md");
-        fs::create_dir_all(source.parent().unwrap()).unwrap();
-        fs::write(&source, "---\nname: candidate-catalogue\ndescription: Use for isolated skill inventory verification.\n---\n\nRead the project sample.\n").unwrap();
-        let server = Runtime::load(&resources)
-            .unwrap()
-            .connect(&codex, &home)
-            .unwrap();
-        let catalogue = read(&server, &cwd, true).unwrap();
-        let selected = catalogue["skills"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|skill| skill["name"] == "candidate-catalogue")
-            .expect("fixture returned by Codex");
-        assert_eq!(selected["path"], json!(source));
-        assert_eq!(selected["enabled"], true);
-        let chosen = skill_item(selected).unwrap();
-        let link = json!({"cwd":cwd});
-        verify_selected(&server, &link, &[chosen.clone()]).unwrap();
-        let forged = json!({"type":"skill", "name":"unlisted", "path":chosen["path"]});
-        assert!(verify_selected(&server, &link, &[forged]).is_err());
-        let path = source.to_str().unwrap();
-        let disabled = set_enabled(&server, &cwd, path, true, false).unwrap();
-        assert_eq!(find_skill(&disabled, path).unwrap()["enabled"], false);
-        assert!(verify_selected(&server, &link, std::slice::from_ref(&chosen)).is_err());
-        let reenabled = set_enabled(&server, &cwd, path, false, true).unwrap();
-        assert_eq!(find_skill(&reenabled, path).unwrap()["enabled"], true);
-    }
+    Ok(json!({
+        "type": "skill",
+        "name": name,
+        "path": resolved,
+    }))
 }

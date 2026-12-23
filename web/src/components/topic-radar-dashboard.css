@@ -69,7 +69,7 @@
   }
 }
 
-/* 分段控制器（赛道 / 平台 / 排序）：统一沉稳墨黑选中，零浮雕阴影 */
+/* 分段控制器（主题分组 / 平台 / 排序）：统一沉稳墨黑选中，零浮雕阴影 */
 .topic-radar__seg {
   display: inline-flex;
   flex-wrap: nowrap;

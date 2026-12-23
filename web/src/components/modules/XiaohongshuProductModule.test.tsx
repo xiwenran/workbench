@@ -154,7 +154,7 @@ test("Rust 商品工作区预览模板组，按用途建会话并在回执丢失
       previewUrl: `/api/xiaohongshu-products/templates/${id}/preview`, referencePath: `/resources/product-templates/${id}.png` })) }], outputDirectory: "/project/商品" };
   const calls: Array<{ task: string; requestId: string; templateIds: string[] }> = [];
   const turns: Array<{ path: string; body: Record<string, unknown> }> = [];
-  context.mock.method(globalThis, "fetch", async (resource, options) => {
+  context.mock.method(globalThis, "fetch", async (resource: string | URL | Request, options?: RequestInit) => {
     const path = String(resource);
     if (path === "/api/xiaohongshu-products/workspace?projectId=p") return Response.json(workspaceResponse);
     if (path === "/api/xiaohongshu-products/conversations") {

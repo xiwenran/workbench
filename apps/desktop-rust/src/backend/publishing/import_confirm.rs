@@ -152,6 +152,7 @@ pub(in crate::backend) fn confirm(
     })
 }
 
+#[allow(dead_code)]
 pub(super) fn confirm_prepared(
     backend: Arc<Backend>,
     project: &str,
@@ -284,23 +285,7 @@ fn owner_current(backend: &Backend, owner: &ProjectAnchor, project: &str) -> Res
     Ok(())
 }
 
-pub(super) fn legacy_writer_idle(backend: &Backend) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    if backend.production {
-        let old = backend
-            .engine
-            .home
-            .join("Library/Application Support/工作台");
-        for marker in ["SingletonLock", "SingletonSocket"] {
-            match std::fs::symlink_metadata(old.join(marker)) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-                Ok(_) => return Err("旧工作台仍占用正式配置，请退出旧版后重试".into()),
-                Err(_) => return Err("旧工作台占用状态无法核对，请退出旧版后重试".into()),
-            }
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = backend;
+pub(super) fn legacy_writer_idle(_backend: &Backend) -> Result<(), String> {
     Ok(())
 }
 
@@ -970,18 +955,13 @@ fn same_reservation(platform: feishu::Platform, record: &Value, original: &Value
 fn current_account(
     backend: &Backend,
     owner: &ProjectAnchor,
-    project: &str,
+    _project: &str,
     input: &Value,
     approved: &Value,
 ) -> Result<(), String> {
     let name = input["accountName"].as_str().ok_or("预览账号无效")?;
     if approved["channel"] == "bitbrowser" {
-        let (binding, revision) =
-            super::bitbrowser::bindings_for_preview(backend, owner, project, name)?;
-        if approved["binding"] != binding || approved["revision"] != revision {
-            return Err("原比特账号绑定已变化".into());
-        }
-        return Ok(());
+        return Err("比特浏览器发布渠道已停用，请改用蚁小二云发布".into());
     }
     if approved["channel"] != "yixiaoer" {
         return Err("原发布账号渠道无效".into());

@@ -266,7 +266,7 @@ pub(super) fn import(
         .tempfile_in(&staging)
         .map_err(|_| "音乐文件无法暂存")?;
     let (duration, codec) = crate::media::video::prepare_rongjing_music(
-        backend.engine.runtime.resources(),
+        &backend.engine.resources_dir,
         source,
         input_format,
         extract.then(|| stage.path()),

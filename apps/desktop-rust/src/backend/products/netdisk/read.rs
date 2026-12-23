@@ -7,6 +7,7 @@ const QUOTA: &str = "get_quota";
 const META: &str = "file_meta";
 const SEARCH: &str = "file_keyword_search";
 
+#[allow(dead_code)]
 pub(in crate::backend::products) const TOOLS: &[&str] = &[ACCOUNT, QUOTA, FILES, META, SEARCH];
 
 pub(super) struct Query {

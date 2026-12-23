@@ -182,7 +182,6 @@ export async function buildWindowsInstaller(rawOptions, deps = {}) {
     channel: channelMeta.channel,
     appName: channelMeta.appName,
     appId: channelMeta.appId,
-    codex: candidateMeta.codex,
     frontend: candidateMeta.frontend,
     signing: 'unsigned',
   };

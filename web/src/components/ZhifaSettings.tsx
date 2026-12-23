@@ -87,7 +87,7 @@ export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: s
     await act(async () => {
       const value = await api.updateZhifaSettings(patch);
       setSettings((old) => old ? { ...old, [key]: value[key] } : value);
-      setNotice("已保存工作台中的知发设置。连接状态以检查结果为准。");
+      setNotice("已保存工作台中的发布管理设置。连接状态以检查结果为准。");
     });
   }
   function accountPlatform(platformName: string): "xiaohongshu" | "douyin" | null {
@@ -220,7 +220,7 @@ export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: s
     if (!projectId) return;
     await act(async () => {
       const snapshot = await api.getZhifaWorkspaceState(projectId);
-      if (!snapshot.state) { setNotice("当前项目还没有可备份的知发工作草稿。"); return; }
+      if (!snapshot.state) { setNotice("当前项目还没有可备份的发布管理工作草稿。"); return; }
       const payload = { format: "tuyan.zhifa.workspace", version: 1, projectId, state: snapshot.state };
       const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
       const link = document.createElement("a"); link.href = url; link.download = `zhifa-workspace-${projectId.replace(/[^\w-]/g, "_")}.json`; document.body.append(link); link.click(); link.remove();
@@ -233,7 +233,7 @@ export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: s
     await act(async () => {
       if (file.size > 2 * 1024 * 1024) throw new Error("工作草稿备份须小于 2 MB。");
       let payload: unknown; try { payload = JSON.parse(await file.text()); } catch { throw new Error("备份文件格式无效。"); }
-      if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("请选择工作台知发工作草稿备份。");
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("请选择工作台发布管理工作草稿备份。");
       const value = payload as Record<string, unknown>;
       if (value.format !== "tuyan.zhifa.workspace" || value.version !== 1 || value.projectId !== targetProject || Object.keys(value).some(key => !["format", "version", "projectId", "state"].includes(key))) throw new Error("备份格式或版本不支持，或不属于当前项目。");
       const state = value.state as ZhifaWorkspaceState | null;
@@ -268,7 +268,7 @@ export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: s
     </WorkbenchModal>}
   </>;
   const reread = () => setReadRevision(value => value + 1);
-  if (!settings) return <div className="zhifa-settings">{error ? <><p role="alert">{error}</p>{tauri && <button type="button" onClick={reread}>重新读取</button>}</> : <p>正在读取知发设置…</p>}</div>;
+  if (!settings) return <div className="zhifa-settings">{error ? <><p role="alert">{error}</p>{tauri && <button type="button" onClick={reread}>重新读取</button>}</> : <p>正在读取发布管理设置…</p>}</div>;
   const scheduleRevision = settings.scheduleRevision;
   const hostSwitch = <label className="zf-row zf-row--switch"><span className="zf-row__label">此设备作为发布主机</span>{tauri && !scheduleRevision
     ? <span className="zf-row__control"><span>{settings.scheduleReadError || "状态不可用"}</span><button type="button" disabled={busy} onClick={reread}>重新读取</button></span>
@@ -307,7 +307,7 @@ export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: s
     </WorkbenchModal>}
 
     {!part && <p className="zf-intro">设置独立保存在工作台中。连接检查使用已保存配置，不导入或发布内容。密钥勾选「在这台电脑记住」后保存在当前账户的本地文件中，不通过钥匙串读取；同一账户下有读取权限的程序也可能取得。取消勾选则仅本次运行可用。</p>}
-    {!part && <nav className="zf-settings-tabs" aria-label="知发设置分类">{sections.map((section) => <button type="button" key={section.key} aria-pressed={pane === section.key} className={pane === section.key ? "active" : ""} onClick={() => setPane(section.key)}>{section.label}</button>)}</nav>}
+    {!part && <nav className="zf-settings-tabs" aria-label="发布管理设置分类">{sections.map((section) => <button type="button" key={section.key} aria-pressed={pane === section.key} className={pane === section.key ? "active" : ""} onClick={() => setPane(section.key)}>{section.label}</button>)}</nav>}
     {error && <p className="zf-feedback zf-error" role="alert">{error}</p>}{notice && <p className="zf-feedback" role="status">{notice}</p>}
     {show("feishu") && <section className="settings-card zf-settings-card"><h3>飞书发布表格</h3>
       <div className="zf-row"><span className="zf-row__label">App ID</span><div className="zf-row__control"><input className="zf-wide" aria-label="App ID" value={settings.feishu.appId} disabled={busy} onChange={(event) => updateFeishu({ appId: event.target.value })} /></div></div>
@@ -330,7 +330,7 @@ export function ZhifaSettings({ projectId, onOpenSkills, part }: { projectId?: s
       })}
       {hostSwitch}
     </section> : <>
-    {show("accounts") && <><section className="settings-card zf-settings-card"><h3>账号连接状态</h3><dl className="zf-meta"><dt>账号总数</dt><dd>{accounts?.accounts.length ?? "—"}</dd><dt>知发账号范围</dt><dd>{accounts ? accounts.authorization.xiaohongshu.length + accounts.authorization.douyin.length : "—"}</dd></dl><button type="button" disabled={busy || !projectId} onClick={() => projectId && void act(async () => { setAccounts(await api.listZhifaAccounts(projectId)); setNotice("账号状态已刷新，未更改授权。"); })}>刷新账号状态</button></section></>}
+    {show("accounts") && <><section className="settings-card zf-settings-card"><h3>账号连接状态</h3><dl className="zf-meta"><dt>账号总数</dt><dd>{accounts?.accounts.length ?? "—"}</dd><dt>发布管理账号范围</dt><dd>{accounts ? accounts.authorization.xiaohongshu.length + accounts.authorization.douyin.length : "—"}</dd></dl><button type="button" disabled={busy || !projectId} onClick={() => projectId && void act(async () => { setAccounts(await api.listZhifaAccounts(projectId)); setNotice("账号状态已刷新，未更改授权。"); })}>刷新账号状态</button></section></>}
     {show("schedule") && (!tauri || scheduleRevision) && <section className="settings-card zf-settings-card"><h3>发布排期调度</h3>
       {tauri && !settings.schedule.periods.length && <p className="zf-empty">尚未设置发布时段。</p>}
       {settings.schedule.periods.map((period, index) => <div className="zf-row" key={index}><span className="zf-row__label">时段 {index + 1}</span><div className="zf-row__control"><input type="time" aria-label={`时段${index + 1}开始`} value={period.startTime} disabled={busy} onChange={(event) => setSettings({ ...settings, schedule: { ...settings.schedule, periods: settings.schedule.periods.map((value, i) => i === index ? { ...value, startTime: event.target.value } : value) } })} /><span className="zf-row__dash">–</span><input type="time" aria-label={`时段${index + 1}结束`} value={period.endTime} disabled={busy} onChange={(event) => setSettings({ ...settings, schedule: { ...settings.schedule, periods: settings.schedule.periods.map((value, i) => i === index ? { ...value, endTime: event.target.value } : value) } })} /><WorkbenchSelect label={`扫描间隔${index + 1}`} value={String(period.intervalMinutes)} disabled={busy} options={[5, 10, 15, 20, 30, 60, 120, ...(![5, 10, 15, 20, 30, 60, 120].includes(period.intervalMinutes) ? [period.intervalMinutes] : [])].map((value) => ({ value: String(value), label: `每 ${value} 分钟` }))} onChange={(value) => setSettings({ ...settings, schedule: { ...settings.schedule, periods: settings.schedule.periods.map((value, i) => i === index ? { ...value, intervalMinutes: Number(value) } : value) } })} /><button type="button" className="zf-row__remove" aria-label={`移除时间段${index + 1}`} disabled={busy || settings.schedule.periods.length <= 1} onClick={() => setSettings({ ...settings, schedule: { ...settings.schedule, periods: settings.schedule.periods.filter((_, i) => i !== index) } })}>×</button></div></div>)}

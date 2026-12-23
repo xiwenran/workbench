@@ -26,9 +26,11 @@ const JOB_RECORD: record_write::Record = record_write::Record {
 
 #[path = "research_accounts.rs"]
 mod account_book;
+#[allow(unused_imports)]
 pub(crate) use account_book::add_account;
 #[path = "research_links.rs"]
 mod links;
+#[allow(unused_imports)]
 pub(crate) use links::LinkRun;
 #[path = "research_downloads.rs"]
 pub(crate) mod downloads;
@@ -45,6 +47,7 @@ pub(crate) enum Read<'a> {
     Job(&'a str),
 }
 
+#[allow(dead_code)]
 pub(crate) fn route(path: &str) -> Option<(&str, Read<'_>)> {
     let (project, route) = path
         .strip_prefix("/api/research/projects/")?

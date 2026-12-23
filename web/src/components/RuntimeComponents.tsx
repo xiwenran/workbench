@@ -5,7 +5,15 @@ import { SettingsActions, SettingsCard, SettingsFold, SettingsStatus } from "./S
 import { WorkbenchModal } from "./WorkbenchModal.js";
 
 const Context = createContext<RuntimeComponentsController | null>(null);
-const componentLabels = { codex: 'AI 引擎', 'echo-runtime': '任务规则与知识库', 'windows-git': 'Windows 执行工具', rongjing: '图文合成', video: '视频制作', 'computer-use': '电脑操作' };
+const componentLabels: Record<RuntimeComponentSnapshot["id"], string> = {
+  codex: "AI 引擎",
+  "echo-runtime": "任务规则与扩展",
+  "windows-git": "Windows 执行工具",
+  rongjing: "笔记制作",
+  video: "视频制作",
+  "computer-use": "桌面辅助",
+  "social-research": "运营数据",
+};
 export const useRuntimeComponentsContext = () => useContext(Context);
 
 function bytes(value: number) {

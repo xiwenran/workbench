@@ -6,6 +6,7 @@ pub(crate) mod mcp_bridge;
 mod read;
 mod wire;
 use read::Query;
+#[allow(unused_imports)]
 pub(super) use read::TOOLS;
 
 const ORIGIN: &str = "https://mcp-pan.baidu.com";

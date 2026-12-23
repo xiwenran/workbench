@@ -23,7 +23,6 @@ import type { ZhifaBackup, ZhifaBackupPreview } from "@core/zhifa-backup.js";
 import type { RongjingWorkspace, RongjingTemplateInput, RongjingBatchInput, RongjingJob, RongjingOperationInput, RongjingAsset, RongjingCollageTemplate, RongjingPreviewInput, RongjingPreviewJob } from "@core/rongjing-workspace.js";
 import type { RongjingBackupResult, RongjingRestorePlan, RongjingRestoreResult, RongjingRestoreCommitInput, RongjingCacheStats, RongjingCachePlan, RongjingCacheResult } from "@core/rongjing-backup.js";
 import type { ZhifaPlatform, ZhifaSource, ZhifaScanResult, ZhifaAccounts, ZhifaRecordPage, ZhifaImportInput, ZhifaImportPreview, ZhifaImportJob, ZhifaIntegrationStatus, ZhifaWorkspaceState, ZhifaWorkspaceSnapshot, ZhifaUploadSession, ZhifaMusicItem, ZhifaMusicLibrary, ZhifaMusicValidation, ZhifaScheduleValidation, ZhifaSchedulerStatus } from "@core/zhifa-integration-types.js";
-import type { ZhifaIntegrationService } from "@core/zhifa-integration.js";
 import type { DraftInput, LocalDraft, DraftImage } from "@core/zhifa-preparation.js";
 import type { LocalPlan, PlanInput, PlanPreview } from "@core/zhifa-planning.js";
 import type { TextToolArtifactItem } from "@core/artifact-store.js";
@@ -282,13 +281,13 @@ export const workbenchApi = {
     }
     return api<{ connected: true }>("POST", "/api/zhifa/connection/test", { projectId, target });
   },
-  validateZhifaSchedule: (projectId: string, input: Parameters<ZhifaIntegrationService["validateSchedule"]>[1]) => api<ZhifaScheduleValidation>("POST", "/api/zhifa/schedule/validate", { ...input, projectId }),
+  validateZhifaSchedule: (projectId: string, input: Record<string, unknown>) => api<ZhifaScheduleValidation>("POST", "/api/zhifa/schedule/validate", { ...input, projectId }),
   previewZhifaImport: (projectId: string, records: ZhifaImportInput[]) => api<ZhifaImportPreview>("POST", "/api/zhifa/import/preview", { projectId, records }),
   confirmZhifaImport: (projectId: string, previewId: string) => api<{ jobId: string }>("POST", "/api/zhifa/import/confirm", { projectId, previewId }),
   getZhifaImportJob: (projectId: string, jobId: string) => api<ZhifaImportJob>("GET", `/api/zhifa/import/jobs/${encodeURIComponent(jobId)}?projectId=${encodeURIComponent(projectId)}`),
-  startZhifaScheduler: (projectId: string, platforms: ZhifaPlatform[], expectedRevision?: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/start", { projectId, platforms, expectedRevision }),
-  stopZhifaScheduler: (projectId: string, expectedRevision?: string) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/scheduler/stop", { projectId, expectedRevision }),
-  publishZhifaRecord: (projectId: string, recordId?: string, recovery?: import("@core/zhifa-integration-types.js").ZhifaRecoveryConfirmation, platform?: ZhifaPlatform) => api<Awaited<ReturnType<ZhifaIntegrationService["scheduler"]>>>("POST", "/api/zhifa/publish", { projectId, recordId, recovery, platform }),
+  startZhifaScheduler: (projectId: string, platforms: ZhifaPlatform[], expectedRevision?: string) => api<ZhifaSchedulerStatus>("POST", "/api/zhifa/scheduler/start", { projectId, platforms, expectedRevision }),
+  stopZhifaScheduler: (projectId: string, expectedRevision?: string) => api<ZhifaSchedulerStatus>("POST", "/api/zhifa/scheduler/stop", { projectId, expectedRevision }),
+  publishZhifaRecord: (projectId: string, recordId?: string, recovery?: import("@core/zhifa-integration-types.js").ZhifaRecoveryConfirmation, platform?: ZhifaPlatform) => api<ZhifaSchedulerStatus>("POST", "/api/zhifa/publish", { projectId, recordId, recovery, platform }),
   cancelZhifaScheduledJob: (projectId: string, id: string) => api<unknown>("POST", "/api/publishing/schedule/cancel", { projectId, id }),
   createRongjingBackup: () => api<RongjingBackupResult>("POST", "/api/rongjing/backups"),
   getRongjingCachePreferences: (signal?: AbortSignal) => api<RongjingSettings["cache"]>("GET", "/api/rongjing/cache/preferences", undefined, signal),
@@ -786,9 +785,18 @@ export const workbenchApi = {
    * 网页版直接用 window.open（浏览器原生支持）
    */
   async openExternal(url: string): Promise<void> {
+    const trimmed = String(url ?? "").trim();
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        throw new Error("仅允许打开 http:// 或 https:// 外部链接");
+      }
+    } catch {
+      throw new Error("外部链接格式无效，仅允许打开 http:// 或 https:// 地址");
+    }
     const native = getNativeBridge();
-    if (native) return native.openExternal(url);
-    window.open(url, "_blank", "noopener,noreferrer");
+    if (native) return native.openExternal(trimmed);
+    window.open(trimmed, "_blank", "noopener,noreferrer");
   },
 
   /**

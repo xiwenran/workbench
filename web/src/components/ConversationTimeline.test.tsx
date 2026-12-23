@@ -61,16 +61,13 @@ test("原生代码审查正文直接显示在最终回复区", () => {
   assert.doesNotMatch(doc.body.textContent ?? "", /未生成最终回复/);
 });
 
-test("子任务保持逐线程卡片，完成动作与线程状态分离", () => {
+test("移除子任务查看器后不再渲染旧子任务卡片", () => {
   const doc = render([
     entry("spawn", "collabAgentToolCall", { status: "completed", receiverThreadIds: ["child-a", "child-b"], agentsStates: { "child-a": { status: "running" } } }),
-    entry("wait", "collabAgentToolCall", { status: "completed", agentsStates: { "child-a": { status: "completed" } } })
-    ,entry("no-receiver", "collabAgentToolCall", { status: "completed" })
+    entry("wait", "collabAgentToolCall", { status: "completed", agentsStates: { "child-a": { status: "completed" } } }),
+    entry("no-receiver", "collabAgentToolCall", { status: "completed" })
   ], { onSubtask: () => {} });
-  assert.deepEqual([...doc.querySelectorAll(".conversation__subtask-card")].map(n => n.getAttribute("data-child-id")), ["child-a", "child-b"]);
-  assert.match(doc.querySelector('[data-child-id="child-a"]')!.textContent!, /已完成/);
-  assert.match(doc.querySelector('[data-child-id="child-b"]')!.textContent!, /状态未取得/);
-  assert.equal(doc.querySelector('[data-entry-key="no-receiver"] .conversation__subtask-card'), null);
+  assert.equal(doc.querySelectorAll(".conversation__subtask-card").length, 0);
 });
 
 test("截断正文分段验证完整身份后才允许保存", async () => {
@@ -189,7 +186,7 @@ test("空思考摘要不显示，真实摘要保留Markdown", () => {
   assert.match(doc.querySelector('[data-entry-key="real"]')!.textContent!, /核对 来源/);
   assert.equal(doc.querySelectorAll(".conversation__thinking").length, 1, "连续思考合并为一行");
   assert.equal(doc.querySelector(".conversation__thinking-label")?.textContent, "思考");
-  assert.equal(doc.querySelector(".conversation__thinking-preview")?.textContent, "核对 来源");
+  assert.match(doc.querySelector(".conversation__thinking-body")?.textContent ?? "", /核对 来源/);
   assert.doesNotMatch(doc.textContent ?? "", /内部正文|正在整理思路/);
 });
 
@@ -226,7 +223,7 @@ test("结束回合标题统计思考、文字、工具与耗时，连续工具�
     done("final", "agentMessage", { text: "已查到 10 个档案" })
   ]);
   assert.match(doc.querySelector(".conversation__process-head")!.textContent!, /已处理\s*· 2 段思考 · 1 段文字 · 3 个工具 · 48\.5s/);
-  assert.deepEqual([...doc.querySelectorAll(".conversation__tool-batch-title")].map(n => n.textContent), ["调用了 3 个工具"]);
+  assert.equal(doc.querySelectorAll(".conversation__tool-batch").length, 1);
   assert.equal(doc.querySelectorAll(".conversation__thinking").length, 2);
   assert.doesNotMatch(doc.textContent ?? "", /任务进度|思考摘要/);
   assert.match(doc.querySelector('[data-entry-key="c1"]')!.textContent!, /1\.3s/);
@@ -255,16 +252,11 @@ test("运行中正文与失败提示在同卡，且独立于折叠的执行过�
   assert.equal(card.querySelector(".conversation__process-body")!.hasAttribute("hidden"), false);
   assert.match(card.querySelector(".conversation__process-head")!.textContent!, /正在处理/);
   assert.ok(card.querySelector(".conversation__process-head .workbench-mark--busy"));
-  assert.equal(card.querySelector(".conversation__thinking-label")!.textContent, "思考中");
+  assert.equal(card.querySelector(".conversation__thinking-label")!.textContent, "思考中…");
   assert.ok(card.querySelector('.conversation__answer [data-entry-key="draft"]'));
   assert.equal(card.querySelector('.conversation__process-body [data-entry-key="draft"]'), null);
   assert.ok(card.querySelector(".conversation__answer .workbench-mark--busy"));
-  const attention = card.querySelector(".conversation__process-attention")!;
-  assert.equal(attention.closest(".conversation__process-body"), null);
-  assert.equal(attention.hasAttribute("open"), false);
-  assert.equal(attention.querySelector("summary [role='status']")!.textContent, "有 1 项操作需要留意");
-  assert.doesNotMatch(attention.querySelector("summary")!.textContent!, /run|退出码/);
-  assert.match(attention.textContent!, /退出码 2/);
+  assert.match(card.querySelector('[data-entry-key="fail"]')!.textContent!, /退出码 2/);
 });
 
 test("公开思考摘要与进度同一顺序显示，当前摘要结束后仍展开", () => {
@@ -277,19 +269,17 @@ test("公开思考摘要与进度同一顺序显示，当前摘要结束后仍�
   const process = doc.querySelector(".conversation__process-body")!;
   const summary = process.querySelector(".conversation__thinking-body")!;
   assert.equal(summary.closest("[hidden]"), null);
-  assert.match(process.textContent ?? "", /先核对随消息保存的图片.*定位图片路径.*核对预览入口.*运行了 1 个命令/s);
+  assert.match(process.textContent ?? "", /先核对随消息保存的图片.*定位图片路径.*核对预览入口.*读取图片元数据/s);
   assert.doesNotMatch(process.textContent ?? "", /内部正文/);
 });
 
-test("多条失败只在摘要显示数量，完整原因和定位入口保留在展开列表", () => {
+test("多条失败在过程标题提示需要留意，展开区保留全部失败条目", () => {
   const doc = render(Array.from({ length: 8 }, (_, index) => entry(`failed-${index}`, "commandExecution", {
     command: `export PATH=...\n读取资料 ${index}`, status: "failed", exitCode: index + 1, error: { message: `原始失败原因 ${index}` }
   })));
-  const attention = doc.querySelector(".conversation__process-attention")!;
-  assert.match(attention.querySelector("summary")!.textContent!, /有 8 项操作需要留意/);
-  assert.doesNotMatch(attention.querySelector("summary")!.textContent!, /PATH|退出码|原始失败原因/);
-  assert.equal(attention.querySelectorAll("li button").length, 8);
-  assert.match(attention.querySelector("ul")!.textContent!, /原始失败原因 7/);
+  assert.equal(doc.querySelector(".conversation__process-flag")?.textContent, "需要留意");
+  assert.equal(doc.querySelectorAll(".conversation__process-body [data-entry-key]").length, 8);
+  assert.match(doc.querySelector(".conversation__process-body")!.textContent!, /原始失败原因 7/);
 });
 
 test("运行中尚无事件时只显示等待状态", () => {

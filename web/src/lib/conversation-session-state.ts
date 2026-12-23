@@ -16,6 +16,14 @@ export type SessionAction =
   | { type: "event"; threadId: string; event: ConversationEvent }
   | { type: "stop" | "stopFailed" | "stopAccepted" | "disconnected" | "dismissFailure"; threadId: string };
 
+function readTurnErrorMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error && typeof error === "object" && typeof (error as { message?: unknown }).message === "string") {
+    return (error as { message: string }).message;
+  }
+  return "";
+}
+
 export function sessionReducer(state: SessionState, action: SessionAction): SessionState {
   if (action.type === "select") return action.threadId === state.threadId ? state : emptySession(action.threadId);
   if (action.type === "begin") return { ...emptySession(action.pending.threadId), activeTurn: action.pending, status: "发送中" };
@@ -31,11 +39,11 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
     case "sendFailed": return state.activeTurn === action.pending ? emptySession(state.threadId) : state;
     case "read": {
       const turn = state.activeTurn ? action.turns.find((entry) => entry.id === state.activeTurn?.turnId) : action.turns.at(-1);
-      const message = (turn?.error as { message?: unknown } | undefined)?.message;
-      return turn && turnIsTerminal(turn) ? { ...emptySession(state.threadId), failure: turn.status === "failed" && typeof message === "string" ? message : "" } : {
+      const message = readTurnErrorMessage(turn?.error);
+      return turn && turnIsTerminal(turn) ? { ...emptySession(state.threadId), failure: turn.status === "failed" ? message : "" } : {
         ...state, turnStatuses: Object.fromEntries(action.turns.map((entry) => {
-          const message = (entry.error as { message?: unknown } | undefined)?.message;
-          return [entry.id, { status: entry.status, ...(typeof message === "string" ? { message } : {}) }];
+          const message = readTurnErrorMessage(entry.error);
+          return [entry.id, { status: entry.status, ...(message ? { message } : {}) }];
         }))
       };
     }
@@ -46,7 +54,19 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
         if (typeof id === "string" && id !== state.activeTurn.turnId) return state;
       }
       if (action.event.method === "turn/started") return { ...state, status: "正在处理" };
-      if (action.event.method === "turn/completed") return { ...state, status: "正在同步本轮结果" };
+      if (action.event.method === "turn/error") {
+        const errorObj = action.event.params.error ?? (action.event.params.turn as { error?: unknown } | undefined)?.error ?? action.event.params.message;
+        const message = readTurnErrorMessage(errorObj) || "执行失败，请检查本机 CLI 状态。";
+        return { ...emptySession(state.threadId), failure: message };
+      }
+      if (action.event.method === "turn/completed") {
+        const turn = action.event.params.turn as { status?: unknown; error?: unknown } | undefined;
+        if (turn?.status === "failed") {
+          const message = readTurnErrorMessage(turn.error) || "本轮执行失败。";
+          return { ...emptySession(state.threadId), failure: message };
+        }
+        return { ...state, status: "正在同步本轮结果" };
+      }
       return state;
     case "stop": return { ...state, stopPending: true };
     case "stopFailed": return { ...state, stopPending: false };
@@ -129,7 +149,7 @@ export function sessionMessages(threadId: string, turns: CodexTurn[], live: Live
   return messages;
 }
 
-export function sessionTitle(thread: CodexThread, intent = "", short = true): string {
+export function sessionTitle(thread: { id?: string; name?: string | null; preview?: string | null }, intent = "", short = true): string {
   if (typeof thread.name === "string" && thread.name.trim()) return thread.name;
   const raw = typeof thread.preview === "string" && thread.preview.trim() ? conversationUserDisplayText(thread.preview) : intent.trim() || "新会话";
   if (!short) return raw;

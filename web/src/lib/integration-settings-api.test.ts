@@ -6,7 +6,7 @@ test("通用设置保存区分 Rust 桌面版和原网页服务的方法", async
   const originalFetch = globalThis.fetch;
   const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
   const calls: [string, string, unknown][] = [];
-  const settings = { projectRoot: "/fixture", extensions: [] } as Parameters<typeof workbenchApi.saveSettings>[0];
+  const settings = { projectRoot: "/fixture", extensions: [] } as unknown as Parameters<typeof workbenchApi.saveSettings>[0];
   globalThis.fetch = async (url, init) => {
     calls.push([String(url), init?.method ?? "GET", JSON.parse(String(init?.body))]);
     return Response.json(settings);

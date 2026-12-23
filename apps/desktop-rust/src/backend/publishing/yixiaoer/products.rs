@@ -233,6 +233,7 @@ impl ProductQuery {
     }
 }
 
+#[allow(dead_code)]
 pub(in crate::backend::publishing) fn scoped_products(
     backend: &Backend,
     project: &str,

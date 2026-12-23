@@ -24,7 +24,7 @@ export function WorkbenchFileField({ label, ariaLabel, buttonText, selection, hi
         if (!result.files.length) { setError(directory ? "所选文件夹里没有可导入的文件。" : "未找到可导入的文件。"); return; }
         if (result.directory) onPickedPath?.(result.directory);
         const files = result.files.map(entry => {
-          const file = new File([entry.data], entry.name);
+          const file = new File([new Uint8Array(entry.data)], entry.name);
           Object.defineProperty(file, "webkitRelativePath", { value: entry.relativePath });
           return file;
         });

@@ -1,7 +1,4 @@
 use super::super::{ambient, directory_current, ensure_dir, read_limited, write_new, Backend};
-use crate::backend::publishing::{
-    observe_qianfan_promotion_task, submit_qianfan_promotion, verify_qianfan_promotion,
-};
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use serde_json::{json, Value};
@@ -153,27 +150,11 @@ pub(super) fn run(
         preflight()?;
         current()?;
         let attempted = std::cell::Cell::new(false);
-        let result = submit_qianfan_promotion(
-            backend,
-            binding,
-            plan,
-            editor,
-            &current,
-            || {
-                current()?;
-                journal.put(
-                    revision,
-                    "attempt",
-                    json!({"productId":plan["productId"],"sellerId":plan["sellerId"]}),
-                )?;
-                attempted.set(true);
-                Ok(())
-            },
-            |task| {
-                current()?;
-                journal.put(revision, "task", json!({"taskId":task}))
-            },
+        let result: Result<String, String> = Err(
+            "千帆单品特价提交已迁移至内置「千帆商品上传」Skill，请通过 AI 对话或终端脚本执行。"
+                .into(),
         );
+        let _ = (backend, binding, plan, editor);
         fresh_submission = true;
         match result {
             Ok(activity) => journal.put(revision, "activity", json!({"activityId":activity}))?,
@@ -189,16 +170,13 @@ pub(super) fn run(
     else {
         return Ok(response("unknown", None, None, last_reason.as_deref()));
     };
-    let mut activity = journal.get(revision, "activity")?;
+    let activity = journal.get(revision, "activity")?;
     if activity.is_none() && !fresh_submission {
-        if let Some(editor) = editor {
-            match observe_qianfan_promotion_task(backend, binding, plan, editor, task, &current) {
-                Ok(id) => {
-                    journal.put(revision, "activity", json!({"activityId":id}))?;
-                    activity = journal.get(revision, "activity")?;
-                }
-                Err(reason) => last_reason = Some(reason),
-            }
+        if let Some(_editor) = editor {
+            last_reason = Some(
+                "千帆单品特价回查已迁移至内置「千帆商品上传」Skill，请通过 AI 对话或终端脚本执行。"
+                    .into(),
+            );
         }
     }
     let Some(activity) = activity
@@ -212,24 +190,12 @@ pub(super) fn run(
             last_reason.as_deref(),
         ));
     };
-    match verify_qianfan_promotion(backend, binding, plan, activity, &current) {
-        Ok(()) => {
-            if journal.get(revision, "verified")?.is_none() {
-                journal.put(
-                    revision,
-                    "verified",
-                    json!({"activityId":activity,"taskId":task}),
-                )?;
-            }
-            Ok(response("verified", Some(task), Some(activity), None))
-        }
-        Err(reason) => Ok(response(
-            "activity_pending_check",
-            Some(task),
-            Some(activity),
-            Some(&reason),
-        )),
-    }
+    Ok(response(
+        "activity_pending_check",
+        Some(task),
+        Some(activity),
+        Some("千帆单品特价核验已迁移至内置「千帆商品上传」Skill，请通过 AI 对话或终端脚本执行。"),
+    ))
 }
 
 #[cfg(test)]
@@ -264,7 +230,7 @@ pub(super) fn with_verified<R>(
     let revision = plan["planRevision"].as_str().ok_or("原特价版本缺失")?;
     guard()?;
     let journal = Journal::open(&backend.engine.app_data, plan)?;
-    let current = || {
+    let _current = || {
         guard()?;
         journal.current()
     };
@@ -285,7 +251,6 @@ pub(super) fn with_verified<R>(
     {
         return Err("原特价任务与核验结果不符".into());
     }
-    verify_qianfan_promotion(backend, binding, plan, id, &current)?;
-    current()?;
-    consume(id, &current)
+    let _ = (backend, binding, plan, id, consume);
+    Err("千帆单品特价核验已迁移至内置「千帆商品上传」Skill，请通过 AI 对话或终端脚本执行。".into())
 }

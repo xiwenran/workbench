@@ -26,11 +26,12 @@ mod directory;
 mod draft;
 mod wire;
 pub(super) use directory::{action as directory_action, read_account as directory_account};
+#[allow(unused_imports)]
 pub(super) use directory::list as directory_batches;
 #[cfg(test)]
 pub(in crate::backend) use directory::{seed_directory_fixture, DirectoryFixture};
 pub(in crate::backend) use draft::Board;
-pub(super) use draft::{approve, list as drafts, offer, Suggestion};
+pub(super) use draft::{approve, list as drafts};
 use wire::Payload;
 
 const CHUNK: u64 = 4 * 1024 * 1024;

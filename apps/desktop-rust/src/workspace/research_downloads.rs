@@ -132,6 +132,7 @@ pub(crate) struct MediaProof {
     pub sha256: String,
 }
 
+#[allow(dead_code)]
 pub(crate) struct SavedFile {
     pub file: File,
     pub name: String,

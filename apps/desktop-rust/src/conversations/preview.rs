@@ -272,18 +272,16 @@ pub fn get(engine: &Engine, thread_id: &str, input: &str) -> Result<Preview, Box
         .remove(thread_id)
         .ok_or("此会话没有可确认的项目目录。")?;
     let cwd = link["cwd"].as_str().ok_or("此会话没有可确认的项目目录。")?;
-    let thread = engine.request(
-        "thread/read",
-        json!({"threadId":thread_id,"includeTurns":false}),
-    )?;
     let root = dunce::canonicalize(cwd)?;
-    let claimed_cwd = thread["thread"]["cwd"]
-        .as_str()
-        .ok_or("会话目录归属不一致。")?;
-    if thread["thread"]["id"].as_str() != Some(thread_id)
-        || dunce::canonicalize(claimed_cwd)? != root
-    {
-        return Err("会话目录归属不一致。".into());
+    if let Some(record) = super::index::read_thread_record(&engine.app_data, thread_id)? {
+        let claimed_cwd = record["thread"]["cwd"]
+            .as_str()
+            .ok_or("会话目录归属不一致。")?;
+        if record["thread"]["id"].as_str() != Some(thread_id)
+            || dunce::canonicalize(claimed_cwd)? != root
+        {
+            return Err("会话目录归属不一致。".into());
+        }
     }
     read_preview(cwd, input, true)
 }

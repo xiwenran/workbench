@@ -153,6 +153,7 @@ impl Journal {
             .map_err(|_| "分享回执目录无法同步")?;
         Ok(())
     }
+    #[allow(dead_code)]
     fn prior(&self, keys: &[String]) -> Result<Option<(String, Record)>, String> {
         let mut found = None;
         for key in keys {
@@ -229,6 +230,7 @@ fn file_name(key: &str) -> Result<String, String> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[allow(dead_code)]
 struct DraftInput {
     #[serde(rename = "fsid_list", alias = "fsidList")]
     fsid_list: String,
@@ -407,6 +409,7 @@ fn linked_account(
         .ok_or_else(|| "原网盘账号无法核对".into())
 }
 
+#[allow(dead_code)]
 pub(super) fn offer(
     backend: &Backend,
     project: &str,

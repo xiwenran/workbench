@@ -20,6 +20,7 @@ pub(super) mod writes;
 pub(crate) use writes::{confirm, save_reply};
 #[path = "history_trash.rs"]
 pub(super) mod trash;
+#[allow(unused_imports)]
 pub(crate) use trash::{trash_item, trash_preview};
 #[path = "history_ingest.rs"]
 pub(crate) mod ingest;
@@ -27,9 +28,6 @@ pub(crate) mod ingest;
 pub(crate) mod tools;
 #[path = "history_project_reference.rs"]
 pub(crate) mod project_reference;
-#[path = "visual_history_write.rs"]
-mod visual_writes;
-pub(crate) use visual_writes::save_generated;
 
 const MAX_METADATA: u64 = 2 * 1024 * 1024;
 const MAX_TEXT_PREVIEW: u64 = 4 * 1024 * 1024;
@@ -39,6 +37,7 @@ struct Source {
     name: String,
     root: PathBuf,
     #[cfg(target_os = "macos")]
+    #[allow(dead_code)]
     registered_root: PathBuf,
 }
 
@@ -120,6 +119,7 @@ fn file_in_record(
 }
 
 #[cfg(target_os = "macos")]
+#[allow(dead_code)]
 pub(crate) fn reveal_file(
     workspace: &Workspace,
     project: &str,
@@ -212,6 +212,7 @@ fn invalid_artifact() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, "请选择当前项目的图片作品")
 }
 
+#[allow(dead_code)]
 pub(crate) fn continuation(
     workspace: &Workspace,
     project: &str,
@@ -240,6 +241,7 @@ pub(crate) fn continuation(
     Ok((source.root, attachment))
 }
 
+#[allow(dead_code)]
 pub(crate) struct VisualOrigin {
     pub project: String,
     pub cwd: PathBuf,
@@ -249,6 +251,7 @@ pub(crate) struct VisualOrigin {
     pub attachments: Vec<Value>,
 }
 
+#[allow(dead_code)]
 pub(crate) fn visual_origin(
     workspace: &Workspace,
     project: &str,
@@ -258,30 +261,10 @@ pub(crate) fn visual_origin(
     if !item.id.starts_with("visual:") {
         return Err("该记录不属于图片创作".into());
     }
-    crate::visual::catalog(&item.tool)?;
-    let path = PathBuf::from("visuals").join(format!("edit-{}-{}.json", item.tool, item.timestamp));
-    let (settings, settings_notice) = match open_file(&root, &path) {
-        Ok(file) => {
-            let bytes = read_limited(file, MAX_METADATA)?;
-            let previous = serde_json::from_slice::<Value>(&bytes)
-                .ok()
-                .filter(|meta| {
-                    meta["schemaVersion"] == 1
-                        && meta["projectId"] == source.id
-                        && meta["skillName"] == item.tool
-                })
-                .and_then(|meta| crate::visual::settings(&meta).ok());
-            if previous.is_some() {
-                (previous, None)
-            } else {
-                (None, Some("旧参数无法恢复，请重新选择创作参数。"))
-            }
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            (None, Some("旧记录只保存了成品，请重新选择创作参数。"))
-        }
-        Err(error) => return Err(error.into()),
-    };
+    let (settings, settings_notice) = (
+        None,
+        Some("旧版图片创作模块已下线，仅保留历史成品文件预览。"),
+    );
     let mut attachments = Vec::new();
     for path in &item.files {
         open_file(&root, path)?;
@@ -314,6 +297,7 @@ pub(crate) fn visual_origin(
     })
 }
 
+#[allow(dead_code)]
 pub(crate) fn visual_work_directory(
     workspace: &Workspace,
 ) -> Result<(String, PathBuf), Box<dyn Error>> {

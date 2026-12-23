@@ -1,18 +1,18 @@
 use super::{json_response, Backend, Body};
+use crate::local_cli::atomic_write_file;
 use crate::updates::{
-    classify_update, install_overlay_zip, read_active_manifest, read_bundled_metadata,
-    staging_dir, updates_root, InstalledOverlay, UpdateLevel, UpdateManifest, HOST_VERSION,
-    STATE_FILE,
+    classify_update, install_overlay_zip, read_active_manifest, read_bundled_commit, staging_dir,
+    updates_root, InstalledOverlay, UpdateLevel, UpdateManifest, HOST_VERSION, STATE_FILE,
 };
 use http_body_util::{BodyExt, Limited};
 use hyper::{body::Incoming, Method, Response, StatusCode};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const CONFIG_FILE: &str = "config.json";
 const DEFAULT_RELEASES_API: &str =
@@ -43,7 +43,10 @@ impl Default for UpdateConfig {
 }
 
 fn error(status: StatusCode, code: &str, message: &str) -> Response<Body> {
-    json_response(status, json!({ "error": { "code": code, "message": message } }))
+    json_response(
+        status,
+        json!({ "error": { "code": code, "message": message } }),
+    )
 }
 
 pub(super) enum Action {
@@ -73,8 +76,14 @@ pub(super) async fn handle(
             let result = tokio::task::spawn_blocking(move || build_status(&backend)).await;
             match result {
                 Ok(Ok(val)) => json_response(StatusCode::OK, val),
-                Ok(Err(msg)) => error(StatusCode::INTERNAL_SERVER_ERROR, "UPDATE_STATUS_FAILED", &msg),
-                Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "UPDATE_STATUS_FAILED", "读取更新状态失败"),
+                Ok(Err(msg)) => {
+                    error(StatusCode::INTERNAL_SERVER_ERROR, "UPDATE_STATUS_FAILED", &msg)
+                }
+                Err(_) => error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "UPDATE_STATUS_FAILED",
+                    "读取更新状态失败",
+                ),
             }
         }
         Action::SaveConfig => {
@@ -86,7 +95,11 @@ pub(super) async fn handle(
             match result {
                 Ok(Ok(val)) => json_response(StatusCode::OK, val),
                 Ok(Err(msg)) => error(StatusCode::BAD_REQUEST, "INVALID_UPDATE_CONFIG", &msg),
-                Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "UPDATE_CONFIG_FAILED", "保存更新配置失败"),
+                Err(_) => error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "UPDATE_CONFIG_FAILED",
+                    "保存更新配置失败",
+                ),
             }
         }
         Action::Check => {
@@ -94,11 +107,17 @@ pub(super) async fn handle(
                 Ok(v) => v,
                 Err(resp) => return resp,
             };
-            let result = tokio::task::spawn_blocking(move || check_for_updates(&backend, input.as_ref())).await;
+            let result =
+                tokio::task::spawn_blocking(move || check_for_updates(&backend, input.as_ref()))
+                    .await;
             match result {
                 Ok(Ok(val)) => json_response(StatusCode::OK, val),
                 Ok(Err((status, code, msg))) => error(status, code, &msg),
-                Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "UPDATE_CHECK_FAILED", "检查更新失败"),
+                Err(_) => error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "UPDATE_CHECK_FAILED",
+                    "检查更新失败",
+                ),
             }
         }
         Action::Pull => {
@@ -106,11 +125,17 @@ pub(super) async fn handle(
                 Ok(v) => v,
                 Err(resp) => return resp,
             };
-            let result = tokio::task::spawn_blocking(move || pull_overlay_update(&backend, input.as_ref())).await;
+            let result =
+                tokio::task::spawn_blocking(move || pull_overlay_update(&backend, input.as_ref()))
+                    .await;
             match result {
                 Ok(Ok(val)) => json_response(StatusCode::OK, val),
                 Ok(Err((status, code, msg))) => error(status, code, &msg),
-                Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "UPDATE_PULL_FAILED", "拉取更新失败"),
+                Err(_) => error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "UPDATE_PULL_FAILED",
+                    "拉取更新失败",
+                ),
             }
         }
     }
@@ -144,7 +169,7 @@ fn normalize_channel(raw: &str) -> Result<&'static str, String> {
     match raw.trim() {
         "release" => Ok("release"),
         "main" => Ok("main"),
-        _ => Err("更新通道只能选择稳定版（release）或测试版（main）".into()),
+        _ => Err("更新通道仅支持稳定版（release）或测试版（main）".into()),
     }
 }
 
@@ -160,23 +185,6 @@ fn read_config(app_data: &Path) -> UpdateConfig {
         .unwrap_or_default()
 }
 
-fn write_private_file(path: &Path, content: &[u8]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("无法创建更新目录：{e}"))?;
-    }
-    let tmp = path.with_extension("tmp");
-    {
-        let mut f = fs::File::create(&tmp).map_err(|e| format!("写入文件失败：{e}"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
-        }
-        f.write_all(content).map_err(|e| format!("写入文件内容失败：{e}"))?;
-    }
-    fs::rename(&tmp, path).map_err(|e| format!("保存文件失败：{e}"))
-}
-
 fn read_installed_state(app_data: &Path) -> Option<InstalledOverlay> {
     let bytes = fs::read(updates_root(app_data).join(STATE_FILE)).ok()?;
     serde_json::from_slice::<InstalledOverlay>(&bytes).ok()
@@ -186,17 +194,7 @@ fn blocking_tasks(backend: &Backend) -> Vec<String> {
     let mut tasks = Vec::new();
     if let Ok(guard) = backend.product_upload_targets.lock() {
         if !guard.is_empty() {
-            tasks.push(format!("商品/网盘上传任务（{} 项）", guard.len()));
-        }
-    }
-    if let Ok(guard) = backend.visual_pending.lock() {
-        if !guard.is_empty() {
-            tasks.push(format!("视觉生成任务（{} 项）", guard.len()));
-        }
-    }
-    if let Ok(guard) = backend.research_pending.lock() {
-        if guard.is_some() {
-            tasks.push("内容雷达采集任务".to_string());
+            tasks.push(format!("商品与网盘上传任务（{} 项）", guard.len()));
         }
     }
     tasks
@@ -204,9 +202,9 @@ fn blocking_tasks(backend: &Backend) -> Vec<String> {
 
 fn build_status(backend: &Backend) -> Result<Value, String> {
     let app_data = &backend.engine.app_data;
-    let resources = backend.engine.runtime.resources();
+    let resources = &backend.engine.resources_dir;
     let cfg = read_config(app_data);
-    let (bundled_commit, bundled_codex) = read_bundled_metadata(resources);
+    let bundled_commit = read_bundled_commit(resources);
     let active_manifest = read_active_manifest(app_data);
     let installed_state = read_installed_state(app_data);
     let pending_restart = backend
@@ -220,7 +218,6 @@ fn build_status(backend: &Backend) -> Result<Value, String> {
     Ok(json!({
         "hostVersion": HOST_VERSION,
         "bundledCommit": bundled_commit,
-        "bundledCodex": bundled_codex,
         "channel": cfg.channel,
         "activeOverlay": active_manifest.as_ref().map(|m| json!({
             "version": m.version,
@@ -241,7 +238,7 @@ fn save_config(backend: &Backend, input: &Value) -> Result<Value, String> {
         cfg.channel = normalize_channel(ch)?.to_string();
     }
     let bytes = serde_json::to_vec_pretty(&cfg).map_err(|e| format!("序列化更新配置失败：{e}"))?;
-    write_private_file(&config_path(app_data), &bytes)?;
+    atomic_write_file(&config_path(app_data), &bytes).map_err(|e| format!("保存更新配置失败：{e}"))?;
     build_status(backend)
 }
 
@@ -261,11 +258,130 @@ fn releases_api_base() -> String {
         .unwrap_or_else(|| DEFAULT_RELEASES_API.to_string())
 }
 
+const ALLOWED_UPDATE_HOSTS: &[&str] = &[
+    "api.github.com",
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "codeload.github.com",
+];
+
+fn custom_updates_api_host() -> Option<String> {
+    let raw = std::env::var("WORKBENCH_UPDATES_API_BASE").ok()?;
+    let parsed = url::Url::parse(raw.trim()).ok()?;
+    if parsed.scheme() != "https" || parsed.port_or_known_default() != Some(443) {
+        return None;
+    }
+    parsed.host_str().map(|h| h.to_ascii_lowercase())
+}
+
+fn validate_https_url(url: &str) -> Result<(), (StatusCode, &'static str, String)> {
+    let parsed = url::Url::parse(url).map_err(|_| {
+        (
+            StatusCode::BAD_REQUEST,
+            "INVALID_UPDATE_URL",
+            "远端更新地址格式无效".to_string(),
+        )
+    })?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port_or_known_default() != Some(443)
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "UNSAFE_UPDATE_URL",
+            "更新请求仅允许使用标准 HTTPS（443 端口）地址".to_string(),
+        ));
+    }
+    let Some(host) = parsed.host() else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "UNSAFE_UPDATE_URL",
+            "更新请求缺少合法主机名".to_string(),
+        ));
+    };
+    let host_str = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    let matches_custom = custom_updates_api_host().is_some_and(|allowed| allowed == host_str);
+    if !matches_custom {
+        match host {
+            url::Host::Ipv4(_) | url::Host::Ipv6(_) => {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "UNSAFE_UPDATE_HOST",
+                    "更新请求禁止访问裸 IP、私网或回环地址".to_string(),
+                ));
+            }
+            url::Host::Domain(_) => {
+                if !ALLOWED_UPDATE_HOSTS.iter().any(|allowed| *allowed == host_str) {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        "UNSAFE_UPDATE_HOST",
+                        "更新请求仅允许访问官方受信任更新域名".to_string(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 统一脱敏外部命令错误输出中的凭据（Bearer / sk- / Cookie / Authorization）与本机绝对路径（含用户名与中文段）。
+pub(crate) fn sanitize_error_output(raw: &str) -> String {
+    static PATTERNS: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
+    let patterns = PATTERNS.get_or_init(|| {
+        vec![
+            (
+                Regex::new(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{6,}").expect("valid regex"),
+                "Bearer [已脱敏]",
+            ),
+            (
+                Regex::new(r"\bsk-[A-Za-z0-9_-]{8,}").expect("valid regex"),
+                "[密钥已脱敏]",
+            ),
+            (
+                Regex::new(r"(?i)\b(?:Cookie|Set-Cookie|Authorization)\s*:\s*[^\r\n]+")
+                    .expect("valid regex"),
+                "[请求头凭据已脱敏]",
+            ),
+            (
+                Regex::new(r"(?i)\b(?:access_token|token|secret)=[^&\s]+").expect("valid regex"),
+                "[令牌参数已脱敏]",
+            ),
+            (
+                Regex::new(r"(?:/Users/|/home/)[^\s:;,()\[\]]+").expect("valid regex"),
+                "[本机路径已脱敏]",
+            ),
+            (
+                Regex::new(r"(?i)[A-Z]:\\Users\\[^\s:;,()\[\]]+").expect("valid regex"),
+                "[本机路径已脱敏]",
+            ),
+        ]
+    });
+    let mut cleaned = raw.trim().to_owned();
+    for (re, replacement) in patterns {
+        cleaned = re.replace_all(&cleaned, *replacement).into_owned();
+    }
+    let truncated: String = cleaned.chars().take(240).collect();
+    if truncated.is_empty() {
+        "网络请求失败".to_owned()
+    } else {
+        truncated
+    }
+}
+
 fn curl_fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>, (StatusCode, &'static str, String)> {
+    validate_https_url(url)?;
     let mut cmd = Command::new(curl_bin());
     cmd.args([
         "-sS",
         "-L",
+        "--max-redirs",
+        "5",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
         "--fail-with-body",
         "--max-time",
         "45",
@@ -283,11 +399,11 @@ fn curl_fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>, (StatusCode, &'s
         (
             StatusCode::BAD_GATEWAY,
             "CURL_SPAWN_FAILED",
-            format!("无法调用网络客户端：{e}"),
+            format!("无法调用网络客户端：{}", sanitize_error_output(&e.to_string())),
         )
     })?;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stderr = sanitize_error_output(&String::from_utf8_lossy(&output.stderr));
         return Err((
             StatusCode::BAD_GATEWAY,
             "REMOTE_FETCH_FAILED",
@@ -298,12 +414,13 @@ fn curl_fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>, (StatusCode, &'s
 }
 
 fn curl_download_file(url: &str, dest: &Path) -> Result<(), (StatusCode, &'static str, String)> {
+    validate_https_url(url)?;
     if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|e| {
+        fs::create_dir_all(parent).map_err(|_| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "STAGING_DIR_FAILED",
-                format!("无法创建下载暂存目录：{e}"),
+                "无法创建下载暂存目录".to_string(),
             )
         })?;
     }
@@ -311,6 +428,12 @@ fn curl_download_file(url: &str, dest: &Path) -> Result<(), (StatusCode, &'stati
     cmd.args([
         "-sS",
         "-L",
+        "--max-redirs",
+        "5",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
         "--fail",
         "--max-time",
         "180",
@@ -319,7 +442,9 @@ fn curl_download_file(url: &str, dest: &Path) -> Result<(), (StatusCode, &'stati
         "-H",
         "Accept: application/octet-stream",
     ]);
-    cmd.arg("-o").arg(dest).arg(url)
+    cmd.arg("-o")
+        .arg(dest)
+        .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -328,11 +453,11 @@ fn curl_download_file(url: &str, dest: &Path) -> Result<(), (StatusCode, &'stati
         (
             StatusCode::BAD_GATEWAY,
             "CURL_SPAWN_FAILED",
-            format!("无法启动下载任务：{e}"),
+            format!("无法启动下载任务：{}", sanitize_error_output(&e.to_string())),
         )
     })?;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stderr = sanitize_error_output(&String::from_utf8_lossy(&output.stderr));
         return Err((
             StatusCode::BAD_GATEWAY,
             "DOWNLOAD_FAILED",
@@ -349,7 +474,9 @@ struct RemoteRelease {
     assets: Vec<(String, String)>,
 }
 
-fn fetch_channel_release(channel: &str) -> Result<RemoteRelease, (StatusCode, &'static str, String)> {
+fn fetch_channel_release(
+    channel: &str,
+) -> Result<RemoteRelease, (StatusCode, &'static str, String)> {
     let base = releases_api_base();
     let list_url = format!("{base}?per_page=30");
     let raw = curl_fetch_bytes(&list_url, "application/vnd.github+json")?;
@@ -361,7 +488,6 @@ fn fetch_channel_release(channel: &str) -> Result<RemoteRelease, (StatusCode, &'
         )
     })?;
 
-    // 仅匹配工作台专属 Tag（workbench-v* / workbench-beta-latest），不误读 Echo 或旧组件 Release
     let target = releases.into_iter().find(|item| {
         if item["draft"].as_bool() == Some(true) {
             return false;
@@ -437,7 +563,7 @@ fn resolve_current_commit(app_data: &Path, resources: &Path) -> Option<String> {
             return Some(active.commit);
         }
     }
-    read_bundled_metadata(resources).0
+    read_bundled_commit(resources)
 }
 
 fn check_for_updates(
@@ -445,21 +571,17 @@ fn check_for_updates(
     input: Option<&Value>,
 ) -> Result<Value, (StatusCode, &'static str, String)> {
     let app_data = &backend.engine.app_data;
-    let resources = backend.engine.runtime.resources();
+    let resources = &backend.engine.resources_dir;
     let cfg = read_config(app_data);
     let channel = match input.and_then(|v| v.get("channel")).and_then(Value::as_str) {
-        Some(raw) => normalize_channel(raw).map_err(|m| (StatusCode::BAD_REQUEST, "INVALID_CHANNEL", m))?,
+        Some(raw) => {
+            normalize_channel(raw).map_err(|m| (StatusCode::BAD_REQUEST, "INVALID_CHANNEL", m))?
+        }
         None => cfg.channel.as_str(),
     };
     let remote = fetch_channel_release(channel)?;
-    let (_, bundled_codex) = read_bundled_metadata(resources);
     let current_commit = resolve_current_commit(app_data, resources);
-    let level = classify_update(
-        &remote.manifest,
-        HOST_VERSION,
-        bundled_codex.as_deref(),
-        current_commit.as_deref(),
-    );
+    let level = classify_update(&remote.manifest, HOST_VERSION, current_commit.as_deref());
 
     Ok(json!({
         "channel": channel,
@@ -485,21 +607,17 @@ fn pull_overlay_update(
         )
     })?;
     let app_data = &backend.engine.app_data;
-    let resources = backend.engine.runtime.resources();
+    let resources = &backend.engine.resources_dir;
     let cfg = read_config(app_data);
     let channel = match input.and_then(|v| v.get("channel")).and_then(Value::as_str) {
-        Some(raw) => normalize_channel(raw).map_err(|m| (StatusCode::BAD_REQUEST, "INVALID_CHANNEL", m))?,
+        Some(raw) => {
+            normalize_channel(raw).map_err(|m| (StatusCode::BAD_REQUEST, "INVALID_CHANNEL", m))?
+        }
         None => cfg.channel.as_str(),
     };
     let remote = fetch_channel_release(channel)?;
-    let (_, bundled_codex) = read_bundled_metadata(resources);
     let current_commit = resolve_current_commit(app_data, resources);
-    let level = classify_update(
-        &remote.manifest,
-        HOST_VERSION,
-        bundled_codex.as_deref(),
-        current_commit.as_deref(),
-    );
+    let level = classify_update(&remote.manifest, HOST_VERSION, current_commit.as_deref());
 
     if level == UpdateLevel::UpToDate {
         return Err((
@@ -514,7 +632,11 @@ fn pull_overlay_update(
         } else {
             "该版本包含底层运行环境升级，请下载完整安装包覆盖安装"
         };
-        return Err((StatusCode::CONFLICT, "REQUIRES_PACKAGE_UPDATE", reason.to_string()));
+        return Err((
+            StatusCode::CONFLICT,
+            "REQUIRES_PACKAGE_UPDATE",
+            reason.to_string(),
+        ));
     }
 
     let overlay = remote.manifest.overlay.as_ref().ok_or_else(|| {
@@ -539,14 +661,8 @@ fn pull_overlay_update(
     let zip_dest = staging_dir(app_data).join(&overlay.file_name);
     curl_download_file(asset_url, &zip_dest)?;
 
-    let installed = install_overlay_zip(
-        app_data,
-        resources,
-        &remote.manifest,
-        &zip_dest,
-        HOST_VERSION,
-    )
-    .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, "OVERLAY_INSTALL_FAILED", e))?;
+    let installed = install_overlay_zip(app_data, &remote.manifest, &zip_dest, HOST_VERSION)
+        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, "OVERLAY_INSTALL_FAILED", e))?;
     let _ = fs::remove_file(&zip_dest);
 
     if let Ok(mut pending) = backend.updates.pending_restart.lock() {
@@ -560,4 +676,39 @@ fn pull_overlay_update(
         "canRestartNow": blockers.is_empty(),
         "blockingTasks": blockers,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_error_output_strips_credentials_and_local_paths() {
+        let fake_key = format!("{}-{}", "sk", "test9876543210abcdef");
+        let fake_auth = format!("{} {}", "Bearer", "tok_sample_12345");
+        let fake_user = "/Users/demo_user";
+        let dirty = format!(
+            "curl: failed with {fake_auth} and {fake_key} at {fake_user}/文档/archive.zip\nCookie: sid=12345"
+        );
+        let clean = sanitize_error_output(&dirty);
+        assert!(!clean.contains("tok_sample_12345"));
+        assert!(!clean.contains(&fake_key));
+        assert!(!clean.contains("sid=12345"));
+        assert!(!clean.contains(fake_user));
+        assert!(clean.contains("[已脱敏]"));
+        assert!(clean.contains("[本机路径已脱敏]"));
+    }
+
+    #[test]
+    fn validate_https_url_blocks_http_and_non_standard_ports() {
+        assert!(validate_https_url("https://api.github.com/repos/a/b/releases").is_ok());
+        assert!(validate_https_url("https://objects.githubusercontent.com/pkg.zip").is_ok());
+        assert!(validate_https_url("https://release-assets.githubusercontent.com/pkg.zip").is_ok());
+        assert!(validate_https_url("http://api.github.com/repos/a/b/releases").is_err());
+        assert!(validate_https_url("https://api.github.com:8443/releases").is_err());
+        assert!(validate_https_url("https://user:pass@api.github.com/releases").is_err());
+        assert!(validate_https_url("https://evil.example.com/pkg.zip").is_err());
+        assert!(validate_https_url("https://127.0.0.1/pkg.zip").is_err());
+        assert!(validate_https_url("https://169.254.169.254/latest").is_err());
+    }
 }

@@ -1,6 +1,6 @@
 use crate::backend::{Engine, Server};
 use crate::native_commands::TrustedOrigin;
-use crate::{codex, profile};
+use crate::profile;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs::File;
@@ -19,10 +19,14 @@ enum WindowMode {
     Verify { attachment: bool },
 }
 
-pub fn run(mut args: impl Iterator<Item = OsString>, check: bool, cli_channel: Option<&'static str>) -> Result<(), Box<dyn Error>> {
+pub fn run(
+    mut args: impl Iterator<Item = OsString>,
+    check: bool,
+    cli_channel: Option<&'static str>,
+) -> Result<(), Box<dyn Error>> {
     let (Some(resources), Some(renderer), Some(profile)) = (args.next(), args.next(), args.next())
     else {
-        return Err("用法：--native <资源目录> <Rust 界面目录> <独立试验配置目录>".into());
+        return Err("用法：--native <资源目录> <界面构建目录> <独立试验配置目录>".into());
     };
     let with_attachment = match (check, args.next()) {
         (_, None) => false,
@@ -34,38 +38,54 @@ pub fn run(mut args: impl Iterator<Item = OsString>, check: bool, cli_channel: O
     }
     let (profile, profile_lock) = profile::isolated_profile(PathBuf::from(profile))?;
     let data = profile::safe_subdir(&profile, "appData")?;
-    let engine = Engine {
-        runtime: codex::Runtime::load(&PathBuf::from(resources))?,
-        codex_home: profile::safe_subdir(&data, "codex")?,
-        app_data: data,
-        home: profile::safe_subdir(&profile, "home")?,
-        connection: Mutex::new(None),
-    };
-    let server = Server::start_with_cli(PathBuf::from(renderer).canonicalize()?, engine, cli_channel)?;
+    let resources_dir = PathBuf::from(resources);
+    let engine = Engine::new(
+        resources_dir,
+        data.clone(),
+        profile::safe_subdir(&data, "codex")?,
+        profile::safe_subdir(&profile, "home")?,
+    );
+    let server =
+        Server::start_with_cli(PathBuf::from(renderer).canonicalize()?, engine, cli_channel)?;
     let mode = if check {
-        WindowMode::Verify { attachment: with_attachment }
+        WindowMode::Verify {
+            attachment: with_attachment,
+        }
     } else {
         WindowMode::Interactive
     };
     run_window(server, profile.join("webview"), profile_lock, mode)
 }
 
-pub(crate) fn run_production(resources: PathBuf, renderer: PathBuf, share_background: bool) -> Result<(), Box<dyn Error>> {
+pub(crate) fn run_production(
+    resources: PathBuf,
+    renderer: PathBuf,
+    share_background: bool,
+) -> Result<(), Box<dyn Error>> {
     let profile = profile::production_profile()?;
-    let active_renderer = crate::updates::resolve_renderer_dir(&profile.app_data, &renderer, &resources);
-    let engine = Engine {
-        runtime: codex::Runtime::load(&resources)?,
-        codex_home: profile.codex_home,
-        app_data: profile.app_data,
-        home: profile.home,
-        connection: Mutex::new(None),
-    };
+    let active_renderer =
+        crate::updates::resolve_renderer_dir(&profile.app_data, &renderer, &resources);
+    let engine = Engine::new(
+        resources,
+        profile.app_data,
+        profile.codex_home,
+        profile.home,
+    );
     let server = Server::start_production(active_renderer.canonicalize()?, engine, profile.projects)?;
-    let mode = if share_background { WindowMode::ShareBackground } else { WindowMode::Interactive };
+    let mode = if share_background {
+        WindowMode::ShareBackground
+    } else {
+        WindowMode::Interactive
+    };
     run_window(server, profile.webview, profile.lock, mode)
 }
 
-fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: WindowMode) -> Result<(), Box<dyn Error>> {
+fn run_window(
+    server: Server,
+    webview: PathBuf,
+    profile_lock: File,
+    mode: WindowMode,
+) -> Result<(), Box<dyn Error>> {
     let check = matches!(mode, WindowMode::Verify { .. });
     let with_attachment = matches!(mode, WindowMode::Verify { attachment: true });
     let share_background = matches!(mode, WindowMode::ShareBackground);
@@ -103,28 +123,16 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
             crate::native_commands::workbench_export_rongjing,
             crate::native_commands::workbench_export_document_pages,
             crate::native_commands::workbench_stop_document_run,
-            crate::native_commands::workbench_confirm_github_backup,
             crate::native_commands::workbench_workspace_git_action,
             crate::native_commands::workbench_open_workspace_directory,
-            crate::native_commands::workbench_reveal_history_file,
-            crate::native_commands::workbench_open_mcp_verification,
             crate::native_commands::workbench_open_external_link,
             crate::native_commands::workbench_open_conversation_link,
             crate::native_commands::workbench_select_conversation,
             crate::native_commands::workbench_copy_reply,
-            crate::native_commands::workbench_copy_research_text,
-            crate::native_commands::workbench_open_research_source,
-            crate::native_commands::workbench_restore_github_backup,
             crate::native_commands::workbench_import_rongjing_presentation,
-            crate::native_commands::workbench_codex_login,
             crate::native_commands::workbench_feishu_settings,
             crate::native_commands::workbench_yixiaoer_settings,
-            crate::native_commands::workbench_bitbrowser_settings,
             crate::native_commands::workbench_product_settings,
-            crate::native_commands::workbench_pick_knowledge_initialization_parent,
-            crate::native_commands::workbench_pick_knowledge_sync_source,
-            crate::native_commands::workbench_confirm_collaboration,
-            crate::native_commands::workbench_register_knowledge,
             crate::native_commands::workbench_path_exists,
             crate::native_commands::workbench_select_input
         ])
@@ -181,7 +189,7 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
                             println!("TUYAN_NATIVE_ATTACHMENT_VERIFIED");
                         }
                     } else {
-                        eprintln!("WebView 未回读工作区及 Codex 状态");
+                        eprintln!("WebView 未回读工作区及本机 CLI 状态");
                     }
                     handle.exit(if confirmed { 0 } else { 1 });
                 });
@@ -189,23 +197,24 @@ fn run_window(server: Server, webview: PathBuf, profile_lock: File, mode: Window
             Ok(())
         })
         .build(crate::app_context())?;
-    let exit_code = app.run_return(move |handle, event| {
-        match event {
-            RunEvent::Exit => {
-                if let Ok(mut guard) = handle.state::<Mutex<Option<Server>>>().lock() {
-                    guard.take();
-                }
+    let exit_code = app.run_return(move |handle, event| match event {
+        RunEvent::Exit => {
+            if let Ok(mut guard) = handle.state::<Mutex<Option<Server>>>().lock() {
+                guard.take();
             }
-            #[cfg(target_os = "macos")]
-            RunEvent::Reopen { has_visible_windows:false, .. } if share_background => {
-                if let Some(window) = handle.get_webview_window("workbench") {
-                    if window.show().and_then(|_| window.set_focus()).is_err() {
-                        eprintln!("工作台窗口暂不可打开");
-                    }
-                }
-            }
-            _ => (),
         }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } if share_background => {
+            if let Some(window) = handle.get_webview_window("workbench") {
+                if window.show().and_then(|_| window.set_focus()).is_err() {
+                    eprintln!("工作台窗口暂不可打开");
+                }
+            }
+        }
+        _ => (),
     });
     if exit_code == 0 {
         Ok(())

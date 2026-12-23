@@ -319,8 +319,8 @@ test('读取已保存知发草稿只填入表单，封面前置，不自动上�
   try {
     await act(async () => root.render(<PublishingWorkspacePanel projectId="p1" onOpenSettings={() => {}} />));
     await act(async () => button('AI安排').click());
-    await act(async () => button('读取已保存知发草稿').click());
-    await act(async () => (document.querySelector('[aria-label="已保存知发草稿"]') as HTMLButtonElement).click());
+    await act(async () => button('读取已保存发布草稿').click());
+    await act(async () => (document.querySelector('[aria-label="已保存发布草稿"]') as HTMLButtonElement).click());
     await act(async () => (document.querySelector('[data-value="d1"]') as HTMLButtonElement).click());
     assert.match(document.querySelector('form')!.textContent!, /草稿正文/);
     const paths = [...document.querySelectorAll('textarea')].map(item => item.value);

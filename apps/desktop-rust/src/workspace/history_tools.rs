@@ -10,6 +10,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[allow(dead_code)]
 pub(crate) struct Target {
     project: String,
     path: PathBuf,
@@ -17,6 +18,7 @@ pub(crate) struct Target {
     identity: Identity,
 }
 
+#[allow(dead_code)]
 impl Target {
     pub(crate) fn open(workspace: &Workspace, project: &str) -> Result<Self, Box<dyn Error>> {
         let (_, path, root) = ingest::project_directory(workspace, project)?;
@@ -97,6 +99,7 @@ pub(crate) fn write_scoped_new(
     .map(|_| ())
 }
 
+#[allow(dead_code)]
 pub(crate) fn write_scoped_private(
     destination: &Dir,
     path: &Path,

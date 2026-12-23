@@ -862,6 +862,7 @@ fn system_curl() -> Result<PathBuf, String> {
     Ok(PathBuf::from("/usr/bin/curl"))
 }
 
+#[allow(dead_code)]
 pub(in crate::backend) fn verify_system_curl() -> Result<PathBuf, String> {
     let path = system_curl()?;
     let meta = std::fs::metadata(&path)

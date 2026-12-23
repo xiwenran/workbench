@@ -5,7 +5,6 @@ import { parseHTML } from "linkedom";
 import { ConversationModule } from "./ConversationModule.js";
 import { conversationApi } from "../../lib/conversation-api.js";
 import { codexAccountApi } from "../../lib/codex-account-api.js";
-import { aiProviderApi } from "../../lib/ai-provider-client.js";
 import type { BootstrapState } from "../../shared/contracts.js";
 
 test("输入区粘贴图片与文件先成为可移除草稿，发送时才交给会话", async (context) => {
@@ -32,23 +31,21 @@ test("输入区粘贴图片与文件先成为可移除草稿，发送时才交�
   } });
   context.mock.method(codexAccountApi, "subscribe", () => () => {});
   context.mock.method(codexAccountApi, "status", async () => ({ state: "ready", engine: { available: true }, models: [], rateLimits: [] }) as any);
-  context.mock.method(aiProviderApi, "status", async () => ({ defaultProvider: "openai", providers: [] }) as any);
-  context.mock.method(aiProviderApi, "subscribe", () => () => {});
   context.mock.method(conversationApi, "preferences", async () => ({ pinnedThreads: [], collapsedCwds: [] }));
-  context.mock.method(conversationApi, "skills", async (cwd) => ({ cwd, skills: [], errors: [] }));
+  context.mock.method(conversationApi, "skills", async (cwd: string) => ({ cwd, skills: [], errors: [] }));
   context.mock.method(conversationApi, "list", async () => ({ threads: [], nextCursor: null }));
   context.mock.method(conversationApi, "clientState", async () => ({}));
   context.mock.method(conversationApi, "saveClientState", async () => ({}));
   context.mock.method(conversationApi, "events", () => () => {});
   context.mock.method(conversationApi, "start", async () => ({ thread: { id: "pasted-thread", cwd: "/work" } }));
-  context.mock.method(conversationApi, "send", async (_id, input) => {
+  context.mock.method(conversationApi, "send", async (_id: string, input: unknown) => {
     sent = input;
     if (!rejectFirstSend) return new Promise((_resolve, reject) => { rejectFirstSend = reject; });
     return { turnId: "pasted-turn" };
   });
   const { createRoot } = await import("react-dom/client"), host = window.document.getElementById("root")!, root = createRoot(host);
   try {
-    await act(async () => root.render(<ConversationModule bootstrap={{ settings: { projectRoot: "/work" }, projects: [] } as BootstrapState} selectedProjectId="" />));
+    await act(async () => root.render(<ConversationModule bootstrap={{ settings: { projectRoot: "/work" }, projects: [] } as unknown as BootstrapState} selectedProjectId="" />));
     const textarea = host.querySelector("textarea")!;
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="文件和图片"]')!.click());
     assert.match(host.textContent!, /最多可附加 16 个文件/);
@@ -76,7 +73,7 @@ test("输入区粘贴图片与文件先成为可移除草稿，发送时才交�
     assert.doesNotMatch(host.querySelector(".conversation__skill-chips")!.textContent!, /资料.pdf/);
     assert.equal(sent, undefined, "粘贴本身不得调用模型");
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.click());
-    assert.deepEqual((sent as { attachments: unknown }).attachments, [{ path: "/app/clipboard/截图.png", name: "截图.png", type: "localImage" }]);
+    assert.deepEqual((sent as unknown as { attachments: unknown }).attachments, [{ path: "/app/clipboard/截图.png", name: "截图.png", type: "localImage" }]);
     assert.equal(host.querySelector('[aria-label="移除附件截图.png"]'), null);
     assert.ok(host.querySelector('[aria-label="预览图片 截图.png"]'), "发送中在消息里显示附件");
     assert.equal(host.querySelector(".conversation__process-title")?.textContent, "发送中");

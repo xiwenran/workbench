@@ -51,26 +51,9 @@ function createBootstrap(): BootstrapState {
       }
     ],
     groups: [],
-    screenshotBase: "/tmp/screenshots",
     tasks: [],
     extensions: [],
-    vendoredSkills: {
-      baoyuImageGen: {
-        available: true,
-        kind: "cli",
-        entryPath: "",
-        isStub: false,
-        layout: { scripts: true, prompts: true, references: true }
-      },
-      baoyuImagine: {
-        available: true,
-        kind: "cli",
-        entryPath: "",
-        isStub: false,
-        layout: { scripts: true, prompts: true, references: true }
-      }
-    }
-  };
+  } as unknown as BootstrapState;
 }
 
 function setupDom() {
@@ -91,7 +74,7 @@ function setupDom() {
     ? window.getComputedStyle.bind(window)
     : (() => ({}) as CSSStyleDeclaration);
   globalThis.React = React;
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
     cb(0);
     return 0;
@@ -121,7 +104,7 @@ async function render(ui: React.ReactNode) {
 }
 
 function click(element: Element, window: Window) {
-  const event = new window.Event("click", { bubbles: true });
+  const event = new globalThis.Event("click", { bubbles: true });
   element.dispatchEvent(event);
 }
 
@@ -134,11 +117,9 @@ test("明确准备请求在首次挂载及软件准备值未变时都进入软�
   function Harness() {
     const [request, setRequest] = useState("first");
     return <><button onClick={() => setRequest((value) => `${value}-next`)}>查看准备</button><SettingsModule preparationRequest={request} bootstrap={bootstrap} selectedProjectId="p1" newProjectName=""
-      onRefreshAccount={async () => undefined} onSelectProject={noop} onNewProjectNameChange={noop} onCreateProject={noop} onRemoveProject={noop} onDeleteProject={noop} onManageProject={noop}
-      workspaceDirectories={[]} onAddWorkspaceDirectory={noop} onRemoveWorkspaceDirectory={noop} settingsDraft={bootstrap.settings} activeSection="workspace" selectedImageProvider={null}
-      settingsTestPrompt="" settingsTestImagePath="" onSectionChange={noop} onSettingsChange={noop} onPickProjectDirectory={async () => undefined} onApplyProviderPreset={noop} onApplyImageProviderPreset={noop}
-      onProviderChange={noop} onImageProviderChange={noop} onAddProvider={noop} onAddImageProvider={noop} onRemoveProvider={noop} onRemoveImageProvider={noop} onSaveSettings={noop}
-      onSettingsTestPromptChange={noop} onGenerateSettingsTestImage={noop} onOpenImageSettings={noop} onOpenLlmSettings={noop} /></>;
+      onSelectProject={noop} onNewProjectNameChange={noop} onCreateProject={noop} onRemoveProject={noop} onDeleteProject={noop} onManageProject={noop}
+      workspaceDirectories={[]} onAddWorkspaceDirectory={noop} onRemoveWorkspaceDirectory={noop} settingsDraft={bootstrap.settings}
+      onSettingsChange={noop} onPickProjectDirectory={async () => undefined} onSaveSettings={noop} /></>;
   }
   const view = await render(<Harness />);
   try {
@@ -160,21 +141,17 @@ test("设置项目管理把每个文件夹列为一个项目，移出外部目�
   const removed: string[] = [];
   const selected: string[] = [];
   const noop = () => undefined;
-  const view = await render(<SettingsModule bootstrap={bootstrap} selectedProjectId="p1" selectedCwd="/tmp/仅有会话" newProjectName=""
-    onRefreshAccount={async () => undefined} onSelectProject={noop} onNewProjectNameChange={noop}
+  const view = await render(<SettingsModule initialSection="project" bootstrap={bootstrap} selectedProjectId="p1" selectedCwd="/tmp/仅有会话" newProjectName=""
+    onSelectProject={noop} onNewProjectNameChange={noop}
     onCreateProject={noop} onRemoveProject={noop} onDeleteProject={noop} onManageProject={noop}
     workspaceDirectories={[{ cwd: "/tmp/工程", name: "工程", status: "missing", error: "文件夹已不存在" }]}
     onAddWorkspaceDirectory={() => { additions += 1; }} onRemoveWorkspaceDirectory={(cwd) => removed.push(cwd)}
     onSelectWorkspaceDirectory={(cwd) => selected.push(cwd)}
-    settingsDraft={bootstrap.settings} activeSection="workspace" selectedImageProvider={null}
-    settingsTestPrompt="" settingsTestImagePath="" onSectionChange={noop} onSettingsChange={noop}
-    onPickProjectDirectory={async () => undefined} onApplyProviderPreset={noop} onApplyImageProviderPreset={noop}
-    onProviderChange={noop} onImageProviderChange={noop} onAddProvider={noop} onAddImageProvider={noop}
-    onRemoveProvider={noop} onRemoveImageProvider={noop} onSaveSettings={noop} onSettingsTestPromptChange={noop}
-    onGenerateSettingsTestImage={noop} onOpenImageSettings={noop} onOpenLlmSettings={noop} />);
+    settingsDraft={bootstrap.settings} onSettingsChange={noop}
+    onPickProjectDirectory={async () => undefined} onSaveSettings={noop} />);
   try {
-    assert.doesNotMatch(view.host.querySelector(".studio-settings-nav")?.textContent ?? "", /任务规则/);
-    assert.match(view.host.querySelector(".studio-settings-nav")?.textContent ?? "", /知识库/);
+    assert.doesNotMatch(view.host.querySelector(".studio-settings-nav")?.textContent ?? "", /任务规则|知识库/);
+    assert.match(view.host.querySelector(".studio-settings-nav")?.textContent ?? "", /AI 引擎/);
     assert.ok(view.host.querySelector('[aria-label="删除项目一"]'));
     const registry = view.host.querySelector('.project-selector--flat')!;
     assert.equal(registry.querySelectorAll('.project-selector__list').length, 1);
@@ -377,7 +354,8 @@ test("ProjectSelector 平铺模式将缺失项目灰显并只提供移出列表"
   const missingItem = Array.from(view.host.querySelectorAll(".project-selector__item")).find((item) =>
     item.textContent?.includes("项目二")
   );
-  assert.ok(missingItem?.classList.contains("is-missing"));
+  assert.ok(missingItem);
+  assert.ok(missingItem.classList.contains("is-missing"));
   assert.match(missingItem.textContent ?? "", /文件夹已不存在，可移出列表/);
   assert.equal(missingItem.querySelector('[aria-label="删除项目二"]'), null);
 

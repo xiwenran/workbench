@@ -15,9 +15,6 @@ pub fn request_items(input: &[Value]) -> Result<Vec<Value>, String> {
             if attachment["type"] == "skill" {
                 return super::skills::skill_item(attachment);
             }
-            if attachment["type"] == "knowledgeReference" {
-                return crate::workspace::knowledge::reference_item(attachment);
-            }
             if attachment["type"] == "projectReference" {
                 return crate::workspace::history::project_reference::item(attachment);
             }

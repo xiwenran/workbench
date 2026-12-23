@@ -1,6 +1,5 @@
 import type { ProjectContentItem } from "@core/project-content-store.js";
 import type { CodexThread, ConversationTurnInput } from "@core/conversation-types.js";
-import { getCatalog } from "@core/skill-catalog-registry.js";
 import { isTauriRuntime } from "./tauri-bridge.js";
 
 export type { ProjectContentItem } from "@core/project-content-store.js";
@@ -69,15 +68,7 @@ export const projectContentApi = {
   },
   async continueEditing(item: OwnedProjectContent, requestId: string): Promise<OpenedHistoryDraft> {
     const { projectId, id } = item;
-    if (!id.startsWith("visual:")) return request("POST", "/api/history/continue", { projectId, id, requestId });
-    const query = new URLSearchParams({ projectId, id });
-    const previous = await request<{ settings?: object | null }>("GET", `/api/visual/history?${query}`);
-    const catalog = getCatalog(item.tool);
-    const aspectRatio = catalog?.aspectRatios.find(ratio => ratio.default)?.value ?? catalog?.aspectRatios[0]?.value;
-    if (!previous.settings && !aspectRatio) throw new Error("原成品的创作类型暂不可用。");
-    const settings = previous.settings ?? { skillName: item.tool, dimensions: {}, aspectRatio, sourceMode: "paste",
-      sourceText: "", extraRequirements: "" };
-    return request("POST", "/api/visual/start", { requestId, settings, origin: { projectId, id } });
+    return request("POST", "/api/history/continue", { projectId, id, requestId });
   },
   async list(projectId: string): Promise<ProjectContentItem[]> {
     if (isTauriRuntime()) {

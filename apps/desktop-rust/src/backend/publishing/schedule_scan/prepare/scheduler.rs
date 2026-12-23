@@ -570,6 +570,7 @@ fn verify_discovery_slot(
     }
 }
 
+#[allow(dead_code)]
 pub(in crate::backend::publishing) fn conversation_enqueue(
     backend: &Backend,
     approved: Submit,

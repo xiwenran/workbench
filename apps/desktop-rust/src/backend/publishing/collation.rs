@@ -99,6 +99,7 @@ mod platform {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub(super) use platform::Collator;
 
 #[allow(dead_code)]

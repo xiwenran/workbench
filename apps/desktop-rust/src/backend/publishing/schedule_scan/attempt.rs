@@ -107,6 +107,7 @@ pub(super) struct BrowserOrigin {
 }
 
 impl BrowserOrigin {
+    #[allow(dead_code)]
     pub(super) fn for_binding(preparation: &str, binding: &Value) -> Result<Self, String> {
         Ok(Self {
             preparation_id: preparation.into(),

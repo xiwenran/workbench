@@ -63,14 +63,14 @@ test("Tauri 发布开关、驻留页刷新、空时段与过期表单走同一�
 
   try {
     await open("publish");
-    assert.equal(button("启动").disabled, false);
+    assert.equal(button("开启发布").disabled, false);
     assert.equal(button("立即补发").disabled, true);
-    await click("启动");
+    await click("开启发布");
     assert.match(document.querySelector('[role="dialog"]')!.textContent!, /已审批且到期的小红书、抖音任务/);
     assert.equal(mutations.length, 0);
     await click("启动服务");
     assert.deepEqual(mutations[0], { projectId: project, platforms: ["xiaohongshu", "douyin"], expectedRevision: "0" });
-    assert.equal(button("停止").disabled, false);
+    assert.equal(button("暂停发布").disabled, false);
 
     await open("settings");
     await click("定时任务");
@@ -87,18 +87,18 @@ test("Tauri 发布开关、驻留页刷新、空时段与过期表单走同一�
     await click("停止服务");
     assert.deepEqual(mutations[2], { type: "setPublishingHost", enabled: false, expectedRevision: "2" });
     await open("publish");
-    assert.equal(button("启动").disabled, false);
-    assert.equal(button("停止").disabled, true);
+    assert.equal(button("开启发布").disabled, false);
+    assert.equal(button("暂停发布").disabled, true);
 
-    await click("启动"); await click("启动服务");
+    await click("开启发布"); await click("启动服务");
     stopFailed = true;
-    await click("停止"); await click("停止服务");
+    await click("暂停发布"); await click("停止服务");
     assert.match(document.body.textContent!, /停止结果待核对/);
-    assert.doesNotMatch(document.querySelector(".zf-toolbar-status")!.textContent!, /已停止/);
-    assert.equal(button("启动").disabled, true);
+    assert.doesNotMatch(document.querySelector(".zf-toolbar-status")!.textContent!, /已暂停/);
+    assert.equal(button("开启发布").disabled, true);
 
     stopFailed = false;
-    await click("刷新"); await click("停止"); await click("停止服务");
+    await click("刷新"); await click("暂停发布"); await click("停止服务");
     await open("settings"); await click("定时任务");
     assert.equal(hostSwitch()?.checked, false);
     schedule.isMasterPublisher = true;
@@ -113,7 +113,7 @@ test("Tauri 发布开关、驻留页刷新、空时段与过期表单走同一�
     readFailed = true;
     await open("publish");
     assert.match(document.body.textContent!, /定时服务状态不可读/);
-    assert.doesNotMatch(document.querySelector(".zf-toolbar-status")!.textContent!, /已停止/);
+    assert.doesNotMatch(document.querySelector(".zf-toolbar-status")!.textContent!, /已暂停/);
     await open("settings");
     await click("定时任务");
     assert.match(document.body.textContent!, /发布主机配置不可读/);

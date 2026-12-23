@@ -11,12 +11,12 @@ async function sha256File(filePath) {
   return hash.digest('hex');
 }
 
-const DEFAULT_EXCLUDED_STATIC_DIRS = new Set(['workflow-previews', 'visual-ui']);
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const DEFAULT_EXCLUDED_STATIC_DIRS = new Set(['workflow-previews', 'visual-ui', 'animation-effects']);
 const BUNDLED_PRODUCT_SKILLS = ['xiaohongshu-product-upload', 'xiaohongshu-shop-ops', 'baidu-netdisk'];
-const DEFAULT_PRODUCT_SKILLS_DIR = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../../resources/product-workspace/skills',
-);
+const BUNDLED_AGENT_SKILLS = ['workbench-notes', 'workbench-publish', 'topic-radar'];
+const DEFAULT_PRODUCT_SKILLS_DIR = path.join(REPO_ROOT, 'resources/product-workspace/skills');
+const DEFAULT_AGENT_SKILLS_DIR = path.join(REPO_ROOT, 'resources/agent-skills');
 
 async function copySkillTree(fromDir, toDir) {
   await mkdir(toDir, { recursive: true });
@@ -27,7 +27,7 @@ async function copySkillTree(fromDir, toDir) {
     const info = await lstat(src);
     if (info.isSymbolicLink()) throw new Error(`增量技能目录不能包含符号链接：${entry.name}`);
     if (info.isDirectory()) {
-      // 静态商品参考图已在安装包 product-templates 内，增量包只同步脚本与说明以保持轻量
+      // 静态商品参考图已在安装包 product-templates 内，增量包仅同步脚本与说明以保持轻量
       if (entry.name === 'product-marketing' && path.basename(fromDir) === 'assets') continue;
       await copySkillTree(src, dst);
     } else if (info.isFile()) {
@@ -45,6 +45,32 @@ async function stageProductSkills(skillsDir, targetStageRoot) {
     const skillMd = await lstat(path.join(src, 'SKILL.md')).catch(() => null);
     if (!skillMd?.isFile()) continue;
     await copySkillTree(src, path.join(targetStageRoot, 'product-workspace', 'skills', name));
+  }
+}
+
+async function stageAgentSkills(skillsDir, targetStageRoot) {
+  if (!skillsDir) return;
+  const rootStat = await lstat(skillsDir).catch(() => null);
+  if (!rootStat?.isDirectory()) return;
+  for (const name of BUNDLED_AGENT_SKILLS) {
+    const src = path.join(skillsDir, name);
+    const skillMd = await lstat(path.join(src, 'SKILL.md')).catch(() => null);
+    if (!skillMd?.isFile()) continue;
+    await copySkillTree(src, path.join(targetStageRoot, 'agent-skills', name));
+  }
+  const scriptsPairs = [
+    ['workbench-publish/scripts/workbench-publish.mjs', path.join(REPO_ROOT, 'scripts/workbench-publish.mjs')],
+    ['workbench-notes/scripts/workbench-publish.mjs', path.join(REPO_ROOT, 'scripts/workbench-publish.mjs')],
+    ['workbench-notes/scripts/workbench-notes.mjs', path.join(REPO_ROOT, 'scripts/workbench-notes.mjs')],
+  ];
+  for (const [dstRel, srcFile] of scriptsPairs) {
+    const srcStat = await lstat(srcFile).catch(() => null);
+    const skillRoot = path.join(targetStageRoot, 'agent-skills', dstRel.split('/')[0]);
+    const skillPresent = await lstat(skillRoot).catch(() => null);
+    if (!srcStat?.isFile() || !skillPresent?.isDirectory()) continue;
+    const dst = path.join(targetStageRoot, 'agent-skills', dstRel);
+    await mkdir(path.dirname(dst), { recursive: true });
+    await copyFile(srcFile, dst);
   }
 }
 
@@ -90,7 +116,6 @@ export async function buildIncrementalUpdate(options) {
     commit,
     channel = 'release',
     minHostVersion = version,
-    minRuntimeCodex = null,
     notes = '',
     requiresHostUpdate = false,
     requiresFullInstaller = false,
@@ -98,6 +123,7 @@ export async function buildIncrementalUpdate(options) {
     hostExe = null,
     fullInstaller = null,
     productSkillsDir = DEFAULT_PRODUCT_SKILLS_DIR,
+    agentSkillsDir = DEFAULT_AGENT_SKILLS_DIR,
   } = options;
 
   if (!rendererDir || !outDir || !version || !commit) {
@@ -118,11 +144,12 @@ export async function buildIncrementalUpdate(options) {
   await mkdir(outDir, { recursive: true });
   const stageRoot = await mkdtemp(path.join(os.tmpdir(), 'workbench-inc-'));
   try {
-    // 1. 生成 L1 轻量覆盖包（renderer/ + 轻量商品技能脚本，跳过大静态图库）
+    // 1. 生成 L1 轻量覆盖包（renderer/ + product-workspace/skills + agent-skills）
     const excluded = includeMediaAssets ? null : DEFAULT_EXCLUDED_STATIC_DIRS;
     const overlayStage = path.join(stageRoot, 'overlay');
     await copyTree(rendererDir, path.join(overlayStage, 'renderer'), excluded);
     await stageProductSkills(productSkillsDir, overlayStage);
+    await stageAgentSkills(agentSkillsDir, overlayStage);
     const overlayFileName = `workbench-overlay-${version}-${commit}.zip`;
     const overlayZipPath = path.join(outDir, overlayFileName);
     await rm(overlayZipPath, { force: true });
@@ -135,7 +162,7 @@ export async function buildIncrementalUpdate(options) {
       rendererIndexSha256: await sha256File(indexHtml),
     };
 
-    // 2. 可选：生成 L2 轻量宿主包（workbench-desktop.exe + renderer/ + 商品技能脚本，不含 300MB 底座）
+    // 2. 可选：生成 L2 轻量宿主包（workbench-desktop.exe + renderer/ + 全部 6 项业务技能）
     let hostPackage = null;
     if (hostExe) {
       const hostStage = path.join(stageRoot, 'host');
@@ -143,6 +170,7 @@ export async function buildIncrementalUpdate(options) {
       await copyFile(hostExe, path.join(hostStage, path.basename(hostExe)));
       await copyTree(rendererDir, path.join(hostStage, 'renderer'), excluded);
       await stageProductSkills(productSkillsDir, hostStage);
+      await stageAgentSkills(agentSkillsDir, hostStage);
       const hostFileName = `workbench-host-${version}-${commit}-win32-x64.zip`;
       const hostZipPath = path.join(outDir, hostFileName);
       await rm(hostZipPath, { force: true });
@@ -172,7 +200,6 @@ export async function buildIncrementalUpdate(options) {
       publishedAt: new Date().toISOString(),
       notes,
       minHostVersion,
-      minRuntimeCodex: minRuntimeCodex || null,
       requiresHostUpdate: Boolean(requiresHostUpdate),
       requiresFullInstaller: Boolean(requiresFullInstaller),
       overlay: overlayAsset,
@@ -210,7 +237,6 @@ function parseArgs(argv) {
         commit: 'commit',
         channel: 'channel',
         'min-host-version': 'minHostVersion',
-        'min-runtime-codex': 'minRuntimeCodex',
         notes: 'notes',
         'host-exe': 'hostExe',
         'full-installer': 'fullInstaller',

@@ -1044,7 +1044,7 @@ fn prepare(
                     }
                     if probe.is_none() {
                         probe = Some(crate::media::video::PublicationVideoProbe::load(
-                            backend.engine.runtime.resources(),
+                            &backend.engine.resources_dir,
                         )?);
                     }
                     let path = anchor

@@ -67,6 +67,7 @@ impl From<Box<dyn Error>> for DirectoryUpdateError {
 }
 
 impl Workspace {
+    #[allow(dead_code)]
     pub(crate) fn register_restored_directory(
         &self,
         input: DirectoryInput,

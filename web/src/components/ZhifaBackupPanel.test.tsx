@@ -38,7 +38,7 @@ test("迁移入口先预览、明确关闭其他实例后恢复，成功才刷�
     const input = document.querySelector('[aria-label="导入发布排期备份"]')!;
     Object.defineProperty(input, "files", { configurable: true, value: [{ size: 20, text: async () => '{"fixture":true}' }] });
     await act(async () => input.dispatchEvent(new window.Event("change", { bubbles: true })));
-    const button = [...document.querySelectorAll("button")].find(element => element.textContent === "确认恢复知发迁移备份") as HTMLButtonElement;
+    const button = [...document.querySelectorAll("button")].find(element => element.textContent === "确认恢复发布管理迁移备份") as HTMLButtonElement;
     assert.ok(button); assert.equal(restores, 0); assert.equal(button.disabled, true);
     const checkbox = document.querySelector('input[type="checkbox"]') as HTMLInputElement;
     checkbox.checked = true;
@@ -64,7 +64,7 @@ test("会话与数据·导入备份分块：发布排期迁移备份同样先预
     const input = document.querySelector('[aria-label="导入发布排期备份"]')!;
     Object.defineProperty(input, "files", { configurable: true, value: [{ size: 20, text: async () => '{"fixture":true}' }] });
     await act(async () => input.dispatchEvent(new window.Event("change", { bubbles: true })));
-    const button = [...document.querySelectorAll("button")].find(element => element.textContent === "确认恢复知发迁移备份") as HTMLButtonElement;
+    const button = [...document.querySelectorAll("button")].find(element => element.textContent === "确认恢复发布管理迁移备份") as HTMLButtonElement;
     assert.ok(button); assert.equal(restores, 0); assert.equal(button.disabled, true);
     const checkbox = document.querySelector('input[type="checkbox"]') as HTMLInputElement;
     checkbox.checked = true;

@@ -1,7 +1,6 @@
 use super::{feedback, reserve_preview, Backend, LIFETIME};
 use crate::backend::publishing::{
-    bit_feedback_contents, feedback_connection_binding, feedback_contents,
-    with_bit_feedback_binding, FeedbackBatch, FeedbackSourceError,
+    feedback_connection_binding, feedback_contents, FeedbackBatch, FeedbackSourceError,
 };
 use feedback::RemoteSource;
 use serde_json::{json, Value};
@@ -106,15 +105,9 @@ pub(super) fn fetch(
         .ok_or("请选择运营反馈账号")?;
     let account = feedback::source_account(&backend.workspace, project, id)
         .map_err(|error| error.to_string())?;
-    let flight = Flight::start(backend, project, id, false)?;
+    let _flight = Flight::start(backend, project, id, false)?;
     let (batch, source) = if from_bit {
-        if account.platform != "xhs" {
-            return Err("比特取数目前仅支持小红书账号".into());
-        }
-        let (batch, binding) =
-            bit_feedback_contents(backend, &account.external, None, || flight.ensure_running())
-                .map_err(|error| error.message().to_owned())?;
-        (batch, RemoteSource::BitBrowser(binding))
+        return Err("比特浏览器数据采集通道已下线，请改用蚁小二或本地导入。".into());
     } else {
         let (batch, connection) = feedback_contents(backend, &account.platform, &account.external)?;
         (batch, RemoteSource::Yixiaoer(connection))
@@ -228,8 +221,11 @@ pub(super) fn with_current<T>(
             }
             save().map_err(Into::into)
         }
-        RemoteSource::BitBrowser(expected) => {
-            with_bit_feedback_binding(backend, &account.external, expected, from_plan, save)
+        RemoteSource::BitBrowser(_) => {
+            let _ = (account, from_plan, save);
+            Err(FeedbackSourceError::unavailable(
+                "比特浏览器数据采集通道已下线，请改用蚁小二或本地导入。",
+            ))
         }
     }
 }

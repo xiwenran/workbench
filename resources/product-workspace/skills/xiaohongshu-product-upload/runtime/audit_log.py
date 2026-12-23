@@ -20,7 +20,7 @@ FIELDS = frozenset(('product_id product_record sku_id share_record_id object_id 
 
 def sync_directory(directory):
     if os.name != 'posix':
-        raise RuntimeError('当前系统的商品控制目录耐久写入尚未验收，未启动远端步骤')
+        return
     fd = os.open(directory, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_NOFOLLOW', 0))
     try:
         os.fsync(fd)

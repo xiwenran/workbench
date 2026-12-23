@@ -46,7 +46,6 @@ struct Backdrop {
     cached: Option<RgbImage>,
 }
 
-#[cfg(target_os = "macos")]
 pub(super) const TEACHER_COVER: &str = "教师课件双页封面";
 
 #[cfg(target_os = "macos")]
@@ -60,6 +59,14 @@ pub(super) fn cover_preview(
     let mut job = Job::load(backend, root, project, project_root, &input, ImageFormat::Png, Some(0))?;
     job.lettering = Some(lettering::Layer::teacher(macos_cover::title_layer(title, subtitle)?));
     job.preview().map(|(image, _, _)| image)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn cover_preview(
+    _backend: &Backend, _root: &Path, _project: &str, _project_root: &Path,
+    _sources: &[Value], _title: &str, _subtitle: &str,
+) -> Result<std::fs::File, String> {
+    Err("当前平台暂不支持教师双页封面文字排版，请改用基础拼图模板".into())
 }
 
 impl Job {

@@ -111,7 +111,7 @@ pub(crate) async fn workbench_open_conversation_link(
     let current = current.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _selected = current.guard(&thread_id)?;
-        crate::account::open_in_browser(&url)
+        crate::local_cli::open_in_browser(&url)
     }).await.map_err(|_| "浏览器未能打开链接")?
 }
 
@@ -123,7 +123,7 @@ pub(crate) async fn workbench_open_external_link(
 ) -> Result<(), String> {
     verify_origin(&window, &origin)?;
     let url = external_http_url(&href)?;
-    tauri::async_runtime::spawn_blocking(move || crate::account::open_in_browser(&url))
+    tauri::async_runtime::spawn_blocking(move || crate::local_cli::open_in_browser(&url))
         .await.map_err(|_| "浏览器未能打开链接")?
 }
 
@@ -144,50 +144,6 @@ fn desktop_links_keep_native_http_scheme_and_credential_checks() {
     for target in ["file:///tmp/example", "https://user@example.com/", "javascript:alert(1)"] {
         assert!(external_http_url(target).is_err());
     }
-}
-
-#[tauri::command]
-pub(crate) async fn workbench_open_research_source(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-    project: String,
-    job: String,
-    href: String,
-) -> Result<(), String> {
-    verify_origin(&window, &origin)?;
-    if href.len() > 8192 {
-        return Err("来源链接过长".into());
-    }
-    let read = host.lock().map_err(|_| "工作台服务暂不可用")?.as_ref()
-        .ok_or("工作台服务已停止")?.prepare_research_source(project, job, href);
-    tauri::async_runtime::spawn_blocking(move || crate::account::open_in_browser(&read()?))
-        .await.map_err(|_| "浏览器未能打开来源链接")?
-}
-
-#[tauri::command]
-pub(crate) async fn workbench_copy_research_text(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-    selection: crate::backend::ResearchCopy,
-) -> Result<(), String> {
-    verify_origin(&window, &origin)?;
-    let read = host.lock().map_err(|_| "工作台服务暂不可用")?.as_ref()
-        .ok_or("工作台服务已停止")?.prepare_research_copy(selection);
-    tauri::async_runtime::spawn_blocking(move || {
-        let text = read()?;
-        clipboard::validate(&text)?;
-        #[cfg(target_os = "macos")]
-        return clipboard::copy(&text);
-        #[cfg(windows)]
-        {
-            let window = window.hwnd().map_err(|_| "当前工作台窗口不可用")?;
-            return clipboard::copy(window.0, &text);
-        }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        Err("当前平台不支持系统剪贴板".into())
-    }).await.map_err(|_| "内容雷达复制未完成")?
 }
 
 #[tauri::command]
@@ -279,60 +235,6 @@ fn document_stop_only_signals_the_named_active_run() {
 }
 
 #[tauri::command]
-pub async fn workbench_open_mcp_verification(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    current: State<'_, WindowConversation>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-    thread_id: String,
-    request_id: String,
-    connection_nonce: String,
-) -> Result<bool, String> {
-    verify_origin(&window, &origin)?;
-    current.require(&thread_id)?;
-    let prepare = host.lock().map_err(|_| "工作台服务暂不可用")?.as_ref().ok_or("工作台服务已停止")?
-        .prepare_mcp_verification(thread_id.clone(), request_id, connection_nonce);
-    let plan = tauri::async_runtime::spawn_blocking(prepare).await.map_err(|_| "验证请求暂不可读取")??;
-    let decision = rfd::AsyncMessageDialog::new().set_parent(&window)
-        .set_title("打开工具的验证页面").set_description(plan.description())
-        .set_buttons(rfd::MessageButtons::OkCancel).show().await;
-    if decision != rfd::MessageDialogResult::Ok { return Ok(false); }
-    current.require(&thread_id)?;
-    let open = host.lock().map_err(|_| "工作台服务暂不可用")?.as_ref().ok_or("工作台服务已停止")?
-        .open_mcp_verification(plan, current.inner().clone());
-    tauri::async_runtime::spawn_blocking(open).await.map_err(|_| "浏览器打开结果待核对")??;
-    Ok(true)
-}
-
-#[tauri::command]
-pub async fn workbench_reveal_history_file(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-    project: String,
-    item: String,
-    name: String,
-) -> Result<(), String> {
-    verify_origin(&window, &origin)?;
-    #[cfg(target_os = "macos")]
-    {
-        if !crate::conversations::is_thread_id(&project) || item.is_empty() || item.len() > 1024 ||
-            name.is_empty() || name.len() > 1024 || name.contains(['/', '\\']) ||
-            name.chars().any(char::is_control) || item.chars().any(char::is_control) {
-            return Err("成品编号或文件名无效".into());
-        }
-        let reveal = host.lock().map_err(|_| "工作台服务暂不可用")?
-            .as_ref().ok_or("工作台服务已停止")?.reveal_history_file(project, item, name);
-        tauri::async_runtime::spawn_blocking(reveal).await.map_err(|_| "访达定位结果未确认")?
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (host, project, item, name);
-        Err("当前平台暂不支持定位成品文件".into())
-    }
-}
-
-#[tauri::command]
 pub async fn workbench_open_workspace_directory(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,
@@ -387,53 +289,6 @@ pub async fn workbench_workspace_git_action(
 }
 
 #[tauri::command]
-pub async fn workbench_restore_github_backup(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-    id: String,
-) -> Result<Option<Value>, String> {
-    verify_origin(&window, &origin)?;
-    let (description, submit) = host.lock().map_err(|_| "工作台服务暂不可用")?
-        .as_ref().ok_or("工作台服务已停止")?.github_restore_action(id)?;
-    let decision = rfd::AsyncMessageDialog::new()
-        .set_parent(&window)
-        .set_title("确认恢复到新项目")
-        .set_description(description)
-        .set_buttons(rfd::MessageButtons::YesNo)
-        .show()
-        .await;
-    if decision != rfd::MessageDialogResult::Yes {
-        return Ok(None);
-    }
-    submit.await.map(Some)
-}
-
-#[tauri::command]
-pub async fn workbench_confirm_github_backup(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-    id: String,
-    confirmation: String,
-) -> Result<Option<Value>, String> {
-    verify_origin(&window, &origin)?;
-    let (description, submit) = host.lock().map_err(|_| "工作台服务暂不可用")?
-        .as_ref().ok_or("工作台服务已停止")?.github_backup_action(id, confirmation)?;
-    let decision = rfd::AsyncMessageDialog::new()
-        .set_parent(&window)
-        .set_title("确认上传项目备份")
-        .set_description(description)
-        .set_buttons(rfd::MessageButtons::YesNo)
-        .show()
-        .await;
-    if decision != rfd::MessageDialogResult::Yes {
-        return Ok(None);
-    }
-    submit.await.map(Some)
-}
-
-#[tauri::command]
 pub async fn workbench_stop_document_run(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,
@@ -457,23 +312,6 @@ pub async fn workbench_product_settings(
     let run = host.lock().map_err(|_| "工作台服务暂不可用")?
         .as_ref().ok_or("工作台服务已停止")?.product_settings_action(project, action);
     tauri::async_runtime::spawn_blocking(run).await.map_err(|_| "商品设置操作未完成")?
-}
-
-#[tauri::command]
-pub async fn workbench_bitbrowser_settings(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-    project: String,
-    action: crate::backend::BitBrowserSettingsAction,
-) -> Result<Value, String> {
-    verify_origin(&window, &origin)?;
-    if !crate::conversations::is_thread_id(&project) {
-        return Err("发布工作区编号无效".into());
-    }
-    let run = host.lock().map_err(|_| "工作台服务暂不可用")?
-        .as_ref().ok_or("工作台服务已停止")?.bitbrowser_settings_action(project, action);
-    tauri::async_runtime::spawn_blocking(run).await.map_err(|_| "比特浏览器连接操作未完成")?
 }
 
 #[tauri::command]
@@ -506,25 +344,6 @@ pub async fn workbench_feishu_settings(
     let run = host.lock().map_err(|_| "工作台服务暂不可用")?
         .as_ref().ok_or("工作台服务已停止")?.feishu_settings_action(project, action);
     tauri::async_runtime::spawn_blocking(run).await.map_err(|_| "飞书连接操作未完成")?
-}
-
-#[tauri::command]
-pub async fn workbench_codex_login(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-    cancel: bool,
-) -> Result<(), String> {
-    verify_origin(&window, &origin)?;
-    let action = host
-        .lock()
-        .map_err(|_| "工作台服务暂不可用")?
-        .as_ref()
-        .ok_or("工作台服务已停止")?
-        .codex_login_action(cancel);
-    tauri::async_runtime::spawn_blocking(action)
-        .await
-        .map_err(|_| "登录请求未完成")?
 }
 
 fn rongjing_output_dialog(
@@ -823,164 +642,6 @@ pub async fn workbench_pick_directory(
 }
 
 #[tauri::command]
-pub async fn workbench_pick_knowledge_initialization_parent(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-) -> Result<Option<Value>, String> {
-    verify_origin(&window, &origin)?;
-    let Some(folder) = rfd::AsyncFileDialog::new()
-        .set_title("选择新知识库父目录")
-        .set_parent(&window)
-        .pick_folder()
-        .await
-    else {
-        return Ok(None);
-    };
-    verify_origin(&window, &origin)?;
-    host.lock()
-        .map_err(|_| "新知识库服务暂不可用")?
-        .as_ref()
-        .ok_or("工作台服务已停止")?
-        .select_knowledge_initialization_parent(folder.path().to_owned())
-        .map(Some)
-}
-
-#[tauri::command]
-pub async fn workbench_pick_knowledge_sync_source(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-) -> Result<Option<Value>, String> {
-    verify_origin(&window, &origin)?;
-    let Some(folder) = rfd::AsyncFileDialog::new()
-        .set_title("选择固定同步的规则来源项目")
-        .set_parent(&window)
-        .pick_folder()
-        .await
-    else {
-        return Ok(None);
-    };
-    verify_origin(&window, &origin)?;
-    let connect = host.lock().map_err(|_| "工作台服务暂不可用")?
-        .as_ref().ok_or("工作台服务已停止")?
-        .connect_knowledge_sync_source(folder.path().to_owned());
-    tauri::async_runtime::spawn_blocking(connect).await
-        .map_err(|_| "规则来源登记未完成")?
-        .map(Some)
-}
-
-#[tauri::command]
-pub(crate) async fn workbench_confirm_collaboration(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    current: State<'_, WindowConversation>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-    thread_id: String,
-    input: Value,
-) -> Result<Option<Value>, String> {
-    verify_origin(&window, &origin)?;
-    current.require(&thread_id)?;
-    let read = host.lock().map_err(|_| "工作台服务暂不可用")?
-        .as_ref().ok_or("工作台服务已停止")?
-        .collaboration_preview_for_window(thread_id.clone(), input.clone());
-    let shown = match tauri::async_runtime::spawn_blocking(read).await.map_err(|_| "协作范围不可读取")? {
-        Ok(preview) => preview,
-        Err(message) => return Ok(Some(json!({"rejected":true,"error":message}))),
-    };
-    verify_origin(&window, &origin)?;
-    current.require(&thread_id)?;
-    let (title, detail) = collaboration_description(&shown)?;
-    let mut dialog = rfd::AsyncMessageDialog::new().set_parent(&window)
-        .set_title(title).set_description(detail);
-    #[cfg(target_os = "macos")]
-    {
-        dialog = dialog.set_buttons(rfd::MessageButtons::OkCancelCustom("取消".into(), title.into()));
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        dialog = dialog.set_buttons(rfd::MessageButtons::YesNo);
-    }
-    let decision = dialog.show().await;
-    #[cfg(target_os = "macos")]
-    let approved = matches!(decision, rfd::MessageDialogResult::Custom(ref label) if label == title);
-    #[cfg(not(target_os = "macos"))]
-    let approved = decision == rfd::MessageDialogResult::Yes;
-    if !approved { return Ok(None); }
-    verify_origin(&window, &origin)?;
-    current.require(&thread_id)?;
-    let apply = host.lock().map_err(|_| "工作台服务暂不可用")?
-        .as_ref().ok_or("工作台服务已停止")?
-        .confirm_collaboration_from_window(thread_id.clone(), input, shown);
-    let selected = current.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        selected.require(&thread_id)?;
-        apply()
-    }).await.map_err(|_| "协作确认结果待核对，请查看本次操作")?.map(Some)
-}
-
-fn collaboration_description(preview: &Value) -> Result<(&'static str, String), String> {
-    let contract = &preview["contract"];
-    let text = |field: &str| contract[field].as_str().ok_or("任务合同不完整");
-    let list = |field: &str| -> Result<String, String> {
-        let items = contract[field].as_array().ok_or("任务合同不完整")?.iter()
-            .map(|item| item.as_str().ok_or("任务合同不完整"))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(items.join("\n"))
-    };
-    let files = list("writableFiles")?;
-    let mut detail = format!("{}\n\n目标：{}\n执行目录：{}\n\n材料\n{}\n\n可写文件\n{}\n\n完成条件\n{}\n\n结果位置\n{}",
-        text("name")?, text("goal")?, preview["cwd"].as_str().ok_or("原项目目录无效")?,
-        list("references")?, if files.is_empty() { "只读" } else { &files },
-        list("completionCriteria")?, list("resultLocations")?);
-    let title = match preview["action"].as_str() {
-        Some("controller-handoff") => "确认移交主控",
-        Some("executor-handoff") => "确认交给新会话继续",
-        None | Some("create") => "确认创建并派发",
-        _ => return Err("无法核对此协作操作".into()),
-    };
-    if let Some(handoff) = preview["handoff"].as_object() {
-        let summary = handoff.get("summary").and_then(Value::as_str).ok_or("接续说明不完整")?;
-        let next = handoff.get("nextStep").and_then(Value::as_str).ok_or("接续说明不完整")?;
-        let thread = handoff.get("sourceThreadId").and_then(Value::as_str).ok_or("原接续会话不可核对")?;
-        let turn = handoff.get("sourceTurnId").and_then(Value::as_str).ok_or("原接续回合不可核对")?;
-        let pending = handoff.get("unresolvedOperations").and_then(Value::as_array).ok_or("接续说明不完整")?
-            .iter().map(|item| item.as_str().ok_or("接续说明不完整")).collect::<Result<Vec<_>, _>>()?;
-        detail.push_str(&format!("\n\n原会话 {thread}\n原回合 {turn}\n\n接续现场\n{summary}\n\n下一步\n{next}\n\n待核对的原操作\n{}", pending.join("\n")));
-    }
-    Ok((title, detail))
-}
-
-#[tauri::command]
-pub async fn workbench_register_knowledge(
-    window: WebviewWindow,
-    origin: State<'_, TrustedOrigin>,
-    host: State<'_, Mutex<Option<crate::backend::Server>>>,
-) -> Result<bool, String> {
-    verify_origin(&window, &origin)?;
-    let Some(folder) = rfd::AsyncFileDialog::new()
-        .set_title("选择知识库根目录")
-        .set_parent(&window)
-        .pick_folder().await else { return Ok(false); };
-    let chosen = folder.path().to_owned();
-    let root = tauri::async_runtime::spawn_blocking(move || crate::workspace::knowledge::SelectedRoot::new(chosen))
-        .await.map_err(|_| "知识库根目录不可读取")??;
-    verify_origin(&window, &origin)?;
-    let Some(folders) = rfd::AsyncFileDialog::new()
-        .set_title("选择只读目录，选库根表示读取整个知识库")
-        .set_directory(root.path())
-        .set_parent(&window)
-        .pick_folders().await else { return Ok(false); };
-    verify_origin(&window, &origin)?;
-    let paths = folders.into_iter().map(|folder| folder.path().to_owned()).collect();
-    let register = host.lock().map_err(|_| "知识库服务暂不可用")?
-        .as_ref().ok_or("工作台服务已停止")?.knowledge_registrar();
-    tauri::async_runtime::spawn_blocking(move || register(root, paths))
-        .await.map_err(|_| "知识库登记未完成")??;
-    Ok(true)
-}
-
-#[tauri::command]
 pub(crate) async fn workbench_save_sketch(
     window: WebviewWindow,
     origin: State<'_, TrustedOrigin>,
@@ -1043,7 +704,7 @@ pub(crate) async fn workbench_list_snapshot_windows(
         };
         let choice = rfd::AsyncMessageDialog::new().set_parent(&window)
             .set_title("附加应用窗口快照")
-            .set_description("允许工作台读取应用窗口列表和窗口预览，以选择一张快照？\n仅保存你选择的窗口图片，不持续录屏。图片在你发送消息后才提供给 AI。系统可能要求屏幕录制权限。")
+            .set_description("允许工作台读取应用窗口列表和窗口预览以选择一张快照。\n仅保存选中的窗口图片，不持续录屏。图片在发送消息后提供给 AI。系统可能提示屏幕录制权限。")
             .set_buttons(rfd::MessageButtons::OkCancelCustom("允许本次选择".into(), "取消".into()))
             .show().await;
         if !matches!(choice, rfd::MessageDialogResult::Custom(ref label) if label == "允许本次选择") {

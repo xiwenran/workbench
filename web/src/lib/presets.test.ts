@@ -25,7 +25,7 @@ test("visible presets keep built-ins intact and add saved custom dimensions", ()
       { id: "one", label: "内置一", dimensions: { style: "warm" } },
       { id: "two", label: "内置二", dimensions: { style: "cool" } }
     ]
-  } as SkillCatalog;
+  } as unknown as SkillCatalog;
   const visible = getVisibleQuickPresets(catalog, {
     "test-skill": {
       hiddenBuiltinIds: ["one"],

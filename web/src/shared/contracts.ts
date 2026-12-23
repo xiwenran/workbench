@@ -4,13 +4,12 @@ import type {
   ExtensionManifest,
   ProjectGroup,
   ProjectRecord,
-  SkillCatalog,
   TaskRecord,
-  ProjectArtifactEntry
-} from "@core/index.js";
-import type { TextToolArtifactItem } from "@core/artifact-store.js";
+} from "@core/types.js";
+import type { ProjectArtifactEntry, TextToolArtifactItem } from "@core/artifact-store.js";
 import type { BusinessWorkspaces } from "@core/business-workspaces.js";
 import type { SkillRunProgress, WorkbenchSkill } from "@core/skill-types.js";
+import type { SkillCatalog } from "@core/skill-catalog-types.js";
 
 export interface BootstrapState {
   managedCodex?: boolean;

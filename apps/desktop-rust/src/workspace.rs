@@ -101,11 +101,7 @@ mod record_write {
     }
 }
 #[cfg(not(feature = "desktop"))]
-pub(crate) use record_write::{
-    read_scoped_bytes, write_record_checked, write_record_checked_with_limit,
-};
-#[cfg(feature = "desktop")]
-pub(crate) mod knowledge;
+pub(crate) use record_write::{read_scoped_bytes, write_record_checked};
 mod preferences;
 mod projects;
 mod publishing_schedule;
@@ -114,14 +110,18 @@ pub(crate) mod research;
 #[cfg(feature = "desktop")]
 mod skill_registrations;
 pub(crate) use publishing_schedule::PublishingSchedule;
+#[cfg(feature = "desktop")]
 pub(crate) use projects::now as timestamp;
 #[cfg(feature = "desktop")]
 pub(crate) use skill_registrations::{RegistrationChange, RegistrationError};
+#[cfg(feature = "desktop")]
 pub use directories::{DirectoryInput, DirectoryUpdateError};
 #[cfg(feature = "desktop")]
 pub use drafts::draft_input;
-pub use preferences::{model_preference, normalize_preferences};
-pub(crate) use preferences::{model_preference_at, RongjingOutputSlot};
+#[cfg(feature = "desktop")]
+pub use preferences::normalize_preferences;
+#[cfg(feature = "desktop")]
+pub(crate) use preferences::RongjingOutputSlot;
 
 const PERSISTENCE_FILE: &str = "settings.json";
 const DATABASE: &str = "content-workbench.sqlite";
@@ -167,6 +167,7 @@ impl Workspace {
         let mut output = json!({
             "settings":public_settings(&settings),
             "managedCodex":true,
+            "localCliAvailable":true,
             "environment":environment(resources),
             "projects":projects,
             "groups":self.groups()?,
@@ -180,6 +181,7 @@ impl Workspace {
         Ok(output)
     }
 
+    #[allow(dead_code)]
     pub(crate) fn skill_directory(&self) -> Result<PathBuf, Box<dyn Error>> {
         let settings = self.load_settings()?;
         Ok(settings["projectRoot"]
@@ -525,9 +527,9 @@ fn environment(resources: Option<&Path>) -> Value {
         |path| json!({"installed":true,"path":path}),
     );
     let bundled_node_rel = if cfg!(target_os = "windows") {
-        "wechat-runtime/bin/node.exe"
+        "bundled-node/bin/node.exe"
     } else {
-        "wechat-runtime/bin/node"
+        "bundled-node/bin/node"
     };
     let node_path = resources
         .map(|root| root.join(bundled_node_rel))

@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   socialResearchApi,
   type TopicRadarSnapshot,
   type TopicRadarWork,
 } from '../lib/social-research-api.js';
-import { workbenchApi } from '../lib/workbench-api.js';
+import { openSafeExternalUrl, safeExternalHttpUrl } from '../lib/external-url.js';
 import { WorkbenchModal } from './WorkbenchModal.js';
 import { WorkbenchSelect } from './WorkbenchSelect.js';
 
@@ -29,12 +29,6 @@ function formatPublishedDate(raw?: string): string {
   return value.slice(0, 10);
 }
 
-function openExternalUrl(url: string) {
-  void workbenchApi.openExternal(url).catch(() => {
-    window.open(url, '_blank', 'noopener,noreferrer');
-  });
-}
-
 function WorkRow({
   work,
   platformLabel,
@@ -47,6 +41,7 @@ function WorkRow({
   rank?: number;
 }) {
   const [copied, setCopied] = useState(false);
+  const safeUrl = safeExternalHttpUrl(work.url);
   const metrics = work.metrics ?? {};
   const likes = metrics.likes ?? 0;
   const favorites = metrics.favorites ?? 0;
@@ -56,8 +51,8 @@ function WorkRow({
 
   function handleCopy(event: React.MouseEvent) {
     event.stopPropagation();
-    if (!work.url) return;
-    void navigator.clipboard?.writeText(work.url).then(() => {
+    if (!safeUrl) return;
+    void navigator.clipboard?.writeText(safeUrl).then(() => {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     }).catch(() => {});
@@ -65,9 +60,9 @@ function WorkRow({
 
   return (
     <div
-      className={`topic-radar__work${work.url ? ' is-clickable' : ''}${rank ? ' has-rank' : ''}`}
+      className={`topic-radar__work${safeUrl ? ' is-clickable' : ''}${rank ? ' has-rank' : ''}`}
       onClick={() => {
-        if (work.url) openExternalUrl(work.url);
+        if (safeUrl) void openSafeExternalUrl(safeUrl);
       }}
     >
       {rank !== undefined && (
@@ -78,17 +73,17 @@ function WorkRow({
       <div className="topic-radar__work-main">
         <div className="topic-radar__work-head">
           <span className="topic-radar__plat-tag">{platformLabel(work.platform)}</span>
-          {work.url ? (
+          {safeUrl ? (
             <a
               className="topic-radar__work-title"
-              href={work.url}
+              href={safeUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               title={work.title}
               onClick={event => {
                 event.preventDefault();
                 event.stopPropagation();
-                openExternalUrl(work.url!);
+                void openSafeExternalUrl(safeUrl);
               }}
             >
               {work.title}
@@ -111,14 +106,14 @@ function WorkRow({
         </div>
       </div>
       <div className="topic-radar__work-right">
-        {work.url && (
+        {safeUrl && (
           <div className="topic-radar__work-ops">
             <button
               type="button"
               className="topic-radar__mini-btn"
               onClick={event => {
                 event.stopPropagation();
-                openExternalUrl(work.url!);
+                void openSafeExternalUrl(safeUrl);
               }}
             >
               浏览器打开
@@ -279,7 +274,7 @@ function TopicRadarWorksModal({
               className="topic-radar__btn topic-radar__btn--sm"
               onClick={() => setTopic(null)}
             >
-              看本赛道全部
+              查看当前主题分组全部
             </button>
           )}
         </div>
@@ -288,7 +283,7 @@ function TopicRadarWorksModal({
 
         <div className="topic-radar-modal__list">
           {loading ? (
-            <div className="topic-radar__empty-inline">正在读取全量作品…</div>
+            <div className="topic-radar__empty-inline">正在读取作品明细…</div>
           ) : items.length ? (
             <div className="topic-radar__works">
               {items.map(work => (
@@ -301,13 +296,13 @@ function TopicRadarWorksModal({
               ))}
             </div>
           ) : (
-            <div className="topic-radar__empty-inline">当前筛选条件下没有匹配的作品。</div>
+            <div className="topic-radar__empty-inline">当前筛选条件下没有匹配作品。</div>
           )}
         </div>
 
         <div className="topic-radar-modal__foot">
           <span className="topic-radar__panel-meta">
-            已显示 {integer(items.length)} / {integer(total)} 篇 · 点击标题或「浏览器打开」直达原文
+            已显示 {integer(items.length)} / {integer(total)} 篇 · 点击标题或「浏览器打开」访问原文
           </span>
           {hasMore && (
             <button
@@ -329,30 +324,36 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
   const [snapshot, setSnapshot] = useState<TopicRadarSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [trackId, setTrackId] = useState('teacher');
   const [platform, setPlatform] = useState('all');
   const [sortBy, setSortBy] = useState<TopicSortKey>('median');
   const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
   const [errorsExpanded, setErrorsExpanded] = useState(false);
   const [modalScope, setModalScope] = useState<{ topic: string | null } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  async function reloadSnapshot(signal?: AbortSignal) {
+    const value = await socialResearchApi.radarDashboard(signal);
+    if (!signal?.aborted) {
+      setSnapshot(value);
+      setRefreshing(Boolean(value.refreshing));
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(current => (snapshot ? current : true));
     setError('');
-    void socialResearchApi
-      .radarDashboard(controller.signal)
-      .then(value => {
-        if (!controller.signal.aborted) {
-          setSnapshot(value);
-          setRefreshing(Boolean(value.refreshing));
-          setLoading(false);
-        }
+    void reloadSnapshot(controller.signal)
+      .then(() => {
+        if (!controller.signal.aborted) setLoading(false);
       })
       .catch(cause => {
         if (!controller.signal.aborted) {
-          setError(cause instanceof Error ? cause.message : '读取选题监控数据失败，请重试。');
+          setError(cause instanceof Error ? cause.message : '读取选题参考数据失败，请重试。');
           setLoading(false);
         }
       });
@@ -372,6 +373,7 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
   const activeTrack = dashboard?.tracks?.[trackId] ?? trackEntries[0]?.[1] ?? null;
   const platformLabels = dashboard?.platformLabels ?? {};
   const platformLabel = (id: string) => platformLabels[id] ?? id;
+  const collectorReady = snapshot?.collectorAvailable !== false && snapshot?.scriptAvailable !== false;
 
   const trackPlatforms = useMemo(() => activeTrack?.platforms ?? [], [activeTrack]);
   useEffect(() => {
@@ -404,24 +406,76 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
   }, [sortedTopics, selectedTopic]);
 
   async function handleRefresh() {
-    if (refreshing) return;
+    if (refreshing || !collectorReady) return;
     setRefreshing(true);
     setError('');
+    setNotice('');
     try {
       const next = await socialResearchApi.refreshRadarDashboard();
       setSnapshot(next);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '选题采集刷新失败，请稍后重试。');
+      setError(cause instanceof Error ? cause.message : '选题数据刷新失败，请稍后重试。');
     } finally {
       setRefreshing(false);
     }
   }
 
+  async function handleImportFile(file: File) {
+    if (importing) return;
+    if (!/\.(json|csv)$/i.test(file.name)) {
+      setError('仅支持导入 JSON 或 CSV 格式的选题快照文件。');
+      return;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      setError('快照文件大小不能超过 20 MB。');
+      return;
+    }
+    setImporting(true);
+    setError('');
+    setNotice('');
+    try {
+      const content = await file.text();
+      const format = file.name.toLowerCase().endsWith('.csv') ? 'csv' as const : 'json' as const;
+      const result = await socialResearchApi.importRadarSnapshot({
+        fileName: file.name,
+        format,
+        content,
+        themeGroup: trackEntries.length ? trackId : 'main',
+      });
+      if (result.snapshot) {
+        setSnapshot(result.snapshot);
+      } else {
+        await reloadSnapshot();
+      }
+      const importedTotal = result.imported ?? result.importedCount ?? 0;
+      setNotice(`已导入 ${integer(importedTotal)} 条选题快照记录。`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '导入快照失败，请核对文件格式。');
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  const fileInput = (
+    <input
+      ref={fileInputRef}
+      type="file"
+      accept=".json,.csv"
+      hidden
+      aria-label="选择 JSON 或 CSV 选题快照文件"
+      onChange={event => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (file) void handleImportFile(file);
+      }}
+    />
+  );
+
   if (loading) {
     return (
       <div className="topic-radar-page">
         <div className="topic-radar">
-          <div className="topic-radar__empty">正在读取选题监控数据…</div>
+          <div className="topic-radar__empty">正在读取选题参考数据…</div>
         </div>
       </div>
     );
@@ -431,21 +485,32 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
     return (
       <div className="topic-radar-page">
         <div className="topic-radar">
+          {fileInput}
           {error && <p className="topic-radar__error" role="alert">{error}</p>}
+          {notice && <p className="topic-radar__notice" role="status">{notice}</p>}
           <div className="topic-radar__empty">
-            <strong>暂无选题监控数据</strong>
+            <strong>暂无选题参考数据</strong>
             <span>
               未检测到本地看板文件（{snapshot?.dataDir ?? '选题监控/aggregated-dashboard.json'}）。
-              {snapshot?.scriptAvailable ? '可点击下方按钮立即拉取一轮双赛道数据。' : '请先确认选题采集工具已就绪。'}
+              可直接导入本地 JSON 或 CSV 选题快照{collectorReady ? '，或运行已配置的可选外部采集器。' : '；当前未配置可选外部采集器，不影响本地导入与浏览。'}
             </span>
             <div className="topic-radar__empty-actions">
               <button
                 type="button"
                 className="topic-radar__btn topic-radar__btn--primary"
-                disabled={refreshing || snapshot?.scriptAvailable === false}
+                disabled={importing}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {importing ? '正在导入…' : '导入快照（JSON / CSV）'}
+              </button>
+              <button
+                type="button"
+                className="topic-radar__btn"
+                disabled={refreshing || !collectorReady}
+                title={collectorReady ? '调用可选外部采集器刷新数据' : '未配置可选外部采集器，可使用本地 JSON / CSV 导入'}
                 onClick={() => void handleRefresh()}
               >
-                {refreshing ? '正在采集…' : '立即采集'}
+                {refreshing ? '正在采集…' : '执行采集'}
               </button>
             </div>
           </div>
@@ -459,11 +524,18 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
   const zeroPlatforms = runState.zero_platforms ?? [];
   const issueCount = runErrors.length + zeroPlatforms.length;
   const hasIssue = runState.status !== 'ok' || issueCount > 0;
-  const scheduleText = snapshot?.schedule?.label ?? '未配置定时采集';
+  const scheduleText = snapshot?.schedule?.label ?? '本地快照模式';
   const updatedText = dashboard.updatedAt || formatPublishedDate(runState.last_run_at) || '未知时间';
 
-  const kpi = activeTrack.kpi;
-  const platformSummary = Object.entries(kpi.byPlatform ?? {})
+  const rawKpi = activeTrack.kpi;
+  const kpi = {
+    totalWorks: rawKpi?.totalWorks ?? 0,
+    monitoredAuthors: rawKpi?.monitoredAuthors ?? 0,
+    recent7dWorks: rawKpi?.recent7dWorks ?? 0,
+    medianInteraction: rawKpi?.medianInteraction ?? 0,
+    byPlatform: rawKpi?.byPlatform ?? {},
+  };
+  const platformSummary = Object.entries(kpi.byPlatform)
     .map(([id, count]) => `${platformLabel(id)} ${integer(count)}`)
     .join(' · ');
 
@@ -488,12 +560,14 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
   return (
     <div className="topic-radar-page">
       <div className="topic-radar">
+        {fileInput}
         {error && <p className="topic-radar__error" role="alert">{error}</p>}
+        {notice && <p className="topic-radar__notice" role="status">{notice}</p>}
 
         <header className="topic-radar__header">
           <div className="topic-radar__filters">
             <WorkbenchSelect
-              label="赛道切换"
+              label="主题分组切换"
               value={trackId}
               disabled={!trackEntries.length}
               options={trackEntries.map(([id, track]) => ({ value: id, label: track.label }))}
@@ -518,7 +592,7 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
                 type="button"
                 className={`topic-radar__status${hasIssue ? ' is-clickable is-warn' : ''}`}
                 aria-expanded={hasIssue ? errorsExpanded : undefined}
-                title={`${refreshing ? '正在更新双赛道数据' : `更新于 ${updatedText}`} · ${scheduleText}`}
+                title={`${refreshing ? '正在更新选题参考数据' : `更新于 ${updatedText}`} · ${scheduleText}`}
                 onClick={() => {
                   if (hasIssue) setErrorsExpanded(open => !open);
                 }}
@@ -547,7 +621,17 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
               <button
                 type="button"
                 className="topic-radar__btn"
-                disabled={refreshing || snapshot?.scriptAvailable === false}
+                disabled={importing}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {importing ? '导入中…' : '导入快照（JSON / CSV）'}
+              </button>
+
+              <button
+                type="button"
+                className="topic-radar__btn"
+                disabled={refreshing || !collectorReady}
+                title={collectorReady ? '调用可选外部采集器刷新数据' : '未配置可选外部采集器，可使用本地 JSON / CSV 导入'}
                 onClick={() => void handleRefresh()}
               >
                 {refreshing ? '采集中…' : '立即刷新'}
@@ -598,16 +682,16 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
             <strong className="topic-radar__kpi-value">{integer(kpi.medianInteraction)}</strong>
             <div className="topic-radar__kpi-meta">
               <span className="topic-radar__kpi-label">互动中位数</span>
-              <span className="topic-radar__kpi-sub">去噪 {integer(runState.filtered_noise_count ?? 0)}</span>
+              <span className="topic-radar__kpi-sub">过滤 {integer(runState.filtered_noise_count ?? 0)}</span>
             </div>
           </div>
         </section>
 
-        <section className="topic-radar__master-detail" aria-label="热门选题与代表作">
+        <section className="topic-radar__master-detail" aria-label="热门主题与代表作品">
           <div className="topic-radar__topics-pane">
             <div className="topic-radar__pane-head">
               <div className="topic-radar__pane-title">
-                <h3>热门选题分组</h3>
+                <h3>热门主题词</h3>
               </div>
               <div className="topic-radar__seg" role="group" aria-label="选题排序">
                 <button
@@ -662,7 +746,7 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
                 })}
               </ul>
             ) : (
-              <div className="topic-radar__empty-inline">当前平台筛选下暂无选题分组。</div>
+              <div className="topic-radar__empty-inline">当前平台筛选下暂无主题词数据。</div>
             )}
           </div>
 
@@ -692,11 +776,11 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
                     ))}
                   </div>
                 ) : (
-                  <div className="topic-radar__empty-inline">当前平台筛选下该选题暂无代表作。</div>
+                  <div className="topic-radar__empty-inline">当前平台筛选下该主题暂无代表作品。</div>
                 )}
               </>
             ) : (
-              <div className="topic-radar__empty-inline">选择左侧任意选题分组，在此查看高互动代表作。</div>
+              <div className="topic-radar__empty-inline">选择左侧任意主题词，在此查看高互动代表作品。</div>
             )}
           </div>
         </section>
@@ -710,7 +794,7 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
               </span>
             </div>
             {cadence.length ? (
-              <div className="topic-radar__cadence" aria-label="近14天发文节奏">
+              <div className="topic-radar__cadence" aria-label="近 14 天发文节奏">
                 {cadence.map((point, index) => {
                   const height = point.count > 0 ? Math.max(4, Math.round((point.count / cadenceMax) * 100)) : 0;
                   const isHighlight = point.count === cadenceMax || index >= cadence.length - 2;
@@ -741,7 +825,7 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
           <div className="topic-radar__panel">
             <div className="topic-radar__panel-head">
               <div className="topic-radar__pane-title">
-                <h3>高互动代表作 Top 5</h3>
+                <h3>高互动代表作品前 5 篇</h3>
                 <span className="topic-radar__panel-meta">互动 = 赞 + 藏×2 + 评×3 + 转×2</span>
               </div>
               <button
@@ -764,7 +848,7 @@ export function TopicRadarDashboardPanel({ refreshToken = 0 }: { refreshToken?: 
                 ))}
               </div>
             ) : (
-              <div className="topic-radar__empty-inline">当前筛选平台暂无 Top 5 代表作。</div>
+              <div className="topic-radar__empty-inline">当前筛选平台暂无代表作品。</div>
             )}
           </div>
         </section>

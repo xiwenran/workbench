@@ -5,7 +5,7 @@
 1. 校验 apps/desktop-rust、web、packages 无未提交改动（防脏工作区打幽灵包）；
 2. 校验 /Applications/工作台.app 当前版本与 --expect-previous 一致（防跨会话静默覆盖）；
 3. 校验无进行中发布任务、2 分钟内无待发任务、无进行中目录上传；
-4. 复用固定随包资源，仅替换 Rust 二进制（除非 --web-only）与 web/dist；
+4. 复用随包资源，替换 Rust 二进制（除非 --web-only）、web/dist 与 6 项内置业务技能；
 5. 重新签名、--verify --deep --strict、原子替换与失败自动回滚、/health 回验、排期 SHA-256 对账、移入废纸篓清理临时层。
 """
 import argparse
@@ -155,26 +155,26 @@ def main():
     if not args.web_only:
         shutil.copy2(new_binary, candidate / binary_rel)
     renderer = candidate / resources_rel / "renderer"
-    shutil.rmtree(renderer / "assets")
+    if (renderer / "assets").exists():
+        shutil.rmtree(renderer / "assets")
     shutil.copytree(web_dist / "assets", renderer / "assets")
     shutil.copy2(web_dist / "index.html", renderer / "index.html")
-    if (web_dist / "workflow-previews").is_dir():
-        if (renderer / "workflow-previews").exists():
-            shutil.rmtree(renderer / "workflow-previews")
-        shutil.copytree(web_dist / "workflow-previews", renderer / "workflow-previews")
     brand_icns = repo / "web/public/branding/app-icon.icns"
     if brand_icns.is_file():
         shutil.copy2(brand_icns, candidate / resources_rel / "app-icon.icns")
+
     product_skills_src = repo / "resources/product-workspace/skills"
     product_skills_dst = candidate / resources_rel / "product-workspace/skills"
     product_skills_dst.mkdir(parents=True, exist_ok=True)
     for skill_name in ("xiaohongshu-product-upload", "xiaohongshu-shop-ops", "baidu-netdisk"):
         src_dir = product_skills_src / skill_name
         dst_dir = product_skills_dst / skill_name
-        if src_dir.is_dir():
-            if dst_dir.exists():
-                shutil.rmtree(dst_dir)
-            shutil.copytree(src_dir, dst_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        if not src_dir.is_dir():
+            raise RuntimeError(f"缺少随包商品技能目录：{src_dir}")
+        if dst_dir.exists():
+            shutil.rmtree(dst_dir)
+        shutil.copytree(src_dir, dst_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+
     agent_skills_src = repo / "resources/agent-skills"
     agent_skills_dst = candidate / resources_rel / "agent-skills"
     agent_skills_dst.mkdir(parents=True, exist_ok=True)
@@ -194,8 +194,20 @@ def main():
         dst_file = agent_skills_dst / dst_rel
         dst_file.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(repo / src_rel, dst_file)
-    # 清理已下线重资产运行时（电脑操作、浏览器操作、独立手绘/IP视频渲染栈、微信分享扩展）
+
+    # 迁移旧 wechat-runtime 至 bundled-node（如需要）并校验 bundled-node 存在
+    old_node_dir = candidate / resources_rel / "wechat-runtime"
+    bundled_node_dir = candidate / resources_rel / "bundled-node"
+    if not bundled_node_dir.is_dir() and old_node_dir.is_dir():
+        old_node_dir.rename(bundled_node_dir)
+    if not (bundled_node_dir / "bin/node").is_file():
+        raise RuntimeError(f"缺少随包 Node.js 可执行文件：{bundled_node_dir / 'bin/node'}")
+
+    # 清理已下线重资产运行时与旧资源
     for obsolete in (
+        candidate / resources_rel / "vendor/codex",
+        candidate / resources_rel / "echo",
+        candidate / resources_rel / "wechat-runtime",
         candidate / resources_rel / "computer-use",
         candidate / resources_rel / "browser-automation",
         candidate / resources_rel / "video/python-packages",
@@ -203,6 +215,8 @@ def main():
         candidate / resources_rel / "vendor/video",
         candidate / resources_rel / "tools",
         candidate / resources_rel / "node_modules",
+        renderer / "workflow-previews",
+        renderer / "animation-effects",
         candidate / "Contents/PlugIns/ShareWorkbench.appex",
     ):
         if obsolete.is_dir():
@@ -212,22 +226,29 @@ def main():
     plugins_dir = candidate / "Contents/PlugIns"
     if plugins_dir.is_dir() and not any(plugins_dir.iterdir()):
         plugins_dir.rmdir()
+
     cleaned_manifest = {
         k: v
         for k, v in old_manifest.items()
-        if k not in ("browserAutomation", "computerUse", "mobileDouyin", "wechatShare", "videoRenderer")
+        if k not in (
+            "codex",
+            "previewCount",
+            "previewBytes",
+            "youtubeRuntime",
+            "browserAutomation",
+            "computerUse",
+            "mobileDouyin",
+            "wechatShare",
+            "videoRenderer",
+        )
     }
-    previews_dir = renderer / "workflow-previews"
-    if previews_dir.is_dir():
-        preview_files = [p for p in previews_dir.iterdir() if p.is_file()]
-        cleaned_manifest["previewCount"] = len(preview_files)
-        cleaned_manifest["previewBytes"] = sum(p.stat().st_size for p in preview_files)
     (candidate / manifest_rel).write_text(
         json.dumps(
             {
                 **cleaned_manifest,
                 "version": new_version,
                 "sourceModified": False,
+                "productSkills": ["xiaohongshu-product-upload", "xiaohongshu-shop-ops", "baidu-netdisk"],
                 "agentSkills": ["workbench-notes", "workbench-publish", "topic-radar"],
             },
             ensure_ascii=False,

@@ -13,7 +13,6 @@ mod images;
 mod save;
 pub(super) use draft::readback as readback_draft;
 pub(super) use draft::Request as DraftRequest;
-pub(crate) use save::delivery_digest as draft_delivery_digest;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

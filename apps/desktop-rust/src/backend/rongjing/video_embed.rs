@@ -25,7 +25,6 @@ struct Asset {
 
 const MAX_CLI_VIDEO_UPLOAD: u64 = 512 * 1024 * 1024;
 
-#[cfg(target_os = "macos")]
 pub(in crate::backend) fn register(
     backend: &Backend,
     project: &str,
@@ -86,7 +85,7 @@ pub(super) fn upload(
         return Err("视频文件名称无效".into());
     }
     let worker =
-        Worker::load(backend.engine.runtime.resources()).map_err(|error| error.to_string())?;
+        Worker::load(&backend.engine.resources_dir).map_err(|error| error.to_string())?;
     worker
         .inspect(source.path(), format)
         .map_err(|error| error.to_string())?;
@@ -331,7 +330,7 @@ impl Job {
         id: &str,
     ) -> Result<(), String> {
         let worker =
-            Worker::load(backend.engine.runtime.resources()).map_err(|error| error.to_string())?;
+            Worker::load(&backend.engine.resources_dir).map_err(|error| error.to_string())?;
         for (asset, keys) in self.sources {
             check_running(backend, job)?;
             verify_output_project(backend, job, project, identity)?;

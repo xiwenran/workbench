@@ -4,7 +4,7 @@ use crate::backend::{
         ambient, directory_current, ensure_dir, product_scope, project_directory, read_limited,
         settings, Backend,
     },
-    publishing::{apply_qianfan_sku, private_new_file},
+    publishing::private_new_file,
 };
 use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
@@ -485,44 +485,13 @@ pub(in crate::backend::products) fn handle(
 }
 
 fn commit(
-    backend: &Backend,
-    journal: &Journal,
-    key: &str,
-    record: &mut Record,
-    scope: &impl Fn() -> Result<(), String>,
+    _backend: &Backend,
+    _journal: &Journal,
+    _key: &str,
+    _record: &mut Record,
+    _scope: &impl Fn() -> Result<(), String>,
 ) -> Result<(), String> {
-    let [address, window, _] = record.binding.clone();
-    let baseline = record.baseline.clone();
-    let sku = record.sku.clone();
-    let mut marked = false;
-    let before = record.before.clone();
-    let after = record.after.clone();
-    let outcome = apply_qianfan_sku(
-        backend,
-        &address,
-        &window,
-        &baseline,
-        &sku,
-        &before,
-        &after,
-        scope,
-        || {
-            record.status = Status::Submitting;
-            journal.save(key, record)?;
-            marked = true;
-            Ok(())
-        },
-    );
-    if !marked {
-        return outcome.and(Err("原价格保存未取得提交记录".into()));
-    }
-    scope()?;
-    record.status = Status::Unknown;
-    journal.save(key, record)?;
-    // A click report alone is not sufficient, including when the original
-    // browser connection was lost. Only a fresh business read closes the item.
-    let _ = outcome;
-    reconcile(backend, journal, key, record, scope)
+    Err("千帆商品改价已迁移至内置「千帆商品上传」Skill，请通过 AI 对话或终端脚本执行。".into())
 }
 
 fn reconcile(

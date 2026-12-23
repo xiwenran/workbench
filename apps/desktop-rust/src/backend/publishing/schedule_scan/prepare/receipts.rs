@@ -2,8 +2,6 @@ use super::{
     body_json, feishu, plan_file, respond, saved_authorization, verify_scope, Facts, Phase,
     PlanRow, Platform, ProjectAnchor, Store,
 };
-#[cfg(feature = "desktop")]
-use crate::backend::publishing::bitbrowser;
 use crate::backend::{
     publishing::{
         schedule_scan::attempt::{BrowserOrigin, FinalOutcome, SyncBasis},
@@ -117,27 +115,11 @@ fn check(
     {
         return Err("原发布账号授权已变化，请核对当前绑定".into());
     }
-    #[cfg(feature = "desktop")]
-    let browser = (row.channel == "比特浏览器")
-        .then(|| {
-            bitbrowser::bindings_for_preview(backend, &anchor, &input.project_id, &row.account)
-        })
-        .transpose()?;
-    #[cfg(not(feature = "desktop"))]
-    let browser: Option<(Value, u64)> = if row.channel == "比特浏览器" {
-        return Err("无头发布服务不支持比特浏览器渠道，请使用蚁小二云发布".into());
-    } else {
-        None
-    };
-    let browser_origin = browser
-        .as_ref()
-        .map(|(binding, _)| BrowserOrigin::for_binding(&input.id, binding))
-        .transpose()?;
-    let account_id = if let Some((binding, _)) = &browser {
-        binding["accountId"].as_str().ok_or("原比特账号编号缺失")?
-    } else {
-        &row.account_id
-    };
+    if row.channel == "比特浏览器" {
+        return Err("比特浏览器发布渠道已停用，请改用蚁小二云发布".into());
+    }
+    let browser_origin: Option<BrowserOrigin> = None;
+    let account_id = &row.account_id;
     let current = || {
         schedule_is_current()?;
         verify_scope(backend, &anchor, &input.project_id)?;
@@ -149,14 +131,6 @@ fn check(
         }
         if saved_authorization(&dir)?.1 != revision {
             return Err("原发布账号授权已变化，请核对当前绑定".into());
-        }
-        #[cfg(feature = "desktop")]
-        if let Some(original) = &browser {
-            if &bitbrowser::bindings_for_preview(backend, &anchor, &input.project_id, &row.account)?
-                != original
-            {
-                return Err("原比特账号或连接已变化，请重新核对".into());
-            }
         }
         let observed = plan_file(&store.dir, &input.project_id, &input.id)?
             .ok_or("准备任务已变化，请重新读取")?;
@@ -187,9 +161,6 @@ fn check(
     let mut receipt = saved()?;
     if action == ReceiptAction::SyncFeishu {
         let original = receipt.as_ref().ok_or("未找到原发布尝试")?;
-        if browser.is_some() && original.state != "published" {
-            return Err("请先从创作者中心核对原作品的发布终态".into());
-        }
         let _prevent_cancel = store.lock_plan(&input.id)?;
         facts()?.sync_final_outcome(
             &backend.engine.app_data,
@@ -205,7 +176,7 @@ fn check(
             "synced":true,"status":original.state}),
         );
     }
-    if action == ReceiptAction::Reconcile && browser.is_none() {
+    if action == ReceiptAction::Reconcile {
         if let Some(original) = receipt.as_ref().filter(|item| {
             item.state == "accepted" && item.sync["feishuWrite"]["target"] == "发布中"
         }) {
@@ -226,27 +197,6 @@ fn check(
             "published" => (Status::Published, "saved"),
             "failed_confirmed" => (Status::Failed, "saved"),
             _ => match &receipt.task_id {
-                #[cfg(feature = "desktop")]
-                Some(post_id) if browser.is_some() => {
-                    let (binding, connection_revision) =
-                        browser.as_ref().ok_or("原比特绑定已变化")?;
-                    let submitted_at = receipt.created_at.ok_or("原比特回执缺少提交时间")?;
-                    let found = bitbrowser::observe_publication(
-                        backend,
-                        &input.project_id,
-                        binding,
-                        *connection_revision,
-                        post_id,
-                        &row.title,
-                        submitted_at,
-                        &current,
-                    )?;
-                    if found {
-                        (Status::Published, "creator-published-list")
-                    } else {
-                        (Status::Pending, "xiaohongshu-create-response")
-                    }
-                }
                 Some(task_id) => (
                     lookup(backend, platform, task_id, account_id, &current)?,
                     "yixiaoer",
@@ -260,7 +210,7 @@ fn check(
         return Err("原发布回执已变化，请重新核对".into());
     }
     current()?;
-    if action == ReceiptAction::Reconcile && status == Status::Pending && browser.is_none() {
+    if action == ReceiptAction::Reconcile && status == Status::Pending {
         if let Some(original) = receipt.as_ref().filter(|item| {
             item.state == "accepted" && item.sync["expectedStatus"] != "发布中"
         }) {
