@@ -113,6 +113,14 @@ pub(super) fn legacy_account_statuses(
     legacy_statuses(&home, bindings)
 }
 
+#[cfg(not(target_os = "macos"))]
+pub(super) fn legacy_account_statuses(
+    _backend: &crate::backend::Backend,
+    _bindings: &[Value],
+) -> Result<Vec<Value>, String> {
+    Ok(Vec::new())
+}
+
 #[cfg(target_os = "macos")]
 fn legacy_statuses(home: &Path, bindings: &[Value]) -> Result<Vec<Value>, String> {
     let home =
