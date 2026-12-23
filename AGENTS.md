@@ -21,13 +21,10 @@ Updated: 2026-12-12
 
 ## 现行 UI 与交互规范
 
-界面施工先读 `docs/ui-conversation-design.md`，按其中的当前方案和最新用户纠偏执行。视觉参考为 Obsidian《微信风格 UI 设计规范与有数小账交互原型》，工作台的布局、尺寸与业务行为以项目方案为准，旧样稿不覆盖最新决定。
+界面架构参考 `docs/ui-conversation-design.md` 与最新用户确认决策执行：
 
-- 样式架构收口为严格 3 层：`web/src/design-tokens.css`（第 1 层唯一令牌源，最先加载）→ `web/src/ui-primitives.css` 与 `web/src/motion.css`（第 2 层公共骨架、基础控件与极简动效）→ 各模块专属 CSS（第 3 层，仅管本模块布局）。全站仅保留唯一「白纸印刷 · 沉稳墨黑」无框柔影风格（取消多皮肤切换）：区域与卡片尽可能去线条，以三层中性纸面色差（`#F2F2F4` 左栏 → `#F8F8F9` 中栏 → `#F5F5F7` 数据画布 / `#FFFFFF` 纯白主区与无框卡片）叠加细腻柔影区分层级；墨黑强调色 `#1C1C1E`（`--t-accent`）、左栏 `156px`、全站顶栏 `52px`、标准中栏 `240px`、统一页面边距（上 `12px` / 左右 `24px` / 下 `24px`）、7 档字阶（`11/12/13/14/16/20/28px`）与 4 档圆角（`6/8/12/999px`）；选中态一律去浮雕（顶栏页签/分段/筛选参数用墨黑实心白字零阴影，主导航与单行 `36px` 设置中栏用微墨灰底零阴影）；数据指标卡坚持重要数字置顶（上方不放文字）与紧凑格式化标签；绿/橙/红仅作真实语义状态色，动效仅保留 110ms 按压微缩、140ms 模块轻淡入、160ms 弹层缩放与 180ms 分段滑块。数据、阅读与画廊类模块（运营数据、知识库、扩展技能动效页）的内嵌 AI 对话采用右侧可收起独立分栏（`ModuleAiDrawer`，默认收起，顶栏按钮或 `⌘J` 呼出），禁止在内容区底部悬浮遮挡；「创作记录」前端入口已下线（保留后端历史文件与兼容配置）。新写样式一律使用 `--t-*` 令牌并遵守 `scripts/check-ui-spec.mjs` 门禁，禁止新增硬编码色值、原生 `<select>` 或叠加历史全局覆写 CSS（`ui-standard.css`、`ui-apple.css`、`ui-controls.css` 已完成主要拆退）。
-- 新设置页沿用现有设置卡片、字段对齐与主次按钮，只保留页面标题；选择字段使用 `WorkbenchSelect`，短操作使用 `WorkbenchModal`，会话菜单使用 `WorkbenchContextMenu`。
-- 会话行右键打开临时菜单，右上角「更多」采用同一组件；选中、点击空白或按 Esc 后关闭。交互不确定时参照 Codex 已有行为，菜单只展示已接入的操作。
-- 产品文案描述工作台自身能力和实际状态，私人客户端名称、施工说明与来源细节留在必要的开发记录中。
-- 完成界面改动时核对实际窗口中的受影响区域，确认字号层级、对齐、菜单关闭与选择行为。构建结果只证明资源生成，不能代替页面验收。
+- 样式架构采用 3 层：`web/src/design-tokens.css`（唯一令牌源）→ `web/src/ui-primitives.css` 与 `web/src/motion.css`（公共骨架与基础控件）→ 各模块专属 CSS（仅管本模块布局）。新增样式优先复用 `--t-*` 令牌与公共组件（`WorkbenchSelect`、`WorkbenchModal`、`WorkbenchContextMenu`、`ModuleAiDrawer`），并保持 `scripts/check-ui-spec.mjs` 检查通过，不在项目级常驻规则写死具体视觉细节。
+- 产品文案聚焦工作台自身能力和实际状态；界面改动完成后核对实际窗口受影响区域的显示与交互。
 
 ## 项目坐标（AI 找本项目信息的固定入口）
 
@@ -80,51 +77,6 @@ cargo run --locked --manifest-path apps/desktop-rust/Cargo.toml -- \
 - 保持 `apply_patch` 编辑纪律和 TDD 习惯
 - 不要声称完整上游集成，除非 vendored 文件和运行时契约都已验证
 - 优先直接执行和验证，不要过度解释架构
-
-## UX 设计原则
-
-- 不要重新引入之前的宽顶部 hero/header 方向
-- 非技术化产品体验：隐藏 Runner/Provider/Node/Bun/extensions 等术语
-- 用户友好标签：「连接 AI」「连接出图服务」
-- 自动检测本地运行时依赖，而不是要求用户配置
-- 导航使用日常语言：「生成图片」非「视觉生成」；「查看结果」非「导出产物」
-- 去除技术术语：「通用 AI 接口」「通用出图接口」「网页结果」「本地文稿文件」
-- 工作流自动推进：完成一步后直接引导到下一步
-
-## 历史阶段记录
-
-以下保留当时的实现与验证记录，不作为当前架构、启动要求或完成状态；现行事项见 `docs/roadmap.md`。
-
-### V1 UI 架构（2026-04-10 完全重构）
-
-- 所有 trial/demo/onboarding UI 已移除
-- 新布局：`70px module-rail | 1fr module-stage`（两列，无右侧 taskbar）
-- 6 模块导航：内容库 / 导入 / 整理 / 视觉 / 发布 / 设置
-- 模块组件位于 `apps/desktop/src/renderer/components/modules/`
-- 完整动画系统：module switch fadeInUp, skill card hover scale, connection dot pulse, toast messages, button press scale
-- 自动导航：导入后 → 整理模块；视觉后 → 发布模块；无项目根 → 设置模块
-
-### v1.0.0 正式发布（2026-04-10 session 3）
-
-所有 V2 技能落地：
-- safeStorage API 密钥加密（macOS Keychain 托管）
-- YouTube 字幕导入（纯 JS，无需外部工具）
-- PPT 导出（pptxgenjs，16:9 宽屏布局）
-- X 帖子导入（oEmbed API，免认证）
-- 文章插图（按章节多图生成，最多 6 张，grid 展示）
-- 漫画（分格风格多图生成）
-- 图片压缩（macOS sips，压缩至 1200px）
-- AI 润色（润色 / 提炼 / 扩展三种模式，复用 AI 服务）
-- 发布到 X / 微信公众号 / 微博（一键复制内容 + 打开平台编辑器）
-- 打包为 macOS DMG（`dist/release/内容工作台-1.0.0-arm64.dmg`，214MB）
-
-### 验证状态
-
-- `npm run check` passes
-- `npm run build` passes
-- `npm run package:mac` → `dist/release/内容工作台-1.0.0-arm64.dmg`（214MB, arm64）
-
----
 
 ## 项目专属护栏（全局规则外的补充）
 
