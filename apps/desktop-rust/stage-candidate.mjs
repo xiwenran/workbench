@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stageWechatRuntime } from './stage-wechat-runtime.mjs';
+import { stageBundledNode } from './stage-bundled-node.mjs';
 import { stageYouTubeRuntime } from './stage-youtube-runtime.mjs';
 import { stageLegacyEcho } from './stage-legacy-echo.mjs';
 
@@ -223,7 +223,7 @@ try {
   for (const name of ['LICENSE', 'NOTICE']) {
     await copy(path.join(root, 'vendor/codex', name), path.join(resources, 'vendor/codex', name));
   }
-  candidate.wechatRuntime = await stageWechatRuntime(resources, target);
+  candidate.bundledNode = await stageBundledNode(resources, target);
   await copyTree(path.join(root, 'resources/echo-hook-sources'), path.join(resources, 'echo/hook-sources'));
   if (mac && production) {
     await stageLegacyEcho(mediaRoot, resources);

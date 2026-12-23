@@ -14,9 +14,6 @@
     "paths": {
       "@core/*": [
         "packages/core/src/*"
-      ],
-      "@sdk/*": [
-        "packages/extension-sdk/src/*"
       ]
     }
   }
