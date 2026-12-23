@@ -8,6 +8,11 @@
 
 ## 当前主线状态
 
+### [workbench-streamline-cli-20261223] 核心五模块精简解耦、三端官方 CLI 自动识别登录、跨平台回环桥与全站文案规范化 ✅
+
+- **当前阶段（2026-12-23 完成源码重构、独立审查与真机窗口验收）**：① **个人资产外迁与三代死代码清场**：将 `ip-material-video`（含 144 动效库）迁回 `~/IP内容实操/skills/` 并切换全局软链；移除随包 `vendor/codex`、`vendor/computer-use`、第三方 API 模型表单、Echo 规则与 Hook 适配层、知识库、图片创作旧卡片、文字工具、动画画廊、GitHub 备份、停工 `collaboration`、旧 `bitbrowser` 发帖与 Electron 遗留目录，净减约 35.4 万行冗余代码；② **三端官方 CLI（`codex` / `agy` / `grok`）自动识别与未登录引导**：新增 `local_cli.rs` 跨平台探测与四态登录检查（`Ready / NeedsLogin / NotInstalled / ProbeTimeout`），未登录时展示提醒卡、零拼接枚举唤起终端执行官方 `login` 并在窗口聚焦时自动复检，会话采用 `stdin` 流式无头驱动；③ **Mac + Windows 同构 `127.0.0.1` 回环本地桥与选题数据源解耦**：以目录级权限锁 + `127.0.0.1` HTTP Bearer 通道替代仅 macOS 的 Unix Socket，随包运行时正名为 `bundled-node`，修复 6 项内置业务 Skill 命令契约与 Windows 兼容性；「选题参考」解耦易撰强绑定并新增本地标准 JSON / CSV 快照导入；全站可见界面与文档按 `tech-doc-style-chinese` 规范统一为「AI 对话 / 笔记制作 / 发布管理 / 商品与网盘 / 运营数据（账号数据 · 店铺数据 · 选题参考）」。
+- **提交与验证**：提交 `b7748dcb`、`0e411e29`、`18ebc6d4`；经方案审查（吸收 10 项）与成品独立审查（修复 4 项联调阻断与 3 项隐患并复核全过），验证：`npm run check`（`packages` + `web/tsconfig.json` ES2023）0 错误、`check-ui-spec.mjs` 通过（`!important=73/80`）、前端 306/306 单测与技能/打包 12/12 单测通过、桌面端 `cargo test` 265/265 通过、Linux 云端无头发布服务 `publish-server` 122/122 通过、真机原生窗口 `--check-window`（`TUYAN_NATIVE_WINDOW_VERIFIED`）及无头 Chrome 三页渲染视觉自检通过。
+
 ### [workbench-ui-unify-20261218] 全站「白纸印刷·沉稳墨黑」UI 规范统一重构、下线创作记录与正式版升至 `v1.1.0 (dc8e44c6)` ✅
 
 - **当前阶段（2026-12-18 收口并安装）**：建立严格 3 层无框柔影样式唯一真源（`design-tokens.css` → `ui-primitives.css` + `motion.css` → 模块 CSS），清零双皮肤与全部 11 处原生 `<select>`，将 `!important` 由 422 压降至 `74/80`（新增 `scripts/check-ui-spec.mjs` 棘轮门禁）；非对话页统一改为顶栏 `⌘J` 可收起右侧 `ModuleAiDrawer`；下线前端「创作记录」保留后端数据；重构运营数据三页签主从等高布局、作品明细收进弹窗、移除分组比较、补齐店铺数据无报表态 5 列 KPI，并修复图文合成分段控件白底白字缺陷；同期完成模板删除死锁修复、重资产模块瘦身与 Gemini 官方模型分档对齐（`9eaf740b`、`f84c2150`、`227e37bd`）。
