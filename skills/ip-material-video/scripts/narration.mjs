@@ -54,6 +54,39 @@ async function writeJson(file, value) {
 export const stripPauseTags = value => value.replace(/<#\d+(?:\.\d+)?#>/g, '');
 const normalized = value => stripPauseTags(value).normalize('NFKC').replace(/[\p{P}\p{Z}\p{S}\s]/gu, '').toLowerCase();
 
+export function splitLongScriptChunks(text, maxChunkChars = 9000) {
+  const clean = String(text ?? '');
+  if (!clean.trim()) throw Error('纯稿不能为空。');
+  if (clean.length < maxChunkChars) return [clean];
+  const paragraphs = clean.split(/\n{2,}/).filter(p => p.trim());
+  const chunks = [];
+  let cur = '';
+  const pushSentencePieces = block => {
+    const sents = block.split(/(?<=[。！？!?；;\n])/).filter(Boolean);
+    for (const s of sents) {
+      if (s.length >= maxChunkChars) throw Error(`单句超过安全分段上限 ${maxChunkChars} 字符，请补充标点换行。`);
+      if (cur && cur.length + s.length >= maxChunkChars) {
+        chunks.push(cur.trim());
+        cur = s;
+      } else {
+        cur += s;
+      }
+    }
+  };
+  for (const para of paragraphs) {
+    const candidate = cur ? `${cur}\n\n${para}` : para;
+    if (candidate.length < maxChunkChars) {
+      cur = candidate;
+    } else {
+      if (cur) { chunks.push(cur.trim()); cur = ''; }
+      if (para.length < maxChunkChars) cur = para;
+      else pushSentencePieces(para);
+    }
+  }
+  if (cur.trim()) chunks.push(cur.trim());
+  return chunks;
+}
+
 export function normalizeWords(subtitle, text, duration, tempo = 1) {
   if (!Number.isFinite(duration) || duration <= 0 || !ALLOWED_TEMPOS.includes(tempo)) throw Error('音轨时长或变速参数无效。');
   const segments = Array.isArray(subtitle) ? subtitle : subtitle?.subtitles;
@@ -144,6 +177,13 @@ async function mediaTools() {
     async convert(source, output, tempo, pitchSemitones = 0, sampleRate = 48000) {
       const af = buildTempoPitchFilter(tempo, pitchSemitones, sampleRate);
       await execute(ffmpeg, ['-v', 'error', '-xerror', '-nostdin', '-i', source, '-af', af, '-ar', String(sampleRate), '-ac', '1', '-c:a', 'pcm_s16le', output], { timeout: 120000, maxBuffer: 65536 });
+    },
+    async concatWavs(inputs, output, sampleRate = 48000) {
+      if (!Array.isArray(inputs) || inputs.length < 2) throw Error('concatWavs 至少需要 2 段音频。');
+      const inArgs = inputs.flatMap(f => ['-i', f]);
+      const filterIn = inputs.map((_, i) => `[${i}:a]`).join('');
+      const fc = `${filterIn}concat=n=${inputs.length}:v=0:a=1[out]`;
+      await execute(ffmpeg, ['-y', '-v', 'error', '-xerror', '-nostdin', ...inArgs, '-filter_complex', fc, '-map', '[out]', '-ar', String(sampleRate), '-ac', '1', '-c:a', 'pcm_s16le', output], { timeout: 180000, maxBuffer: 65536 });
     },
   };
 }
@@ -326,7 +366,8 @@ node --import tsx skills/ip-material-video/scripts/narration.mjs generate --text
 同稿在不同档位间切换 100% 复用 1.0x 本地缓存、不重复扣费。支持文稿内嵌 <#0.4#> 停顿标签。
 status/quote 不读密钥、不发收费请求。generate 整篇一次请求；已有 unknown 不重发。
 首次报价可能含 9.9 元激活费；须按实际 quote.maxRmb 确认上限。价格为现有链路估算。
-输出 narration.wav、words.json（真实词级秒数）、receipt.json（音轨/计时摘要）。
+输出 narration.wav、words.json（平台初稿词级秒数）、receipt.json（音轨/计时摘要）。
+重要：排分镜前须运行 build_video.py prep --audio narration.wav --script script.txt --out-dir <目录> 用本机 mlx_whisper 校对真实物理时间轴。
 请勿同时在工作台发起本人配音。崩溃遗留锁与 unknown 均需人工核对，不自动清除。`;
 async function cli() {
   const [command, ...args] = process.argv.slice(2);

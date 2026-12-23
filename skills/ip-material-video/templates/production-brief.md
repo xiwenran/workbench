@@ -12,16 +12,15 @@ voice_profile: none # 无画外音填 none；启用画外音时个人 IP 3:4 填
 
 ## 0. 承接第 2 层导演分镜单（写 plan.json 前必锁，解绑死样板）
 - **① 驱动模式 ＋ 目标用户处境**：先选定 `纯视觉踩点（BGM+拟音，无字幕关小人）` / `操作因果流` / `叙事拆解（含 0.8–1.5s 视觉气口）`；具体给谁看、此刻正卡在什么动作、最怕踩什么坑；涉及台词与画面字前核对 `~/Obsidian/PersonalWiki/规范/写作方法论.md` 语感样本库；**结尾干脆收束，默认禁塞「评论区说说 XXX」互动尾句**（仅用户明确要求时写）。
-- **② 电影景别呼吸与开放实现路线**：查现役参数只读唯一速查卡 `references/shot-cheatsheet.md`（禁读 `pools/*.js` 源码）；`templates/presets/` **仅作 JSON 语法格式参考，严禁硬套其镜头顺序**；鼓励按镜头意图自由组合五池 48 拍、独立单镜 `custom(pageFile)` `frame(t)` 画布与 `video-clip(#t=in,out)` 真视频切片。
-- **③ 账号线与同舞台小人**：`个人 IP 有旁白（西里Talk · --avatar auto 开启 55%–65%，满屏真图与 video-clip 暂隐）` / `纯视觉无旁白与商业变现（--avatar auto 自动关闭隔离）`
-- **④ 禁区硬红线**：第 1 镜避开最近 3 片 b01，严禁跨片连续使用 `bright-blue`，3:4 竖屏禁横图 `media-zoom + contain` 缩邮票，相邻禁同切页/同拍型/近义复读/撞图，静态拍 `> 4.5s`（停顿拍 `> 2.5s`）禁无多段推进，长镜内相邻动作及距拍尾静止间隔 `≤ 3.5s`。
+- **② 电影 5 种运镜与双轨 HTML `frame(t)` 解放**：查现役参数只读唯一速查卡 `references/shot-cheatsheet.md`；优先采用**双轨主力**——轨道 A 真机摄影轨（`video-clip` / `crop-callout` 对数平滑多焦推拉 + `locate` OCR + `space: "media"` 贴图跟随注释）与轨道 B Agent 自由 HTML/SVG `frame(t)` 画布轨（`kind: "custom", pageFile: "./shots/sXX.html"`，消费 `var(--sk-*)` 与 `ctx.wordAt("关键词")`，不设数量上限）；70%–80% 跨句采用 `"cut" / "dissolve"` 顺句末气口无感切换。
+- **③ 账号线与同舞台小人**：`个人 IP 有旁白（西里Talk · --avatar auto 仅开启透明说话手绘小人挂件陪伴，bleed:true 与满屏真媒暂隐；封面与正片绝不塞手绘场景漫画图）` / `纯视觉无旁白与商业变现（--avatar auto 自动关闭隔离）`
+- **④ 禁区硬红线**：严禁拿未经本机 `mlx_whisper` 校对的配音平台原始词表排镜，严禁切镜劈在字词发音中间（`lint_flow.py --words` 硬拦截），3:4 竖屏禁横图 `media-zoom + contain` 缩邮票，静态拍 `> 4.5s`（停顿拍 `> 2.5s`）禁无多段推进，连续运镜长镜（`≤ 22s`）内相邻动作间隔 `≤ 4.0s`。
 
-## 1. 锁定输入与未冷却母型（先读 `video-projects/style-ledger.json`，严禁读旧工程 JSON/HTML）
-- **所选母型 × 皮肤 × 重点词工艺**（以 `assets/skins/skins.json` 10 套皮肤为准，禁与上期同 `archetype` 及同 `skin`）：
-  - `dark-tech`（`obsidian-amber` / `cyber-bento`，`neon-glow` 辉光字）
-  - `editorial-sharp`（`blueprint-ink` / `paper-brutalist`，`solid-tape` 实心反白贴条，**禁传 `gradientPreset` 彩虹渐变**）
-  - `bento-soft`（`warm-cream` 等 6 套浅色，仅在未冷却时选配 `gradientPreset`）
-- **封面构图域 × 版式**（8 选 1，禁与上期同 `coverDomain` 及同 `layout`）：`D_POSTER`（`poster-bleed / split-poster / typo-giant`）｜`D_DEVICE`（`shot-stamp / phone-float`）｜`D_CARD`（`metric-shot / compare-bento / bento-grid`）
+## 1. 锁定现代品牌视觉家族与前置校对回执
+- **所选现代视觉家族 × 皮肤**（统一现代苹果/极客设计家族，跨期不硬阻断；停用旧报纸宋体等异类画风）：
+  - `dark-tech`（`obsidian-amber` / `cyber-bento`）
+  - `bento-soft`（`bright-blue` / `mono-minimal` / `warm-cream` / `alert-red`）
+- **3:4 封面版式**（锁死抖音美好体，主力 3 款现代实机版式：`shot-stamp` / `split-poster` / `metric-shot`）
 - **必勾选 ① 破框冲击力与字幕**：`bleed: true` 满屏零框真媒拍（≥1 处）｜`titleDock` 重心轮换（禁 ≥4 拍连停顶左）｜`subtitleStyle`（`classic / soft / cinema`）
 - **必勾选 ② SVG 隐喻道具槽位**：`snippet-retro-crash` / `snippet-badge-peel` / `snippet-stack-compare` / 无（写明原因）
 - **必勾选 ③ 动态标注与小人气泡**：是否启用 `annotations` 手绘圈选/箭头与 `mascotBubble`（个人 IP 线无框小人默认开启）

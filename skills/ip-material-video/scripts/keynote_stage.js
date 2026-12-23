@@ -71,6 +71,8 @@
   };
 
   const VALID_TRANSITIONS = [
+    'cut',
+    'dissolve',
     'ribbon-slide',
     'iris-open',
     'mask-wipe',
@@ -78,6 +80,20 @@
     'camera-pan',
     'zoom-through',
   ];
+
+  function resolveTransitionType(beat) {
+    return String((beat && (beat.transition || beat.carry)) || 'ribbon-slide');
+  }
+
+  function resolveTransitionDur(beat) {
+    if (beat && beat.transitionDur != null && Number.isFinite(Number(beat.transitionDur))) {
+      return Math.max(0, Number(beat.transitionDur));
+    }
+    const tr = resolveTransitionType(beat);
+    if (tr === 'none' || tr === 'cut') return 0;
+    if (tr === 'dissolve') return 0.20;
+    return 0.50;
+  }
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -181,9 +197,16 @@
     return `${prefix}${formatted}${suffix}`;
   }
 
-  // 计算双层瞬时交接的物理变换（完全独立实现，6 种肉眼截然不同的自然切换）
+  // 计算双层瞬时交接的物理变换（完全独立实现，支持 cut / dissolve 电影无感切换与 6 种物理切页）
   function computeTransitionPair(type, elapsed, duration, spec, opts) {
-    const dur = Math.max(0.18, duration || 0.48);
+    if (type === 'none' || type === 'cut' || (duration != null && Number(duration) <= 0)) {
+      return {
+        prev: { tx: 0, ty: 0, scale: 1, opacity: 0, blur: 0, clip: 'none', z: 1 },
+        curr: { tx: 0, ty: 0, scale: 1, opacity: 1, blur: 0, clip: 'none', z: 2, lagY: 0, lagX: 0 },
+        progress: 1,
+      };
+    }
+    const dur = Math.max(0.12, duration || (type === 'dissolve' ? 0.20 : 0.48));
     const u = clamp(elapsed / dur, 0, 1);
     const sp = swiftSpring(elapsed, dur * 1.05, 0.10);
     const eIO = EASE.expoInOut(u);
@@ -194,7 +217,11 @@
     const prev = { tx: 0, ty: 0, scale: 1, opacity: 1, blur: 0, clip: 'none', z: 1 };
     const curr = { tx: 0, ty: 0, scale: 1, opacity: 1, blur: 0, clip: 'none', z: 2, lagY: 0, lagX: 0 };
 
-    if (type === 'ribbon-slide') {
+    if (type === 'dissolve') {
+      const sU = EASE.sineInOut(u);
+      prev.opacity = clamp(1 - sU, 0, 1);
+      curr.opacity = clamp(sU, 0, 1);
+    } else if (type === 'ribbon-slide') {
       // 弹性横轨滑切：旧页被真实推出左侧略退深，新页带原生阻尼弹力滑入，内部副文微滞后
       const dir = (opts && opts.direction === 'left') ? -1 : 1;
       prev.tx = -dir * W * 0.86 * eIO;
@@ -1072,10 +1099,13 @@
       const { beat, el, accent, theme } = node;
       const local = Math.max(0, t - beat.start);
       const beatDur = Math.max(0.2, beat.end - beat.start);
-      const transDur = Number(beat.transitionDur || 0.50);
-      // 根治抢跑：镜内逐渐特效一律从切页基本完成（65% 处）才正式起演，确保观众完整看到每一步递进
-      const stageDelay = isFirstBeat ? 0.08 : transDur * 0.65;
+      const trType = resolveTransitionType(beat);
+      const transDur = resolveTransitionDur(beat);
+      // 顺句硬切/微叠化零拖慢；物理遮罩切页在 65% 完成处起演防遮挡抢跑
+      const isDirectTr = trType === 'none' || trType === 'cut' || trType === 'dissolve';
+      const stageDelay = isFirstBeat ? 0.08 : (isDirectTr ? 0.0 : transDur * 0.65);
       const stageT = Math.max(0, local - stageDelay);
+      el.__mediaBox = null;
 
       const lagEl = el.querySelector('[data-role="lag"]');
       if (lagEl) {
@@ -1437,7 +1467,59 @@
           let curLabel = curr.label;
           let labelOp = 1;
 
-          if (currIdx === 0) {
+          // 统一接入 IPContinuousStage 对数空间五次平滑相机（0..1 归一化焦点中心 + log-zoom，零初末速度折角）
+          if (typeof createCameraFn === 'function') {
+            const camKfs = [];
+            const pushKf = (tm, xVal, yVal, zVal) => {
+              const safeT = Math.max(0, Number(tm));
+              if (!camKfs.length || safeT > camKfs[camKfs.length - 1].time + 1e-4) {
+                camKfs.push({ time: safeT, x: xVal, y: yVal, zoom: Math.max(0.5, zVal) });
+              }
+            };
+            const first = stepStates[0];
+            pushKf(0, first.cx, first.cy, zoomFrom);
+            pushKf(Math.max(0.05, first.at + 0.72), first.cx, first.cy, first.zoom);
+            for (let si = 1; si < stepStates.length; si++) {
+              const prevS = stepStates[si - 1];
+              const curS = stepStates[si];
+              const holdEndT = Math.max(camKfs[camKfs.length - 1].time + 0.02, curS.at);
+              const prevDriftZ = Math.min(prevS.zoom + 0.025, prevS.maxZoom);
+              pushKf(holdEndT, prevS.cx, prevS.cy, prevDriftZ);
+              pushKf(holdEndT + moveDur, curS.cx, curS.cy, curS.zoom);
+            }
+            const lastS = stepStates[stepStates.length - 1];
+            if (beatDur > camKfs[camKfs.length - 1].time + 0.08) {
+              pushKf(beatDur, lastS.cx, lastS.cy, Math.min(lastS.zoom + 0.03, lastS.maxZoom));
+            }
+            const camState = createCameraFn(camKfs)(Math.max(0, local));
+            curCx = camState.x;
+            curCy = camState.y;
+            if (currIdx === 0) {
+              curZoom = Math.min(camState.zoom, curr.maxZoom);
+              curFr = curr.fr;
+              labelOp = clamp(spring(Math.max(0, local - (curr.at + 0.24)), 'snappy'), 0, 1);
+            } else {
+              const prev = stepStates[currIdx - 1];
+              const u = EASE.smootherstep(invLerp(curr.at, curr.at + moveDur, local));
+              const limitZoom = u >= 0.99 ? curr.maxZoom : Math.max(prev.maxZoom, curr.maxZoom);
+              curZoom = Math.min(camState.zoom, limitZoom);
+              curFr = (prev.fr && curr.fr)
+                ? {
+                  x: lerp(prev.fr.x, curr.fr.x, u),
+                  y: lerp(prev.fr.y, curr.fr.y, u),
+                  w: lerp(prev.fr.w, curr.fr.w, u),
+                  h: lerp(prev.fr.h, curr.fr.h, u),
+                }
+                : (curr.fr || prev.fr);
+              if (u < 0.35) {
+                curLabel = prev.label;
+                labelOp = clamp(1 - u / 0.35, 0, 1);
+              } else {
+                curLabel = curr.label;
+                labelOp = clamp((u - 0.35) / 0.45, 0, 1);
+              }
+            }
+          } else if (currIdx === 0) {
             const e0 = EASE.expoInOut(invLerp(curr.at, curr.at + 0.72, local));
             const holdU = invLerp(curr.at + 0.72, segEnd, local);
             curZoom = Math.min(lerp(zoomFrom, curr.zoom, e0) + 0.035 * holdU, curr.maxZoom);
@@ -1478,6 +1560,16 @@
           canvas.style.width = `${rw}px`;
           canvas.style.height = `${rh}px`;
           canvas.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${curZoom})`;
+          const fLeft = frame.offsetLeft + (frame.offsetParent && frame.offsetParent !== el ? frame.offsetParent.offsetLeft : 0);
+          const fTop = frame.offsetTop + (frame.offsetParent && frame.offsetParent !== el ? frame.offsetParent.offsetTop : 0);
+          el.__mediaBox = {
+            left: fLeft + tx,
+            top: fTop + ty,
+            w: rw * curZoom,
+            h: rh * curZoom,
+            zoom: curZoom,
+            clip: { left: fLeft, top: fTop, right: fLeft + fw, bottom: fTop + fh },
+          };
           if (box) {
             if (curFr) {
               box.style.left = `${(curFr.x * 100).toFixed(2)}%`;
@@ -1538,6 +1630,16 @@
           canvas.style.width = `${rw}px`;
           canvas.style.height = `${rh}px`;
           canvas.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${zoom})`;
+          const fLeft = frame.offsetLeft + (frame.offsetParent && frame.offsetParent !== el ? frame.offsetParent.offsetLeft : 0);
+          const fTop = frame.offsetTop + (frame.offsetParent && frame.offsetParent !== el ? frame.offsetParent.offsetTop : 0);
+          el.__mediaBox = {
+            left: fLeft + tx,
+            top: fTop + ty,
+            w: rw * zoom,
+            h: rh * zoom,
+            zoom,
+            clip: { left: fLeft, top: fTop, right: fLeft + fw, bottom: fTop + fh },
+          };
           if (box) {
             const pBox = clamp(spring(Math.max(0, stageT - 0.52), 'snappy'), 0, 1);
             box.style.opacity = String(pBox.toFixed(3));
@@ -1683,9 +1785,33 @@
         const hooks = global.__CUSTOM_BEATS__ || {};
         const fn = hooks[beat.id] || node.customUpdateFn;
         if (typeof fn === 'function') {
+          const wtList = Array.isArray(beat._wordTimeline) ? beat._wordTimeline : [];
+          const normKey = s => String(s == null ? '' : s).replace(/[\s，。！？：；、,.!?:;"'“”‘’（）()\[\]【】《》—…\-]+/g, '').toLowerCase();
+          const wordAt = (keyword, fallbackSec) => {
+            const fb = Number(fallbackSec != null ? fallbackSec : 0);
+            const nk = normKey(keyword);
+            if (!nk || !wtList.length) return fb;
+            let acc = '';
+            const starts = [];
+            for (let wi = 0; wi < wtList.length; wi++) {
+              const item = wtList[wi];
+              const nm = item && item.norm ? String(item.norm) : normKey(item && item.text);
+              if (!nm) continue;
+              for (let ci = 0; ci < nm.length; ci++) starts.push(Number(item.startLocal || 0));
+              acc += nm;
+            }
+            const pos = acc.indexOf(nk);
+            return pos >= 0 && pos < starts.length ? starts[pos] : fb;
+          };
+          const wordProgress = (keyword, durSec, fallbackSec) => {
+            const stAt = wordAt(keyword, fallbackSec);
+            const d = Math.max(0.08, Number(durSec != null ? durSec : 0.42));
+            return clamp((local - stAt) / d, 0, 1);
+          };
           fn(node.inner, stageT, beat, {
             t, local, stageT, beatDur, spec, isPortrait, theme, skin: theme, accent, plan,
             EASE, spring, swiftSpring, clamp, lerp, invLerp, tickNumber,
+            wordAt, wordProgress,
             helpers: stageHelpers,
           });
         }
@@ -1694,7 +1820,7 @@
         mc.updateBeatTitle(el, { beat, local, stageT, stageDelay, beatDur, accent, helpers: stageHelpers });
       }
       if (node.annoInstance && typeof node.annoInstance.update === 'function') {
-        node.annoInstance.update(stageT, local, beatDur);
+        node.annoInstance.update(stageT, local, beatDur, el.__mediaBox || null);
       }
       // 舞台级持续微动（默认关闭全局画布/图片持续放大，让卡片入场后稳重落位；仅保留重点字克制渐变流光，显式 ambientPush:true 才启用单层微推）
       if (!beat.staticLock && beatDur > 0.6) {
@@ -1729,9 +1855,9 @@
       const currNode = beatNodes[currIdx];
       if (!currNode) return;
 
-      const transDur = Number(currNode.beat.transitionDur || 0.50);
+      const transDur = resolveTransitionDur(currNode.beat);
       const local = Math.max(0, t - currNode.beat.start);
-      const inTransition = currIdx > 0 && local < transDur;
+      const inTransition = currIdx > 0 && transDur > 0 && local < transDur;
       const prevNode = inTransition ? beatNodes[currIdx - 1] : null;
 
       // 除当前拍与过渡期上一拍外，全部严格 display:none（0 鬼图层防字糊）
@@ -1897,14 +2023,14 @@
         return { time: seconds, beatId: null, checkedNodes: 0, avatarVisible: false, warnings: ['当前时间无激活镜头'] };
       }
 
-      const transDur = Number(activeNode.beat.transitionDur || 0.50);
+      const transDur = resolveTransitionDur(activeNode.beat);
       const local = Math.max(0, Number(seconds) - activeNode.beat.start);
       const forceNoAv = Boolean(activeNode.beat.bleed || (activeNode.plugin && activeNode.plugin.fullBleed));
       const avatarVisible = Boolean(avatarRig && !forceNoAv && avatarRig.isVisible());
       const avRect = avatarVisible ? avatarRig.getDockRect() : null;
       let checkedNodes = 0;
 
-      const transition = currIdx > 0 && local < transDur;
+      const transition = currIdx > 0 && transDur > 0 && local < transDur;
       const screen = {left: 0, top: 0, right: spec.width, bottom: spec.height};
       const front = layerRegion(activeNode.el);
       const bg = getComputedStyle(activeNode.el).backgroundColor;
@@ -2059,8 +2185,9 @@
       let maxPx = 0;
       for (let i = 0; i < beats.length; i++) {
         const b = beats[i];
-        const transDur = Number(b.transitionDur || 0.50);
-        if (i > 0 && t0 <= b.start + transDur && t1 >= b.start) {
+        const transDur = resolveTransitionDur(b);
+        const trType = resolveTransitionType(b);
+        if (i > 0 && transDur > 0 && trType !== 'dissolve' && trType !== 'cut' && trType !== 'none' && t0 <= b.start + transDur && t1 >= b.start) {
           maxPx = Math.max(maxPx, 62);
         }
         if (b.kind === 'media-zoom' || b.kind === 'multi-media' || b.kind === 'crop-callout') {

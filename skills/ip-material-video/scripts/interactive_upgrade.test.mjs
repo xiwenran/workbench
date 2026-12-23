@@ -717,24 +717,22 @@ bad_p.write_text(json.dumps(bad_plan, ensure_ascii=False), encoding="utf-8")
 
 res = subprocess.run([sys.executable, lint_py, "--plan", str(bad_p), "--ledger", str(ledger_p)], capture_output=True, text=True)
 err_txt = res.stdout + res.stderr
-assert res.returncode != 0, "撞脸剧本必须被 lint_flow 硬阻断"
+assert res.returncode != 0, "八股讲义分章与无图装饰卡堆砌剧本必须被 lint_flow 硬阻断"
 for expected_kw in (
-    "跨片视觉母型连撞",
-    "跨期封面构图域连撞",
-    "跨期叙事八股连撞",
     "跨期分章八股拦截",
     "跨期装饰组件高度重合",
     "F1_STACK_LIST 严禁相邻连排",
     "连续 4 拍全部停留在顶左双行标题母版",
     "video-clip 拍数为 0",
     "正式片缺少高潮视觉锤",
-    "人声塞满全片零气口",
 ):
     assert expected_kw in err_txt, f"missing '{expected_kw}' in:\\n{err_txt}"
+# 品牌视觉家族（母型 / 封面域）改为非阻断观察提示，不再误杀统一品牌视觉
+assert "跨片母型观察" in err_txt or "跨片皮肤观察" in err_txt, err_txt
 
-# 3. cover_gen 双端同样拦截跨期同构图域封面，且高亮强调色(#F59E0B/#2DD4BF)自动切换深墨字(#0B0D11)保对比度
+# 3. cover_gen 同品牌家族封面版式改为非阻断观察提示（0 退出码生成），且高亮强调色(#F59E0B/#2DD4BF)自动切换深墨字(#0B0D11)保对比度
 res_cov = subprocess.run([sys.executable, cover_py, "--spec", str(cur_dir / "cover.json"), "--out", str(cur_dir / "c.png"), "--ledger", str(ledger_p)], capture_output=True, text=True)
-assert res_cov.returncode != 0 and "跨期封面构图域趋同" in (res_cov.stdout + res_cov.stderr), res_cov.stderr
+assert res_cov.returncode == 0 and "跨期封面" in (res_cov.stdout + res_cov.stderr), res_cov.stderr
 
 import cover_gen as cg  # type: ignore
 assert cg.pick_on_solid_ink("#F59E0B") == "#0B0D11"
@@ -747,33 +745,59 @@ amber_html = cg.build_cover_card_html(
 )
 assert "background:#F59E0B; color:#0B0D11;" in amber_html, amber_html
 
-# 3b. --no-recent-check 显式关闭跨期账本防撞，不被同级 style-ledger.json 自动回读击穿
+# 3b. 同品牌视觉家族跨期合法复用放行 + 新增防字中切镜（MID-WORD）硬拦截 + 原稿低分对齐阻断测试
 bypass_dir = root / "bypass-proj-3x4-20261220"
 bypass_dir.mkdir()
 only_cross_plan = {
     "aspect": "3:4", "skin": "alert-red", "duration": 6.0,
     "beats": [
-        {"id": "b1", "kind": "hero-stage", "start": 0.0, "end": 3.0, "transition": "none", "title": "首拍"},
-        {"id": "b2", "kind": "minimal-signoff", "start": 3.0, "end": 6.0, "transition": "mask-wipe", "title": "收尾"},
+        {"id": "b1", "kind": "crop-callout", "start": 0.0, "end": 3.0, "transition": "none", "title": "首拍", "image": str(cur_dir / "assets/shot1.png"), "focusRect": {"x": 0.1, "y": 0.1, "w": 0.5, "h": 0.4}},
+        {"id": "b2", "kind": "crop-callout", "start": 3.0, "end": 6.0, "transition": "cut", "title": "次拍异焦区连用放行", "image": str(cur_dir / "assets/shot1.png"), "focusRect": {"x": 0.3, "y": 0.5, "w": 0.5, "h": 0.4}},
     ]
 }
 oc_p = bypass_dir / "plan.json"
 oc_p.write_text(json.dumps(only_cross_plan, ensure_ascii=False), encoding="utf-8")
-res_block = subprocess.run([sys.executable, lint_py, "--plan", str(oc_p), "--is-sample"], capture_output=True, text=True)
-assert res_block.returncode != 0 and "跨片视觉母型连撞" in (res_block.stdout + res_block.stderr), res_block.stdout + res_block.stderr
-res_bypass = subprocess.run([sys.executable, lint_py, "--plan", str(oc_p), "--is-sample", "--no-recent-check"], capture_output=True, text=True)
-assert res_bypass.returncode == 0, res_bypass.stdout + res_bypass.stderr
+res_allow_family = subprocess.run([sys.executable, lint_py, "--plan", str(oc_p), "--is-sample"], capture_output=True, text=True)
+assert res_allow_family.returncode == 0, res_allow_family.stdout + res_allow_family.stderr
 
-# 4. derive_sfx_events 自动派生 bleed->sub_impact 与 focusSteps->slider_glide
+words_mid_p = bypass_dir / "words.json"
+words_mid_p.write_text(json.dumps({
+    "alignmentSource": "local-mlx-whisper",
+    "words": [
+        {"id": "w1", "text": "前句", "start": 0.2, "end": 1.2},
+        {"id": "w2", "text": "反重力", "start": 2.85, "end": 3.25},
+    ]
+}, ensure_ascii=False), encoding="utf-8")
+res_midword = subprocess.run([sys.executable, lint_py, "--plan", str(oc_p), "--is-sample", "--words", str(words_mid_p)], capture_output=True, text=True)
+assert res_midword.returncode != 0 and "劈在发音词 '反重力'" in (res_midword.stdout + res_midword.stderr), res_midword.stdout + res_midword.stderr
+
+# 校验 align_whisper_to_script 高对齐通过与低对齐率(<0.80)硬阻断，以及 format_ocr_box_presets 三格式坐标
+fake_whisper = {"segments": [{"start": 0.1, "end": 1.8, "words": [{"word": "刚装好", "start": 0.1, "end": 0.8}, {"word": "反重力", "start": 0.85, "end": 1.75}]}]}
+aligned_ok = bv.align_whisper_to_script(fake_whisper, "刚装好反重力。", [(0.0, 0.12)])
+assert aligned_ok["alignmentSource"] == "local-mlx-whisper" and aligned_ok["scriptAligned"] is True and aligned_ok["matchRatio"] >= 0.95
+try:
+    bv.align_whisper_to_script(fake_whisper, "完全不相关的另一篇苹果转区文章正文内容测试。", [])
+    raise AssertionError("低对齐率必须抛错阻断")
+except ValueError as exc_align:
+    assert "对齐率过低" in str(exc_align)
+
+ocr_p = bv.format_ocr_box_presets(0.2, 0.3, 0.4, 0.1, "Invalid Status Code", query="Invalid")
+assert ocr_p["focusRect"] == {"x": 0.2, "y": 0.3, "w": 0.4, "h": 0.1}
+assert ocr_p["annotationCircle"]["space"] == "media" and ocr_p["annotationCircle"]["x"] == 40.0 and ocr_p["annotationCircle"]["y"] == 35.0
+assert ocr_p["annotationHighlight"]["space"] == "media"
+
+# 4. derive_sfx_events：cut/dissolve 与静态 bleed 零盲塞噪音，仅真实物理动作(focusSteps/contrast-beat/annotations)精准发声
 sfx_ev = bv.derive_sfx_events({
     "skin": "obsidian-amber",
     "beats": [
-        {"id": "x1", "kind": "crop-callout", "bleed": True, "start": 0.0, "end": 4.0, "focusSteps": [{"at": 0.0}, {"at": 1.6}]},
-        {"id": "x2", "kind": "contrast-beat", "start": 4.0, "end": 6.0, "transition": "mask-wipe"},
+        {"id": "x1", "kind": "crop-callout", "bleed": True, "start": 0.0, "end": 4.0, "focusSteps": [{"at": 0.0}, {"at": 1.6}], "annotations": [{"type": "circle", "at": 0.8}]},
+        {"id": "x2", "kind": "crop-callout", "bleed": True, "start": 4.0, "end": 5.2, "transition": "cut"},
+        {"id": "x3", "kind": "contrast-beat", "start": 5.2, "end": 6.0, "transition": "mask-wipe"},
     ]
 }, 6.0)
 sfx_names = [e["sfx"] for e in sfx_ev["events"]]
-assert sfx_names.count("sub_impact") >= 2 and "slider_glide" in sfx_names, sfx_names
+assert "slider_glide" in sfx_names and "marker_stroke" in sfx_names and "sub_impact" in sfx_names, sfx_names
+assert not any(e["beat_id"] == "x2" for e in sfx_ev["events"]), f"cut 静态真机切镜不应盲塞噪音: {sfx_ev['events']}"
 
 # 5. archive 完结态校验（防 sample-*.mp4 误归档 & cold_dst 前置无副作用拦截）、旧皮肤 apple-dark 安全映射与保唯一人声干音 dry-run
 half_dir = root / "half-proj-3x4-20261220"
@@ -937,4 +961,50 @@ print("V3_ALL_GATES_OK")
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('双轨 HTML frame(t) 升级：cut/dissolve 过渡时长精确生效、ctx.wordAt 词级触发、space=media 贴图跟随注释与人声期 -6dB 退让', () => {
+  const ctx = {};
+  ctx.globalThis = ctx;
+  ctx.window = ctx;
+  for (const rel of ['skins.js', 'annotations.js', 'continuous_stage.js', 'motion_choreography.js', 'keynote_stage.js']) {
+    vm.runInNewContext(fs.readFileSync(path.join(SCRIPTS_DIR, rel), 'utf8'), ctx);
+  }
+  const Stage = ctx.IPKeynoteStage;
+  const spec = Stage.ASPECT_SPECS['3:4'];
+  // 1. cut 与 none 零遮罩瞬切，dissolve 平滑交叉淡入
+  const pCut = Stage.computeTransitionPair('cut', 0.05, 0, spec, {});
+  assert.equal(pCut.prev.opacity, 0);
+  assert.equal(pCut.curr.opacity, 1);
+  const pDis = Stage.computeTransitionPair('dissolve', 0.10, 0.20, spec, {});
+  assert.ok(pDis.prev.opacity > 0.3 && pDis.prev.opacity < 0.7);
+  assert.ok(pDis.curr.opacity > 0.3 && pDis.curr.opacity < 0.7);
+
+  // 2. sfx_mixer 人声期 -6dB 自动退让验证
+  const pyDuck = `
+import sys, tempfile, wave, struct
+from pathlib import Path
+import numpy as np
+sys.path.insert(0, ${JSON.stringify(SCRIPTS_DIR)})
+import sfx_mixer as sm
+
+sr = 48000
+with tempfile.TemporaryDirectory() as td:
+    vp = Path(td) / "v.wav"
+    # 前 0.5s 有人声正弦波，后 0.5s 纯静音
+    t = np.arange(sr, dtype=np.float32) / sr
+    v = np.where(t < 0.5, 0.25 * np.sin(2 * np.pi * 220 * t), 0.0)
+    pcm = np.clip(v * 32767, -32767, 32767).astype(np.int16)
+    with wave.open(str(vp), "wb") as wf:
+        wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+    sfx = np.ones(sr, dtype=np.float32) * 0.1
+    ducked, ratio = sm.apply_voice_ducking_to_sfx(sfx, vp, duration=1.0, sr=sr, duck_gain=0.5)
+    # 0.25s 说话中心段应退让至 ~0.05，0.85s 静音气口段应恢复 ~0.10
+    assert 0.045 <= float(np.mean(ducked[int(0.2*sr):int(0.3*sr)])) <= 0.055, float(np.mean(ducked[int(0.2*sr):int(0.3*sr)]))
+    assert 0.095 <= float(np.mean(ducked[int(0.8*sr):int(0.95*sr)])) <= 0.105, float(np.mean(ducked[int(0.8*sr):int(0.95*sr)]))
+    print("DUCK_OK")
+`;
+  const duckOut = execFileSync('python3', ['-B', '-c', pyDuck], { encoding: 'utf8' });
+  assert.match(duckOut, /DUCK_OK/);
 });

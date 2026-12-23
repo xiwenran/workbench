@@ -55,11 +55,11 @@ def build_voice_chain(profile_name: str, duration: float) -> tuple[str, dict]:
     parts.append(f"volume={mixer.get('voiceGain', 1.3)}")
     return ",".join(parts), mixer["loudnorm"]
 
-# 锁死三级克制响度（严禁随意调大导致刺耳或抢人声）
+# 锁死三级克制电影拟音响度（较旧版下调约 38%，并配合说话期 -6dB 自动退让，只做细腻阻尼点缀绝不抢人声）
 TIER_AMP = {
-    "t1": 0.068,  # 一级轻触微音（轻敲、滴答、荧光笔轻划、扫光）
-    "t2": 0.105,  # 二级中度交互（开关拨片、滑块、双音、报错、撕标签）
-    "t3": 0.122,  # 三级切镜与落锤（气流转场、低频落锤、实体盖红章）
+    "t1": 0.042,  # 一级轻触微音（轻敲、滴答、荧光笔轻划、光学滑轨微推）
+    "t2": 0.064,  # 二级中度交互（开关拨片、双音、报错、撕标签、适度转场）
+    "t3": 0.078,  # 三级重点落锤（高潮穿镜、低频落锤、实体盖红章）
 }
 
 # 14 类现役语义动作（兼容原有 10 类 + 4 类现役有画面主人的新动作）
@@ -929,6 +929,68 @@ def render_sfx_track(
     return sfx_buf[:target_n], receipt
 
 
+def apply_voice_ducking_to_sfx(
+    sfx_mono: np.ndarray,
+    voice_path: Path,
+    duration: float,
+    sr: int = SR,
+    duck_gain: float = 0.50,
+    rms_thresh: float = 0.008,
+) -> tuple[np.ndarray, float]:
+    """检测人声 20ms 能量包络，在人声说话活跃期将 SFX 音效轨平滑衰减 -6dB（0.50x），仅在句间气口恢复原响度。"""
+    import tempfile
+
+    n_target = sfx_mono.size
+    if n_target == 0 or not voice_path.is_file():
+        return sfx_mono, 0.0
+
+    with tempfile.TemporaryDirectory() as tmp:
+        mono_wav = Path(tmp) / "v_mono.wav"
+        subprocess.run(
+            [
+                FFMPEG, "-y", "-v", "error", "-i", str(voice_path),
+                "-t", str(duration + 0.1), "-ar", str(sr), "-ac", "1", "-c:a", "pcm_s16le", str(mono_wav),
+            ],
+            check=True,
+        )
+        with wave.open(str(mono_wav), "rb") as wf:
+            raw = wf.readframes(wf.getnframes())
+        v_pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+
+    if v_pcm.size == 0:
+        return sfx_mono, 0.0
+
+    hop = max(1, int(sr * 0.02))  # 20ms 帧长
+    n_frames = max(1, int(math.ceil(n_target / hop)))
+    pad_len = n_frames * hop
+    if v_pcm.size < pad_len:
+        v_pad = np.pad(v_pcm, (0, pad_len - v_pcm.size))
+    else:
+        v_pad = v_pcm[:pad_len]
+
+    frames = v_pad.reshape(n_frames, hop)
+    rms = np.sqrt(np.mean(frames * frames, axis=1))
+    active = (rms >= rms_thresh).astype(np.float32)
+
+    # 前探 2 帧(40ms) + 尾延 6 帧(120ms) 膨胀并滑动平均平滑，防止增益突变咔哒声
+    dilated = np.copy(active)
+    for shift in (-2, -1, 1, 2, 3, 4, 5, 6):
+        if shift < 0:
+            dilated[:shift] = np.maximum(dilated[:shift], active[-shift:])
+        else:
+            dilated[shift:] = np.maximum(dilated[shift:], active[:-shift])
+    kernel = np.ones(5, dtype=np.float32) / 5.0
+    smooth_act = np.convolve(dilated, kernel, mode="same")
+    frame_gains = 1.0 - (1.0 - float(duck_gain)) * np.clip(smooth_act, 0.0, 1.0)
+
+    # 线性插值回采样点级包络
+    centers = np.minimum(n_target - 1, np.arange(n_frames, dtype=np.float32) * hop + hop * 0.5)
+    sample_idx = np.arange(n_target, dtype=np.float32)
+    sample_gains = np.interp(sample_idx, centers, frame_gains).astype(np.float32)
+    voiced_ratio = float(np.mean(active > 0.5))
+    return (sfx_mono * sample_gains).astype(np.float32), voiced_ratio
+
+
 def main() -> int:
     presets = load_voice_presets()
     default_profile = presets.get("defaultProfile", "longform")
@@ -949,6 +1011,7 @@ def main() -> int:
     )
     ap.add_argument("--skin", default=None, help="可选：覆盖 events.json 中的皮肤音色 ID")
     ap.add_argument("--seed", type=int, default=None, help="可选：覆盖随机种子（默认取 events.json.seed）")
+    ap.add_argument("--no-voice-duck", action="store_true", help="关闭人声说话期 SFX -6dB 自动避让")
     args = ap.parse_args()
 
     events_path = Path(args.events).expanduser().resolve()
@@ -992,6 +1055,11 @@ def main() -> int:
         skin_override=args.skin,
         seed_override=args.seed,
     )
+
+    duck_tag = ""
+    if voice_path is not None and not getattr(args, "no_voice_duck", False):
+        sfx_mono, v_act_ratio = apply_voice_ducking_to_sfx(sfx_mono, voice_path, duration=duration, sr=SR, duck_gain=0.50)
+        duck_tag = f"｜人声期退让=-6.0dB(活跃{v_act_ratio:.0%})"
 
     sfx_tmp = out_path.with_suffix(".sfx.wav")
     write_stereo_wav(sfx_tmp, sfx_mono, stereo_spread=True)
@@ -1065,7 +1133,7 @@ def main() -> int:
     damped_str = f"｜连发防机枪递减={receipt['burst_damped']}次" if receipt.get("burst_damped") else ""
     print(
         f"OK: {out_path} ({duration:.2f}s)｜人声={voice_label}｜音色={receipt['profile_id']}({receipt['profile_label']})｜"
-        f"种子={receipt['seed']}｜动作({receipt['placed']}个): {act_str}{damped_str}｜自定义={cust_str}｜BGM={bgm_status}"
+        f"种子={receipt['seed']}｜动作({receipt['placed']}个): {act_str}{damped_str}{duck_tag}｜自定义={cust_str}｜BGM={bgm_status}"
     )
     return 0
 

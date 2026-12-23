@@ -120,15 +120,15 @@
   },
   "recommendedSkins": [
     "obsidian-amber",
-    "blueprint-ink",
-    "paper-brutalist",
+    "bright-blue",
+    "mono-minimal",
     "cyber-bento",
     "warm-cream",
-    "mono-minimal",
+    "alert-red",
+    "blueprint-ink",
     "coral-pop",
     "soft-violet",
-    "alert-red",
-    "bright-blue"
+    "paper-brutalist"
   ],
   "skins": {
     "bright-blue": {

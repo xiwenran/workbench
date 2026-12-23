@@ -4,15 +4,14 @@
 
 ---
 
-## 一、3 大视觉母型（10 套皮肤，以 `assets/skins/skins.json` 为唯一真源，跨期强制切换母型）
+## 一、统一现代品牌视觉家族（同家族浅/暗双场 ＋ 3 款现代实机封面，跨期免硬阻断）
 
-- **母型 1 · `dark-tech`（暗场聚光极客流 · 首选排障/终端/实机原片演示）**：`obsidian-amber`（黑曜琥珀 + 径向主聚光 + 辉光字 + 默认 `cinema` 无框字幕）、`cyber-bento`（深板岩青绿点阵）。
-- **母型 2 · `editorial-sharp`（硬核图纸/报刊社论流 · 5-8px 微圆角 + 锐利黑框 + 硬偏移实影 + `solid-tape` 实心反白贴条，禁用苹果彩虹渐变）**：`blueprint-ink`（工程蓝图十字网格 + 钴蓝）、`paper-brutalist`（报刊粗野 + `Songti SC` 宋刻重黑 + 朱砂印红）。
-- **母型 3 · `bento-soft`（苹果柔光圆角流 · 仅用于纯观点/清单题，隔期冷却禁连发）**：`warm-cream`、`mono-minimal`、`coral-pop`、`soft-violet`、`alert-red`、`bright-blue`。
-- **8 种独立 3:4 封面（3 大互斥构图域，跨期禁连撞同域与同 `layout`）**：
-  - `D_POSTER` 海报破格域（零卡片盒）：`poster-bleed`（全画幅真图满出血+暗雾巨字）、`split-poster`（上下撞色硬分割+大图跨线咬合）、`typo-giant`（330px 底纹+实心贴条巨字+斜切证据图）；
-  - `D_DEVICE` 实机聚焦域：`shot-stamp`、`phone-float`；
-  - `D_CARD` 结构卡片域：`metric-shot`（自适应高截图零白板）、`compare-bento`、`bento-grid`。
+- **主力品牌家族 1 · `dark-tech`（暗场聚光极客流 · 首选排障/终端/实机原片演示）**：`obsidian-amber`（黑曜琥珀 + 径向主聚光 + 辉光字 + 默认 `cinema` 无框字幕）、`cyber-bento`（深板岩青绿点阵）。
+- **主力品牌家族 2 · `bento-soft`（现代苹果清爽浅场 · 首选日常工具/苹果生态/工作流拆解，长片可与暗场跨章节反色交替呼吸）**：`bright-blue`、`mono-minimal`、`warm-cream`、`alert-red`（避坑警示）。
+- **按需冷备皮肤（默认不推荐，防跨画风跳戏）**：`blueprint-ink`、`coral-pop`、`soft-violet`、`paper-brutalist`（宋刻旧报纸，仅特殊专题点名使用）。
+- **3:4 独立封面（锁死抖音美好体 `DouyinSansBold.ttf`，主力推荐同家族 3 款现代实机版式，跨期不硬阻断）**：
+  - 主力 3 款：`shot-stamp`（满宽真机截图＋纯色圈注焦点）、`split-poster`（上纯色大字＋下真机大图跨线咬合）、`metric-shot`（实测大数字＋饱满真机截屏）；
+  - 兼容保留：`poster-bleed`、`typo-giant`、`phone-float`、`compare-bento`、`bento-grid`。
 
 | `gradientPreset` | 中文名 | 色标（源自 `04_font_color_grid.png`） | 适合题材 |
 | --- | --- | --- | --- |
@@ -34,20 +33,22 @@
   - `video-clip` 与 `crop-callout` 支持 `"bleed": true`（横向 `1080px` 满宽零白框出血 + 下三分之一光学暗雾托字 + 自动暂隐小人，且 `video-clip` 自动提至 `1920px` 高清抽帧）；
   - `video-clip / crop-callout / hero-stage / spotlight-focus` 支持 `"titleDock": "top" | "bottom" | "overlay-bottom" | "none"`（**门禁硬拦连续 ≥4 拍焊死顶左标题**）；
   - `video-clip` 原生支持 `"focusRect": {"x":0.08,"y":0.55,"w":0.42,"h":0.35}, "zoomTo": 1.9` 或 `"camera": [{"at":0,"x":0.5,"y":0.5,"zoom":1},{"at":1.2,"x":0.26,"y":0.76,"zoom":2.1}]` 平滑 ECU 大特写推镜（**≥10 拍正式片强制含 ≥2 拍 CU/ECU 特写、≥2 拍明暗/破框洗盘、≥1 拍 `custom` 或 `bleed:true` 高潮视觉锤**）。
-- **144 动效 → `custom(pageFile)` 零硬编码皮肤自适应移植标准壳（12 行）**：
+- **Agent 自由 HTML/SVG `frame(t)` 画布（`kind: "custom", pageFile: "./shots/sXX.html"` 一等主力，不限数量）＋ `ctx.wordAt` 词级直绑**：
   ```html
-  <style>.my-box{background:var(--sk-surface);color:var(--sk-ink);border-radius:20px;box-shadow:var(--sk-shadow);}</style>
-  <div class="my-box"><h2 style="font-family:var(--sk-title-font);color:var(--sk-accent)">确定性高潮画布</h2></div>
+  <style>.my-box{background:var(--sk-surface);color:var(--sk-ink);border-radius:24px;box-shadow:var(--sk-shadow);}</style>
+  <div class="my-box"><h2 style="font-family:var(--sk-title-font);color:var(--sk-accent)">确定性动态画布</h2></div>
   <script>
   function frame(t, inner, beat, ctx) {
-    const p = ctx.helpers.swiftSpring(t, 0.45, 0.14);
-    inner.firstElementChild.style.transform = `scale(${0.88 + 0.12 * p})`;
+    // 直接按本机 mlx_whisper 校对出的关键词真实开口毫秒触发动画！
+    const p = ctx.swiftSpring(Math.max(0, t - ctx.wordAt('核心关键词', 0.4)), 0.45, 0.12);
+    inner.firstElementChild.style.transform = `scale(${0.90 + 0.10 * p})`;
   }
   </script>
   ```
-- **上推让位切页**：`"transition": "morph-carry", "transitionOpts": { "pushUp": true }`。
-- **动态矢量标注（`annotations` 数组，单拍加 ≥2 条跨度 ≥1.2s 的 `at` 可使静态拍延展至 6.5s）**：
-  - `{"type": "circle" | "highlight" | "arrow" | "stamp" | "callout", "at": 0.6, "x": 52, "y": 42, "w": 30, "h": 12, "text": "必看"}`
+- **电影自然切换（70%–80% 主力，0 切页风声，免连用限制）**：`"transition": "cut"`（0s 顺气口瞬切）｜`"transition": "dissolve"`（0.20s 柔和微叠化）｜`"transition": "camera-pan"`；章节点缀保留 `morph-carry` / `mask-wipe` / `ribbon-slide` / `iris-open` / `zoom-through(限1次)`。
+- **贴图跟随动态标注（`space: "media"` 随相机对数推拉同步移动）＋ 原生 Vision OCR 找坐标**：
+  - 先跑 `python3 scripts/build_video.py locate --image <截图> --query "目标词"` 直接获取 `focusRect`（`0..1`）与 `annotationCircle / annotationHighlight`（`space: "media"`, `0..100`）；
+  - `{"type": "circle" | "highlight" | "arrow" | "stamp" | "callout", "space": "media", "at": 0.6, "until": 3.2, "x": 52, "y": 42, "w": 30, "h": 12}`（相机在 `crop-callout / video-clip` 中推拉时，红圈与高亮严丝合缝钉在底图文字上同步放大移动，移出视框自动消隐）。
 - **无框透明小人情绪气泡**：单拍配 `"mascotBubble": "重点在这！", "mascotBubbleAt": 0.45`（无框融合、零白方盒，仅说话时脚底轻亮微光）。
 - **3 个皮肤自适应 SVG 隐喻道具 ＋ OpenFilm 式独立单镜确定性画布（`kind: "custom"`）**：
   - 独立单镜自由画布：`"kind": "custom", "pageFile": "./shots/s03-orbit.html", "layoutTag": "s03-orbit"`（HTML 内写 `<style>`、`<body>` 与 `<script>function frame(t, inner, beat, ctx) { ... }</script>`，**画面必须只依赖时间 `t`**，静态门禁自动拦截 `Math.random` / `Date.now` / `setInterval`）

@@ -701,11 +701,31 @@
           const cam = typeof camFn === 'function'
             ? camFn(Math.max(0, local))
             : { x: 0.5, y: 0.5, zoom: Math.max(1.0, Number(beat.zoomTo || 1.0)) };
+          const er = el.getBoundingClientRect();
+          const cr = canvas.getBoundingClientRect();
+          const stageScaleX = er.width > 0 ? (el.offsetWidth || cw) / er.width : 1;
+          const stageScaleY = er.height > 0 ? (el.offsetHeight || ch) / er.height : 1;
+          const cLeft = (cr.left - er.left) * stageScaleX;
+          const cTop = (cr.top - er.top) * stageScaleY;
+          const cVisualW = cr.width > 0 ? cr.width * stageScaleX : cw;
+          const cVisualH = cr.height > 0 ? cr.height * stageScaleY : ch;
+          const sxVis = cVisualW / Math.max(1, cw);
+          const syVis = cVisualH / Math.max(1, ch);
           if (beat.fit === 'contain' && cam.zoom <= 1.02 && !isBleed) {
             const sc = Math.min(cw / iw, ch / ih);
             const dw = iw * sc;
             const dh = ih * sc;
-            cctx.drawImage(im, (cw - dw) * 0.5, (ch - dh) * 0.5, dw, dh);
+            const dx = (cw - dw) * 0.5;
+            const dy = (ch - dh) * 0.5;
+            cctx.drawImage(im, dx, dy, dw, dh);
+            el.__mediaBox = {
+              left: cLeft + dx * sxVis,
+              top: cTop + dy * syVis,
+              w: dw * sxVis,
+              h: dh * syVis,
+              zoom: 1.0,
+              clip: { left: cLeft, top: cTop, right: cLeft + cVisualW, bottom: cTop + cVisualH },
+            };
           } else {
             const baseSc = Math.max(cw / iw, ch / ih) * Math.max(1.0, cam.zoom);
             const sw = Math.min(iw, cw / baseSc);
@@ -713,6 +733,16 @@
             const sx = clamp(cam.x * iw - sw * 0.5, 0, Math.max(0, iw - sw));
             const sy = clamp(cam.y * ih - sh * 0.5, 0, Math.max(0, ih - sh));
             cctx.drawImage(im, sx, sy, sw, sh, 0, 0, cw, ch);
+            const scaleX = (cw / Math.max(1, sw)) * sxVis;
+            const scaleY = (ch / Math.max(1, sh)) * syVis;
+            el.__mediaBox = {
+              left: cLeft - sx * scaleX,
+              top: cTop - sy * scaleY,
+              w: iw * scaleX,
+              h: ih * scaleY,
+              zoom: Math.max(1.0, cam.zoom),
+              clip: { left: cLeft, top: cTop, right: cLeft + cVisualW, bottom: cTop + cVisualH },
+            };
           }
         }
       }

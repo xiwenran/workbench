@@ -3,9 +3,9 @@ name: ip-material-video
 description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯配乐视觉片双模式。采用唯一皮肤真源（assets/skins/skins.json 10 套皮肤 3 大视觉母型 + 7 行苹果多色渐变预设）、模块化 A/B/C/D/E 五池双画幅积木与 continuous_stage 连续推镜相机、独立 8 版式 3 构图域 3:4 纯色封面生成器（cover_gen.py）、build_video.py（doctor / prep / render / remux-audio / cover / archive）、lint_flow.py 双层多样性门禁（跨片 style-ledger.json 冷却 + 片内 6 构图族熵）、stills_sheet.py（含 2×2 高清样张板）与 freezedetect 死停门禁。"
 ---
 
-# IP 视频（3 大视觉母型 10 套皮肤唯一真源 ＋ 五池双画幅与连续运镜引擎）
+# IP 视频（母舞台护栏 × 双轨 HTML `frame(t)` 解放 × 声音锚定引擎）
 
-本 Skill 是 IP 视频的**第 3 层制片与渲染执行引擎**（与第 2 层文案及电影分镜导演 `~/IP内容实操/skills/ip-video-storyboard` 职责分离），**纯视觉踩点（BGM＋拟音）、操作因果流与有旁白叙事三模式通用**。现役唯一真相源链路为：**`assets/skins/skins.json`（10 套皮肤分属 `bento-soft / dark-tech / editorial-sharp` 3 大母型，派生至 `scripts/skins.js` 并过 WCAG 10.0/5.5/4.2 门禁） ＋ `keynote_stage.js` & `continuous_stage.js` 舞台内核（模块化五池 48 个双画幅积木、外部独立单镜 `custom(pageFile)` `frame(t)` 画布、`video-clip(#t=in,out)` 1920px 高清原片推镜与 `bleed:true` 满宽无框出血） ＋ `annotations.js` 动态矢量标注层 ＋ `avatar_rig.js` 同舞台三机位无框小人挂件 ＋ `cover_gen.py` 独立 8 版式 3 构图域封面器 ＋ `build_video.py` 总控（含 `archive` 保干音冷热归档） ＋ `lint_flow.py`（跨片 `style-ledger.json` 冷却 + 片内构图熵）/ `stills_sheet.py`（含 `sheet-hd-quad.png` 2×2 高清板）/ `freezedetect` 三重门禁**。
+本 Skill 是 IP 视频的**第 3 层编译与确定性渲染引擎**（通常由 `Neon (High)` 0K 子会话单向承接第 2 层 `Carbon` 导演已校对真实时间轴的 `brief.md`），**顺畅讲解、操作因果流与纯视觉踩点三模式通用**。现役架构为：**母舞台护栏 `keynote_stage.js`（统一现代品牌字体/色板令牌 `--sk-*`、底栏字幕、`avatar_rig.js` 透明说话手绘小人挂件与 `stills_sheet.py` 防碰撞机检） ＋ 黄金双轨镜头（① 真机光学摄影轨：`video-clip` / `crop-callout` 接入 `continuous_stage.js` 对数平滑相机、`build_video.py locate` 原生 Swift Vision OCR 与 `space: "media"` 贴图跟随红圈/高亮注释；② Agent 自由创意 HTML/SVG 画布轨：`kind: "custom", pageFile: "./shots/sXX.html"` 一等主力不限数量，原生支持 `ctx.wordAt("关键词")` 毫秒级声画绑定） ＋ `build_video.py prep --script` 本机 `mlx_whisper` 原文物理时间轴强制校对（绕开配音平台假时间戳，搭配 `lint_flow.py --words` 硬拦字中切镜） ＋ `sfx_mixer.py` Foley 动作绑定与说话期 `-6dB` 自动退让混音**。
 
 ## 风格包路由
 
@@ -38,8 +38,9 @@ description: "IP 视频统一底层入口：支持有旁白讲解与无旁白纯
    - **④ 6 种双层自然切页 ＋ 防抢跑**：`ribbon-slide`、`iris-open`、`mask-wipe`、`morph-carry`、`camera-pan`、`zoom-through`（限 1 次）相邻禁重；镜内微动效基于切页完成 65% 后的 `stageT` 阶梯展开。
 
 4. **两步总控出样 ＋ 双闸门校验 ＋ 独立盲审（先 1 后 N）**
-   - **Step A · 配音词级对齐（有旁白时）**：
-     `python3 <本Skill>/scripts/build_video.py prep --audio narration.mp3 --out-dir ./video`
+   - **Step A · 本机 `mlx_whisper` 原文强制物理校对（有旁白必跑，拦截配音平台假时间戳）**：
+     `python3 <本Skill>/scripts/build_video.py prep --audio narration/narration.wav --script script.txt --out-dir ./video`
+     （产出带 `alignmentSource: "local-mlx-whisper"` 签名的 `video/words.json`、`sentences.txt` 与 `cut_windows.json`；`render` 会强制拦截未经本机校对的平台原始词表，并自动透传 `--words` 给 `lint_flow.py` 硬拦任何切在字词中间的镜头；截图关键文字坐标统一调 `python3 <本Skill>/scripts/build_video.py locate --image <图> --query "目标词"` 提取即插即用 `focusRect` 与 `space: "media"` 注释框。）
    - **Step B · 全片联系表预检 ＋ 短样真机验货 ＋ 强制停等用户批准（同一份 `plan.json`）**：
      - 联系表先过双闸门：`python3 <本Skill>/scripts/build_video.py render --plan plan.json --out-dir ./video --audio narration.wav --brief ../brief.md --avatar auto --sheet-only`
      - `lint_flow.py`（静态闸门）自动拦住：未知拍型（硬阻断，禁退化 `seal`）、相邻撞切页、相邻撞拍型、相邻两拍近义文案复读（bigram 重合 ≥ 40%，章节引入拍后接正文放宽至 55%）、相邻两拍撞同一张图片、单拍型超上限、超长无多段推进静态拍（普通 `> 4.5s`、停顿拍 `> 2.5s`）、3:4 横图邮票、单屏超 3 组、字幕重合 ≥60%、跨片撞皮肤/撞开头；并对单图复用 > 2 次或真图占比 < 35% 发出警告；

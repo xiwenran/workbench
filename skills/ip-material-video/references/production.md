@@ -20,11 +20,14 @@
 | **`ui_rebuild`（高保真动态 UI / 144 动效）** | 界面过杂/偏糊，或需拆解交互因果的关键镜 | 复用 `keynote_stage.js` 12 种无框拍型，或用 `node "$(realpath .agents/skills/ip-material-video)/../../vendor/animation-effects/scripts/motion-prompt.mjs"` 抽用 144 动效组件挂入 `custom` 槽位 |
 | **`ai_fullbleed`（概念视觉点缀）** | 无实物可展示的开场/转折/收官观点镜 | 生成与当前皮肤一致的满幅图（`media-hero`），同片底图零复用 |
 
-### Vision OCR 自动坐标提取规范（macOS 原生）
+### Vision OCR 自动坐标提取规范（`build_video.py locate` 一键三格式输出）
 
-对真实截图做选字划蓝或局部高亮前，使用 macOS 原生 `Vision` 框架（`VNRecognizeTextRequest`，语言 `["zh-Hans", "en-US"]`，精度 `.accurate`）提取归一化边框：
-- Vision 返回的 `boundingBox` 以**左下角为原点**，换算为左上角原点归一化坐标时：`y_top = 1.0 - box.origin.y - box.size.height`。
-- 写入 `crop-callout` 的 `focusRect: {x, y, w, h}` 后，先跑 `--sheet-only` 联系表实看框位，确认 100% 对准目标区域再渲染。
+对真实截图做局部推镜（`focusRect`）、手绘圈注或荧光笔高亮前，直接调用内置的零依赖 macOS 原生 Swift `Vision` 子命令（禁止肉眼盲猜百分比）：
+```bash
+python3 <本Skill>/scripts/build_video.py locate --image <截图路径> --query "目标报错词或按钮"
+```
+- 脚本在底层通过 `VNRecognizedText.boundingBox(for:)` 提取子串紧致包围盒，自动完成左下原点 → 左上原点换算，并同时输出 3 套即插即用 JSON 片段：`focusRect`（`0..1`）、`annotationCircle`（`space: "media"`, `0..100` 中心原点）与 `annotationHighlight`（`space: "media"`, `0..100` 左上原点）。
+- 写入 `crop-callout / video-clip` 后，跑 `--sheet-only` 联系表实看框位，确认 100% 贴合目标文字且随相机推拉同步移动。
 
 ## 3. 共用构图与双闸门防失控（静态 ＋ 运行态职责切清）
 
@@ -51,8 +54,8 @@
 
 ## 4. 音画同步、皮肤派生 SFX 与按需 BGM
 
-- **离线词级对齐**：统一走 `build_video.py prep --audio narration.mp3 --out-dir ./video`（优先复用本机 `mlx-whisper` 缓存生成 `words.json` 与精简 `sentences.txt`）。
-- **皮肤派生音色 ＋ 播客暖声润色 ＋ 现场安全生成（禁止手编 SFX 振幅）**：统一调用 `scripts/sfx_mixer.py`（自动按 `--voice-profile` 载入唯一真源 `assets/voice-presets.json` 的播客暖声 EQ 与柔和压缩 ＋ 从唯一真源 `assets/skins/skins.json` 的 `sfxProfile` 自动派生 7 套差异化材质音色 ＋ 14 类语义动作 ＋ 拍点 3 变体 ＋ 三级克制响度 `t1 / t2 / t3`）；遇到特殊镜头需定制拟音时，用 `scripts/sfx_forge.py`（命名底模＋3 个安全钳位旋钮）现场生成到 `./video/custom_sfx/<名>.wav` 并在拍内显式引用 `custom:<名>`，缺件由 `validate_sfx_events()` 硬拦截（`--skip-lint` 不可绕过）。
+- **离线词级物理校对（强制绕开配音平台假时间戳）**：统一走 `build_video.py prep --audio narration.wav --script script.txt --out-dir ./video`，复用本机 `mlx-whisper` + 10ms 声学静音检测并将物理秒数映射回定稿原文（`<80%` 对齐率自动报错阻断），生成带 `alignmentSource: "local-mlx-whisper"` 签名的 `words.json`、`sentences.txt` 与句间安全切镜窗口 `cut_windows.json`。`build_video.py render` 强制要求本机校对签名并自动透传 `--words` 给 `lint_flow.py` 硬拦字中切镜。
+- **Foley 动作绑定拟音 ＋ 说话期自动退让 -6dB（禁止无动作盲塞噪音）**：`cut / dissolve` 硬切与普通静态满屏图 **0 自动切页风声与重低音**；仅在推镜滑移、圈注落笔、敲键、盖章等真实动作帧触发轻拟音，统一调用 `scripts/sfx_mixer.py`（基准振幅已下调 38%，并在传入 `--voice` 时自动检测人声 20ms 能量包络，说话活跃期 SFX 自动平滑衰减 `-6dB`）。
 - **默认零垫乐（停用未核许可兜底 BGM）**：无论无画外音（直出纯材质拟音轨）还是有画外音（纯人声＋拟音），默认均不强制垫 BGM；显式传入 `--bgm <曲目>` 时自动混入配乐（有画外音自动启用 `sidechaincompress` 退让）；事后给成片补加/更换 BGM 走 `build_video.py remux-audio` 1 秒无损换轨。
 
 ## 5. 按素材分流渲染、先 1 后 N 与交付归档

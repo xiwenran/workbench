@@ -79,6 +79,8 @@ VALID_TITLE_ANIMS = {"mask-rise", "chunk-pop", "type-cursor", "highlight-sweep",
 SYNC_REQUIRED_TITLE_ANIMS = {"chunk-pop", "type-cursor", "slam-scale"}
 VALID_ENTER_ANIMS = {"spring-pop", "mask-unveil", "stamp-slam", "stroke-grow"}
 VALID_TRANSITIONS = {
+    "cut",
+    "dissolve",
     "ribbon-slide",
     "iris-open",
     "mask-wipe",
@@ -86,6 +88,8 @@ VALID_TRANSITIONS = {
     "camera-pan",
     "zoom-through",
 }
+EXEMPT_REPEAT_TRANSITIONS = {"cut", "dissolve", "camera-pan"}
+PRIMARY_MEDIA_KINDS = {"video-clip", "crop-callout", "spotlight-focus", "media-zoom"}
 BUILTIN_KINDS = {
     # 原有 13 个兼容拍型
     "inline-switch",
@@ -623,6 +627,7 @@ def main() -> int:
     ap.add_argument("--is-sample", action="store_true", help="短样模式（豁免全片独立素材数下限检查）")
     ap.add_argument("--allow-text-heavy", action="store_true", help="纯观点/数据片显式放行，豁免独立本地图片数下限")
     ap.add_argument("--has-audio", action="store_true", help="显式声明本片含旁白音频（防止配音前空 subtitles 绕过双轨门禁）")
+    ap.add_argument("--words", default=None, help="可选：本机 mlx_whisper 校对后的 words.json 路径，启用防字中切镜（MID-WORD）硬校验")
     ap.add_argument("--recent-dir", action="append", default=[], help="可选：最近成片所在目录（可多次传入）")
     ap.add_argument("--ledger", default=None, help="可选：跨期视觉指纹账本 style-ledger.json 路径")
     ap.add_argument("--brief", default=None, help="可选：本片导演分镜单 brief.md 路径（读取 drive_mode / narrative_arc）")
@@ -704,8 +709,13 @@ def main() -> int:
             prev_end = e
             dur = e - s
             durations.append(dur)
-            if dur > args.max_shot_sec:
-                errors.append(f"[{bid}] 单拍时长 {dur:.2f}s 超过上限 {args.max_shot_sec}s")
+            is_continuous_long_beat = (
+                kind in ("custom", "video-clip")
+                or (kind == "crop-callout" and isinstance(b.get("focusSteps"), list) and len(b["focusSteps"]) >= 2)
+            )
+            eff_max_shot = max(args.max_shot_sec, 22.0) if is_continuous_long_beat else args.max_shot_sec
+            if dur > eff_max_shot:
+                errors.append(f"[{bid}] 单拍时长 {dur:.2f}s 超过上限 {eff_max_shot}s")
 
             # 长静态拍多段推进校验（> max_static_sec 且无多段推进直接拦截）
             def _valid_rect(rect: object) -> bool:
@@ -911,20 +921,20 @@ def main() -> int:
                         f"[{bid}] 静态/单阶段拍型 '{kind}' 时长 {dur:.2f}s > {args.max_static_sec}s 无多段推进，请拆镜至 <= {args.max_static_sec}s 或加 >=2 段 annotations / 改用交互拍"
                     )
 
-            # 相邻切页与相邻拍型防重
+            # 相邻切页与相邻拍型防重（豁免电影自然硬切 cut/dissolve/camera-pan 与真机主力摄影轨）
             if idx > 0:
                 tr = b.get("transition") or b.get("carry")
                 if tr not in VALID_TRANSITIONS:
                     errors.append(f"[{bid}] 缺少有效自然切页 transition（允许：{sorted(VALID_TRANSITIONS)}）")
                 else:
-                    if prev_tr is not None and tr == prev_tr:
-                        errors.append(f"[{bid}] 与上一拍连续重复使用了同一种切页 '{tr}'，必须轮换物理切入方式")
+                    if prev_tr is not None and tr == prev_tr and tr not in EXEMPT_REPEAT_TRANSITIONS:
+                        errors.append(f"[{bid}] 与上一拍连续重复使用了同一种花式遮罩切页 '{tr}'，请改用 cut / dissolve 自然硬切或轮换切页")
                     tr_counter[tr] += 1
                     prev_tr = tr
 
-                if prev_kind is not None and kind == prev_kind:
+                if prev_kind is not None and kind == prev_kind and kind not in PRIMARY_MEDIA_KINDS:
                     if kind != "custom":
-                        errors.append(f"[{bid}] 与上一拍连续重复使用同一内置拍型 '{kind}'，请轮换构图骨架（如改用 crop-callout / left-anchor / before-after / spotlight-list）")
+                        errors.append(f"[{bid}] 与上一拍连续重复使用同一装饰/表单拍型 '{kind}'，请改用真机摄影轨（video-clip / crop-callout）或独立 custom HTML 画布")
                     else:
                         curr_tag = b.get("layoutTag") or b.get("snippet") or b.get("pageFile")
                         if curr_tag and prev_custom_tag and curr_tag == prev_custom_tag:
@@ -973,16 +983,16 @@ def main() -> int:
         total_transitions = max(0, len(beats) - 1)
         max_per_tr = max(2, math.ceil(total_transitions / 4))
         for tr_name, cnt in tr_counter.items():
-            if tr_name != "zoom-through" and cnt > max_per_tr:
-                errors.append(f"切页 '{tr_name}' 使用了 {cnt} 次（超过当前片长防套路红线 {max_per_tr} 次）")
+            if tr_name != "zoom-through" and tr_name not in EXEMPT_REPEAT_TRANSITIONS and cnt > max_per_tr:
+                errors.append(f"花式遮罩切页 '{tr_name}' 使用了 {cnt} 次（超过当前片长防套路红线 {max_per_tr} 次，常规跨句请改用 cut / dissolve）")
 
-        # 单一内置拍型全片防套娃上限
+        # 单一非媒体装饰拍型全片防套娃上限（真机摄影轨与自由 HTML custom 画布不设配额上限）
         if len(beats) >= 6:
             max_per_kind = max(2, math.ceil(len(beats) / 4))
             for k_name, k_cnt in kind_counter.items():
-                if k_name != "custom" and k_cnt > max_per_kind:
+                if k_name != "custom" and k_name not in PRIMARY_MEDIA_KINDS and k_cnt > max_per_kind:
                     errors.append(
-                        f"内置拍型 '{k_name}' 全片出现了 {k_cnt} 次（超过 {len(beats)} 拍视频防套娃上限 {max_per_kind} 次），请穿插其他拍型"
+                        f"装饰/卡片拍型 '{k_name}' 全片出现了 {k_cnt} 次（超过 {len(beats)} 拍视频防套娃上限 {max_per_kind} 次），请优先改用真机摄影轨或自由 custom HTML 画布"
                     )
 
         # 反小胶囊/小标签重复泛滥检查
@@ -1019,9 +1029,21 @@ def main() -> int:
                 )
 
         # 去重独立本地图片素材校验 + 3:4 横图邮票拦截 + 相邻撞图硬拦截 + 复用/占比警告
+        def _media_view_sig(beat_obj: dict) -> str:
+            k = str(beat_obj.get("kind") or "")
+            if k == "video-clip":
+                v_raw = str(beat_obj.get("video") or "")
+                has_slice = ("#t=" in v_raw) or (beat_obj.get("clipIn") is not None) or (beat_obj.get("clipOut") is not None) or bool(beat_obj.get("focusRect")) or bool(beat_obj.get("camera"))
+                return json.dumps([v_raw, beat_obj.get("clipIn"), beat_obj.get("clipOut"), beat_obj.get("focusRect"), beat_obj.get("camera")], sort_keys=True, ensure_ascii=False) if has_slice else ""
+            if k in ("crop-callout", "spotlight-focus"):
+                vals = [beat_obj.get("focusRect"), beat_obj.get("focusSteps"), beat_obj.get("lens"), beat_obj.get("circle")]
+                return json.dumps(vals, sort_keys=True, ensure_ascii=False) if any(x is not None for x in vals) else ""
+            return ""
+
         media_beat_hits: dict[str, list[str]] = {}
         prev_beat_media: set[str] = set()
         prev_media_bid = ""
+        prev_media_sig = ""
         beats_with_media = 0
         for idx, b in enumerate(beats):
             bid = b.get("id") or f"beat-{idx+1}"
@@ -1061,17 +1083,20 @@ def main() -> int:
                         errors.append(
                             f"[{bid}] 3:4 竖屏下横图 '{p.name}'（{int(w)}x{int(h)}, 宽高比 {ar:.2f}:1）使用 media-zoom + contain 会缩成居中邮票字迹不清；请改用 crop-callout 聚焦裁切或 imageFit='cover'"
                         )
+            curr_media_sig = _media_view_sig(b)
             if curr_beat_media:
                 beats_with_media += 1
                 overlap_imgs = sorted(Path(x).name for x in (prev_beat_media & curr_beat_media))
-                if idx > 0 and overlap_imgs:
+                same_view = (not curr_media_sig) or (not prev_media_sig) or (curr_media_sig == prev_media_sig)
+                if idx > 0 and overlap_imgs and same_view:
                     errors.append(
-                        f"[{prev_media_bid} -> {bid}] 相邻两拍连续撞用同一素材 {overlap_imgs}，请更换画面或合并进同一拍推进"
+                        f"[{prev_media_bid} -> {bid}] 相邻两拍连续撞用同一素材 {overlap_imgs}，请更换画面、显式声明不同时间切片/focusRect 或合并进同一拍推进"
                     )
                 for mk in curr_beat_media:
                     media_beat_hits.setdefault(mk, []).append(bid)
             prev_beat_media = curr_beat_media
             prev_media_bid = bid
+            prev_media_sig = curr_media_sig
 
         for mk, hit_bids in media_beat_hits.items():
             if len(hit_bids) > 2:
@@ -1095,7 +1120,7 @@ def main() -> int:
                 )
         for idx in range(2, len(beats)):
             f0, f1, f2 = families[idx - 2], families[idx - 1], families[idx]
-            if f0 == f1 == f2 and f0 not in ("F4_MEDIA_STAGE", "F_CUSTOM"):
+            if f0 == f1 == f2 and f0 not in ("F4_MEDIA_STAGE", "F5_FULLBLEED_IMPACT", "F_CUSTOM"):
                 ids3 = [beats[j].get("id") or f"beat-{j + 1}" for j in (idx - 2, idx - 1, idx)]
                 errors.append(f"[{ ' -> '.join(ids3) }] 同一空间构图族 '{f0}' 连续 3 连击，易产生 PPT 表单疲劳，请插入异构拍型")
 
@@ -1121,15 +1146,21 @@ def main() -> int:
 
         if len(beats) >= 10 and not args.is_sample and not args.allow_text_heavy:
             distinct_fams = set(families)
-            if len(distinct_fams) < 4:
-                errors.append(f"全片仅覆盖 {len(distinct_fams)} 种空间构图族 {sorted(distinct_fams)}（>=10 拍要求 >= 4 种），构图过于单一")
+            dual_track_cnt = sum(
+                1 for i, b in enumerate(beats)
+                if b.get("kind") == "custom" or families[i] in ("F4_MEDIA_STAGE", "F5_FULLBLEED_IMPACT")
+            )
+            dual_track_dominant = (dual_track_cnt / max(1, len(beats))) >= 0.65
+            min_fams_req = 2 if dual_track_dominant else 4
+            if len(distinct_fams) < min_fams_req:
+                errors.append(f"全片仅覆盖 {len(distinct_fams)} 种空间构图族 {sorted(distinct_fams)}（要求 >= {min_fams_req} 种），构图过于单一")
             wash_cnt = sum(
                 1 for i, b in enumerate(beats)
                 if families[i] == "F5_FULLBLEED_IMPACT"
                 or (b.get("kind") == "bento-showcase" and b.get("darkHero") is not False and cur_skin_mode == "light")
             )
-            if wash_cnt < 2:
-                errors.append(f"全片明暗反差/无框破边洗盘拍仅 {wash_cnt} 处（>=10 拍要求 >= 2 处，如 bleed:true / band-contrast / contrast-beat / darkHero）")
+            if wash_cnt < 1:
+                errors.append(f"全片明暗反差/无框破边洗盘拍仅 {wash_cnt} 处（>=10 拍要求 >= 1 处，如 bleed:true / band-contrast / contrast-beat / darkHero）")
             cu_cnt = sum(1 for b in beats if is_closeup_beat(b))
             if cu_cnt < 2:
                 errors.append(f"全片 CU/ECU 大特写镜头仅 {cu_cnt} 处（>=10 拍要求 >= 2 处，如 crop-callout / spotlight-focus(lens) / video-clip(focusRect|camera) / keyword-zoom）")
@@ -1148,7 +1179,13 @@ def main() -> int:
             for p in assets_dir.iterdir()
         )
         vclip_beats_cnt = sum(1 for b in beats if b.get("kind") == "video-clip")
-        climax_cnt = sum(1 for b in beats if b.get("kind") == "custom" or b.get("bleed"))
+        climax_cnt = sum(
+            1 for b in beats
+            if b.get("kind") == "custom"
+            or b.get("bleed")
+            or (b.get("kind") == "crop-callout" and isinstance(b.get("focusSteps"), list) and len(b["focusSteps"]) >= 2)
+            or (b.get("kind") == "video-clip" and isinstance(b.get("camera"), list) and len(b["camera"]) >= 2)
+        )
 
         if not args.is_sample and not args.allow_text_heavy and total_dur >= 30.0:
             if has_project_mp4 and vclip_beats_cnt == 0:
@@ -1285,41 +1322,35 @@ def main() -> int:
         if recent_entries:
             last = recent_entries[0]
             last_id = last.get("projectId")
-            # 1. 禁连撞母型与皮肤
+            # 1. 品牌视觉家族（母型 / 主皮肤 / 封面）统一降为非阻断观察提示，保障账号统一品牌识别度
             if last.get("skin") == cur_skin:
-                errors.append(f"跨片皮肤连撞：上一期 ({last_id}) 已使用皮肤 '{cur_skin}'，本期严禁连续使用同一皮肤")
+                warnings.append(f"跨片皮肤观察：上一期 ({last_id}) 同样使用了皮肤 '{cur_skin}'（固定主皮肤属合法品牌统一；若需微调情绪可切换浅/暗同系场）")
             elif last.get("archetype") == cur_archetype:
-                errors.append(
-                    f"跨片视觉母型连撞：上一期 ({last_id}) 属于 '{cur_archetype}' 母型 ({last.get('skin')})，"
-                    f"本期严禁继续停留在 '{cur_archetype}'（请切换到另外两大母型，如 dark-tech / editorial-sharp / bento-soft）"
-                )
-            elif len(recent_entries) >= 2 and recent_entries[1].get("skin") == cur_skin:
-                warnings.append(f"跨片皮肤提示：本片皮肤 '{cur_skin}' 与倒数第 2 期 ({recent_entries[1].get('projectId')}) 相同，建议优先选未用色系")
+                warnings.append(f"跨片母型观察：上一期 ({last_id}) 同样属于 '{cur_archetype}' 现代家族")
 
-            # 2. 禁连撞封面版式与构图域
+            # 2. 封面版式与构图域降为非阻断观察提示
             if cur_cover_layout and last.get("coverLayout"):
                 if cur_cover_layout == last.get("coverLayout"):
-                    errors.append(
-                        f"跨期封面撞版：上一期 ({last_id}) 已使用 cover.layout='{cur_cover_layout}'，本期严禁连续复用同一封面版式"
+                    warnings.append(
+                        f"跨期封面观察：上一期 ({last_id}) 同样使用 cover.layout='{cur_cover_layout}'（同家族固定版式放行）"
                     )
                 elif not args.allow_cover_domain_repeat and cur_cover_domain and last.get("coverDomain") == cur_cover_domain:
-                    errors.append(
-                        f"跨期封面构图域连撞：上一期 ({last_id}) 属于 '{cur_cover_domain}' ({last.get('coverLayout')})，"
-                        f"本期封面 ({cur_cover_layout}) 仍属同一构图域；请轮换至 D_POSTER 海报域 / D_DEVICE 实机域 / D_CARD 卡片域"
+                    warnings.append(
+                        f"跨期封面构图域观察：上一期 ({last_id}) 同属 '{cur_cover_domain}'"
                     )
 
-            # 3. 禁连撞叙事弧线与 01/02/03 讲义分章
+            # 3. 叙事弧线改为提示，但 01/02/03 编号讲义八股（chapter-num-left）与无图凑数装饰卡雷同继续硬阻断
             if cur_narrative_arc not in ("unknown", "") and last.get("narrativeArc") not in ("unknown", "", None):
                 if cur_narrative_arc == last.get("narrativeArc"):
-                    errors.append(
-                        f"跨期叙事八股连撞：上一期 ({last_id}) 已采用 narrative_arc='{cur_narrative_arc}'，本期请切换其他叙事弧线 {sorted(VALID_NARRATIVE_ARCS - {cur_narrative_arc})}"
+                    warnings.append(
+                        f"跨期叙事弧线提示：上一期 ({last_id}) 同样采用 narrative_arc='{cur_narrative_arc}'"
                     )
             if cur_used_chnum and last.get("usedChapterNumLeft"):
                 errors.append(
                     f"跨期分章八股拦截：上一期 ({last_id}) 已使用 'chapter-num-left'（01/02/03 大序号分章），本期严禁连续使用编号讲义分章（请改用 band-contrast / contrast-beat / 真机破框直切）"
                 )
 
-            # 4. A/C/E 池无图装饰组件拍高重合拦截
+            # 4. A/C/E 池无图装饰组件拍高重合继续硬拦截（防止偷懒塞假表单组件）
             last_decor = set(last.get("aceDecorKinds") or [])
             overlap_decor = sorted(cur_ace_decor & last_decor)
             if not args.is_sample and len(overlap_decor) >= 3:
@@ -1328,15 +1359,13 @@ def main() -> int:
                     "请替换为真实截图/原片切片（video-clip / crop-callout）或独立 custom 动效画布"
                 )
 
-            # 5. 开头与前 3 镜转场防撞 + 连续播音提示
+            # 5. 仅硬拦老旧 inline-switch 连撞；真机拍开场放行
             seen_b0_same = [e.get("projectId") for e in recent_entries if cur_b0_kind != "custom" and e.get("openerKind") == cur_b0_kind]
             seen_tr3_same = [e.get("projectId") for e in recent_entries if len(cur_tr3) >= 3 and list(e.get("transitionsHead3") or []) == cur_tr3]
             if cur_b0_kind == "inline-switch" and seen_b0_same:
-                errors.append(f"跨片开头撞脸：第 1 镜再次使用 'inline-switch'，与最近成片 {seen_b0_same} 重复")
-            elif last.get("openerKind") == cur_b0_kind and cur_b0_kind != "custom":
-                errors.append(f"跨片开头撞脸：第 1 镜 '{cur_b0_kind}' 与上一期 ({last_id}) 完全相同，请更换开场拍型")
-            elif seen_b0_same:
-                warnings.append(f"跨片开头提示：第 1 镜 '{cur_b0_kind}' 与近期成片 {seen_b0_same} 相同，建议换开场构图")
+                errors.append(f"跨片开头撞脸：第 1 镜再次使用老旧 'inline-switch'，与最近成片 {seen_b0_same} 重复")
+            elif last.get("openerKind") == cur_b0_kind and cur_b0_kind not in ("custom", *PRIMARY_MEDIA_KINDS):
+                warnings.append(f"跨片开头提示：第 1 镜 '{cur_b0_kind}' 与上一期 ({last_id}) 相同，建议优先用真机画面或 custom 开场")
             if len(seen_tr3_same) >= 1:
                 warnings.append(f"跨片转场趋同：前 3 镜转场 {cur_tr3} 与近期 {seen_tr3_same} 完全一致，建议打散第 2/3 镜切页")
             if (
@@ -1439,14 +1468,49 @@ def main() -> int:
                 for s in subtitles if isinstance(s, dict)
             )
             voiced_ratio = voiced_dur / max(1.0, total_dur)
-            if voiced_ratio > 0.94:
-                errors.append(
-                    f"人声塞满全片零气口（人声占空比 {voiced_ratio:.0%} > 94% 硬上限）；请在合成底稿保留 <#0.9#> 呼吸停顿与纯画面动作拟音段"
-                )
-            elif voiced_ratio > 0.90:
+            if voiced_ratio > 0.985:
                 warnings.append(
-                    f"人声占空比偏高（{voiced_ratio:.0%} > 90%），建议在章节切换或真机演示处多留 0.8–1.2s 纯动作拟音气口"
+                    f"人声占空比极满（{voiced_ratio:.1%} > 98.5%），建议确认句间是否留有自然标点换气"
                 )
+
+    # 防字中切镜（MID-WORD）硬门禁：切镜点严禁劈在人声字词发音正中间
+    if getattr(args, "words", None):
+        wp = Path(args.words).expanduser().resolve()
+        if not wp.is_file():
+            errors.append(f"传入的 --words 词表文件不存在：{wp}")
+        else:
+            scripts_dir = str(Path(__file__).resolve().parent)
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            from build_video import load_word_tokens  # type: ignore
+
+            try:
+                wtoks = load_word_tokens(wp)
+            except Exception as exc:
+                errors.append(f"解析 --words 词表失败：{exc}")
+                wtoks = []
+            if wtoks and len(beats) >= 2:
+                for idx in range(1, len(beats)):
+                    b = beats[idx]
+                    if b.get("allowMidWordCut") is True:
+                        continue
+                    bid = b.get("id") or f"beat-{idx + 1}"
+                    cut_t = float(b.get("start", 0.0))
+                    if args.is_sample and cut_t >= total_dur - 0.02:
+                        continue
+                    hit_w = next(
+                        (
+                            w for w in wtoks
+                            if (w["end"] - w["start"]) >= 0.075
+                            and (w["start"] + 0.035) < cut_t < (w["end"] - 0.035)
+                        ),
+                        None,
+                    )
+                    if hit_w is not None:
+                        errors.append(
+                            f"[{bid}] 切镜时间 {cut_t:.2f}s 劈在发音词 '{hit_w['text']}' ({hit_w['start']:.2f}s–{hit_w['end']:.2f}s) 正中间"
+                            f"（造成吞字与声画顿挫）；请将切点对齐到句末气口（如 <= {hit_w['start']:.2f}s 或 >= {hit_w['end']:.2f}s）"
+                        )
 
     # 音效派生与共用硬门禁（与 build_video 混音前共用同一 validate_sfx_events）
     sfx_receipt_str = "音效：未派生"

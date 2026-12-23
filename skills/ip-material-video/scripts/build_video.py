@@ -743,6 +743,258 @@ def normalize_plan_media_uris(plan: dict, plan_dir: Path) -> dict:
     return cloned
 
 
+def align_whisper_to_script(
+    whisper_res: dict,
+    script_text: str | None,
+    silence_gaps: list[tuple[float, float]],
+    min_match_ratio: float = 0.80,
+) -> dict:
+    """将本机 mlx_whisper 真实物理词级时间戳与定稿原文强制对齐（字面认原稿零错字，秒数认本机模型+10ms声学静音波形）。"""
+    import difflib
+
+    raw_tokens: list[dict] = []
+    for seg in whisper_res.get("segments") or []:
+        if not isinstance(seg, dict):
+            continue
+        seg_words = seg.get("words")
+        if isinstance(seg_words, list) and seg_words:
+            for w in seg_words:
+                if isinstance(w, dict) and w.get("word") is not None and w.get("start") is not None:
+                    txt = str(w.get("word") or "").strip()
+                    if txt:
+                        raw_tokens.append({
+                            "text": txt,
+                            "start": float(w["start"]),
+                            "end": float(w.get("end", w["start"])),
+                        })
+        elif seg.get("text") is not None and seg.get("start") is not None:
+            txt = str(seg.get("text") or "").strip()
+            if txt:
+                raw_tokens.append({
+                    "text": txt,
+                    "start": float(seg["start"]),
+                    "end": float(seg.get("end", seg["start"])),
+                })
+
+    # 先对 Whisper 原始词做声学静音槽上升沿校准，消除句首吞静音偏移
+    cal_tokens = copy.deepcopy(raw_tokens)
+    fixed_onset = 0
+    for tok in cal_tokens:
+        st, ed = float(tok["start"]), float(tok["end"])
+        for g0, g1 in silence_gaps:
+            if (st < g0 and ed >= g1 - 0.06) or (g0 - 0.04 <= st < g1 - 0.03):
+                new_st = round(g1, 4)
+                if new_st > st + 0.03:
+                    tok["start"] = new_st
+                    tok["end"] = round(max(ed, new_st + 0.06), 4)
+                    fixed_onset += 1
+                break
+
+    if not script_text or not script_text.strip():
+        sent_objs = []
+        segs = [s for s in (whisper_res.get("segments") or []) if isinstance(s, dict) and (s.get("text") or "").strip()]
+        cut_windows = []
+        for idx, seg in enumerate(segs):
+            st = round(float(seg.get("start", 0.0)), 4)
+            ed = round(float(seg.get("end", st)), 4)
+            nxt_st = round(float(segs[idx + 1].get("start", ed)), 4) if idx + 1 < len(segs) else ed
+            gap = round(max(0.0, nxt_st - ed), 4)
+            rec_cut = round(ed + gap * 0.5, 3) if gap > 0.02 else round(ed, 3)
+            sent_objs.append({
+                "index": idx + 1,
+                "text": str(seg.get("text") or "").strip(),
+                "start": st,
+                "end": ed,
+                "gapAfter": gap,
+                "safeCutWindow": [round(ed, 3), round(max(ed, nxt_st), 3)],
+                "recommendedCut": rec_cut,
+            })
+            if idx + 1 < len(segs):
+                cut_windows.append({
+                    "afterSentence": idx + 1,
+                    "start": round(ed, 3),
+                    "end": round(max(ed, nxt_st), 3),
+                    "duration": gap,
+                    "recommendedCut": rec_cut,
+                })
+        return {
+            "alignmentSource": "local-mlx-whisper",
+            "scriptAligned": False,
+            "matchRatio": 1.0,
+            "onsetCalibratedCount": fixed_onset,
+            "silenceGapCount": len(silence_gaps),
+            "words": [
+                {"id": f"w{i+1}", "text": t["text"], "start": round(t["start"], 4), "end": round(t["end"], 4)}
+                for i, t in enumerate(cal_tokens)
+            ],
+            "sentences": sent_objs,
+            "cutWindows": cut_windows,
+            "segments": whisper_res.get("segments") or [],
+        }
+
+    # 清洗定稿原文（去除 <#0.6#> 停顿码）并切分为自然句子 + 词元（英文/数字/斜杠词成块，中文单字成块）
+    clean_script = re.sub(r"<#\d+(?:\.\d+)?#>", " ", script_text)
+    raw_sents = [
+        s.strip()
+        for s in re.split(r"(?<=[。！？!?；;\n])\s*|\n+", clean_script)
+        if _normalize_match_text(s)
+    ]
+    if not raw_sents:
+        raise ValueError("传入的 --script 定稿原文不含有效正文字符")
+    if not cal_tokens:
+        raise ValueError("本机 mlx_whisper 未从音频中识别出任何语音词元，无法与原稿校对")
+
+    # 展开 Whisper 字符级时间轴 w_chars: [(norm_ch, start, end)]
+    w_chars: list[tuple[str, float, float]] = []
+    for tok in cal_tokens:
+        nt = _normalize_match_text(tok["text"])
+        if not nt:
+            continue
+        st, ed = float(tok["start"]), max(float(tok["start"]) + 0.02, float(tok["end"]))
+        span = (ed - st) / len(nt)
+        for ci, ch in enumerate(nt):
+            w_chars.append((ch, st + ci * span, st + (ci + 1) * span))
+
+    if not w_chars:
+        raise ValueError("本机 mlx_whisper 词元归一化后为空，无法对齐")
+
+    # 将定稿每句拆成原子显示词元（保留 /plan、Gemini、4、中文单字的原稿精确拼写）
+    token_pat = re.compile(r"/[A-Za-z0-9_-]+|[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*|[\u4e00-\u9fff]")
+    script_units: list[dict] = []
+    s_chars: list[tuple[str, int]] = []  # (norm_char, unit_idx)
+    for s_idx, s_txt in enumerate(raw_sents):
+        matches = list(token_pat.finditer(s_txt))
+        for m in matches:
+            surface = m.group(0)
+            nt = _normalize_match_text(surface)
+            if not nt:
+                continue
+            u_idx = len(script_units)
+            script_units.append({"text": surface, "norm": nt, "sentIdx": s_idx, "charIndices": []})
+            for ch in nt:
+                c_idx = len(s_chars)
+                s_chars.append((ch, u_idx))
+                script_units[u_idx]["charIndices"].append(c_idx)
+
+    s_str = "".join(c[0] for c in s_chars)
+    w_str = "".join(c[0] for c in w_chars)
+    matcher = difflib.SequenceMatcher(None, s_str, w_str, autojunk=False)
+    ratio = round(float(matcher.ratio()), 4)
+    if ratio < min_match_ratio:
+        raise ValueError(
+            f"定稿原文与本机 mlx_whisper 音频识别对齐率过低（{ratio:.1%} < {min_match_ratio:.0%} 硬底线），"
+            "疑似传错文稿或音频漏段，已停止输出以防时间轴错位"
+        )
+
+    s_times: list[tuple[float, float]] = [(0.0, 0.0)] * len(s_chars)
+    audio_end = w_chars[-1][2]
+    opcodes = matcher.get_opcodes()
+    for tag_op, i1, i2, j1, j2 in opcodes:
+        if tag_op == "equal":
+            for k in range(i2 - i1):
+                _, wst, wed = w_chars[j1 + k]
+                s_times[i1 + k] = (wst, wed)
+        elif tag_op in ("replace", "insert"):
+            n_s = i2 - i1
+            if n_s <= 0:
+                continue
+            if j2 > j1:
+                t0 = w_chars[j1][1]
+                t1 = w_chars[j2 - 1][2]
+            else:
+                t0 = w_chars[j1 - 1][2] if j1 > 0 else (w_chars[0][1] if w_chars else 0.0)
+                t1 = w_chars[j1][1] if j1 < len(w_chars) else audio_end
+                if t1 < t0 + 0.04:
+                    t1 = min(audio_end, t0 + 0.04 * n_s)
+            step_t = max(0.01, (t1 - t0) / n_s)
+            for k in range(n_s):
+                st_k = t0 + k * step_t
+                s_times[i1 + k] = (st_k, min(max(t1, st_k + 0.01), st_k + step_t))
+
+    aligned_words: list[dict] = []
+    last_ed = 0.0
+    for u_i, unit in enumerate(script_units):
+        c_idxs = unit["charIndices"]
+        st = s_times[c_idxs[0]][0]
+        ed = s_times[c_idxs[-1]][1]
+        # 句首首词再次贴合声学静音槽上升沿，确保句间气口不被前句尾韵吞掉
+        is_sent_head = (u_i == 0) or (script_units[u_i - 1]["sentIdx"] != unit["sentIdx"])
+        if is_sent_head:
+            for g0, g1 in silence_gaps:
+                if (st < g0 and ed >= g1 - 0.05) or (g0 - 0.05 <= st < g1 - 0.02):
+                    st = g1
+                    ed = max(ed, st + 0.06)
+                    break
+        if st < last_ed:
+            st = last_ed
+        if ed <= st:
+            ed = st + 0.04
+        last_ed = ed
+        aligned_words.append({
+            "id": f"w{u_i + 1}",
+            "text": unit["text"],
+            "start": round(st, 4),
+            "end": round(ed, 4),
+            "sentIdx": unit["sentIdx"],
+        })
+
+    sent_objs = []
+    cut_windows = []
+    for s_idx, s_txt in enumerate(raw_sents):
+        sw = [w for w in aligned_words if w["sentIdx"] == s_idx]
+        if not sw:
+            continue
+        st = sw[0]["start"]
+        ed = sw[-1]["end"]
+        # 若句尾紧邻真实静音槽起点，收敛句尾到静音起点，留出干净气口
+        for g0, g1 in silence_gaps:
+            if ed - 0.14 <= g0 <= ed + 0.08 and g1 > g0 + 0.08:
+                ed = round(max(st + 0.08, min(ed, g0 + 0.02)), 4)
+                sw[-1]["end"] = ed
+                break
+        sent_objs.append({
+            "index": s_idx + 1,
+            "text": s_txt,
+            "start": round(st, 4),
+            "end": round(ed, 4),
+        })
+
+    for idx, sobj in enumerate(sent_objs):
+        ed = sobj["end"]
+        nxt_st = sent_objs[idx + 1]["start"] if idx + 1 < len(sent_objs) else ed
+        gap = round(max(0.0, nxt_st - ed), 4)
+        rec_cut = round(ed + gap * 0.5, 3) if gap >= 0.04 else round(ed, 3)
+        sobj["gapAfter"] = gap
+        sobj["safeCutWindow"] = [round(ed, 3), round(max(ed, nxt_st), 3)]
+        sobj["recommendedCut"] = rec_cut
+        if idx + 1 < len(sent_objs):
+            cut_windows.append({
+                "afterSentence": sobj["index"],
+                "prevTail": sobj["text"][-10:],
+                "nextHead": sent_objs[idx + 1]["text"][:10],
+                "start": round(ed, 3),
+                "end": round(max(ed, nxt_st), 3),
+                "duration": gap,
+                "recommendedCut": rec_cut,
+            })
+
+    clean_words = [
+        {"id": w["id"], "text": w["text"], "start": w["start"], "end": w["end"]}
+        for w in aligned_words
+    ]
+    return {
+        "alignmentSource": "local-mlx-whisper",
+        "scriptAligned": True,
+        "matchRatio": ratio,
+        "onsetCalibratedCount": fixed_onset,
+        "silenceGapCount": len(silence_gaps),
+        "words": clean_words,
+        "sentences": sent_objs,
+        "cutWindows": cut_windows,
+        "segments": whisper_res.get("segments") or [],
+    }
+
+
 def cmd_prep(args: argparse.Namespace) -> int:
     if not run_doctor(require_render_deps=False):
         return 1
@@ -752,6 +1004,14 @@ def cmd_prep(args: argparse.Namespace) -> int:
     if not audio_in.exists():
         print(f"未找到音频文件：{audio_in}", file=sys.stderr)
         return 1
+
+    script_txt: str | None = None
+    if getattr(args, "script", None):
+        sp = Path(args.script).expanduser().resolve()
+        if not sp.is_file():
+            print(f"❌ 指定的定稿原文 --script 不存在：{sp}", file=sys.stderr)
+            return 1
+        script_txt = sp.read_text(encoding="utf-8")
 
     ffmpeg = find_ffmpeg()
     assert ffmpeg is not None
@@ -767,7 +1027,7 @@ def cmd_prep(args: argparse.Namespace) -> int:
     model_repo = local_snap or "mlx-community/whisper-large-v3-turbo"
     if not local_snap:
         os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
-    print(f"正在离线词级对齐（模型：{model_repo}）...")
+    print(f"正在运行本机 mlx_whisper 物理时间轴校对（模型：{model_repo}）...")
 
     try:
         import mlx_whisper  # type: ignore
@@ -776,23 +1036,207 @@ def cmd_prep(args: argparse.Namespace) -> int:
         return 1
 
     res = mlx_whisper.transcribe(str(wav_out), path_or_hf_repo=model_repo, language="zh", word_timestamps=True)
+    sil_gaps = extract_audio_silence_gaps(wav_out)
+    min_ratio = float(getattr(args, "min_match_ratio", 0.80) or 0.80)
+    try:
+        payload = align_whisper_to_script(res, script_txt, sil_gaps, min_match_ratio=min_ratio)
+    except ValueError as exc:
+        print(f"❌ 本机语音与原稿校对失败：{exc}", file=sys.stderr)
+        return 1
+
     words_out = out_dir / "words.json"
-    atomic_write_text(words_out, json.dumps(res, ensure_ascii=False, indent=2))
+    atomic_write_text(words_out, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+
+    cut_out = out_dir / "cut_windows.json"
+    atomic_write_text(cut_out, json.dumps(payload.get("cutWindows") or [], ensure_ascii=False, indent=2) + "\n")
 
     sent_lines = []
-    for i, seg in enumerate(res.get("segments") or [], 1):
-        st = float(seg.get("start", 0))
-        ed = float(seg.get("end", 0))
-        txt = (seg.get("text") or "").strip()
-        sent_lines.append(f"{i:02d} [{st:6.2f} -> {ed:6.2f}] {txt}")
+    for sobj in payload.get("sentences") or []:
+        st = float(sobj["start"])
+        ed = float(sobj["end"])
+        gap = float(sobj.get("gapAfter", 0.0))
+        rcut = float(sobj.get("recommendedCut", ed))
+        txt = sobj["text"]
+        sent_lines.append(
+            f"{int(sobj['index']):02d} [{st:6.2f} -> {ed:6.2f}] (气口 {gap:.2f}s | 建议切点 {rcut:6.2f}s) {txt}"
+        )
     sent_out = out_dir / "sentences.txt"
     atomic_write_text(sent_out, "\n".join(sent_lines) + "\n")
 
-    print(f"✅ 词级对齐完成：{words_out}（{len(sent_lines)} 句）")
-    print(f"   精简句级时间表已写入：{sent_out}")
-    print("\n".join(sent_lines[:20]))
-    if len(sent_lines) > 20:
+    mode_str = f"原稿强制校对(匹配率 {payload['matchRatio']:.1%})" if payload["scriptAligned"] else "纯语音离线识别"
+    print(f"✅ 本机词级时间轴校对完成 [{mode_str}]：{words_out}（{len(payload['words'])} 词 / {len(sent_lines)} 句）")
+    print(f"   句级时间与建议切镜气口表：{sent_out}（静音槽 {len(sil_gaps)} 处 -> {cut_out.name}）")
+    print("\n".join(sent_lines[:24]))
+    if len(sent_lines) > 24:
         print(f"... 共 {len(sent_lines)} 句，完整列表见 {sent_out}")
+    return 0
+
+
+SWIFT_VISION_OCR_SRC = r'''
+import Foundation
+import Vision
+import AppKit
+
+let args = CommandLine.arguments
+guard args.count >= 2 else {
+    fputs("missing image path\n", stderr)
+    exit(2)
+}
+let imgPath = args[1]
+let queries = Array(args.dropFirst(2))
+let url = URL(fileURLWithPath: imgPath)
+
+var outItems: [[String: Any]] = []
+let req = VNRecognizeTextRequest { request, error in
+    if let err = error {
+        fputs("vision error: \(err)\n", stderr)
+        exit(1)
+    }
+    guard let obsList = request.results as? [VNRecognizedTextObservation] else { return }
+    for obs in obsList {
+        guard let top = obs.topCandidates(1).first else { continue }
+        let fullStr = top.string
+        let fullBox = obs.boundingBox
+        // 左下原点转左上原点归一化 [0, 1]
+        let fx = max(0.0, min(1.0, Double(fullBox.origin.x)))
+        let fy = max(0.0, min(1.0, Double(1.0 - fullBox.origin.y - fullBox.size.height)))
+        let fw = max(0.001, min(1.0 - fx, Double(fullBox.size.width)))
+        let fh = max(0.001, min(1.0 - fy, Double(fullBox.size.height)))
+        var matchedSubs: [[String: Any]] = []
+        for q in queries where !q.isEmpty {
+            if let r = fullStr.range(of: q, options: [.caseInsensitive]) {
+                if let subObs = try? top.boundingBox(for: r) {
+                    let b = subObs.boundingBox
+                    let sx = max(0.0, min(1.0, Double(b.origin.x)))
+                    let sy = max(0.0, min(1.0, Double(1.0 - b.origin.y - b.size.height)))
+                    let sw = max(0.001, min(1.0 - sx, Double(b.size.width)))
+                    let sh = max(0.001, min(1.0 - sy, Double(b.size.height)))
+                    matchedSubs.append(["query": q, "x": sx, "y": sy, "w": sw, "h": sh])
+                } else {
+                    matchedSubs.append(["query": q, "x": fx, "y": fy, "w": fw, "h": fh])
+                }
+            }
+        }
+        outItems.append([
+            "text": fullStr,
+            "confidence": Double(top.confidence),
+            "x": fx, "y": fy, "w": fw, "h": fh,
+            "subMatches": matchedSubs
+        ])
+    }
+}
+req.recognitionLevel = .accurate
+req.recognitionLanguages = ["zh-Hans", "en-US"]
+req.usesLanguageCorrection = true
+
+let handler = VNImageRequestHandler(url: url, options: [:])
+do {
+    try handler.perform([req])
+    let data = try JSONSerialization.data(withJSONObject: outItems, options: [])
+    if let s = String(data: data, encoding: .utf8) {
+        print(s)
+    }
+} catch {
+    fputs("perform failed: \(error)\n", stderr)
+    exit(1)
+}
+'''
+
+
+def format_ocr_box_presets(x: float, y: float, w: float, h: float, text: str, query: str | None = None) -> dict:
+    """将左上原点 [0..1] OCR 包围盒同时格式化为 focusRect(0..1)、circle(0..100中心) 与 highlight(0..100左上) 三套即插即用配置。"""
+    cx_pct = (x + w * 0.5) * 100.0
+    cy_pct = (y + h * 0.5) * 100.0
+    cw_pct = min(96.0, max(6.0, w * 100.0 + 3.4))
+    ch_pct = min(96.0, max(4.2, h * 100.0 + 2.6))
+    hx_pct = max(0.0, x * 100.0 - 0.6)
+    hy_pct = max(0.0, y * 100.0 - 0.35)
+    hw_pct = min(100.0 - hx_pct, w * 100.0 + 1.2)
+    hh_pct = min(100.0 - hy_pct, max(2.2, h * 100.0 + 0.7))
+    res = {
+        "text": text,
+        "focusRect": {
+            "x": round(x, 4),
+            "y": round(y, 4),
+            "w": round(w, 4),
+            "h": round(h, 4),
+        },
+        "annotationCircle": {
+            "type": "circle",
+            "space": "media",
+            "x": round(cx_pct, 2),
+            "y": round(cy_pct, 2),
+            "w": round(cw_pct, 2),
+            "h": round(ch_pct, 2),
+        },
+        "annotationHighlight": {
+            "type": "highlight",
+            "space": "media",
+            "x": round(hx_pct, 2),
+            "y": round(hy_pct, 2),
+            "w": round(hw_pct, 2),
+            "h": round(hh_pct, 2),
+        },
+    }
+    if query is not None:
+        res["matchedQuery"] = query
+    return res
+
+
+def run_vision_locate(image_path: Path, queries: list[str] | None = None) -> dict:
+    swift_bin = shutil.which("swift") or "/usr/bin/swift"
+    if not Path(swift_bin).exists():
+        raise RuntimeError("当前系统未找到 /usr/bin/swift，无法调用 macOS 原生 Vision OCR")
+    if not image_path.is_file():
+        raise FileNotFoundError(f"未找到待定位图片：{image_path}")
+    q_list = [q.strip() for q in (queries or []) if q and q.strip()]
+    proc = subprocess.run(
+        [swift_bin, "-e", SWIFT_VISION_OCR_SRC, str(image_path), *q_list],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"macOS Vision OCR 执行失败：{proc.stderr.strip()}")
+    raw_items = json.loads(proc.stdout.strip() or "[]")
+    all_lines = []
+    hits = []
+    for item in raw_items:
+        txt = str(item.get("text") or "")
+        preset = format_ocr_box_presets(float(item["x"]), float(item["y"]), float(item["w"]), float(item["h"]), txt)
+        preset["confidence"] = round(float(item.get("confidence", 1.0)), 3)
+        all_lines.append(preset)
+        for sm in item.get("subMatches") or []:
+            hits.append(
+                format_ocr_box_presets(
+                    float(sm["x"]), float(sm["y"]), float(sm["w"]), float(sm["h"]), txt, query=str(sm.get("query") or "")
+                )
+            )
+    return {
+        "image": str(image_path),
+        "lineCount": len(all_lines),
+        "queries": q_list,
+        "matches": hits if q_list else all_lines,
+        "allLines": all_lines if q_list else None,
+    }
+
+
+def cmd_locate(args: argparse.Namespace) -> int:
+    img_p = Path(args.image).expanduser().resolve()
+    try:
+        res = run_vision_locate(img_p, args.query or [])
+    except Exception as exc:
+        print(f"❌ {exc}", file=sys.stderr)
+        return 1
+    out_obj = {k: v for k, v in res.items() if v is not None}
+    js = json.dumps(out_obj, ensure_ascii=False, indent=2)
+    if getattr(args, "out", None):
+        out_p = Path(args.out).expanduser().resolve()
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(out_p, js + "\n")
+        print(f"✅ Vision OCR 坐标已写入：{out_p}（共识别 {res['lineCount']} 行，命中 {len(res['matches'])} 处）")
+    else:
+        print(js)
     return 0
 
 
@@ -837,11 +1281,13 @@ def derive_sfx_events(plan: dict, duration: float) -> dict:
         if st >= duration:
             continue
         if idx > 0:
-            tr = b.get("transition") or b.get("carry") or "ribbon-slide"
-            sfx = "whoosh_deep" if tr in ("zoom-through", "iris-open") else "whoosh_crisp"
-            add_ev(st, sfx, "t3", bid)
+            tr = b.get("transition") or b.get("carry") or "cut"
+            if tr not in ("none", "cut", "dissolve"):
+                sfx = "whoosh_deep" if tr in ("zoom-through", "iris-open") else "whoosh_crisp"
+                add_ev(st, sfx, "t2", bid)
 
         # 单拍显式覆盖（支持直接写 "sfx": "custom:xxx" 或任意合法内置动作，无需重写整张 events 表）
+        # Foley 铁律：无真实物理动作的静态画面不盲塞噪音（已移除 bleed 盲塞重低音与对比卡盲塞报错音）
         explicit_sfx = b.get("sfx")
         if explicit_sfx:
             at_rel = float(b.get("sfxAt", 0.45))
@@ -853,8 +1299,6 @@ def derive_sfx_events(plan: dict, duration: float) -> dict:
                 add_ev(st + float(b.get("flipAt", 0.85)), "switch_toggle", "t2", bid)
             elif kind == "ui-press":
                 add_ev(st + float(b.get("clickAt", 0.95)) + 0.30, "toast_ding", "t2", bid)
-            elif kind in ("split-compare", "before-after"):
-                add_ev(st + 1.15, "shimmer_sweep", "t1", bid)
             elif kind == "metric-tick":
                 add_ev(st + 0.45, "data_tick", "t1", bid)
             elif kind == "social-proof-counter":
@@ -863,34 +1307,22 @@ def derive_sfx_events(plan: dict, duration: float) -> dict:
                 for k_i in range(3):
                     add_ev(st + 0.36 + k_i * 0.22, "key_tap", "t1", bid)
             elif kind == "phone-switches":
-                add_ev(st + 0.56, "switch_toggle", "t2", bid)
-                add_ev(st + 1.32, "toast_ding", "t2", bid)
+                add_ev(st + 0.56, "switch_toggle", "t1", bid)
+                add_ev(st + 1.32, "toast_ding", "t1", bid)
             elif kind == "curve-thermostat":
-                add_ev(st + 0.48, "slider_glide", "t2", bid)
-            elif kind == "notebook-shield":
-                add_ev(st + 1.18, "ui_pop", "t1", bid)
+                add_ev(st + 0.48, "slider_glide", "t1", bid)
             elif kind in ("big-stat-hook", "metrics-matrix", "cyber-dashboard", "soundwave-opener"):
                 add_ev(st + 0.42, "data_tick", "t1", bid)
             elif kind == "verdict-stamp":
-                add_ev(st + 0.62, "stamp_thud", "t3", bid)
-            elif kind == "pitfall-compare":
-                add_ev(st + 0.62, "error_buzz", "t2", bid)
+                add_ev(st + 0.62, "stamp_thud", "t2", bid)
             elif kind == "contrast-beat":
                 add_ev(st + 0.14, "sub_impact", "t2", bid)
-            elif kind in ("prop-pain-card", "spotlight-focus", "band-contrast"):
-                add_ev(st + 0.62, "ui_pop", "t1", bid)
-            elif kind in ("bento-showcase", "checklist-close", "cheatsheet-card", "gain-summary", "outcome-gallery"):
-                add_ev(st + 0.48, "ui_pop", "t1", bid)
             elif kind == "custom" and b.get("snippet"):
                 sn = str(b.get("snippet"))
                 if sn == "snippet-retro-crash":
                     add_ev(st + 0.72, "error_buzz", "t2", bid)
                 elif sn == "snippet-badge-peel":
                     add_ev(st + 0.65, "peel_zip", "t2", bid)
-                else:
-                    add_ev(st + 0.55, "ui_pop", "t1", bid)
-            if b.get("bleed") and kind != "contrast-beat":
-                add_ev(st + 0.14, "sub_impact", "t2", bid)
 
         # 多焦区推镜 focusSteps / camera 关键帧自动配光学滑推拟音 slider_glide
         for step_arr_key in ("focusSteps", "camera"):
@@ -1291,7 +1723,11 @@ def load_word_tokens(words_path: Path) -> list[dict]:
             if isinstance(item, dict):
                 _push(item)
     elif isinstance(raw, dict):
-        if isinstance(raw.get("segments"), list):
+        if isinstance(raw.get("words"), list) and raw["words"]:
+            for w in raw["words"]:
+                if isinstance(w, dict):
+                    _push(w)
+        elif isinstance(raw.get("segments"), list):
             for seg in raw["segments"]:
                 if not isinstance(seg, dict):
                     continue
@@ -1302,12 +1738,8 @@ def load_word_tokens(words_path: Path) -> list[dict]:
                             _push(w)
                 elif seg.get("text") is not None and seg.get("start") is not None:
                     _push(seg)
-        elif isinstance(raw.get("words"), list):
-            for w in raw["words"]:
-                if isinstance(w, dict):
-                    _push(w)
         else:
-            raise ValueError(f"无法识别的 words.json 格式（既非数组，也无 segments/words 键）：{words_path}")
+            raise ValueError(f"无法识别的 words.json 格式（既非数组，也无 words/segments 键）：{words_path}")
     else:
         raise ValueError(f"无法识别的 words.json 顶层类型：{type(raw).__name__}")
 
@@ -1346,6 +1778,39 @@ def resolve_beat_title_lines(beat: dict) -> list[str]:
     return [x.strip() for x in raw_title.split("\n") if x.strip()]
 
 
+def is_words_file_locally_calibrated(words_path: Path) -> bool:
+    """校验 words.json 是否由本机 mlx_whisper 产出（拦截直接拿配音平台原始扁平 timestamped_words 排镜的假时间戳）。"""
+    raw = json.loads(words_path.read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        if raw.get("alignmentSource") == "local-mlx-whisper" or raw.get("source") == "local-mlx-whisper":
+            return True
+        if isinstance(raw.get("segments"), list):
+            return True
+    return False
+
+
+def inject_beat_word_timelines(plan: dict, word_tokens: list[dict]) -> None:
+    """为每个 beat 注入本拍内的实测词时间表 _wordTimeline，供自由 HTML frame(t) 画布 ctx.wordAt('关键词') 毫秒级直读。"""
+    for beat in plan.get("beats") or []:
+        if not isinstance(beat, dict):
+            continue
+        b_start = float(beat.get("start") or 0.0)
+        b_end = float(beat.get("end") or b_start)
+        wt = []
+        for tok in word_tokens:
+            if tok["end"] >= b_start - 0.06 and tok["start"] <= b_end + 0.06:
+                nt = _normalize_match_text(tok["text"])
+                if not nt:
+                    continue
+                wt.append({
+                    "text": tok["text"],
+                    "norm": nt,
+                    "startLocal": round(max(0.0, tok["start"] - b_start), 4),
+                    "endLocal": round(max(0.0, tok["end"] - b_start), 4),
+                })
+        beat["_wordTimeline"] = wt
+
+
 def resolve_words_path(
     words_arg: str | None,
     out_dir: Path,
@@ -1358,7 +1823,7 @@ def resolve_words_path(
         if not p.is_file():
             raise FileNotFoundError(f"显式传入的 --words 文件不存在：{p}")
         return p
-    if not has_triggers:
+    if not has_triggers and voice_path is None:
         return None
     candidates: list[Path] = [
         out_dir / "words.json",
@@ -1369,6 +1834,8 @@ def resolve_words_path(
     for cand in candidates:
         if cand.is_file():
             return cand.resolve()
+    if not has_triggers:
+        return None
     searched = " / ".join(str(c) for c in candidates)
     raise FileNotFoundError(
         f"剧本声明了 triggerWord，但未找到 words.json（已依次查找：{searched}）。请显式传入 --words <words.json 路径>"
@@ -1680,6 +2147,7 @@ def cmd_render(args: argparse.Namespace) -> int:
         print(f"❌ video-clip 原片切片预处理失败：{exc}", file=sys.stderr)
         return 1
     has_triggers = plan_has_trigger_words(runtime_plan)
+    words_file: Path | None = None
     try:
         words_file = resolve_words_path(
             getattr(args, "words", None),
@@ -1688,15 +2156,29 @@ def cmd_render(args: argparse.Namespace) -> int:
             voice_path,
             has_triggers=has_triggers,
         )
-        if words_file is not None and has_triggers:
+        if words_file is not None:
+            if (
+                voice_path is not None
+                and not getattr(args, "allow_uncalibrated_words", False)
+                and not is_words_file_locally_calibrated(words_file)
+            ):
+                raise ValueError(
+                    f"检测到未经本机 mlx_whisper 校对的配音平台原始词表：{words_file}\n"
+                    f"   平台自带词表易吞句间停顿并导致切镜劈在字中间；请先运行：\n"
+                    f"   python3 {Path(__file__).name} prep --audio {voice_path} --script <定稿文案.txt> --out-dir {out_dir}"
+                )
             tokens = load_word_tokens(words_file)
             tokens, fixed_toks, sil_gaps = calibrate_tokens_with_audio(tokens, voice_path)
             fixed_subs = calibrate_subtitles_with_silences(runtime_plan, sil_gaps)
-            runtime_plan, hit_n = compile_trigger_words(runtime_plan, tokens)
-            print(
-                f"🎯 词级卡点编译完成：{hit_n} 处已锁定｜声学静音槽校准 {fixed_toks} 词 / 字幕 {fixed_subs} 条"
-                f"（词表：{words_file}）"
-            )
+            inject_beat_word_timelines(runtime_plan, tokens)
+            if has_triggers:
+                runtime_plan, hit_n = compile_trigger_words(runtime_plan, tokens)
+                print(
+                    f"🎯 词级卡点编译完成：{hit_n} 处已锁定｜声学静音槽校准 {fixed_toks} 词 / 字幕 {fixed_subs} 条"
+                    f"（词表：{words_file}）"
+                )
+            elif fixed_subs > 0 or fixed_toks > 0:
+                print(f"🎙️ 已加载本机校对词表并注入画布 wordAt 时间轴｜静音槽微调 {fixed_toks} 词 / 字幕 {fixed_subs} 条")
         elif voice_path is not None and runtime_plan.get("subtitles"):
             sil_gaps = extract_audio_silence_gaps(voice_path)
             fixed_subs = calibrate_subtitles_with_silences(runtime_plan, sil_gaps)
@@ -1742,6 +2224,8 @@ def cmd_render(args: argparse.Namespace) -> int:
         lint_cmd = [sys.executable, str(SCRIPTS_DIR / "lint_flow.py"), "--plan", str(runtime_plan_path)]
         if voice_path is not None:
             lint_cmd.append("--has-audio")
+        if words_file is not None and words_file.is_file():
+            lint_cmd.extend(["--words", str(words_file)])
         if is_sample_mode:
             lint_cmd.append("--is-sample")
         if args.allow_text_heavy:
@@ -2668,9 +3152,16 @@ def main() -> int:
     p_doc.add_argument("--require-whisper", action="store_true", help="将本机 Whisper 缓存视为必选")
     p_doc.add_argument("--require-motion-lib", action="store_true", help="将 144 动效库 CLI 视为必选")
 
-    p_prep = sub.add_parser("prep", help="一键转 WAV + mlx-whisper 离线词级对齐 + 精简句表")
+    p_prep = sub.add_parser("prep", help="一键转 WAV + 本机 mlx-whisper 真实物理时间轴校对 + 原稿对齐与安全切镜气口表")
     p_prep.add_argument("--audio", required=True, help="配音音频路径（mp3/wav）")
     p_prep.add_argument("--out-dir", required=True, help="输出目录")
+    p_prep.add_argument("--script", default=None, help="可选（强烈推荐）：定稿文案纯文本路径，执行原文字面 100% 保留 + 本机 Whisper 物理秒数强制对齐")
+    p_prep.add_argument("--min-match-ratio", type=float, default=0.80, help="原稿与本机 Whisper 识别最低对齐率阈值（默认 0.80，低于即报错防错配）")
+
+    p_loc = sub.add_parser("locate", help="macOS 原生 Swift Vision OCR 截图文字精准定位（同时输出 focusRect 0..1 与 annotations 0..100 三套坐标）")
+    p_loc.add_argument("--image", required=True, help="待定位截图路径（png/jpg/webp）")
+    p_loc.add_argument("--query", action="append", default=[], help="可选：要精准框选的目标文字子串（可多次传入；省略则输出全图所有文字行）")
+    p_loc.add_argument("--out", default=None, help="可选：将定位结果写入 JSON 文件")
 
     voice_profile_choices = load_voice_profile_choices()
 
@@ -2679,7 +3170,8 @@ def main() -> int:
     p_ren.add_argument("--out-dir", required=True, help="输出目录")
     p_ren.add_argument("--stage", default=None, help="可选自定义舞台 HTML（默认用 templates/keynote-stage.html）")
     p_ren.add_argument("--audio", default=None, help="可选人声 WAV/MP3 路径（不传则为无旁白模式）")
-    p_ren.add_argument("--words", default=None, help="可选词级时间轴 words.json 路径（支持 MiniMax 扁平数组与 mlx_whisper 嵌套格式，用于编译 triggerWord 卡点）")
+    p_ren.add_argument("--words", default=None, help="本机 mlx_whisper 校对后的 words.json 路径（用于防字中切镜、triggerWord 与自由 HTML ctx.wordAt）")
+    p_ren.add_argument("--allow-uncalibrated-words", action="store_true", help="仅测试用：允许加载未经本机 mlx_whisper 校对的外部扁平词表")
     p_ren.add_argument("--bgm", default=None, help="可选自定义配乐路径（有旁白默认纯配音+音效无 BGM，显式传入才混配乐；无旁白模式必传）")
     p_ren.add_argument("--voice-profile", choices=voice_profile_choices, default="auto", help=f"人声润色档位（唯一真源 assets/voice-presets.json）：{' / '.join(voice_profile_choices)}")
     p_ren.add_argument("--brief", default=None, help="可选选题母本 brief.md 路径（配合 --avatar auto 与 voice_profile frontmatter 读取）")
@@ -2737,6 +3229,8 @@ def main() -> int:
         return cmd_doctor(args)
     if args.cmd == "prep":
         return cmd_prep(args)
+    if args.cmd == "locate":
+        return cmd_locate(args)
     if args.cmd == "render":
         return cmd_render(args)
     if args.cmd == "remux-audio":

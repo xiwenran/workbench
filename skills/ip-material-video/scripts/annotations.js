@@ -73,13 +73,40 @@
 
     const items = [];
 
+    function buildCirclePath(cx, cy, rx, ry) {
+      const d = [
+        `M ${(cx - rx * 0.92).toFixed(1)} ${(cy + ry * 0.08).toFixed(1)}`,
+        `C ${(cx - rx * 1.02).toFixed(1)} ${(cy - ry * 1.06).toFixed(1)}, ${(cx + rx * 0.88).toFixed(1)} ${(cy - ry * 1.04).toFixed(1)}, ${(cx + rx * 0.98).toFixed(1)} ${(cy - ry * 0.04).toFixed(1)}`,
+        `C ${(cx + rx * 1.06).toFixed(1)} ${(cy + ry * 0.96).toFixed(1)}, ${(cx - rx * 0.82).toFixed(1)} ${(cy + ry * 1.08).toFixed(1)}, ${(cx - rx * 0.95).toFixed(1)} ${(cy + ry * 0.24).toFixed(1)}`,
+      ].join(' ');
+      const perim = Math.max(24, Math.round(2 * Math.PI * Math.sqrt((rx * rx + ry * ry) / 2) * 1.15));
+      return { d, perim };
+    }
+
+    function buildArrowGeometry(x1, y1, x2, y2, bend) {
+      const mx = (x1 + x2) / 2 - (y2 - y1) * bend;
+      const my = (y1 + y2) / 2 + (x2 - x1) * bend;
+      const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+      const approxLen = Math.max(16, Math.round(Math.hypot(x2 - x1, y2 - y1) * 1.25));
+      const angle = Math.atan2(y2 - my, x2 - mx);
+      const headLen = 22;
+      const ax1 = x2 - headLen * Math.cos(angle - Math.PI / 6);
+      const ay1 = y2 - headLen * Math.sin(angle - Math.PI / 6);
+      const ax2 = x2 - headLen * Math.cos(angle + Math.PI / 6);
+      const ay2 = y2 - headLen * Math.sin(angle + Math.PI / 6);
+      const headD = `M ${ax1.toFixed(1)} ${ay1.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)} L ${ax2.toFixed(1)} ${ay2.toFixed(1)}`;
+      return { d, approxLen, headD };
+    }
+
     list.forEach((cfg, idx) => {
       const type = String(cfg.type || '').toLowerCase();
+      const isMediaSpace = String(cfg.space || beat.annotationSpace || 'stage').toLowerCase() === 'media';
       const resolvedLocalAt = (cfg._resolvedLocalAt != null && Number.isFinite(Number(cfg._resolvedLocalAt)))
         ? Number(cfg._resolvedLocalAt)
         : null;
       const at = Number(cfg.at != null ? cfg.at : 0.35 + idx * 0.25);
       const dur = Math.max(0.18, Number(cfg.dur || 0.42));
+      const until = cfg.until != null && Number.isFinite(Number(cfg.until)) ? Number(cfg.until) : null;
 
       if (type === 'circle') {
         const cx = (Number(cfg.x != null ? cfg.x : 50) / 100) * W;
@@ -87,23 +114,17 @@
         const rx = Math.max(24, ((Number(cfg.w != null ? cfg.w : 18) / 100) * W) / 2);
         const ry = Math.max(18, ((Number(cfg.h != null ? cfg.h : 7) / 100) * H) / 2);
         const sw = Number(cfg.strokeWidth || 6.5);
-        // 略微不对称手绘椭圆路径
-        const d = [
-          `M ${(cx - rx * 0.92).toFixed(1)} ${(cy + ry * 0.08).toFixed(1)}`,
-          `C ${(cx - rx * 1.02).toFixed(1)} ${(cy - ry * 1.06).toFixed(1)}, ${(cx + rx * 0.88).toFixed(1)} ${(cy - ry * 1.04).toFixed(1)}, ${(cx + rx * 0.98).toFixed(1)} ${(cy - ry * 0.04).toFixed(1)}`,
-          `C ${(cx + rx * 1.06).toFixed(1)} ${(cy + ry * 0.96).toFixed(1)}, ${(cx - rx * 0.82).toFixed(1)} ${(cy + ry * 1.08).toFixed(1)}, ${(cx - rx * 0.95).toFixed(1)} ${(cy + ry * 0.24).toFixed(1)}`,
-        ].join(' ');
+        const { d, perim } = buildCirclePath(cx, cy, rx, ry);
         const path = document.createElementNS(svgNS, 'path');
         path.setAttribute('d', d);
         path.setAttribute('fill', 'none');
         path.setAttribute('stroke', accentHex);
         path.setAttribute('stroke-width', String(sw));
         path.setAttribute('stroke-linecap', 'round');
-        const perim = Math.round(2 * Math.PI * Math.sqrt((rx * rx + ry * ry) / 2) * 1.15);
         path.setAttribute('stroke-dasharray', String(perim));
         path.setAttribute('stroke-dashoffset', String(perim));
         svg.appendChild(path);
-        items.push({ type, node: path, perim, at, resolvedLocalAt, dur });
+        items.push({ type, cfg, isMediaSpace, node: path, perim, sw, at, until, resolvedLocalAt, dur });
       } else if (type === 'highlight') {
         const x = (Number(cfg.x != null ? cfg.x : 20) / 100) * W;
         const y = (Number(cfg.y != null ? cfg.y : 50) / 100) * H;
@@ -117,7 +138,7 @@
           clip-path:inset(0 100% 0 0);
         `;
         layer.appendChild(div);
-        items.push({ type, node: div, at, resolvedLocalAt, dur });
+        items.push({ type, cfg, isMediaSpace, node: div, at, until, resolvedLocalAt, dur });
       } else if (type === 'arrow') {
         const from = Array.isArray(cfg.from) ? cfg.from : [35, 72];
         const to = Array.isArray(cfg.to) ? cfg.to : [54, 58];
@@ -126,17 +147,14 @@
         const x2 = (Number(to[0]) / 100) * W;
         const y2 = (Number(to[1]) / 100) * H;
         const bend = Number(cfg.bend != null ? cfg.bend : -0.22);
-        const mx = (x1 + x2) / 2 - (y2 - y1) * bend;
-        const my = (y1 + y2) / 2 + (x2 - x1) * bend;
         const sw = Number(cfg.strokeWidth || 5.5);
-        const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+        const { d, approxLen, headD } = buildArrowGeometry(x1, y1, x2, y2, bend);
         const path = document.createElementNS(svgNS, 'path');
         path.setAttribute('d', d);
         path.setAttribute('fill', 'none');
         path.setAttribute('stroke', accentHex);
         path.setAttribute('stroke-width', String(sw));
         path.setAttribute('stroke-linecap', 'round');
-        const approxLen = Math.round(Math.hypot(x2 - x1, y2 - y1) * 1.25);
         if (cfg.dashed) {
           path.setAttribute('stroke-dasharray', '12 10');
           path.style.opacity = '0';
@@ -146,15 +164,8 @@
         }
         svg.appendChild(path);
 
-        // 箭头尖端
-        const angle = Math.atan2(y2 - my, x2 - mx);
-        const headLen = 22;
-        const ax1 = x2 - headLen * Math.cos(angle - Math.PI / 6);
-        const ay1 = y2 - headLen * Math.sin(angle - Math.PI / 6);
-        const ax2 = x2 - headLen * Math.cos(angle + Math.PI / 6);
-        const ay2 = y2 - headLen * Math.sin(angle + Math.PI / 6);
         const head = document.createElementNS(svgNS, 'path');
-        head.setAttribute('d', `M ${ax1.toFixed(1)} ${ay1.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)} L ${ax2.toFixed(1)} ${ay2.toFixed(1)}`);
+        head.setAttribute('d', headD);
         head.setAttribute('fill', 'none');
         head.setAttribute('stroke', accentHex);
         head.setAttribute('stroke-width', String(sw));
@@ -162,7 +173,7 @@
         head.setAttribute('stroke-linejoin', 'round');
         head.style.opacity = '0';
         svg.appendChild(head);
-        items.push({ type, node: path, head, len: approxLen, dashed: Boolean(cfg.dashed), at, resolvedLocalAt, dur });
+        items.push({ type, cfg, isMediaSpace, node: path, head, len: approxLen, bend, dashed: Boolean(cfg.dashed), at, until, resolvedLocalAt, dur });
       } else if (type === 'stamp') {
         const x = (Number(cfg.x != null ? cfg.x : 74) / 100) * W;
         const y = (Number(cfg.y != null ? cfg.y : 28) / 100) * H;
@@ -183,7 +194,7 @@
           box-shadow:0 14px 32px ${accentSoft};
         `;
         layer.appendChild(div);
-        items.push({ type, node: div, rot, at, resolvedLocalAt, dur });
+        items.push({ type, cfg, isMediaSpace, node: div, rot, at, until, resolvedLocalAt, dur });
       } else if (type === 'callout') {
         const x = (Number(cfg.x != null ? cfg.x : 34) / 100) * W;
         // 严格避开底部字幕安全区（最多下探到画高 76%）
@@ -206,47 +217,118 @@
           box-shadow:0 18px 40px rgba(15, 23, 42, 0.22);
         `;
         layer.appendChild(div);
-        items.push({ type, node: div, rot, at, resolvedLocalAt, dur });
+        items.push({ type, cfg, isMediaSpace, node: div, rot, at, until, resolvedLocalAt, dur });
       }
     });
 
-    function update(stageT, local) {
+    function isInsideClip(px, py, clip) {
+      if (!clip) return true;
+      return px >= clip.left - 8 && px <= clip.right + 8 && py >= clip.top - 8 && py <= clip.bottom + 8;
+    }
+
+    function update(stageT, local, beatDur, mediaBox) {
+      const curT = (local != null && Number.isFinite(Number(local))) ? Number(local) : stageT;
       items.forEach(it => {
         const dt = (it.resolvedLocalAt != null && local != null && Number.isFinite(Number(local)))
           ? (Number(local) - it.resolvedLocalAt)
           : (stageT - it.at);
+        const fadeOut = (it.until != null && curT > it.until)
+          ? clamp(1 - (curT - it.until) / 0.22, 0, 1)
+          : 1;
+
+        let visibleInMedia = true;
+        if (it.isMediaSpace && mediaBox && mediaBox.w > 0 && mediaBox.h > 0) {
+          const mb = mediaBox;
+          const cfg = it.cfg;
+          if (it.type === 'circle') {
+            const cx = mb.left + (Number(cfg.x != null ? cfg.x : 50) / 100) * mb.w;
+            const cy = mb.top + (Number(cfg.y != null ? cfg.y : 50) / 100) * mb.h;
+            const rx = Math.max(18, ((Number(cfg.w != null ? cfg.w : 18) / 100) * mb.w) / 2);
+            const ry = Math.max(14, ((Number(cfg.h != null ? cfg.h : 7) / 100) * mb.h) / 2);
+            const { d, perim } = buildCirclePath(cx, cy, rx, ry);
+            it.node.setAttribute('d', d);
+            it.node.setAttribute('stroke-dasharray', String(perim));
+            it.perim = perim;
+            visibleInMedia = isInsideClip(cx, cy, mb.clip);
+          } else if (it.type === 'highlight') {
+            let hx = mb.left + (Number(cfg.x != null ? cfg.x : 20) / 100) * mb.w;
+            let hy = mb.top + (Number(cfg.y != null ? cfg.y : 50) / 100) * mb.h;
+            let hw = (Number(cfg.w != null ? cfg.w : 26) / 100) * mb.w;
+            let hh = Math.max(14, (Number(cfg.h != null ? cfg.h : 2.6) / 100) * mb.h);
+            visibleInMedia = isInsideClip(hx + hw * 0.5, hy + hh * 0.5, mb.clip);
+            if (mb.clip) {
+              const nx0 = Math.max(mb.clip.left, hx);
+              const ny0 = Math.max(mb.clip.top, hy);
+              const nx1 = Math.min(mb.clip.right, hx + hw);
+              const ny1 = Math.min(mb.clip.bottom, hy + hh);
+              hx = nx0; hy = ny0; hw = Math.max(0, nx1 - nx0); hh = Math.max(0, ny1 - ny0);
+              if (hw < 4 || hh < 4) visibleInMedia = false;
+            }
+            it.node.style.left = `${hx.toFixed(1)}px`;
+            it.node.style.top = `${hy.toFixed(1)}px`;
+            it.node.style.width = `${hw.toFixed(1)}px`;
+            it.node.style.height = `${hh.toFixed(1)}px`;
+          } else if (it.type === 'arrow') {
+            const from = Array.isArray(cfg.from) ? cfg.from : [35, 72];
+            const to = Array.isArray(cfg.to) ? cfg.to : [54, 58];
+            const x1 = mb.left + (Number(from[0]) / 100) * mb.w;
+            const y1 = mb.top + (Number(from[1]) / 100) * mb.h;
+            const x2 = mb.left + (Number(to[0]) / 100) * mb.w;
+            const y2 = mb.top + (Number(to[1]) / 100) * mb.h;
+            const { d, approxLen, headD } = buildArrowGeometry(x1, y1, x2, y2, it.bend);
+            it.node.setAttribute('d', d);
+            it.head.setAttribute('d', headD);
+            if (!it.dashed) {
+              it.node.setAttribute('stroke-dasharray', String(approxLen));
+              it.len = approxLen;
+            }
+            visibleInMedia = isInsideClip(x2, y2, mb.clip);
+          } else if (it.type === 'stamp' || it.type === 'callout') {
+            const rawX = mb.left + (Number(cfg.x != null ? cfg.x : 50) / 100) * mb.w;
+            const rawY = mb.top + (Number(cfg.y != null ? cfg.y : 50) / 100) * mb.h;
+            visibleInMedia = isInsideClip(rawX, rawY, mb.clip);
+            const safeX = clamp(rawX, 110, W - 110);
+            const safeY = it.type === 'callout' ? clamp(rawY, 96, H * 0.76) : clamp(rawY, 80, H * 0.80);
+            it.node.style.left = `${safeX.toFixed(1)}px`;
+            it.node.style.top = `${safeY.toFixed(1)}px`;
+          }
+        }
+
+        const visMul = visibleInMedia ? fadeOut : 0;
+
         if (it.type === 'circle') {
           const u = easeOutCubic(invLerp(0, it.dur, dt));
           it.node.setAttribute('stroke-dashoffset', String((it.perim * (1 - u)).toFixed(1)));
-          it.node.style.opacity = u > 0.01 ? '1' : '0';
+          it.node.style.opacity = (u > 0.01 && visMul > 0.01) ? String(visMul.toFixed(3)) : '0';
         } else if (it.type === 'highlight') {
           const u = easeOutCubic(invLerp(0, it.dur, dt));
           it.node.style.clipPath = `inset(0 ${((1 - u) * 100).toFixed(1)}% 0 0)`;
+          it.node.style.opacity = visMul > 0.01 ? String(visMul.toFixed(3)) : '0';
         } else if (it.type === 'arrow') {
           const u = easeOutCubic(invLerp(0, it.dur, dt));
           if (it.dashed) {
-            it.node.style.opacity = String(u.toFixed(3));
+            it.node.style.opacity = String((u * visMul).toFixed(3));
           } else {
             it.node.setAttribute('stroke-dashoffset', String((it.len * (1 - u)).toFixed(1)));
-            it.node.style.opacity = u > 0.01 ? '1' : '0';
+            it.node.style.opacity = (u > 0.01 && visMul > 0.01) ? String(visMul.toFixed(3)) : '0';
           }
-          it.head.style.opacity = String(clamp((u - 0.72) / 0.28, 0, 1).toFixed(3));
+          it.head.style.opacity = String((clamp((u - 0.72) / 0.28, 0, 1) * visMul).toFixed(3));
         } else if (it.type === 'stamp') {
-          if (dt <= 0) {
+          if (dt <= 0 || visMul <= 0.01) {
             it.node.style.opacity = '0';
           } else {
             const sp = springPop(dt, 0.36, 0.24);
             const sc = lerp(1.75, 1.0, sp);
-            it.node.style.opacity = String(clamp(dt / 0.08, 0, 1).toFixed(3));
+            it.node.style.opacity = String((clamp(dt / 0.08, 0, 1) * visMul).toFixed(3));
             it.node.style.transform = `translate(-50%, -50%) rotate(${it.rot}deg) scale(${sc.toFixed(3)})`;
           }
         } else if (it.type === 'callout') {
-          if (dt <= 0) {
+          if (dt <= 0 || visMul <= 0.01) {
             it.node.style.opacity = '0';
           } else {
             const sp = springPop(dt, 0.42, 0.18);
             const ty = lerp(24, 0, sp);
-            it.node.style.opacity = String(clamp(dt / 0.12, 0, 1).toFixed(3));
+            it.node.style.opacity = String((clamp(dt / 0.12, 0, 1) * visMul).toFixed(3));
             it.node.style.transform = `translate(-50%, calc(-50% + ${ty.toFixed(1)}px)) rotate(${it.rot}deg) scale(${lerp(0.88, 1.0, sp).toFixed(3)})`;
           }
         }
