@@ -1009,26 +1009,67 @@ with tempfile.TemporaryDirectory() as td:
   assert.match(duckOut, /DUCK_OK/);
 });
 
-test('无框空间舞台 fullStage、video-clip cinemaStage 与 focusWorld 无限画布安全视窗航拍兜底', () => {
-  const ctxSrc = fs.readFileSync(path.join(SCRIPTS_DIR, 'keynote_stage.js'), 'utf8');
-  const poolCSrc = fs.readFileSync(path.join(SCRIPTS_DIR, 'pools/pool_c_bodies.js'), 'utf8');
-  assert.match(ctxSrc, /focusWorld/);
-  assert.match(ctxSrc, /ks-full-stage/);
-  assert.match(ctxSrc, /data-active-focus/);
-  assert.match(poolCSrc, /vclip-ambient/);
-  assert.match(poolCSrc, /cinemaStage/);
-
-  const pyLint = `
-import sys
+test('无框空间舞台 fullStage、video-clip cinemaStage 与 focusWorld 无限画布安全视窗航拍兜底（含非焦点越界真机 inspect 拦截）', () => {
+  const pyE2E = `
+import json, subprocess, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, ${JSON.stringify(SCRIPTS_DIR)})
 import lint_flow as lf
+import build_video as bv
 
 assert lf.resolve_beat_family({"kind": "custom", "fullStage": True}, "dark") == "F5_FULLBLEED_IMPACT"
 assert lf.resolve_beat_family({"kind": "video-clip", "cinemaStage": True}, "dark") == "F5_FULLBLEED_IMPACT"
 assert lf.resolve_title_dock({"kind": "video-clip", "cinemaStage": True}) == "overlay-bottom"
-print("SPATIAL_LINT_OK")
+
+stills_py = str(Path(${JSON.stringify(SCRIPTS_DIR)}) / "stills_sheet.py")
+stage_html = str(Path(${JSON.stringify(SKILL_DIR)}) / "templates" / "keynote-stage.html")
+with tempfile.TemporaryDirectory() as td:
+    root = Path(td)
+    shots = root / "shots"
+    shots.mkdir()
+    # 1. 正向验证：开启默认 focusWorld 安全裁切消隐时，特写 n0 期间下方越出底线的非焦点 n1 被自动隐藏，真机 inspect 0 告警通过
+    safe_html = '''
+<div style="width:1080px;height:1440px;position:relative;overflow:hidden;">
+  <div data-role="w" data-bg-layer="1" style="position:absolute;left:0;top:0;width:1800px;height:1500px;">
+    <div data-node="n0" style="position:absolute;left:480px;top:160px;width:760px;height:220px;background:#151922;color:#fff;">主焦点</div>
+    <div data-node="n1" style="position:absolute;left:1200px;top:920px;width:520px;height:240px;background:#151922;color:#fff;">远端余光节点</div>
+  </div>
+</div>
+<script>
+function frame(t, inner, beat, ctx) {
+  ctx.focusWorld(inner.querySelector('[data-role="w"]'), [
+    { at: 0.0, node: 'n0', fit: 0.86 },
+    { at: 1.5, nodes: ['n0', 'n1'], fit: 0.88 }
+  ]);
+}
+</script>'''
+    (shots / "safe.html").write_text(safe_html, encoding="utf-8")
+    plan_safe = {
+        "aspect": "3:4", "skin": "obsidian-amber", "duration": 3.0,
+        "subtitles": [{"start": 0.1, "end": 2.8, "text": "测试底部字幕碰撞"}],
+        "beats": [{"id": "s1", "kind": "custom", "fullStage": True, "pageFile": "./shots/safe.html", "start": 0.0, "end": 3.0, "transition": "none"}]
+    }
+    bv.hydrate_custom_snippets(plan_safe, root)
+    pl_safe = root / "plan_safe.json"
+    pl_safe.write_text(json.dumps(plan_safe, ensure_ascii=False), encoding="utf-8")
+    r_ok = subprocess.run([sys.executable, stills_py, stage_html, "--plan", str(pl_safe), "--out", str(root / "ok.png"), "--times", "0.3,2.5"], capture_output=True, text=True)
+    assert r_ok.returncode == 0, f"focusWorld 自动消隐越界余光节点后应 0 告警通过: {r_ok.stdout} {r_ok.stderr}"
+
+    # 2. 反向故障注入验证：关闭 cullOutOfSafe 强行以 0.42 透明度画出越界非焦点节点，真机 inspect 必须报错阻断（严禁假绿灯）
+    bad_html = safe_html.replace("]);", "], { cullOutOfSafe: false });")
+    (shots / "bad.html").write_text(bad_html, encoding="utf-8")
+    plan_bad = {
+        "aspect": "3:4", "skin": "obsidian-amber", "duration": 3.0,
+        "subtitles": [{"start": 0.1, "end": 2.8, "text": "测试底部字幕碰撞"}],
+        "beats": [{"id": "s1", "kind": "custom", "fullStage": True, "pageFile": "./shots/bad.html", "start": 0.0, "end": 3.0, "transition": "none"}]
+    }
+    bv.hydrate_custom_snippets(plan_bad, root)
+    pl_bad = root / "plan_bad.json"
+    pl_bad.write_text(json.dumps(plan_bad, ensure_ascii=False), encoding="utf-8")
+    r_bad = subprocess.run([sys.executable, stills_py, stage_html, "--plan", str(pl_bad), "--out", str(root / "bad.png"), "--times", "0.3"], capture_output=True, text=True)
+    assert r_bad.returncode != 0 and ("越安全区" in (r_bad.stdout + r_bad.stderr) or "下探安全底线" in (r_bad.stdout + r_bad.stderr) or "压住" in (r_bad.stdout + r_bad.stderr)), f"越界可见余光节点必须被 inspect 拦截: {r_bad.stdout} {r_bad.stderr}"
+print("SPATIAL_E2E_INSPECT_OK")
 `;
-  const out = execFileSync('python3', ['-B', '-c', pyLint], { encoding: 'utf8' });
-  assert.match(out, /SPATIAL_LINT_OK/);
+  const out = execFileSync('python3', ['-B', '-c', pyE2E], { encoding: 'utf8' });
+  assert.match(out, /SPATIAL_E2E_INSPECT_OK/);
 });

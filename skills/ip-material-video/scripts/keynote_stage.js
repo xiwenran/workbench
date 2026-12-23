@@ -1903,6 +1903,7 @@
             const prevSet = new Set(prev.ids);
             const isSettled = u >= 0.92;
             const dimOpacity = Number(o.dimOpacity != null ? o.dimOpacity : 0.34);
+            const cullOut = o.cullOutOfSafe !== false;
             allNodes.forEach(nd => {
               const id = String(nd.getAttribute('data-node') || '');
               const inCurr = activeSet.size === 0 || activeSet.has(id);
@@ -1918,11 +1919,35 @@
                 nd.removeAttribute('data-active-focus');
                 nd.removeAttribute('data-camera-transit');
               }
+              let baseOp = 1.0;
               if (o.dimOthers !== false) {
                 const targetOp = inCurr ? 1.0 : dimOpacity;
                 const startOp = inPrev ? 1.0 : dimOpacity;
-                nd.style.opacity = lerp(startOp, targetOp, s).toFixed(3);
+                baseOp = lerp(startOp, targetOp, s);
               }
+              // 物理下限锁：凡当前投影越出安全视窗（会造成左右半截切字或下探压住字幕/小人）的节点，自动消隐不画出
+              let edgeVis = 1.0;
+              if (cullOut) {
+                const nl = nd.offsetLeft;
+                const nt = nd.offsetTop;
+                const nw = Math.max(20, nd.offsetWidth || 200);
+                const nh = Math.max(20, nd.offsetHeight || 120);
+                const pLeft = tx + nl * curZoom;
+                const pRight = tx + (nl + nw) * curZoom;
+                const pTop = ty + nt * curZoom;
+                const pBottom = ty + (nt + nh) * curZoom;
+                const ovL = Math.max(0, (sLeft - 4) - pLeft);
+                const ovR = Math.max(0, pRight - (sRight + 4));
+                const ovT = Math.max(0, (sTop - 16) - pTop);
+                const ovB = Math.max(0, pBottom - (sBottom + 4));
+                const maxOv = Math.max(ovL, ovR, ovT, ovB);
+                if (maxOv > 0) {
+                  edgeVis = clamp(1 - maxOv / 10, 0, 1);
+                }
+              }
+              const finalOp = baseOp * edgeVis;
+              nd.style.opacity = finalOp.toFixed(3);
+              nd.style.visibility = finalOp < 0.04 ? 'hidden' : 'visible';
             });
             return { tx, ty, zoom: curZoom, activeIdx, activeIds: curr.ids, safeBox: { left: sLeft, top: sTop, width: safeW, height: safeH } };
           };
@@ -2178,11 +2203,11 @@
         let targets;
         if (layer.beat.kind === 'custom') {
           if (layer.beat.fullStage) {
-            const explicitTargets = Array.from(layer.inner.querySelectorAll('[data-safe-check="1"], [data-active-focus="1"]'));
-            const transitTargets = Array.from(layer.inner.querySelectorAll('[data-camera-transit="1"]'));
+            // 严查所有标记了 data-safe-check 的前景块，以及无限画布中所有当前仍可见的 [data-node]（含非焦点余光节点，杜绝压小人/切边免检盲区）
+            const explicitTargets = Array.from(layer.inner.querySelectorAll('[data-safe-check="1"], [data-node]'));
             targets = explicitTargets.length
               ? explicitTargets
-              : (transitTargets.length ? [] : Array.from(layer.inner.children).filter(ch => ch.getAttribute('data-bg-layer') !== '1'));
+              : Array.from(layer.inner.children).filter(ch => ch.getAttribute('data-bg-layer') !== '1');
           } else {
             targets = Array.from(layer.inner.children);
           }
@@ -2195,6 +2220,8 @@
           const rect = node.getBoundingClientRect();
           if (rect.width < 1 || rect.height < 1) return;
           if (!node.checkVisibility({opacityProperty: true, visibilityProperty: true})) return;
+          const compOp = parseFloat(getComputedStyle(node).opacity || '1');
+          if (Number.isFinite(compOp) && compOp < 0.05) return;
           const onscreen = intersect(rect, screen);
           if (transition && !(onscreen && visiblePart(onscreen, region, cover))) return;
           checkedNodes += 1;
@@ -2202,6 +2229,10 @@
           if (overlap && visiblePart(overlap, region, cover)) {
             const ov = rectsOverlap(overlap, avRect, 8);
             if (ov) warnings.push(`小人挂件压住主内容(重叠 ${ov.ox}x${ov.oy}px)`);
+          }
+          if (!transition && subWrap.style.display !== 'none') {
+            const hitSub = rectsOverlap(rect, subPill.getBoundingClientRect(), 6);
+            if (hitSub) warnings.push(`主内容压住底部字幕(重叠 ${hitSub.ox}x${hitSub.oy}px)`);
           }
           if (transition) return;
           minTop = Math.min(minTop, rect.top);
