@@ -648,6 +648,7 @@
         }
         /* 3:4 竖屏带小人拍自动底部让位，确保主内容（含五池新积木）与右下角小人零碰撞 */
         .ks-beat.has-avatar-portrait { padding-top: ${Math.max(52, spec.safeTop - 16)}px; padding-bottom: ${Math.max(padBottom, 344)}px; }
+        .ks-beat.ks-full-stage, .ks-beat.ks-full-stage.has-avatar-portrait { padding: 0 !important; }
         .ks-beat.has-avatar-portrait .ks-pool-root { max-height: ${spec.height - Math.max(52, spec.safeTop - 16) - Math.max(padBottom, 344)}px; }
         .ks-beat.has-avatar-portrait .sn-rc-wrap { gap: 18px !important; }
         .ks-beat.has-avatar-portrait .sn-rc-body { padding: 22px 30px !important; gap: 16px !important; }
@@ -1011,7 +1012,15 @@
           </div>
         `;
       } else if (beat.kind === 'custom') {
-        // 自由扩展槽位：支持 custom-snippets 隐喻道具、144 动画图库组件或任意定制 HTML/SVG 片段
+        // 自由扩展槽位：支持 fullStage 全画幅无框空间舞台、无限画布航拍、custom-snippets 隐喻道具或任意定制 HTML/SVG 片段
+        if (beat.fullStage) {
+          el.classList.add('ks-full-stage');
+          el.style.padding = '0';
+          inner.style.width = spec.width + 'px';
+          inner.style.height = spec.height + 'px';
+          inner.style.position = 'relative';
+          inner.style.overflow = 'hidden';
+        }
         if (beat.css) {
           const styleKey = beat.pageFile
             ? ('beat-' + (beat.id || idx))
@@ -1808,10 +1817,119 @@
             const d = Math.max(0.08, Number(durSec != null ? durSec : 0.42));
             return clamp((local - stAt) / d, 0, 1);
           };
+          // 物理兜底的无限画布安全航拍原语：自动锁死黄金安全视窗（避开字幕与右下说话小人）、字号缩放护栏与五阶对数平滑飞行
+          const focusWorld = (worldEl, waypoints, opts) => {
+            if (!worldEl || !Array.isArray(waypoints) || !waypoints.length) return null;
+            const o = opts || {};
+            const hasAvNow = Boolean(avatarRig && !beat.bleed && !beat.hideAvatar && el.classList.contains('has-avatar-portrait'));
+            const sLeft = Number(o.safeLeft != null ? o.safeLeft : spec.safeX);
+            const sRight = Number(o.safeRight != null ? o.safeRight : (spec.width - spec.safeX));
+            const sTop = Number(o.safeTop != null ? o.safeTop : spec.safeTop);
+            const sBottom = Number(o.safeBottom != null ? o.safeBottom : (spec.height - (hasAvNow ? Math.max(padBottom, 344) : padBottom)));
+            const safeW = Math.max(240, sRight - sLeft);
+            const safeH = Math.max(240, sBottom - sTop);
+            const safeCx = sLeft + safeW * 0.5;
+            const safeCy = sTop + safeH * 0.5;
+            const minZ = Number(o.minZoom != null ? o.minZoom : 0.50);
+            const maxZ = Number(o.maxZoom != null ? o.maxZoom : 1.16);
+            const defaultMoveDur = Math.max(0.18, Number(o.moveDur != null ? o.moveDur : 0.78));
+
+            const allNodes = Array.from(worldEl.querySelectorAll('[data-node]'));
+            const nodeMap = new Map();
+            allNodes.forEach(nd => nodeMap.set(String(nd.getAttribute('data-node') || ''), nd));
+
+            const measureWaypoint = (wp, wIdx) => {
+              const rawTime = wp.word
+                ? (wordAt(wp.word, wp.at != null ? wp.at : wIdx * 1.2) + Number(wp.offset || 0))
+                : Number(wp.at != null ? wp.at : wIdx * 1.2);
+              const ids = Array.isArray(wp.nodes) ? wp.nodes.map(String) : (wp.node ? [String(wp.node)] : []);
+              let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+              if (wp.rect && typeof wp.rect === 'object') {
+                x0 = Number(wp.rect.x || 0);
+                y0 = Number(wp.rect.y || 0);
+                x1 = x0 + Math.max(40, Number(wp.rect.w || 400));
+                y1 = y0 + Math.max(40, Number(wp.rect.h || 300));
+              } else {
+                ids.forEach(id => {
+                  const nd = nodeMap.get(id);
+                  if (!nd) return;
+                  const nl = nd.offsetLeft;
+                  const nt = nd.offsetTop;
+                  const nw = Math.max(20, nd.offsetWidth || 200);
+                  const nh = Math.max(20, nd.offsetHeight || 120);
+                  x0 = Math.min(x0, nl);
+                  y0 = Math.min(y0, nt);
+                  x1 = Math.max(x1, nl + nw);
+                  y1 = Math.max(y1, nt + nh);
+                });
+              }
+              if (!Number.isFinite(x0)) { x0 = 0; y0 = 0; x1 = safeW; y1 = safeH; }
+              const bw = Math.max(40, x1 - x0);
+              const bh = Math.max(40, y1 - y0);
+              const fit = clamp(Number(wp.fit != null ? wp.fit : 0.88), 0.42, 0.95);
+              // 硬上限 fitMaxZ 确保聚焦目标包围盒无论多大都 100% 装入安全视窗，绝不越界或撞小人
+              const fitMaxZ = Math.min((safeW * 0.95) / bw, (safeH * 0.95) / bh);
+              const desiredZ = clamp(Math.min((safeW * fit) / bw, (safeH * fit) / bh), minZ, maxZ);
+              const zoom = Math.max(0.20, Math.min(fitMaxZ, desiredZ));
+              return {
+                time: Math.max(0, rawTime),
+                moveDur: Math.max(0.16, Number(wp.moveDur != null ? wp.moveDur : defaultMoveDur)),
+                cx: x0 + bw * 0.5,
+                cy: y0 + bh * 0.5,
+                zoom,
+                ids,
+              };
+            };
+
+            const resolved = waypoints.map(measureWaypoint).sort((a, b) => a.time - b.time);
+            let activeIdx = 0;
+            for (let i = 0; i < resolved.length; i++) {
+              if (local >= resolved[i].time) activeIdx = i;
+            }
+            const curr = resolved[activeIdx];
+            const prev = activeIdx > 0 ? resolved[activeIdx - 1] : curr;
+            const u = activeIdx === 0 ? 1 : clamp((local - curr.time) / curr.moveDur, 0, 1);
+            const s = u * u * u * (u * (u * 6 - 15) + 10);
+            const curZoom = Math.exp(lerp(Math.log(Math.max(0.05, prev.zoom)), Math.log(Math.max(0.05, curr.zoom)), s));
+            const curCx = lerp(prev.cx, curr.cx, s);
+            const curCy = lerp(prev.cy, curr.cy, s);
+            const tx = safeCx - curCx * curZoom;
+            const ty = safeCy - curCy * curZoom;
+
+            worldEl.style.transformOrigin = '0 0';
+            worldEl.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${curZoom.toFixed(4)})`;
+
+            const activeSet = new Set(curr.ids);
+            const prevSet = new Set(prev.ids);
+            const isSettled = u >= 0.92;
+            const dimOpacity = Number(o.dimOpacity != null ? o.dimOpacity : 0.34);
+            allNodes.forEach(nd => {
+              const id = String(nd.getAttribute('data-node') || '');
+              const inCurr = activeSet.size === 0 || activeSet.has(id);
+              const inPrev = prevSet.size === 0 || prevSet.has(id);
+              const inBoth = inCurr && inPrev;
+              if (isSettled ? inCurr : inBoth) {
+                nd.setAttribute('data-active-focus', '1');
+                nd.removeAttribute('data-camera-transit');
+              } else if (inCurr || inPrev) {
+                nd.removeAttribute('data-active-focus');
+                nd.setAttribute('data-camera-transit', '1');
+              } else {
+                nd.removeAttribute('data-active-focus');
+                nd.removeAttribute('data-camera-transit');
+              }
+              if (o.dimOthers !== false) {
+                const targetOp = inCurr ? 1.0 : dimOpacity;
+                const startOp = inPrev ? 1.0 : dimOpacity;
+                nd.style.opacity = lerp(startOp, targetOp, s).toFixed(3);
+              }
+            });
+            return { tx, ty, zoom: curZoom, activeIdx, activeIds: curr.ids, safeBox: { left: sLeft, top: sTop, width: safeW, height: safeH } };
+          };
           fn(node.inner, stageT, beat, {
             t, local, stageT, beatDur, spec, isPortrait, theme, skin: theme, accent, plan,
             EASE, spring, swiftSpring, clamp, lerp, invLerp, tickNumber,
-            wordAt, wordProgress,
+            wordAt, wordProgress, focusWorld,
             helpers: stageHelpers,
           });
         }
@@ -2025,7 +2143,7 @@
 
       const transDur = resolveTransitionDur(activeNode.beat);
       const local = Math.max(0, Number(seconds) - activeNode.beat.start);
-      const forceNoAv = Boolean(activeNode.beat.bleed || (activeNode.plugin && activeNode.plugin.fullBleed));
+      const forceNoAv = Boolean(activeNode.beat.bleed || activeNode.beat.hideAvatar || (activeNode.plugin && activeNode.plugin.fullBleed));
       const avatarVisible = Boolean(avatarRig && !forceNoAv && avatarRig.isVisible());
       const avRect = avatarVisible ? avatarRig.getDockRect() : null;
       let checkedNodes = 0;
@@ -2057,9 +2175,22 @@
         let minTop = Infinity;
         let maxBottom = -Infinity;
         const pluginSel = layer.plugin && layer.plugin.inspectSelector ? `, ${layer.plugin.inspectSelector}` : '';
-        const targets = layer.beat.kind === 'custom' ? Array.from(layer.inner.children) : Array.from(layer.el.querySelectorAll(
-          `.ks-hero-line, .ks-panel, .ks-metrics, .ks-steps, .ks-media-stage, .ks-compare, .ks-fan-wrap, .ks-media-caption, .ks-fullbleed-content, .ks-crop-stage, .ks-left-stage, .ks-spot-stage, .ks-ba-stage, .ks-pool-root${pluginSel}`
-        ));
+        let targets;
+        if (layer.beat.kind === 'custom') {
+          if (layer.beat.fullStage) {
+            const explicitTargets = Array.from(layer.inner.querySelectorAll('[data-safe-check="1"], [data-active-focus="1"]'));
+            const transitTargets = Array.from(layer.inner.querySelectorAll('[data-camera-transit="1"]'));
+            targets = explicitTargets.length
+              ? explicitTargets
+              : (transitTargets.length ? [] : Array.from(layer.inner.children).filter(ch => ch.getAttribute('data-bg-layer') !== '1'));
+          } else {
+            targets = Array.from(layer.inner.children);
+          }
+        } else {
+          targets = Array.from(layer.el.querySelectorAll(
+            `.ks-hero-line, .ks-panel, .ks-metrics, .ks-steps, .ks-media-stage, .ks-compare, .ks-fan-wrap, .ks-media-caption, .ks-fullbleed-content, .ks-crop-stage, .ks-left-stage, .ks-spot-stage, .ks-ba-stage, .ks-pool-root${pluginSel}`
+          ));
+        }
         targets.forEach(node => {
           const rect = node.getBoundingClientRect();
           if (rect.width < 1 || rect.height < 1) return;
@@ -2081,8 +2212,8 @@
           if (!isFullBleed && rect.top < spec.safeTop - 22) warnings.push(`上越安全区(${Math.round(rect.top)}px < ${spec.safeTop}px)`);
           if (!isFullBleed && rect.bottom > safeBottomY + 10) warnings.push(`下探安全底线(${Math.round(rect.bottom)}px > ${safeBottomY}px)`);
         });
-        // bleed: true 前景叠字单独校验安全区与字幕碰撞（仅豁免背景媒体四边出血）
-        if (!transition && Boolean(layer.beat.bleed || (layer.plugin && layer.plugin.fullBleed))) {
+        // bleed: true / cinemaStage / fullStage 前景叠字单独校验安全区与字幕碰撞（仅豁免背景媒体四边出血）
+        if (!transition && Boolean(layer.beat.bleed || layer.beat.cinemaStage || layer.beat.fullStage || (layer.plugin && layer.plugin.fullBleed))) {
           layer.el.querySelectorAll('[data-bleed-caption="1"]').forEach(capNode => {
             if (!capNode.checkVisibility({opacityProperty: true, visibilityProperty: true})) return;
             const cRect = capNode.getBoundingClientRect();
@@ -2118,7 +2249,7 @@
         }
         // 3:4 竖屏上下空洞与过满检测（排除纯大字呼吸镜、满幅大图、bleed:true 与插件显式豁免的发布会留白章）
         const exemptKinds = new Set(['inline-switch', 'media-hero', 'seal', 'custom']);
-        const pluginExempt = Boolean((activeNode.plugin && activeNode.plugin.exemptEmptyCheck) || activeNode.beat.bleed);
+        const pluginExempt = Boolean((activeNode.plugin && activeNode.plugin.exemptEmptyCheck) || activeNode.beat.bleed || activeNode.beat.cinemaStage || activeNode.beat.fullStage);
         if (!transition && isPortrait && !exemptKinds.has(activeNode.beat.kind) && !pluginExempt && minTop < maxBottom && usableH > 0) {
           const fillRatio = (maxBottom - minTop) / usableH;
           const topGap = Math.round(minTop - spec.safeTop);

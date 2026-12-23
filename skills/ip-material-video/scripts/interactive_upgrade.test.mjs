@@ -1008,3 +1008,27 @@ with tempfile.TemporaryDirectory() as td:
   const duckOut = execFileSync('python3', ['-B', '-c', pyDuck], { encoding: 'utf8' });
   assert.match(duckOut, /DUCK_OK/);
 });
+
+test('无框空间舞台 fullStage、video-clip cinemaStage 与 focusWorld 无限画布安全视窗航拍兜底', () => {
+  const ctxSrc = fs.readFileSync(path.join(SCRIPTS_DIR, 'keynote_stage.js'), 'utf8');
+  const poolCSrc = fs.readFileSync(path.join(SCRIPTS_DIR, 'pools/pool_c_bodies.js'), 'utf8');
+  assert.match(ctxSrc, /focusWorld/);
+  assert.match(ctxSrc, /ks-full-stage/);
+  assert.match(ctxSrc, /data-active-focus/);
+  assert.match(poolCSrc, /vclip-ambient/);
+  assert.match(poolCSrc, /cinemaStage/);
+
+  const pyLint = `
+import sys
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(SCRIPTS_DIR)})
+import lint_flow as lf
+
+assert lf.resolve_beat_family({"kind": "custom", "fullStage": True}, "dark") == "F5_FULLBLEED_IMPACT"
+assert lf.resolve_beat_family({"kind": "video-clip", "cinemaStage": True}, "dark") == "F5_FULLBLEED_IMPACT"
+assert lf.resolve_title_dock({"kind": "video-clip", "cinemaStage": True}) == "overlay-bottom"
+print("SPATIAL_LINT_OK")
+`;
+  const out = execFileSync('python3', ['-B', '-c', pyLint], { encoding: 'utf8' });
+  assert.match(out, /SPATIAL_LINT_OK/);
+});

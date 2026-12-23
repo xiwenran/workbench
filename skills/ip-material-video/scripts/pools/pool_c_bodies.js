@@ -551,13 +551,14 @@
       const { escapeHtml, renderTitleLines, renderBarPill, getSkinTitleFont, createCamera } = helpers;
       const tf = getSkinTitleFont(skin);
       const isBleed = Boolean(beat.bleed);
-      const dockMode = beat.titleDock || (isBleed ? 'overlay-bottom' : 'top');
+      const isCinema = Boolean(beat.cinemaStage) && !isBleed;
+      const dockMode = beat.titleDock || ((isBleed || isCinema) ? 'overlay-bottom' : 'top');
       const hasTitle = dockMode !== 'none' && Boolean((Array.isArray(beat.titleLines) && beat.titleLines.length) || beat.title);
       const hasSub = Boolean(beat.subline || beat.caption);
-      const padW = isBleed ? spec.width : (isPortrait ? 944 : (hasTitle ? 1620 : 1720));
+      const padW = isBleed ? spec.width : (isCinema ? (isPortrait ? 964 : 1600) : (isPortrait ? 944 : (hasTitle ? 1620 : 1720)));
       const boxH = isBleed
         ? spec.height
-        : (isPortrait ? (hasTitle ? 620 : 820) : (hasTitle ? 650 : 820));
+        : (isCinema ? (isPortrait ? 520 : 760) : (isPortrait ? (hasTitle ? 620 : 820) : (hasTitle ? 650 : 820)));
       const frames = Array.isArray(beat._vclipFrames) ? beat._vclipFrames : [];
       const winTitle = isBleed ? '' : (beat.windowTitle || '');
 
@@ -649,6 +650,32 @@
               </div>` : ''}
             </div>` : ''}
           </div>`;
+      } else if (isCinema) {
+        // 无框电影景深舞台：同源高斯虚化动态环境底 + 1px 玻璃高光无框立体悬浮实机层 + 轻盈毛玻璃导览浮签
+        el.classList.add('ks-full-stage');
+        el.style.padding = '0';
+        inner.style.width = spec.width + 'px';
+        inner.style.height = spec.height + 'px';
+        inner.style.position = 'relative';
+        inner.style.overflow = 'hidden';
+        const pillText = beat.subline || beat.caption || (Array.isArray(beat.titleLines) ? beat.titleLines.join(' · ') : (beat.title || ''));
+        const safeStageBottom = isPortrait ? Math.max(padBottom, 344) : padBottom;
+        const stageCenterTop = Math.round(spec.safeTop + (spec.height - spec.safeTop - safeStageBottom - boxH) * 0.54);
+        inner.innerHTML = `
+          <div style="width:${spec.width}px; height:${spec.height}px; position:relative; overflow:hidden; background:#07090D;">
+            <canvas data-role="vclip-ambient" width="320" height="${isPortrait ? 426 : 180}"
+              style="position:absolute; inset:0; width:100%; height:100%; filter:blur(42px) saturate(1.65) brightness(0.42); transform:scale(1.16); pointer-events:none;"></canvas>
+            <div style="position:absolute; inset:0; pointer-events:none; background:radial-gradient(900px 680px at 50% 46%, rgba(245,158,11,0.16), rgba(7,9,13,0.72) 74%, rgba(7,9,13,0.94) 100%);"></div>
+            ${pillText ? `<div data-role="vclip-overlay" data-bleed-caption="1"
+              style="position:absolute; left:${spec.safeX}px; top:${Math.max(spec.safeTop, stageCenterTop - 92)}px; display:inline-flex; align-items:center; gap:14px; padding:14px 28px; border-radius:999px; background:rgba(15,19,28,0.72); backdrop-filter:blur(22px); -webkit-backdrop-filter:blur(22px); border:1px solid rgba(245,158,11,0.34); box-shadow:0 20px 48px rgba(0,0,0,0.52), inset 0 1px 0 rgba(255,255,255,0.18);">
+              <span style="width:11px; height:11px; border-radius:50%; background:${accent.hex}; box-shadow:0 0 16px ${accent.hex};"></span>
+              <span style="font-size:26px; font-weight:700; color:#F8FAFC; letter-spacing:0.01em;">${escapeHtml(pillText)}</span>
+            </div>` : ''}
+            <div data-role="vclip-box" class="ks-pool-root"
+              style="position:absolute; left:${Math.round((spec.width - padW) * 0.5)}px; top:${stageCenterTop}px; width:${padW}px; height:${boxH}px; border-radius:30px; overflow:hidden; box-shadow:0 48px 116px rgba(0,0,0,0.86), 0 0 68px rgba(245,158,11,0.14), 0 0 0 1.5px rgba(255,255,255,0.20), inset 0 1px 0 rgba(255,255,255,0.32); background:#0B0D12;">
+              ${mediaBody}
+            </div>
+          </div>`;
       } else {
         const titleHtml = hasTitle ? `<div style="font-family:${tf}; font-size:${isPortrait ? 70 : 62}px; font-weight:700; color:${skin.ink}; text-align:left;">
             ${renderTitleLines(beat.titleLines || beat.title, beat.highlight, skin, accent)}
@@ -684,12 +711,17 @@
         sub.style.transform = `translate3d(0, ${lerp(20, 0, ps).toFixed(1)}px, 0)`;
       }
       const canvas = el.querySelector('[data-role="vclip-canvas"]');
+      const ambCanvas = el.querySelector('[data-role="vclip-ambient"]');
       const imgs = inner.__vclipImages;
       if (canvas && Array.isArray(imgs) && imgs.length) {
         const fps = Number(beat._vclipFps || 18);
         const idx = clamp(Math.floor(Math.max(0, local) * fps), 0, imgs.length - 1);
         const im = imgs[idx];
         if (im && im.complete && im.naturalWidth > 0) {
+          if (ambCanvas) {
+            const actx = ambCanvas.getContext('2d');
+            actx.drawImage(im, 0, 0, ambCanvas.width, ambCanvas.height);
+          }
           const cctx = canvas.getContext('2d');
           const cw = canvas.width;
           const ch = canvas.height;

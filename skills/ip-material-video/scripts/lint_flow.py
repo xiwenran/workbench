@@ -267,7 +267,7 @@ def parse_brief_frontmatter(brief_path: Path | None) -> dict[str, str]:
 
 def resolve_beat_family(beat: dict, base_skin_mode: str) -> str:
     kind = str(beat.get("kind") or "seal")
-    if beat.get("bleed"):
+    if beat.get("bleed") or beat.get("cinemaStage") or beat.get("fullStage"):
         return "F5_FULLBLEED_IMPACT"
     b_theme = str(beat.get("theme") or "").strip()
     if (b_theme == "dark" and base_skin_mode == "light") or (b_theme == "light" and base_skin_mode == "dark"):
@@ -282,7 +282,7 @@ def resolve_title_dock(beat: dict) -> str:
     if beat.get("titleDock") in ("top", "bottom", "overlay-bottom", "none"):
         val = str(beat["titleDock"])
         return "top-left" if val == "top" else val
-    if beat.get("bleed"):
+    if beat.get("bleed") or beat.get("cinemaStage"):
         return "overlay-bottom"
     if kind in (
         "band-contrast", "keynote-pause", "keyword-zoom", "divider-verdict",
@@ -631,7 +631,7 @@ def main() -> int:
     ap.add_argument("--recent-dir", action="append", default=[], help="可选：最近成片所在目录（可多次传入）")
     ap.add_argument("--ledger", default=None, help="可选：跨期视觉指纹账本 style-ledger.json 路径")
     ap.add_argument("--brief", default=None, help="可选：本片导演分镜单 brief.md 路径（读取 drive_mode / narrative_arc）")
-    ap.add_argument("--allow-cover-domain-repeat", action="store_true", help="放行跨期同封面构图域不同版式（仍硬拦同 layout）")
+    ap.add_argument("--allow-cover-domain-repeat", action="store_true", help="显式确认跨期同品牌家族封面构图域复用")
     ap.add_argument("--no-recent-check", action="store_true", help="显式关闭跨期视觉账本与同级目录防连撞检查")
     args = ap.parse_args()
 

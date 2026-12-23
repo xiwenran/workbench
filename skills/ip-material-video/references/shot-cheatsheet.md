@@ -33,7 +33,10 @@
   - `video-clip` 与 `crop-callout` 支持 `"bleed": true`（横向 `1080px` 满宽零白框出血 + 下三分之一光学暗雾托字 + 自动暂隐小人，且 `video-clip` 自动提至 `1920px` 高清抽帧）；
   - `video-clip / crop-callout / hero-stage / spotlight-focus` 支持 `"titleDock": "top" | "bottom" | "overlay-bottom" | "none"`（**门禁硬拦连续 ≥4 拍焊死顶左标题**）；
   - `video-clip` 原生支持 `"focusRect": {"x":0.08,"y":0.55,"w":0.42,"h":0.35}, "zoomTo": 1.9` 或 `"camera": [{"at":0,"x":0.5,"y":0.5,"zoom":1},{"at":1.2,"x":0.26,"y":0.76,"zoom":2.1}]` 平滑 ECU 大特写推镜（**≥10 拍正式片强制含 ≥2 拍 CU/ECU 特写、≥2 拍明暗/破框洗盘、≥1 拍 `custom` 或 `bleed:true` 高潮视觉锤**）。
-- **Agent 自由 HTML/SVG `frame(t)` 画布（`kind: "custom", pageFile: "./shots/sXX.html"` 一等主力，不限数量）＋ `ctx.wordAt` 词级直绑**：
+- **Agent 自由 HTML/SVG `frame(t)` 画布（`kind: "custom", pageFile: "./shots/sXX.html"` 一等主力，不限数量）＋ 无框空间舞台 `fullStage: true` ＋ 安全航拍原语 `ctx.focusWorld` ＋ `ctx.wordAt` 词级直绑**：
+  - 加 `"fullStage": true` 即解锁 `1080×1440` / `1920×1080` 全画幅零外框舞台（保留右下透明说话小人，前景核心元素标 `data-safe-check="1"` 自动受安全区与防撞小人机检保护，背景氛围光晕标 `data-bg-layer="1"`）；
+  - 无限画布连续航拍统一调 `ctx.focusWorld(worldEl, [{ at: 0, node: "n0" }, { word: "关键词", nodes: ["n1", "n2"], fit: 0.88 }])`：底层数学自动将聚焦节点居中于扣除字幕与说话小人后的黄金安全视窗、锁死字号缩放区间、执行五阶对数平滑航拍并自动挂载 `data-active-focus="1"` 接受运行态越界/碰撞硬闸门校验；
+  - `video-clip` 支持 `"cinemaStage": true`（同源高斯虚化动态环境底 ＋ `1px` 玻璃高光无框立体悬浮实机层 ＋ 半透明毛玻璃导览浮签，消隐呆板大页眉且零边缘残字）。
   ```html
   <style>.my-box{background:var(--sk-surface);color:var(--sk-ink);border-radius:24px;box-shadow:var(--sk-shadow);}</style>
   <div class="my-box"><h2 style="font-family:var(--sk-title-font);color:var(--sk-accent)">确定性动态画布</h2></div>
