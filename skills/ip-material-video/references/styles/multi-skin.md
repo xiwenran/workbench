@@ -2,28 +2,19 @@
 
 > **唯一皮肤真相源**：[assets/skins/skins.json](../../assets/skins/skins.json)（修改后必须运行 `python3 scripts/sync_skins.py` 自动派生 `scripts/skins.js` 并通过 WCAG `10.0 / 5.5 / 4.2` 三级对比度门禁；`build_video.py doctor` 内置 `--check` 零漂移校验）。
 
-## 一、3 大骨架级视觉母型（10 套现役皮肤，跨期由 `style-ledger.json` 强制轮换）
+## 一、3 大骨架级极净纯色视觉母型（10 套现役皮肤，唯一真源 `assets/skins/skins.json`）
 
-1. **`dark-tech`（暗场聚光极客母型 · 2 套）**：`obsidian-amber`（黑曜琥珀 + 细网格 + 径向聚光灯 + `neon-glow` 辉光字 + 默认 `cinema` 无框字幕）、`cyber-bento`（深板岩青绿点阵）。首选终端排障、性能压测与真机原片演示。
-2. **`editorial-sharp`（硬核图纸/报刊社论母型 · 2 套，禁用苹果彩虹渐变）**：`blueprint-ink`（工程蓝图十字网格 + `6-8px` 微圆角 + `1.5px` 墨线框 + 硬偏移实影 + `solid-tape` 实心反白贴条）、`paper-brutalist`（报刊暖灰纸 + `Songti SC` 宋刻重黑 + `2px` 粗黑框 + `6px` 硬实影 + 朱砂印红）。单拍设 `"theme": "dark"` 洗盘时通过同母型 `invertSkin` 保持硬框与实心贴条，零跨风格串味。
-3. **`bento-soft`（苹果柔光圆角母型 · 6 套浅色，隔期冷却禁连发）**：`warm-cream`、`mono-minimal`、`coral-pop`、`soft-violet`、`alert-red`、`bright-blue`（内置 1px 光学细边柔影防糊底，配 7 行苹果多色渐变重点词）。
+1. **`dark-tech`（极净纯黑极客母型 · 2 套）**：`obsidian-amber`（极净深空黑 `#0A0B0E` + 单一纯色琥珀重点词 `#F59E0B` + 默认 `cinema` 无框字幕）、`cyber-bento`（极净深板岩 + 纯青绿重点词）。零底雾径向渐变、零网格线、零实线描边框。
+2. **`bento-soft`（苹果极净纯浅母型 · 6 套浅色）**：`warm-cream`、`mono-minimal`、`coral-pop`、`soft-violet`、`alert-red`、`bright-blue`（纯色净底 + 60% 呼吸留白 + 单一高对比纯色重点词 `solidAccent`）。
+3. **`editorial-sharp`（纯净暖纸反白贴条母型 · 2 套）**：`blueprint-ink`、`paper-brutalist`（`solid-tape` 实心纯色反白贴条，零渐变）。
 
-**7 行苹果原厂多色渐变预设（源自 `04_font_color_grid.png`）：**
-- `high-energy`（高能猛进）：`#F06620 → #EEB355 → #164BC5 → #7BAED1`
-- `vivid-chroma`（神通妙彩）：`#A07AC7 → #8580C7 → #7189BC → #659955`
-- `cool-breeze`（超拉风）：`#024F97 → #1D6EB6`
-- `ultra-thin`（极致轻薄）：`#4E5D68 → #647582 → #929FAB`
-- `hey-siri`（嘿 Siri）：`#FD9F59 → #F487A3 → #C488C8 → #81C4FD`
-- `beauty-shot`（美美写照）：`#8846AA → #B93886`
-- `focus-me`（都来看我）：`#398FFE → #7F50F3 → #E6529F → #F66941`
-
-## 二、封面 vs 视频开头/正片硬隔离
+## 二、封面 vs 视频开头/正片统一纯色契约
 
 | 维度 | 3:4 独立视频封面（`build_video.py cover`） | 视频开头与正片（3:4 & 16:9） |
 | --- | --- | --- |
-| 强调字工艺 | **仅用纯色 `solidAccent`**，代码级禁渐变 | **使用 7 行苹果多色渐变 `gradientPreset` / `videoGradient`** |
+| 强调字工艺 | **仅用单一干净纯色 `solidAccent`**，代码级禁渐变 | **与封面统一仅用单一干净纯色 `solidAccent`**，代码级禁任何 CSS 渐变 |
 | 底部字幕条 | **彻底禁止**（含底部黑胶囊伪字幕） | 保留标准底部字幕安全区与字幕条 |
-| 标注与小人 | 脱离旧手绘小人；最多 1 处克制锚点 | 自由叠加 `annotations.js` 与无框透明小人 + `mascotBubble` |
+| 胶囊/框线/小人 | 零胶囊、零手绘小人 | **零药丸胶囊、零实线描边框与流程图连线**；个人 IP 线仅开透明说话小人挂件 |
 
 ## 三、4 条高颜值构图铁律（全池通用）
 

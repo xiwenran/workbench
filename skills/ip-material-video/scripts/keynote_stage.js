@@ -392,16 +392,19 @@
     return crWhite >= crDark ? '#FFFFFF' : '#0B0D11';
   }
 
-  // 在视频开头/正片中按皮肤 highlightStyle（gradient / solid-tape / neon-glow）渲染重点词
+  // 在视频开头/正片中按皮肤 highlightStyle（solid-color / solid-tape / gradient / neon-glow）渲染重点词
   function renderGradientText(text, highlight, skinObj, accentObj) {
     const raw = String(text == null ? '' : text);
     const grad = (skinObj && skinObj.videoGradient) || (accentObj && accentObj.gradient);
     const solid = (accentObj && accentObj.hex) || (skinObj && skinObj.solidAccent) || '#165DFF';
     const glow = (accentObj && accentObj.glow) || (skinObj && skinObj.accentGlow) || 'rgba(22, 93, 255, 0.30)';
     const soft = (accentObj && accentObj.soft) || (skinObj && skinObj.accentSoft) || 'rgba(22, 93, 255, 0.14)';
-    const hStyle = (skinObj && skinObj.highlightStyle) || 'gradient';
+    const hStyle = (skinObj && skinObj.highlightStyle) || 'solid-color';
     const isDark = Boolean(skinObj && (skinObj.mode === 'dark' || skinObj.name === 'dark'));
     const spanHtml = w => {
+      if (hStyle === 'solid-color') {
+        return `<span class="ks-solid-accent" style="display:inline-block; color:${solid};">${escapeHtml(w)}</span>`;
+      }
       if (hStyle === 'solid-tape') {
         const tapeShadow = isDark ? 'rgba(0, 0, 0, 0.78)' : (skinObj && skinObj.ink) || '#141413';
         const tapeInk = pickOnSolidInk(solid);
@@ -1955,6 +1958,7 @@
             t, local, stageT, beatDur, spec, isPortrait, theme, skin: theme, accent, plan,
             EASE, spring, swiftSpring, clamp, lerp, invLerp, tickNumber,
             wordAt, wordProgress, focusWorld,
+            mg: global.IPMotionGraphics || null,
             helpers: stageHelpers,
           });
         }

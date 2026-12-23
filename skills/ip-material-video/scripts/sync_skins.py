@@ -15,7 +15,7 @@ SRC_JSON = SKILL_DIR / "assets" / "skins" / "skins.json"
 OUT_JS = SKILL_DIR / "scripts" / "skins.js"
 
 VALID_ARCHETYPES = {"bento-soft", "dark-tech", "editorial-sharp"}
-VALID_HIGHLIGHT_STYLES = {"gradient", "solid-tape", "neon-glow"}
+VALID_HIGHLIGHT_STYLES = {"gradient", "solid-tape", "neon-glow", "solid-color"}
 
 
 def _rel_luminance(hex_color: str) -> float:
@@ -37,13 +37,26 @@ def validate_skins_schema_and_wcag(data: dict) -> list[str]:
     skins = data.get("skins") or {}
     if not skins:
         return ["skins.json 缺少 skins 定义"]
+    craft = data.get("craftTokens") or {}
+    no_grad = craft.get("allowGradientsInStage") is False
+    if no_grad and (data.get("gradientPresets") or {}):
+        errors.append("craftTokens.allowGradientsInStage=false 时 gradientPresets 必须为空对象 {}")
     for sid, s in skins.items():
         arch = s.get("archetype")
         if arch not in VALID_ARCHETYPES:
             errors.append(f"[{sid}] archetype={arch!r} 非法，必须属于 {sorted(VALID_ARCHETYPES)}")
-        hs = s.get("highlightStyle") or "gradient"
+        hs = s.get("highlightStyle") or "solid-color"
         if hs not in VALID_HIGHLIGHT_STYLES:
             errors.append(f"[{sid}] highlightStyle={hs!r} 非法，必须属于 {sorted(VALID_HIGHLIGHT_STYLES)}")
+        if no_grad:
+            if s.get("videoGradient"):
+                errors.append(f"[{sid}] allowGradientsInStage=false 时 videoGradient 必须为 null")
+            if s.get("ambientGlow") not in (None, "none"):
+                errors.append(f"[{sid}] allowGradientsInStage=false 时 ambientGlow 必须为 'none'")
+            if s.get("groundPattern") not in (None, "none"):
+                errors.append(f"[{sid}] allowGradientsInStage=false 时 groundPattern 必须为 'none'")
+            if s.get("cardBorder") not in (None, "none"):
+                errors.append(f"[{sid}] 纯净无框契约下 cardBorder 必须为 'none'")
         rs = s.get("radiusScale")
         if not isinstance(rs, (int, float)) or not (0.05 <= float(rs) <= 1.2):
             errors.append(f"[{sid}] radiusScale={rs!r} 必须在 [0.05, 1.2] 区间")
@@ -110,7 +123,7 @@ def render_js(data: dict) -> str:
           highlightStyle: 'solid-tape',
           titleFont: base.titleFont,
           solidAccent: base.solidAccent === '#1D1D1F' ? '#F59E0B' : base.solidAccent,
-          cardBorder: '1.5px solid rgba(248, 250, 252, 0.78)',
+          cardBorder: 'none',
           shadow: '5px 5px 0px rgba(0, 0, 0, 0.72)',
           ambientGlow: 'none',
         }});
@@ -178,9 +191,30 @@ def atomic_write(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+def check_docs_drift(data: dict) -> list[str]:
+    """跨文档唯一真源防漂移巡检：扫描本 Skill 与关联导演 Skill 文档，拦截已下线旧视觉规则词残留。"""
+    craft = data.get("craftTokens") or {}
+    banned = [str(p).strip() for p in (craft.get("forbiddenDocPhrases") or []) if str(p).strip()]
+    if not banned:
+        return []
+    scan_roots = [SKILL_DIR]
+    sibling_storyboard = Path.home() / "IP内容实操" / "skills" / "ip-video-storyboard"
+    if sibling_storyboard.is_dir():
+        scan_roots.append(sibling_storyboard)
+    hits: list[str] = []
+    for root in scan_roots:
+        for md in sorted(root.rglob("*.md")):
+            txt = md.read_text(encoding="utf-8", errors="ignore")
+            for lineno, line in enumerate(txt.splitlines(), start=1):
+                for phrase in banned:
+                    if phrase in line:
+                        hits.append(f"{md}:{lineno} 残留已下线旧规范词 {phrase!r}")
+    return hits
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="从 assets/skins/skins.json 派生 scripts/skins.js 并校验 WCAG 对比度")
-    parser.add_argument("--check", action="store_true", help="仅检查对比度与派生一致性，不写文件")
+    parser = argparse.ArgumentParser(description="从 assets/skins/skins.json 派生 scripts/skins.js 并校验 WCAG 对比度与跨文档零漂移")
+    parser.add_argument("--check", action="store_true", help="检查对比度、派生一致性与跨文档视觉规范零漂移，不写文件")
     args = parser.parse_args()
 
     data = json.loads(SRC_JSON.read_text(encoding="utf-8"))
@@ -198,7 +232,13 @@ def main() -> int:
         if actual != expected:
             print(f"[FAIL] {OUT_JS} 与 {SRC_JSON} 不一致，请运行 python3 scripts/sync_skins.py", file=sys.stderr)
             return 1
-        print(f"[OK] skins.js 与 skins.json 完全一致（{len(data['skins'])} 套皮肤，WCAG 10.0/5.5/4.2 全过）")
+        drift_hits = check_docs_drift(data)
+        if drift_hits:
+            print("[FAIL] 检测到跨文档视觉规范漂移（与 skins.json craftTokens 唯一真源冲突）：", file=sys.stderr)
+            for h in drift_hits:
+                print(f"  - {h}", file=sys.stderr)
+            return 1
+        print(f"[OK] skins.js 与 skins.json 完全一致且跨层文档零漂移（{len(data['skins'])} 套纯色皮肤，WCAG 10.0/5.5/4.2 全过）")
         return 0
 
     atomic_write(OUT_JS, expected)

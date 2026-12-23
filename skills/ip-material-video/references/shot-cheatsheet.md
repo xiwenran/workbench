@@ -4,24 +4,13 @@
 
 ---
 
-## 一、统一现代品牌视觉家族（同家族浅/暗双场 ＋ 3 款现代实机封面，跨期免硬阻断）
+## 一、统一现代极净纯色视觉家族（100% 纯色净底 ＋ 单一纯色重点词，零渐变零胶囊零实线）
 
-- **主力品牌家族 1 · `dark-tech`（暗场聚光极客流 · 首选排障/终端/实机原片演示）**：`obsidian-amber`（黑曜琥珀 + 径向主聚光 + 辉光字 + 默认 `cinema` 无框字幕）、`cyber-bento`（深板岩青绿点阵）。
-- **主力品牌家族 2 · `bento-soft`（现代苹果清爽浅场 · 首选日常工具/苹果生态/工作流拆解，长片可与暗场跨章节反色交替呼吸）**：`bright-blue`、`mono-minimal`、`warm-cream`、`alert-red`（避坑警示）。
-- **按需冷备皮肤（默认不推荐，防跨画风跳戏）**：`blueprint-ink`、`coral-pop`、`soft-violet`、`paper-brutalist`（宋刻旧报纸，仅特殊专题点名使用）。
-- **3:4 独立封面（锁死抖音美好体 `DouyinSansBold.ttf`，主力推荐同家族 3 款现代实机版式，跨期不硬阻断）**：
-  - 主力 3 款：`shot-stamp`（满宽真机截图＋纯色圈注焦点）、`split-poster`（上纯色大字＋下真机大图跨线咬合）、`metric-shot`（实测大数字＋饱满真机截屏）；
-  - 兼容保留：`poster-bleed`、`typo-giant`、`phone-float`、`compare-bento`、`bento-grid`。
-
-| `gradientPreset` | 中文名 | 色标（源自 `04_font_color_grid.png`） | 适合题材 |
-| --- | --- | --- | --- |
-| `high-energy` | 高能猛进 | `#F06620 → #EEB355 → #164BC5 → #7BAED1` | 效率实测、算力对比、工具提效 |
-| `vivid-chroma` | 神通妙彩 | `#A07AC7 → #8580C7 → #7189BC → #659955` | AI 拆解、提示词与创意工作流 |
-| `focus-me` | 都来看我 | `#398FFE → #7F50F3 → #E6529F → #F66941` | 黑白撞色发布会、核心大结论 |
-| `hey-siri` | 嘿 Siri | `#FD9F59 → #F487A3 → #C488C8 → #81C4FD` | 轻工具实战、亲和叙事、生活化避坑 |
-| `beauty-shot` | 美美写照 | `#8846AA → #B93886` | 审美对比、内容质感升级 |
-| `cool-breeze` | 超拉风 | `#024F97 → #1D6EB6` | 极简科技蓝单点（避免连片使用） |
-| `ultra-thin` | 极致轻薄 | `#4E5D68 → #647582 → #929FAB` | 克制金属灰、极简复盘 |
+- **唯一视觉契约真源**：`assets/skins/skins.json`（`craftTokens` 机器可读硬契约，同步驱动 `skins.js` 运行时、`lint_flow.py` HTML 硬门禁与 `sync_skins.py --check` 跨文档零漂移校验）。
+- **主力家族 1 · `dark-tech`（极净纯黑极客场）**：`obsidian-amber`（极净纯黑 `#0A0B0E` + 纯粹暖珀黄 `#F59E0B` 重点词 + 默认 `cinema` 无框字幕）、`cyber-bento`。
+- **主力家族 2 · `bento-soft`（苹果极净纯浅场）**：`bright-blue`、`mono-minimal`、`warm-cream`、`alert-red`。
+- **3:4 独立封面（锁死抖音美好体 `DouyinSansBold.ttf`，主力 3 款现代实机版式）**：`shot-stamp`、`split-poster`、`metric-shot`。
+- **代码硬门禁（违反直接阻断）**：严禁任何 CSS `*-gradient` 渐变、严禁药丸小胶囊、严禁 `solid` 实线描边框与 SVG 流程图实线连线、严禁自定义画布堆叠超过 `38` 词/字的第三行碎备注。
 
 ---
 
@@ -38,13 +27,15 @@
   - 无限画布连续航拍统一调 `ctx.focusWorld(worldEl, [{ at: 0, node: "n0" }, { word: "关键词", nodes: ["n1", "n2"], fit: 0.88 }])`：底层数学自动将聚焦节点居中于扣除字幕与说话小人后的黄金安全视窗、锁死字号缩放区间、执行五阶对数平滑航拍并自动挂载 `data-active-focus="1"` 接受运行态越界/碰撞硬闸门校验；
   - `video-clip` 支持 `"cinemaStage": true`（同源高斯虚化动态环境底 ＋ `1px` 玻璃高光无框立体悬浮实机层 ＋ 半透明毛玻璃导览浮签，消隐呆板大页眉且零边缘残字）。
   ```html
-  <style>.my-box{background:var(--sk-surface);color:var(--sk-ink);border-radius:24px;box-shadow:var(--sk-shadow);}</style>
-  <div class="my-box"><h2 style="font-family:var(--sk-title-font);color:var(--sk-accent)">确定性动态画布</h2></div>
+  <div style="width:1080px;height:1440px;position:relative;color:var(--sk-ink);font-family:var(--sk-title-font);">
+    <div data-safe-check="1" data-role="hero" style="position:absolute;left:84px;top:460px;font-size:128px;font-weight:800;">
+      效率 <span style="color:var(--sk-accent)">×2</span>
+    </div>
+  </div>
   <script>
   function frame(t, inner, beat, ctx) {
-    // 直接按本机 mlx_whisper 校对出的关键词真实开口毫秒触发动画！
-    const p = ctx.swiftSpring(Math.max(0, t - ctx.wordAt('核心关键词', 0.4)), 0.45, 0.12);
-    inner.firstElementChild.style.transform = `scale(${0.90 + 0.10 * p})`;
+    // 直接调用母舞台内置 ctx.mg 四大动态图形原语（maskReveal / kineticRelay / rollNumber / splitStage / spotlight）
+    ctx.mg.maskReveal(inner.querySelector('[data-role="hero"]'), t, { at: ctx.wordAt('翻倍', 0.1), dur: 0.46 });
   }
   </script>
   ```
@@ -92,7 +83,7 @@
 - `cards-rail`（多段 `at` 可至 6.5s）：`titleLines`, `highlight`, `cards:[{tag,title,desc,image,at}]`
 - `annotate-doc`：`titleLines`, `highlight`, `doc:{headerLeft,headerRight,text,highlights,circleWord}`, `stamp`, `callout`
 - `pitfall-compare`：`titleLines`, `highlight`, `badStamp`, `before:{label,desc}`, `after:{label,desc}`, `stats:[{label,value}]`
-- 向下兼容 11 拍（均已接入渐变 `highlight`）：`crop-callout`（`image`, `focusSteps:[{at,focusRect,calloutLabel}]`, `title`, `highlight`）、`media-zoom`（≤6.5s 自动慢推）、`multi-media`、`split-compare`、`metric-tick`、`ui-press`、`flow-relay`（`steps[].at`）、`media-hero`、`left-anchor`（`points[].at`）、`spotlight-list`（`items[].at`）、`before-after`
+- 向下兼容 11 拍（均已接入纯色 `highlight`）：`crop-callout`（`image`, `focusSteps:[{at,focusRect,calloutLabel}]`, `title`, `highlight`）、`media-zoom`（≤6.5s 自动慢推）、`multi-media`、`split-compare`、`metric-tick`、`ui-press`、`flow-relay`（`steps[].at`）、`media-hero`、`left-anchor`（`points[].at`）、`spotlight-list`（`items[].at`）、`before-after`
 
 ### D 池 · 收尾定音（6）
 - `checklist-close`：`titleLines`, `highlight`, `stamp`, `items:[{title,desc}]`, `takeaway`, `takeawayTag`

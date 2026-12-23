@@ -13,7 +13,7 @@
   7. 单拍 > 6.5 秒却缺少多段推进的纯静态拍（crop-callout 须配 >=2 段 focusSteps；left-anchor/flow-relay/spotlight-list 须配 >=2 条 at 时间卡点；其余静态拍须拆镜至 <= 6.5 秒）
   8. 皮肤未在已注册皮肤清单内（支持现役苹果风与大众视觉皮肤）
   9. 有字幕模式下，底部字幕与画面文案重合度 >= 60% 却未设 hide_sub: true（支持 --fix）
- 10. 圆角小胶囊跨镜重复泛滥（全片最多允许 1 镜带胶囊标签）
+ 10. 零圆角小胶囊、零渐变、零实线框线与自定义 HTML 冗余备注硬拦截（读取 skins.json craftTokens 唯一真源）
  11. 正式全片去重后的独立本地图片数不足（默认 >= 3，纯观点片可显式加 --allow-text-heavy）
  12. 可选跨片开头防撞检查（传 --recent-dir 扫描最近 3 条已成片 plan.json，拦截连续重复开头或锁死前 3 镜转场）
 
@@ -59,19 +59,35 @@ def load_valid_skins() -> set[str]:
     }
 
 
+def load_craft_tokens() -> dict:
+    if SKINS_JSON_PATH.exists():
+        try:
+            data = json.loads(SKINS_JSON_PATH.read_text(encoding="utf-8"))
+            ct = data.get("craftTokens")
+            if isinstance(ct, dict):
+                return ct
+        except (OSError, ValueError):
+            pass
+    return {}
+
+
 def load_valid_gradient_presets() -> set[str]:
     skins_json = Path(__file__).resolve().parent.parent / "assets" / "skins" / "skins.json"
     if skins_json.exists():
         try:
             data = json.loads(skins_json.read_text(encoding="utf-8"))
+            ct = data.get("craftTokens") or {}
+            if ct.get("allowGradientsInStage") is False:
+                return set()
             gp = data.get("gradientPresets") or {}
             if isinstance(gp, dict) and gp:
                 return set(gp.keys())
         except (OSError, ValueError):
             pass
-    return {"high-energy", "vivid-chroma", "cool-breeze", "ultra-thin", "hey-siri", "beauty-shot", "focus-me"}
+    return set()
 
 
+CRAFT_TOKENS = load_craft_tokens()
 VALID_SKINS = load_valid_skins()
 VALID_GRADIENT_PRESETS = load_valid_gradient_presets()
 VALID_ASPECTS = {"3:4", "16:9"}
@@ -739,6 +755,39 @@ def main() -> int:
                             errors.append(
                                 f"[{bid}] pageFile '{p_page.name}' 含有非确定性调用 '{bad_api}'（违背 frame(t) 确定性渲染铁律，请改用基于时间 t 的纯函数计算）"
                             )
+                    # 基于唯一真源 skins.json -> craftTokens 扫描自定义 HTML/CSS 反网页味禁令
+                    no_comments = re.sub(r"<!--[\s\S]*?-->|/\*[\s\S]*?\*/", "", src_txt)
+                    style_and_html = re.sub(r"<script[^>]*>[\s\S]*?</script>", "", no_comments, flags=re.IGNORECASE)
+                    if CRAFT_TOKENS.get("allowGradientsInStage") is False:
+                        if re.search(r"(?:linear|radial|conic)-gradient\s*\(", no_comments, flags=re.IGNORECASE):
+                            errors.append(
+                                f"[{bid}] pageFile '{p_page.name}' 含有 CSS 渐变（*-gradient），违反纯色极净契约，请改用干净纯色"
+                            )
+                    if CRAFT_TOKENS.get("allowPillBadges") is False:
+                        if re.search(r"border-radius\s*:\s*999\d*px", no_comments, flags=re.IGNORECASE):
+                            errors.append(
+                                f"[{bid}] pageFile '{p_page.name}' 含有 999px 药丸胶囊（border-radius: 999px），违反零胶囊契约，请直接用纯排印字"
+                            )
+                    if CRAFT_TOKENS.get("allowSolidBordersInCustom") is False:
+                        if re.search(r"border(?:-(?:top|right|bottom|left))?\s*:[^;{}'\"\n]*\bsolid\b", no_comments, flags=re.IGNORECASE):
+                            errors.append(
+                                f"[{bid}] pageFile '{p_page.name}' 含有 solid 实线描边框，违反纯净无框契约，请靠体量与纯色留白分层"
+                            )
+                        if re.search(r"<(?:line|polyline)\b|<path\b[^>]*\bstroke\s*=", style_and_html, flags=re.IGNORECASE):
+                            errors.append(
+                                f"[{bid}] pageFile '{p_page.name}' 含有 SVG 实线线条/流程图连线，请改用 ctx.mg 空间分裂/裁切运动关系表达"
+                            )
+                    max_chars = int(CRAFT_TOKENS.get("maxCustomVisibleChars") or 0)
+                    if max_chars > 0:
+                        vis_only = re.sub(r"<style[^>]*>[\s\S]*?</style>", " ", style_and_html, flags=re.IGNORECASE)
+                        vis_only = re.sub(r"<[^>]+>", " ", vis_only)
+                        cjk_cnt = len(re.findall(r"[\u4e00-\u9fff]", vis_only))
+                        en_words = len(re.findall(r"[A-Za-z0-9_./+-]{2,}", vis_only))
+                        unit_cnt = cjk_cnt + en_words
+                        if unit_cnt > max_chars:
+                            errors.append(
+                                f"[{bid}] pageFile '{p_page.name}' 可见文字量过重（{unit_cnt} 词/字 > 上限 {max_chars}），严禁堆叠第三层解释性碎备注，请删至核心主词"
+                            )
                     if not b.get("html"):
                         parser = ImageRefs()
                         parser.feed(src_txt)
@@ -995,7 +1044,7 @@ def main() -> int:
                         f"装饰/卡片拍型 '{k_name}' 全片出现了 {k_cnt} 次（超过 {len(beats)} 拍视频防套娃上限 {max_per_kind} 次），请优先改用真机摄影轨或自由 custom HTML 画布"
                     )
 
-        # 反小胶囊/小标签重复泛滥检查
+        # 零圆角小胶囊硬拦截（读取 craftTokens.allowPillBadges 唯一真源）
         badge_beats: list[str] = []
         for idx, b in enumerate(beats):
             bid = b.get("id") or f"beat-{idx+1}"
@@ -1008,8 +1057,9 @@ def main() -> int:
                 errors.append(f"[{bid}] 对比卡内不应堆叠重复总结小胶囊 tag，标题与正文已说透请直接留白")
             if has_pills or has_cmp_tag:
                 badge_beats.append(bid)
-        if len(badge_beats) > 1:
-            errors.append(f"全片有 {len(badge_beats)} 镜重复出现圆角小胶囊标签（{', '.join(badge_beats)}），最多只允许 1 镜克制使用")
+        max_pill_beats = 0 if CRAFT_TOKENS.get("allowPillBadges") is False else 1
+        if len(badge_beats) > max_pill_beats:
+            errors.append(f"圆角小胶囊标签已禁用（命中拍：{', '.join(badge_beats)}），请移除 pills/tag 改用纯排印字")
 
         # 相邻两拍近义文案复读硬拦截（防为躲时长红线硬拆 a/b 近义卡片）
         chapter_intro_kinds = {"chapter-num-left", "keynote-pause", "contrast-beat", "question-flip"}

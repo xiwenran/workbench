@@ -185,7 +185,7 @@ test('lint_flow.py 放行 E 池与合法可选参数，拦截非法 subtitleStyl
   }
 });
 
-test('苹果 7 行多色渐变预设、皮肤派生校验、破格新拍型与未知拍型硬阻断生效', () => {
+test('极净纯色无框皮肤契约、跨文档防漂移校验、破格新拍型与未知拍型硬阻断生效', () => {
   const syncOut = execFileSync('python3', [path.join(SCRIPTS_DIR, 'sync_skins.py'), '--check'], {
     encoding: 'utf8',
     stdio: 'pipe',
@@ -196,10 +196,15 @@ test('苹果 7 行多色渐变预设、皮肤派生校验、破格新拍型与�
   const skinsSandbox = { window: {} };
   vm.runInNewContext(skinsCode, skinsSandbox);
   const skinsApi = skinsSandbox.window.IPVideoSkins;
-  assert.equal(Object.keys(skinsApi.GRADIENT_PRESETS).length, 7);
+  assert.equal(Object.keys(skinsApi.GRADIENT_PRESETS).length, 0);
+  assert.equal(skinsApi.CRAFT_TOKENS.allowGradientsInStage, false);
+  assert.equal(skinsApi.CRAFT_TOKENS.allowPillBadges, false);
   assert.notEqual(skinsApi.RECOMMENDED_SKINS[0], 'bright-blue');
-  const resolved = skinsApi.resolveSkinForBeat(null, 'warm-cream', 'focus-me');
-  assert.match(resolved.videoGradient, /#398FFE/);
+  const resolved = skinsApi.resolveSkinForBeat(null, 'obsidian-amber', null);
+  assert.equal(resolved.videoGradient, null);
+  assert.equal(resolved.ambientGlow, 'none');
+  assert.equal(resolved.cardBorder, 'none');
+  assert.equal(resolved.highlightStyle, 'solid-color');
 
   const poolA = fs.readFileSync(path.join(SCRIPTS_DIR, 'pools', 'pool_a_openers.js'), 'utf8');
   const poolB = fs.readFileSync(path.join(SCRIPTS_DIR, 'pools', 'pool_b_chapters.js'), 'utf8');
@@ -214,7 +219,6 @@ test('苹果 7 行多色渐变预设、皮肤派生校验、破格新拍型与�
       JSON.stringify({
         aspect: '3:4',
         skin: 'warm-cream',
-        gradientPreset: 'high-energy',
         beats: [
           { id: 'b1', kind: 'soundwave-opener', start: 0, end: 3.0, transition: 'none' },
           { id: 'b2', kind: 'nonexistent-kind', start: 3.0, end: 5.5, transition: 'iris-open' },
@@ -1072,4 +1076,65 @@ print("SPATIAL_E2E_INSPECT_OK")
 `;
   const out = execFileSync('python3', ['-B', '-c', pyE2E], { encoding: 'utf8' });
   assert.match(out, /SPATIAL_E2E_INSPECT_OK/);
+});
+
+test('mg_runtime 四大动态图形原语与 lint_flow 自定义 HTML 反网页味（禁渐变/胶囊/实线/碎备注）硬门禁生效', () => {
+  const mgCtx = {};
+  mgCtx.globalThis = mgCtx;
+  mgCtx.window = mgCtx;
+  vm.runInNewContext(fs.readFileSync(path.join(SCRIPTS_DIR, 'mg_runtime.js'), 'utf8'), mgCtx);
+  const MG = mgCtx.IPMotionGraphics;
+  assert.ok(MG && typeof MG.maskReveal === 'function');
+  assert.ok(typeof MG.kineticRelay === 'function' && typeof MG.rollNumber === 'function' && typeof MG.splitStage === 'function' && typeof MG.spotlight === 'function');
+
+  // 1. maskReveal 几何裁切破土全程不靠半透明淡入（可见态 opacity 恒为 '1'）
+  const mockEl = { style: {} };
+  MG.maskReveal(mockEl, 0.25, { at: 0.0, dur: 0.5, distance: 100 });
+  assert.equal(mockEl.style.opacity, '1');
+  assert.match(mockEl.style.clipPath, /inset\(/);
+  assert.match(mockEl.style.transform, /translate3d\(/);
+
+  // 2. rollNumber 惯性滚数与危险阈值纯色切换
+  const numEl = { style: {}, textContent: '' };
+  const barEl = { style: {} };
+  const rMid = MG.rollNumber(numEl, 2.0, { from: 100, to: 8, at: 0.2, dur: 1.5, dangerBelow: 25, normalColor: '#FFFFFF', dangerColor: '#EF4444', barEl });
+  assert.equal(numEl.textContent, '8%');
+  assert.equal(rMid.isDanger, true);
+  assert.equal(numEl.style.color, '#EF4444');
+
+  // 3. lint_flow HTML 硬门禁：含渐变、999px 胶囊、solid 实线、SVG 连线、超 38 字碎备注均必须阻断
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ip-anti-web-lint-'));
+  try {
+    const badShot = path.join(tmp, 'bad.html');
+    fs.writeFileSync(badShot, `
+      <style>
+        .pill { border-radius: 999px; border: 1px solid #fff; background: radial-gradient(circle, #f59e0b, #000); }
+      </style>
+      <div class="pill">ORCHESTRATOR 规划大脑</div>
+      <svg><path d="M0 0 L100 100" stroke="#f59e0b"/></svg>
+      <div>这里是一大段超过三十八个汉字的冗余第三行解释性备注小字用来测试静态门禁是否能够准确拦截啰嗦的网页卡片说明文字</div>
+      <script>function frame(t, inner, beat, ctx) {}</script>
+    `);
+    const pBad = path.join(tmp, 'plan.json');
+    fs.writeFileSync(pBad, JSON.stringify({
+      aspect: '3:4', skin: 'obsidian-amber', duration: 5.0,
+      beats: [
+        { id: 's1', kind: 'custom', fullStage: true, pageFile: './bad.html', start: 0, end: 3.0, transition: 'none' },
+        { id: 's2', kind: 'minimal-signoff', start: 3.0, end: 5.0, transition: 'cut', title: '收束' },
+      ],
+    }));
+    let errTxt = '';
+    try {
+      execFileSync('python3', [path.join(SCRIPTS_DIR, 'lint_flow.py'), '--plan', pBad, '--is-sample'], { encoding: 'utf8', stdio: 'pipe' });
+    } catch (err) {
+      errTxt = String(err.stdout || '') + String(err.stderr || '');
+    }
+    assert.match(errTxt, /CSS 渐变/);
+    assert.match(errTxt, /999px 药丸胶囊/);
+    assert.match(errTxt, /solid 实线描边框/);
+    assert.match(errTxt, /SVG 实线线条/);
+    assert.match(errTxt, /可见文字量过重/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
