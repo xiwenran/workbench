@@ -1,4 +1,4 @@
-use crate::local_cli::{self, CliId, ExecutionMode, LocalCliState};
+use crate::local_cli::{self, CliId, LocalCliState};
 use crate::workspace::{
     DirectoryInput, DirectoryUpdateError, RegistrationChange, RegistrationError, Workspace,
 };
@@ -402,17 +402,6 @@ impl Server {
         let launch_code = random_token()?;
         let confirmed_requests = Arc::new(AtomicU8::new(0));
         let selected_images = crate::conversations::preview::SelectedImages::open(&engine.app_data);
-        if !cfg!(test) {
-            let _ = products::sync_bundled_product_skills(&engine.resources_dir, &engine.codex_home);
-            let _ = products::sync_bundled_product_skills(
-                &engine.app_data.join("updates/active"),
-                &engine.codex_home,
-            );
-            let _ = products::netdisk_mcp_bridge::sync_codex_config(
-                &engine.codex_home,
-                &engine.app_data,
-            );
-        }
         let closing = Arc::new(AtomicBool::new(false));
         let engine = Arc::new(engine);
         let backend = Arc::new(Backend {
@@ -1499,22 +1488,15 @@ async fn local_cli_select_request(backend: Arc<Backend>, body: Incoming) -> Resp
             None => return error(StatusCode::BAD_REQUEST, "CLI 客户端仅支持 codex、agy 或 grok"),
         },
     };
-    let mode = match input.get("executionMode") {
-        None | Some(Value::Null) => None,
-        Some(v) => match v.as_str().and_then(ExecutionMode::from_str) {
-            Some(m) => Some(m),
-            None => return error(StatusCode::BAD_REQUEST, "执行模式仅支持 plan 或 auto"),
-        },
-    };
-    if cli.is_none() && mode.is_none() {
-        return error(StatusCode::BAD_REQUEST, "请提供 cli 或 executionMode 参数");
+    if cli.is_none() && input.get("executionMode").is_none() {
+        return error(StatusCode::BAD_REQUEST, "请提供 cli 参数");
     }
     match tokio::task::spawn_blocking(move || {
         let home = local_cli::user_home_for_cli(&backend.engine.home);
         backend
             .engine
             .local_cli
-            .select(&backend.engine.app_data, &home, cli, mode)
+            .select(&backend.engine.app_data, &home, cli)
     })
     .await
     {
@@ -1888,8 +1870,9 @@ fn native_action_path<'a>(method: &Method, path: &'a str) -> Option<(&'a str, &'
     let (id, action) = path
         .strip_prefix("/api/conversations/")?
         .split_once("/native/")?;
-    (crate::conversations::is_thread_id(id) && matches!(action, "rename" | "archive" | "restore"))
-        .then_some((id, action))
+    (crate::conversations::is_thread_id(id)
+        && matches!(action, "rename" | "archive" | "restore" | "delete"))
+    .then_some((id, action))
 }
 
 async fn update_recovery(
@@ -2383,12 +2366,12 @@ mod tests {
             "POST",
             "/api/local-cli/select",
             &headers,
-            r#"{"cli":"codex","executionMode":"auto"}"#,
+            r#"{"cli":"codex"}"#,
         );
         assert!(selected.starts_with("HTTP/1.1 200"), "{selected}");
         let selected_json: Value =
             serde_json::from_str(selected.split_once("\r\n\r\n").unwrap().1).unwrap();
-        assert_eq!(selected_json["executionMode"], "auto");
+        assert_eq!(selected_json["ok"], true);
 
         // 测试新建与读取本地会话
         let created_project = call(
@@ -2420,5 +2403,34 @@ mod tests {
         assert!(detail.starts_with("HTTP/1.1 200") && detail.contains(tid));
         let queue = call("GET", &format!("/api/conversations/{tid}/queue"), &headers, "");
         assert!(queue.starts_with("HTTP/1.1 200") && queue.contains("\"items\":[]"), "{queue}");
+
+        let caps = call("GET", "/api/conversations/native-capabilities", &headers, "");
+        assert!(caps.starts_with("HTTP/1.1 200") && caps.contains("\"actions\""), "{caps}");
+
+        let renamed = call(
+            "POST",
+            &format!("/api/conversations/{tid}/native/rename"),
+            &headers,
+            r#"{"name":"新会话标题"}"#,
+        );
+        assert!(renamed.starts_with("HTTP/1.1 200") && renamed.contains("新会话标题"), "{renamed}");
+
+        let archived = call(
+            "POST",
+            &format!("/api/conversations/{tid}/native/archive"),
+            &headers,
+            "{}",
+        );
+        assert!(archived.starts_with("HTTP/1.1 200"), "{archived}");
+
+        let deleted = call(
+            "POST",
+            &format!("/api/conversations/{tid}/native/delete"),
+            &headers,
+            "{}",
+        );
+        assert!(deleted.starts_with("HTTP/1.1 200"), "{deleted}");
+        let listed_after = call("GET", "/api/conversations?archived=1", &headers, "");
+        assert!(!listed_after.contains(tid), "{listed_after}");
     }
 }

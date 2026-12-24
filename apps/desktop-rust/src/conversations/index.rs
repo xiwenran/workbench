@@ -101,6 +101,37 @@ pub(crate) fn update_thread_meta(
     Ok(record["thread"].clone())
 }
 
+pub(crate) fn trash_thread(app_data: &Path, id: &str) -> Result<(), String> {
+    let path = thread_path(app_data, id)?;
+    if path.exists() {
+        let mut recycled = false;
+        #[cfg(target_os = "macos")]
+        {
+            use objc2_foundation::{NSFileManager, NSString, NSURL};
+            if let Some(s) = path.to_str() {
+                let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(s), false);
+                let mut dest = None;
+                if NSFileManager::defaultManager()
+                    .trashItemAtURL_resultingItemURL_error(&url, Some(&mut dest))
+                    .is_ok()
+                {
+                    recycled = true;
+                }
+            }
+        }
+        if !recycled {
+            let trash_dir = store_dir(app_data).join(".trash");
+            fs::create_dir_all(&trash_dir).map_err(|_| "无法创建会话回收目录，原记录保留")?;
+            let stamp = OffsetDateTime::now_utc().unix_timestamp();
+            let backup = trash_dir.join(format!("{stamp}-{id}.json"));
+            fs::rename(&path, &backup).map_err(|_| "无法将会话记录移入回收目录，原记录保留")?;
+        }
+    }
+    let mut entries = load_index(app_data)?;
+    entries.retain(|item| item["id"].as_str() != Some(id));
+    save_index(app_data, &entries)
+}
+
 pub fn list(engine: &Engine, query: &HashMap<String, String>) -> Result<Value, String> {
     let entries = load_index(&engine.app_data)?;
     let archived_filter = query.get("archived").map(|v| v == "1");

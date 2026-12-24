@@ -1220,8 +1220,17 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         session.dispatch({ type: "begin", pending });
       }
       const sourceHint = selectedSource && !preparation && !chatAnalysis ? `\n\n参考本地文件：${selectedSource}。请按需要读取，不修改原文。` : "";
+      const activeCliModels = localCli.activeClient?.models ?? [];
+      const activeCliPerms = localCli.activeClient?.permissionModes ?? [];
+      const effectiveControls: ConversationControls = localCli.activeClient
+        ? {
+            ...controls,
+            model: controls.model && activeCliModels.some(m => m.id === controls.model) ? controls.model : undefined,
+            permissionMode: controls.permissionMode && activeCliPerms.some(p => p.id === controls.permissionMode) ? controls.permissionMode : undefined,
+          }
+        : controls;
       const input: ConversationTurnInput = {
-        ...(preparation && isTauriRuntime() ? { model: controls.model, effort: controls.effort } : controls),
+        ...(preparation && isTauriRuntime() ? { model: effectiveControls.model, effort: effectiveControls.effort } : effectiveControls),
         ...workflowInput(text + sourceHint),
         ...override,
         ...(isTauriRuntime() && researchJobId ? { researchJobId } : {}),
@@ -1297,6 +1306,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   async function submitInput() {
     if (cliBlocked) { setError("当前所选官方 CLI 尚未就绪或未登录，请完成登录后再发送。"); return; }
     if(controlledWorkflow&&(running||session.ref.current.activeTurn?.threadId===threadId)){setError('当前视频回合尚未结束，请等待或停止后继续。');return;}
+    if (localCli.snapshot && (running || session.ref.current.activeTurn?.threadId === threadId)) { setError("当前回合正在回复中，请等待完成或先点击停止后再发送。"); return; }
     if (controllerUnavailable) { setError("本会话已交出主控或交接仍待核实，请打开接续会话。"); return; }
     if (controllerContinuation && (attachments.length || effectiveSkills.length || productTemplate)) { setError("接续主控保持既定权限，请用文字补充当前任务。"); return; }
     if (independentExecutor || (threadId && threadLoading)) { setError("当前会话正在读取，请稍后重试。"); return; }
@@ -1559,7 +1569,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     {id:'compact',label:'压缩上下文',description:'整理后续任务所需的上下文',disabled:!threadId||running||working,run:()=>void compactContext()},
     {id:'project',label:'选择项目',description:'切换项目或选择新文件夹',disabled:!!preparation||embedded,run:()=>setDirectoryMenuOpen(true)},
     {id:'fork',label:'创建会话分支',description:'从当前会话开启另一条讨论',disabled:!threadId||running||working||!!preparation,run:()=>{setManageTarget(null);setManageAction('fork');setManageOpen(true);}}
-  ].filter(command=>!command.disabled && !(isTauriRuntime() && command.id === "fork") && (!skillQuery||`${command.id} ${command.label}`.toLowerCase().includes(skillQuery)));
+  ].filter(command=>!command.disabled && !(localCli.snapshot && ["context", "compact", "fork"].includes(command.id)) && !(isTauriRuntime() && command.id === "fork") && (!skillQuery||`${command.id} ${command.label}`.toLowerCase().includes(skillQuery)));
   const commandCount=commands.length;
   useEffect(() => {
     if (!skillMenuOpen) return;
@@ -1574,7 +1584,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     ? attachments.filter(file => !activeTurn.attachments?.includes(file)) : attachments;
   const hasComposerInput = Boolean(draft.trim() || selectedSkills.length || composerAttachments.length || productTemplate);
   const ownActiveTurn = activeTurn?.threadId === threadId;
-  const showComposerStop = (running || ownActiveTurn) && !hasComposerInput && !working;
+  const showComposerStop = (running || ownActiveTurn) && (Boolean(localCli.snapshot) || !hasComposerInput) && !working;
   const sendLabel=stopPending?'正在停止…':showComposerStop?'暂停':working?'正在发送…':running||ownActiveTurn?({steer:'追加要求',queue:'加入队列',switch:'停止后继续'}[runningInputAction]):workflow&&!threadId?(workflow.kind==='visual'?'生成图片':'开始处理'):'发送';
   function stopCurrentTurn() {
     if (!threadId || independentExecutor || threadLoading) return;
@@ -1670,7 +1680,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const headerThread = allKnownThreads.find((entry) => entry.id === threadId) ?? { id: threadId };
   const contextActions: ContextMenuAction[] = conversationMenu ? [
     { id: "rename", label: "重命名" }, ...(!embedded ? [{ id: "pin", label: pinnedThreads[conversationMenu.id] ? "取消置顶" : "置顶", disabled: !preferencesLoaded }] : []),
-    ...(!isTauriRuntime() ? [{ id: "fork", label: "创建分支", separatorBefore: true },
+    ...(!isTauriRuntime() && !localCli.snapshot ? [{ id: "fork", label: "创建分支", separatorBefore: true },
       ...(conversationMenu.header ? [{ id: "goal-set", label: "持续目标", disabled: !!preparation || running }, { id: "review", label: "代码审查", disabled: !!preparation || running }] : [])] : []),
     { id: "archive", label: "归档", separatorBefore: true }
   ].filter(action => (!chatAnalysis || conversationMenu.id !== threadId || action.id === "pin") && (!independentExecutor || conversationMenu.id !== threadId || !["fork", "goal-set", "review"].includes(action.id))) : [];
@@ -1884,15 +1894,15 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         }} placeholder={chatAnalysis ? "确认聊天中的本人身份，或继续补充分析要求…" : composerPlaceholder ?? (preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? `添加内容或文件，描述${workflow.title}的主题和制作要求…` : workflow?.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "输入消息，或输入 / 选择操作与技能…")} rows={2} />
 {visualInput && <ConversationVisualInput key={`${draftKey}:${visualInput}`} kind={visualInput} onClose={() => setVisualInput(null)} onAttach={attachVisual} />}
 <div className="conversation__composer-footer conversation__composer-footer--sample">
-<ConversationControlBar value={controls} approvalLocked={approvalLocked} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!chatAnalysis || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setPreviewOpen(false); setManageOpen(true); }} localCli={{ snapshot: localCli.snapshot, refreshing: localCli.refreshing, onSelectCli: cli => void localCli.select({ cli }), onSelectMode: executionMode => void localCli.select({ executionMode }), onRefresh: () => void localCli.refresh(true) }} addActions={controlledWorkflow?.attachFiles ? <button type="button" disabled={controlledWorkflow.disabled} onClick={() => controlledFilePicker.current?.click()}><ComposerMenuIcon kind="file"/><span>截图或录屏</span><small>录屏提取一帧作为参考</small></button> : controlledWorkflow||chatAnalysis?null:<>
+<ConversationControlBar value={controls} approvalLocked={approvalLocked} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!chatAnalysis || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setPreviewOpen(false); setManageOpen(true); }} localCli={{ snapshot: localCli.snapshot, refreshing: localCli.refreshing, onSelectCli: cli => void localCli.select({ cli }), onRefresh: () => void localCli.refresh(true) }} addActions={controlledWorkflow?.attachFiles ? <button type="button" disabled={controlledWorkflow.disabled} onClick={() => controlledFilePicker.current?.click()}><ComposerMenuIcon kind="file"/><span>截图或录屏</span><small>录屏提取一帧作为参考</small></button> : controlledWorkflow||chatAnalysis?null:<>
   <button aria-label="文件和图片" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("files")}><ComposerMenuIcon kind="file"/><span>文件和图片</span><small>添加参考资料</small></button>
   <button aria-label="参考文件夹" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("folders")}><ComposerMenuIcon kind="folder"/><span>参考文件夹</span><small>引用文件夹中的资料</small></button>
   {project && <button aria-label="引用项目正文" onClick={() => setSelectedSource(`${project.path}/content/normalized.md`)}><ComposerMenuIcon kind="quote"/><span>引用项目正文</span></button>}
   <button aria-label="绘制草图" disabled={!!preparation} onClick={() => setVisualInput("sketch")}><ComposerMenuIcon kind="sketch"/><span>绘图</span><small>绘制草图</small></button>
   <button aria-label="附加应用快照" disabled={!!preparation} onClick={() => setVisualInput("snapshot")}><ComposerMenuIcon kind="snapshot"/><span>应用快照</span><small>选择窗口并预览</small></button>
-  {!isTauriRuntime() && <button aria-label="持续目标" disabled={!threadId || !!preparation || running} title="选择空闲会话后设置持续目标" onClick={() => { setManageTarget(null); setManageAction("goal-set"); setManageOpen(true); }}><ComposerMenuIcon kind="goal"/><span>目标</span><small>设置要持续推进的目标</small></button>}
+  {!isTauriRuntime() && !localCli.snapshot && <button aria-label="持续目标" disabled={!threadId || !!preparation || running} title="选择空闲会话后设置持续目标" onClick={() => { setManageTarget(null); setManageAction("goal-set"); setManageOpen(true); }}><ComposerMenuIcon kind="goal"/><span>目标</span><small>设置要持续推进的目标</small></button>}
   <button aria-label="选择技能" disabled={!!preparation} onClick={()=>{setSkillsRequested(true);setSkillMenuOpen(true);setSlashStart(null);}}><ComposerMenuIcon kind="skill"/><span>技能</span><small>选择已接入的技能</small></button>
-</>} sendAction={<>{(running || ownActiveTurn) && hasComposerInput && <WorkbenchSelect label="运行中输入方式" value={runningInputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={[{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<button className="conversation__send" disabled={showComposerStop ? working || stopPending || !threadId || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId) : cliBlocked || controlledWorkflow?.disabled || pasteBusy || !hasComposerInput || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId)} onClick={() => showComposerStop ? stopCurrentTurn() : void submitInput()} aria-label={sendLabel} title={cliBlocked ? "当前官方 CLI 未登录或未就绪" : showComposerStop ? sendLabel : `${sendLabel} · Enter 发送，Shift+Enter 换行`}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{showComposerStop ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" /> : <path d="M12 19V5m-6 6 6-6 6 6"/>}</svg></button></>} />
+</>} sendAction={<>{!localCli.snapshot && (running || ownActiveTurn) && hasComposerInput && <WorkbenchSelect label="运行中输入方式" value={runningInputAction} onChange={(value) => setInputAction(value as typeof inputAction)} options={[{ value: "steer", label: "追加当前要求" }, { value: "queue", label: "排队下一轮" }, { value: "switch", label: "停止后换模型继续" }]} />}<button className="conversation__send" disabled={showComposerStop ? working || stopPending || !threadId || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId) : cliBlocked || controlledWorkflow?.disabled || pasteBusy || !hasComposerInput || (selectedSkills.length > 0 && (skillsPending || Boolean(skillsError))) || working || stopPending || (ownActiveTurn && !activeTurn.turnId && !runtime.turnId)} onClick={() => showComposerStop ? stopCurrentTurn() : void submitInput()} aria-label={sendLabel} title={cliBlocked ? "当前官方 CLI 未登录或未就绪" : showComposerStop ? sendLabel : `${sendLabel} · Enter 发送，Shift+Enter 换行`}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{showComposerStop ? <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" /> : <path d="M12 19V5m-6 6 6-6 6 6"/>}</svg></button></>} />
 </div>
       </div>}
 {manageOpen && !independentExecutor && <WorkbenchModal compact label={({ rename: "重命名会话", fork: "创建会话分支", archive: "归档会话", restore: "恢复会话", "goal-set": "持续目标", review: "代码审查" } as Record<string, string>)[manageAction] ?? "会话操作"} onClose={() => setManageOpen(false)}><ConversationNativePanel key={`${manageTarget?.id ?? threadId}:${manageAction}`} initialAction={manageAction} onlyActions={[manageAction]} reviewOnly={manageAction === "review"} threadId={manageTarget?.id ?? threadId} onClose={() => setManageOpen(false)} onThread={(id) => { if (manageTarget) selectDirectoryThread(manageTarget.cwd, id); else void chooseThread(id); }} onRefresh={(action) => { const targetId = manageTarget?.id ?? threadId; if (action === "delete" || action === "archive") { setThreads((old) => old.filter((entry) => entry.id !== targetId)); setRecentThreads((old) => old.filter((entry) => entry.id !== targetId)); setPinnedThreads((old) => { const next = { ...old }; delete next[targetId]; return next; }); if (targetId === threadId) void chooseThread(""); } else if (targetId === threadId) void refresh(threadId, action === "revert"); setDirectoryPages({}); setReloadKey((value) => value + 1); setManageOpen(false); }} onReview={async (target) => { const result = await conversationApi.review(threadId, target); setRuntime((state) => ({ ...state, busy: state.turnId === result.turn.id ? state.busy : true, turnId: result.turn.id })); void refresh(threadId); }} /></WorkbenchModal>}

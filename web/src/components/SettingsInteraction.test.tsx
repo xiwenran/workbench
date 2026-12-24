@@ -108,13 +108,11 @@ test("连接向导保留失败提示，检查成功才显示通过，不执行�
   } finally { await view.close(); }
 });
 
-test("旧会话扫描迁入设置，按需保持scan及分页语义，不导入或修改记录", async () => {
-  const original = { ...conversationApi }, scans: Array<[boolean, string | undefined]> = [];
-  conversationApi.list = async (_cwd, cursor, scan) => { scans.push([Boolean(scan), cursor]); return { threads: [{ id: cursor ? "older" : "old", cwd: "/fixture", name: "旧会话" }], nextCursor: cursor ? null : "page2" }; };
+test("会话数据设置仅保留归档记录管理，不再展示已下线的旧会话导入与补齐入口", async () => {
   const view = await render(<ConversationDataSettings bootstrap={null} directories={[]} onImported={() => {}} />);
   try {
-    assert.equal(scans.length, 0); await view.click("补齐"); assert.deepEqual(scans, [[true, undefined]]);
-    await view.click("读取更多旧会话"); assert.deepEqual(scans, [[true, undefined], [true, "page2"]]);
-    assert.equal(document.querySelectorAll('[role="dialog"] article').length, 2);
-  } finally { Object.assign(conversationApi, original); await view.close(); }
+    assert.ok(document.body.textContent?.includes("查看归档记录"));
+    assert.equal(document.body.textContent?.includes("选择并导入"), false);
+    assert.equal(document.body.textContent?.includes("补齐"), false);
+  } finally { await view.close(); }
 });

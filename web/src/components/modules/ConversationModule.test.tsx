@@ -300,32 +300,21 @@ test("会话标题保留命名，长预览只取首行短文本且不改原文",
   assert.equal(threadTitle({ id: "01a120de" }), "新会话");
 });
 
-test("原记录显式查看才读正文，只读分页不开放输入，导入后选择新的工作台会话", async () => {
+test("会话数据设置恢复归档记录后直接在对话模块打开原会话", async () => {
   const original = {
     list: conversationApi.list, preferences: conversationApi.preferences, savePreferences: conversationApi.savePreferences,
-    sources: conversationApi.sources, sourcePage: conversationApi.sourcePage, importSource: conversationApi.importSource,
-    readPage: conversationApi.readPage, events: conversationApi.events, send: conversationApi.send
+    native: conversationApi.native, readPage: conversationApi.readPage, events: conversationApi.events, send: conversationApi.send
   };
-  const source = { sourceKey: "source-key", threadId: "original-thread", cwd: "/old-directory", title: "测试原记录", createdAt: "2026-01-01", updatedAt: "2026-01-02", archived: false, revision: "revision-1" };
-  let lists = 0;
-  const pages: Array<string | undefined> = [];
-  const imports: Array<{ cwd: string; projectId?: string }> = [];
+  const restoredActions: Array<[string, string]> = [];
   const reads: string[] = [];
   let sends = 0;
-  conversationApi.list = async () => ({ threads: [], nextCursor: null });
+  conversationApi.list = async (_cwd, _cursor, _scan, options) => options?.archived
+    ? ({ threads: [{ id: "archived-thread-1", cwd: "/workspace/project", name: "历史归档会话" }], nextCursor: null })
+    : ({ threads: [], nextCursor: null });
   conversationApi.preferences = async () => ({ pinnedThreads: [], collapsedCwds: [] });
   conversationApi.savePreferences = async (value) => value;
-  conversationApi.sources = async () => { lists += 1; return { sources: [source], nextCursor: null, warnings: [] }; };
-  conversationApi.sourcePage = async (selected, cursor) => {
-    assert.equal(selected.revision, "revision-1"); pages.push(cursor);
-    return { source, readOnly: true, items: cursor ? [{ id: "tool", type: "commandExecution", text: "公开工具结果", truncated: true }] : [{ id: "message", type: "agentMessage", text: "原记录公开文字" }], nextCursor: cursor ? null : "next-page", warnings: ["原记录图片预览尚未支持"] };
-  };
-  conversationApi.importSource = async (selected, input) => {
-    assert.equal(selected.threadId, "original-thread"); imports.push(input);
-    if (imports.length === 1) throw new Error("原记录仍在变化，请结束后再导入。");
-    return { thread: { id: "new-target-thread", cwd: input.cwd }, link: { threadId: "new-target-thread", cwd: input.cwd, createdAt: "now" } };
-  };
-  conversationApi.readPage = async (id) => { reads.push(id); return { thread: { id, cwd: "/workspace/project" }, turns: [], nextCursor: null, historyMode: "native", eventCursor: 0, eventEpoch: "test" }; };
+  conversationApi.native = async (id, action) => { if (id !== "global") restoredActions.push([id, action]); return { ok: true }; };
+  conversationApi.readPage = async (id) => { reads.push(id); return { thread: { id, cwd: "/workspace/project", name: "历史归档会话" }, turns: [], nextCursor: null, historyMode: "native", eventCursor: 0, eventEpoch: "test" }; };
   conversationApi.events = () => () => undefined;
   conversationApi.send = async () => { sends += 1; return { turnId: "unexpected" }; };
   const { window } = parseHTML("<html><body></body></html>");
@@ -354,41 +343,16 @@ test("原记录显式查看才读正文，只读分页不开放输入，导入�
     const [opened, setOpened] = React.useState<{ threadId: string; cwd: string } | null>(null);
     const bootstrap = { settings: { projectRoot: "/workspace/project" }, projects: [] } as unknown as BootstrapState;
     return opened
-      ? <ConversationModule bootstrap={bootstrap} selectedProjectId="" openThreadRequest={{ requestId: "imported", ...opened }} />
+      ? <ConversationModule bootstrap={bootstrap} selectedProjectId="" openThreadRequest={{ requestId: "restored", ...opened }} />
       : <ConversationDataSettings bootstrap={bootstrap} directories={[{ cwd: "/workspace/project", name: "项目", status: "available" }]} onImported={(threadId, cwd) => setOpened({ threadId, cwd })} />;
   }
   try {
     await act(async () => root.render(<React.StrictMode><Flow /></React.StrictMode>));
-    assert.equal(lists, 0);
-    assert.deepEqual(pages, []);
-    await clickText("选择并导入");
-    assert.equal(lists, 0);
-    await clickText("Codex 原记录");
-    assert.equal(lists, 1);
-    assert.deepEqual(pages, []);
-    await clickText("查看原记录");
-    const viewer = window.document.querySelector('[aria-label="原记录，只读"]');
-    assert.ok(viewer);
-    assert.equal(host.querySelector("textarea"), null);
-    assert.equal(viewer.querySelector('[aria-label="需要确认"]'), null);
-    assert.equal(viewer.querySelector("img"), null);
-    assert.match(viewer.textContent ?? "", /原记录公开文字/);
-    await clickText("读取下一页原记录");
-    assert.deepEqual(pages, [undefined, undefined, "next-page"]);
-    assert.equal(viewer.querySelectorAll("article").length, 2);
-    assert.match(viewer.textContent ?? "", /公开工具结果/);
-    assert.match(viewer.textContent ?? "", /已截断/);
-    assert.equal(sends, 0);
-    await clickText("导入并继续");
-    assert.equal(window.document.querySelector('[aria-label="导入后的工作目录"]')?.getAttribute("value"), "/workspace/project");
-    await clickText("确认导入并继续");
-    assert.ok(window.document.querySelector('[aria-label="原记录，只读"]'));
-    assert.match(window.document.body.textContent ?? "", /原记录仍在变化/);
-    assert.deepEqual(reads, []);
-    await clickText("确认导入并继续");
-    assert.deepEqual(imports, [{ cwd: "/workspace/project" }, { cwd: "/workspace/project" }]);
-    assert.deepEqual(reads, ["new-target-thread"]);
-    assert.equal(window.document.querySelector('[aria-label="原记录，只读"]'), null);
+    assert.equal(host.textContent?.includes("选择并导入"), false);
+    await clickText("查看归档记录");
+    await clickText("恢复并打开");
+    assert.deepEqual(restoredActions, [["archived-thread-1", "restore"]]);
+    assert.deepEqual(reads, ["archived-thread-1"]);
     assert.ok(host.querySelector("textarea"));
     assert.equal(sends, 0);
   } finally {

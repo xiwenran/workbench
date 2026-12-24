@@ -6,19 +6,53 @@ pub fn capabilities() -> Value {
     json!({
         "localCli": true,
         "cliProviders": ["codex", "agy", "grok"],
-        "executionModes": ["plan", "auto"],
         "rename": true,
         "archive": true,
         "restore": true,
+        "delete": true,
         "interrupt": true,
         "attachments": true,
+        "actions": [
+            {
+                "id": "rename",
+                "group": "会话",
+                "label": "重命名",
+                "method": "thread/name/set",
+                "thread": true,
+                "fields": [{"key": "name", "label": "会话名称", "required": true}]
+            },
+            {
+                "id": "archive",
+                "group": "会话",
+                "label": "归档会话",
+                "method": "thread/archive",
+                "thread": true,
+                "idle": true,
+                "confirm": "归档当前会话，之后可从设置页的归档记录中恢复。"
+            },
+            {
+                "id": "restore",
+                "group": "会话",
+                "label": "恢复归档",
+                "method": "thread/unarchive",
+                "thread": true
+            },
+            {
+                "id": "delete",
+                "group": "会话",
+                "label": "移入废纸篓并删除",
+                "method": "thread/delete",
+                "thread": true,
+                "idle": true
+            }
+        ]
     })
 }
 
 pub fn approval_requirements(_engine: &Engine) -> Result<Value, String> {
     Ok(json!({
         "requirements": {
-            "executionModes": ["plan", "auto"]
+            "nativeCliPermissions": true
         }
     }))
 }
@@ -51,6 +85,13 @@ pub fn manage(engine: &Engine, id: &str, action: &str, input: Value) -> Result<V
                 meta["archived"] = json!(false);
             })?;
             Ok(json!({"ok": true, "thread": thread}))
+        }
+        "delete" => {
+            if engine.is_turn_active(id) {
+                return Err("当前会话正在运行中，请先停止后再删除".into());
+            }
+            index::trash_thread(&engine.app_data, id)?;
+            Ok(json!({"ok": true, "deleted": id}))
         }
         _ => Err("不支持该会话操作".into()),
     }

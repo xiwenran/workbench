@@ -100,10 +100,12 @@ pub fn draft_input(input: Value) -> Result<(String, Value), &'static str> {
     if let Some(controls) = value.get("controls").filter(|value| !value.is_null()) {
         let fields = controls.as_object().ok_or("会话选择包含未知字段")?;
         let allowed = [
+            "cli",
             "provider",
             "model",
             "effort",
             "mode",
+            "permissionMode",
             "serviceTier",
             "permissions",
             "approvalMode",
@@ -117,7 +119,10 @@ pub fn draft_input(input: Value) -> Result<(String, Value), &'static str> {
             return Err("会话选择包含未知字段");
         }
         if fields.get("provider").is_some_and(|value| {
-            !matches!(value.as_str(), Some("openai" | "deepseek" | "gemini"))
+            !matches!(
+                value.as_str(),
+                Some("codex" | "agy" | "grok" | "openai" | "deepseek" | "gemini")
+            )
         }) {
             return Err("草稿中的 AI 服务无效。");
         }

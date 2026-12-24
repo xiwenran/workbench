@@ -242,6 +242,7 @@ export interface ConversationTurnInput {
   model?: string;
   effort?: string;
   mode?: "default" | "plan";
+  permissionMode?: string;
   serviceTier?: string;
   permissions?: string;
   approvalMode?: import("./conversation-permissions.js").ApprovalMode;

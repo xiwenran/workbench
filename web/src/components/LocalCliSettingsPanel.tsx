@@ -1,14 +1,11 @@
 import { useState } from "react";
 import {
-  LOCAL_CLI_EXECUTION_MODE_LABEL,
   LOCAL_CLI_STATUS_LABEL,
   useLocalCliStatus,
-  type LocalCliExecutionMode,
   type LocalCliId,
 } from "../lib/local-cli-api.js";
 import { readUiPreference, writeUiPreference } from "../lib/ui-preferences.js";
-import { SettingsActions, SettingsCard, SettingsRow, SettingsStatus, SettingsSwitch } from "./SettingsKit.js";
-import { WorkbenchSelect } from "./WorkbenchSelect.js";
+import { SettingsActions, SettingsCard, SettingsStatus, SettingsSwitch } from "./SettingsKit.js";
 
 export function LocalCliSettingsPanel() {
   const cli = useLocalCliStatus(true);
@@ -126,23 +123,8 @@ export function LocalCliSettingsPanel() {
             {cli.refreshing ? "正在检查…" : "重新检查状态"}
           </button>
         </SettingsActions>
-      </SettingsCard>
-
-      <SettingsCard title="执行权限与默认模式">
-        <SettingsRow label="执行模式">
-          <WorkbenchSelect
-            label="执行模式"
-            value={cli.snapshot?.executionMode ?? "auto"}
-            disabled={!cli.snapshot || cli.refreshing}
-            options={[
-              { value: "plan", label: `${LOCAL_CLI_EXECUTION_MODE_LABEL.plan}（仅分析与出方案，不改文件）` },
-              { value: "auto", label: `${LOCAL_CLI_EXECUTION_MODE_LABEL.auto}（允许在当前项目目录内自动执行）` },
-            ]}
-            onChange={value => void cli.select({ executionMode: value as LocalCliExecutionMode })}
-          />
-        </SettingsRow>
         <p className="sc__hint">
-          执行权限模式同步作用于「AI 对话」与各业务模块右侧 AI 抽屉，避免无终端交互时发生审批阻塞。
+          执行权限与默认模型直接沿用本机各官方 CLI 自身的配置文件，工作台不单独维护全局权限层；如需临时切换模型或官方权限档位，可在会话输入框底部按需选择。
         </p>
       </SettingsCard>
 

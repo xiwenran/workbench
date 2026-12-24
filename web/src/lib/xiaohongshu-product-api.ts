@@ -75,10 +75,12 @@ export function nativeProductTurn(input: ConversationTurnInput, supplied: Produc
   const files: ProductAttachment[] = [...supplied, ...(input.attachments ?? []), ...(input.skillPaths ?? []).map((skill) => ({ ...skill, type: "skill" as const }))];
   const source = input.composerSource;
   const direct = source?.text === input.text && source.userRanges.length === 1 && source.userRanges[0]?.start === 0 && source.userRanges[0]?.end === input.text.length;
+  const hasExecution = !steering && Boolean(input.model || input.effort);
   return {
     text: input.text,
     ...(direct ? { composerText: input.text } : {}),
-    ...(!steering && input.model && input.effort ? { execution: { model: input.model, effort: input.effort } } : {}),
+    ...(hasExecution ? { execution: { ...(input.model ? { model: input.model } : {}), ...(input.effort ? { effort: input.effort } : {}) } } : {}),
+    ...(!steering && input.permissionMode ? { permissionMode: input.permissionMode } : {}),
     ...(!steering && input.mode ? { workingMode: input.mode } : {}),
     ...(!steering && input.desktopApprovalMode ? { approvalPreset: input.desktopApprovalMode } : {}),
     attachments: [...new Map(files.map(file => [`${file.type}:${file.path}`, file])).values()]

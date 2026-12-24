@@ -57,77 +57,98 @@ test('账号连接后的模型使用实时目录，不被服务启动空快照�
   }
 });
 
-test('本机 CLI 模式下底部控制栏联动执行模式并替换选择模型为 AI 引擎选择器', async context => {
+test('本机 CLI 模式下底部控制栏沿用原官方 CLI 权限并支持切换具体模型与思考等级，不渲染空壳圆环与语音按钮', async context => {
   const { window } = parseHTML('<html><body><div id="root"></div></body></html>');
   Object.defineProperty(window, 'location', { configurable: true, value: { protocol: 'http:' } });
   Object.defineProperty(window, 'innerWidth', { value: 1280 });
   Object.defineProperty(window, 'innerHeight', { value: 800 });
   Object.assign(globalThis, { React, window, document: window.document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: window.navigator });
-  context.mock.method(codexAccountApi, 'status', async () => ({ engine: { available: false }, state: 'idle', models: [], rateLimits: [] } as any));
-  context.mock.method(codexAccountApi, 'subscribe', () => () => {});
-  context.mock.method(conversationApi, 'modes', async () => ({ data: [] }));
-  context.mock.method(conversationApi, 'native', async () => ({ data: [] }));
-  context.mock.method(conversationApi, 'approvalRequirements', async () => ({ allowedApprovalPolicies: [], allowedApprovalsReviewers: [] }));
+  let accountPollCount = 0;
+  context.mock.method(codexAccountApi, 'status', async () => {
+    accountPollCount += 1;
+    return { engine: { available: false }, state: 'idle', models: [], rateLimits: [] } as any;
+  });
 
   const host = document.getElementById('root')!;
   const { createRoot } = await import('react-dom/client');
   const root = createRoot(host);
-  const selectedClis: string[] = [];
-  const selectedModes: string[] = [];
+  let controls: ConversationControls = {};
   let refreshCount = 0;
 
+  const render = () => root.render(
+    <ConversationControlBar
+      value={controls}
+      onChange={next => { controls = next; render(); }}
+      busy={false}
+      locked={false}
+      runtime={{ threadId: '' } as any}
+      onCompact={() => {}}
+      onManage={() => {}}
+      localCli={{
+        snapshot: {
+          ok: true,
+          activeCli: 'codex',
+          clients: [
+            {
+              id: 'codex',
+              label: 'Codex',
+              status: 'ready',
+              version: '0.177.3',
+              loginCommand: 'codex login',
+              defaultModel: 'gpt-6.2-sol',
+              models: [
+                { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', defaultEffort: 'medium', efforts: ['low', 'medium', 'high', 'xhigh'] },
+                { id: 'gpt-5.4', label: 'GPT-5.4', defaultEffort: 'medium', efforts: ['low', 'medium', 'high'] },
+              ],
+              permissionModes: [
+                { id: '', label: '跟随 CLI 默认权限', description: '沿用本机 config.toml' },
+                { id: 'read-only', label: 'read-only（只读沙箱）', description: 'Codex 原生只读沙箱' },
+                { id: 'approve-for-me', label: 'approve-for-me（自动审批）', description: 'Codex 原生自动审批' },
+              ],
+            },
+          ],
+        },
+        refreshing: false,
+        onRefresh: () => { refreshCount += 1; },
+      }}
+    />,
+  );
+
   try {
-    await act(async () => root.render(
-      <ConversationControlBar
-        value={{}}
-        onChange={() => {}}
-        busy={false}
-        locked={false}
-        runtime={{ threadId: '' } as any}
-        onCompact={() => {}}
-        onManage={() => {}}
-        localCli={{
-          snapshot: {
-            ok: true,
-            activeCli: 'codex',
-            executionMode: 'auto',
-            clients: [
-              { id: 'codex', label: 'Codex', status: 'ready', version: '0.99.0', loginCommand: 'codex login' },
-              { id: 'agy', label: 'Antigravity (AGY)', status: 'needs_login', version: '1.2.0', loginCommand: 'agy login' },
-              { id: 'grok', label: 'Grok', status: 'not_installed', version: null, loginCommand: 'grok login' },
-            ],
-          },
-          refreshing: false,
-          onSelectCli: cli => selectedClis.push(cli),
-          onSelectMode: mode => selectedModes.push(mode),
-          onRefresh: () => { refreshCount += 1; },
-        }}
-      />,
-    ));
+    await act(async () => render());
 
-    const modeTrigger = host.querySelector<HTMLButtonElement>('button[aria-label="执行模式"]')!;
-    assert.ok(modeTrigger);
-    assert.match(modeTrigger.textContent ?? '', /工作区自动执行/);
-    await act(async () => modeTrigger.click());
-    const planOption = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(btn => btn.textContent?.includes('只读规划'));
-    assert.ok(planOption);
-    await act(async () => planOption.click());
-    assert.deepEqual(selectedModes, ['plan']);
+    assert.equal(accountPollCount, 0, '本机 CLI 模式下不应轮询旧 /api/codex/account/status');
+    assert.equal(host.querySelector('summary[aria-label="额度与上下文"]'), null);
+    assert.equal(host.querySelector('button[aria-label="计划模式"]'), null);
 
-    assert.equal(host.querySelector('button[aria-label="会话模型"]'), null);
-    const cliTrigger = host.querySelector<HTMLButtonElement>('button[aria-label="AI 引擎"]')!;
-    assert.ok(cliTrigger);
-    assert.equal(cliTrigger.disabled, false);
-    assert.match(cliTrigger.textContent ?? '', /Codex/);
-    await act(async () => cliTrigger.click());
-    const agyOption = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(btn => btn.textContent?.includes('Antigravity (AGY)'));
-    assert.ok(agyOption);
-    await act(async () => agyOption.click());
-    assert.deepEqual(selectedClis, ['agy']);
+    const permTrigger = host.querySelector<HTMLButtonElement>('button[aria-label="CLI 权限"]')!;
+    assert.ok(permTrigger);
+    assert.match(permTrigger.textContent ?? '', /跟随 CLI 默认权限/);
+    await act(async () => permTrigger.click());
+    const readOnlyOption = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(btn => btn.textContent?.includes('read-only'));
+    assert.ok(readOnlyOption);
+    await act(async () => readOnlyOption.click());
+    assert.equal(controls.permissionMode, 'read-only');
 
-    await act(async () => cliTrigger.click());
-    const refreshBtn = [...document.querySelectorAll<HTMLButtonElement>('.local-cli-select-footer button')].find(btn => btn.textContent === '重新检查状态');
+    const modelTrigger = host.querySelector<HTMLButtonElement>('button[aria-label="会话模型"]')!;
+    assert.ok(modelTrigger);
+    assert.equal(modelTrigger.disabled, false);
+    assert.match(modelTrigger.textContent ?? '', /gpt-6\.2-sol（默认）/);
+    await act(async () => modelTrigger.click());
+    const modelOption = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(btn => btn.textContent?.includes('GPT-5.4'));
+    assert.ok(modelOption);
+    await act(async () => modelOption.click());
+    assert.equal(controls.model, 'gpt-5.4');
+
+    await act(async () => modelTrigger.click());
+    const highEffortBtn = [...document.querySelectorAll<HTMLButtonElement>('.conversation__efforts button')].find(btn => btn.textContent === '深入');
+    assert.ok(highEffortBtn);
+    await act(async () => highEffortBtn.click());
+    assert.equal(controls.effort, 'high');
+
+    await act(async () => modelTrigger.click());
+    const refreshBtn = [...document.querySelectorAll<HTMLButtonElement>('.local-cli-select-footer button')].find(btn => btn.textContent === '重新检查模型列表');
     assert.ok(refreshBtn);
     await act(async () => refreshBtn.click());
     assert.equal(refreshCount, 1);

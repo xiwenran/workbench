@@ -64,28 +64,154 @@ impl CliId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum ExecutionMode {
-    #[default]
-    Plan,
-    Auto,
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CliModelInfo {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    #[serde(default)]
+    pub(crate) default_effort: Option<String>,
+    #[serde(default)]
+    pub(crate) efforts: Vec<String>,
 }
 
-impl ExecutionMode {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Plan => "plan",
-            Self::Auto => "auto",
-        }
-    }
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CliPermissionOption {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) description: String,
+}
 
-    pub(crate) fn from_str(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "plan" => Some(Self::Plan),
-            "auto" => Some(Self::Auto),
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct TurnOverrides {
+    pub(crate) permission_mode: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) effort: Option<String>,
+}
+
+pub(crate) fn validate_model_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 96 || trimmed.starts_with('-') {
+        return None;
+    }
+    if trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '/'))
+    {
+        Some(trimmed.to_owned())
+    } else {
+        None
+    }
+}
+
+pub(crate) fn validate_effort(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if matches!(
+        trimmed.as_str(),
+        "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+    ) {
+        Some(trimmed)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn normalize_permission_mode(cli: CliId, raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("default") {
+        return None;
+    }
+    match cli {
+        CliId::Codex => match trimmed {
+            "read-only" | "plan" => Some("read-only"),
+            "workspace-write" => Some("workspace-write"),
+            "approve-for-me" => Some("approve-for-me"),
             _ => None,
-        }
+        },
+        CliId::Agy => match trimmed {
+            "plan" => Some("plan"),
+            "accept-edits" => Some("accept-edits"),
+            "auto" => Some("auto"),
+            _ => None,
+        },
+        CliId::Grok => match trimmed {
+            "plan" => Some("plan"),
+            "acceptEdits" | "accept-edits" => Some("acceptEdits"),
+            "auto" => Some("auto"),
+            "dontAsk" => Some("dontAsk"),
+            "always-approve" => Some("always-approve"),
+            _ => None,
+        },
+    }
+}
+
+pub(crate) fn native_permission_modes(cli: CliId) -> Vec<CliPermissionOption> {
+    let default_item = CliPermissionOption {
+        id: String::new(),
+        label: "跟随 CLI 默认权限".into(),
+        description: "不附加覆盖参数，直接沿用本机官方 CLI 配置文件的权限策略。".into(),
+    };
+    match cli {
+        CliId::Codex => vec![
+            default_item,
+            CliPermissionOption {
+                id: "read-only".into(),
+                label: "read-only（只读沙箱）".into(),
+                description: "Codex 原生只读沙箱，仅分析与规划，不修改磁盘文件。".into(),
+            },
+            CliPermissionOption {
+                id: "workspace-write".into(),
+                label: "workspace-write（工作区可写）".into(),
+                description: "Codex 原生工作区沙箱，允许在当前项目目录内读写文件。".into(),
+            },
+            CliPermissionOption {
+                id: "approve-for-me".into(),
+                label: "approve-for-me（自动审批）".into(),
+                description: "Codex 原生自动审查模式，配合工作区沙箱自动处理审批。".into(),
+            },
+        ],
+        CliId::Agy => vec![
+            default_item,
+            CliPermissionOption {
+                id: "plan".into(),
+                label: "plan（只读规划）".into(),
+                description: "AGY 原生 --mode plan，仅分析与制定方案。".into(),
+            },
+            CliPermissionOption {
+                id: "accept-edits".into(),
+                label: "accept-edits（接受文件编辑）".into(),
+                description: "AGY 原生 --mode accept-edits，自动接受文件编辑操作。".into(),
+            },
+            CliPermissionOption {
+                id: "auto".into(),
+                label: "auto（自动执行）".into(),
+                description: "AGY 原生 --mode auto，在工作区内自动推进任务。".into(),
+            },
+        ],
+        CliId::Grok => vec![
+            default_item,
+            CliPermissionOption {
+                id: "plan".into(),
+                label: "plan（只读规划）".into(),
+                description: "Grok 原生 --permission-mode plan，仅只读分析与规划。".into(),
+            },
+            CliPermissionOption {
+                id: "acceptEdits".into(),
+                label: "acceptEdits（接受文件编辑）".into(),
+                description: "Grok 原生 --permission-mode acceptEdits，自动放行文件修改。".into(),
+            },
+            CliPermissionOption {
+                id: "auto".into(),
+                label: "auto（自动审批）".into(),
+                description: "Grok 原生 --permission-mode auto，按安全规则自动执行。".into(),
+            },
+            CliPermissionOption {
+                id: "always-approve".into(),
+                label: "always-approve（全部放行）".into(),
+                description: "Grok 原生 --always-approve，自动批准所有工具执行。".into(),
+            },
+        ],
     }
 }
 
@@ -121,6 +247,12 @@ pub(crate) struct ClientInfo {
     pub(crate) login_command: String,
     pub(crate) skills_dir: String,
     pub(crate) detail: String,
+    #[serde(default)]
+    pub(crate) default_model: Option<String>,
+    #[serde(default)]
+    pub(crate) models: Vec<CliModelInfo>,
+    #[serde(default)]
+    pub(crate) permission_modes: Vec<CliPermissionOption>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -128,8 +260,6 @@ pub(crate) struct ClientInfo {
 pub(crate) struct Preferences {
     #[serde(default)]
     pub(crate) active_cli: Option<CliId>,
-    #[serde(default)]
-    pub(crate) execution_mode: ExecutionMode,
 }
 
 #[derive(Default)]
@@ -145,7 +275,6 @@ impl LocalCliState {
         json!({
             "ok": true,
             "activeCli": active.map(CliId::as_str),
-            "executionMode": prefs.execution_mode.as_str(),
             "clients": clients,
         })
     }
@@ -168,7 +297,6 @@ impl LocalCliState {
             "readyCount": ready_count,
             "installedCount": installed_count,
             "activeCli": active.map(CliId::as_str),
-            "executionMode": prefs.execution_mode.as_str(),
         })
     }
 
@@ -211,14 +339,10 @@ impl LocalCliState {
         app_data: &Path,
         home: &Path,
         cli: Option<CliId>,
-        execution_mode: Option<ExecutionMode>,
     ) -> Result<Value, String> {
         let mut prefs = read_preferences(app_data);
         if let Some(selected) = cli {
             prefs.active_cli = Some(selected);
-        }
-        if let Some(mode) = execution_mode {
-            prefs.execution_mode = mode;
         }
         write_preferences(app_data, &prefs)?;
         Ok(self.snapshot(app_data, home, false))
@@ -229,11 +353,9 @@ impl LocalCliState {
         app_data: &Path,
         home: &Path,
         requested_cli: Option<CliId>,
-        requested_mode: Option<ExecutionMode>,
-    ) -> Result<(ClientInfo, ExecutionMode), (u16, &'static str, String)> {
+    ) -> Result<ClientInfo, (u16, &'static str, String)> {
         let clients = self.probe_all(home, false);
         let prefs = read_preferences(app_data);
-        let mode = requested_mode.unwrap_or(prefs.execution_mode);
         let target_id = requested_cli
             .or_else(|| resolve_active_cli(prefs.active_cli, &clients))
             .ok_or_else(|| {
@@ -255,7 +377,7 @@ impl LocalCliState {
                 )
             })?;
         match client.status {
-            ClientStatus::Ready => Ok((client, mode)),
+            ClientStatus::Ready => Ok(client),
             ClientStatus::NeedsLogin => Err((
                 401,
                 "CLI_NEEDS_LOGIN",
@@ -272,7 +394,7 @@ impl LocalCliState {
             ClientStatus::ProbeTimeout => {
                 // 超时场景放行尝试执行，如遇未登录会在流式阶段转为 CLI_NEEDS_LOGIN
                 if client.executable.is_some() {
-                    Ok((client, mode))
+                    Ok(client)
                 } else {
                     Err((
                         504,
@@ -506,6 +628,8 @@ const ENV_ALLOWLIST: &[&str] = &[
     "APPDATA",
     "LOCALAPPDATA",
     "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
     "SYSTEMROOT",
     "WINDIR",
     "COMSPEC",
@@ -518,6 +642,13 @@ const ENV_ALLOWLIST: &[&str] = &[
     "SHELL",
     "LANG",
     "LC_ALL",
+    "SSH_AUTH_SOCK",
+    "SSH_AGENT_PID",
+    "GIT_SSH_COMMAND",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "ALL_PROXY",
@@ -529,6 +660,8 @@ const ENV_ALLOWLIST: &[&str] = &[
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
     "CODEX_HOME",
+    "GEMINI_CONFIG_DIR",
+    "GROK_HOME",
 ];
 
 pub(crate) fn safe_cli_env(home: &Path) -> HashMap<String, String> {
@@ -660,8 +793,237 @@ pub(crate) fn classify_login_probe(cli: CliId, success: bool, output: &str) -> C
     }
 }
 
+fn discover_codex_models(home: &Path) -> (Option<String>, Vec<CliModelInfo>) {
+    let codex_dir = std::env::var("CODEX_HOME")
+        .ok()
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_dir())
+        .unwrap_or_else(|| home.join(".codex"));
+
+    let mut cfg_model: Option<String> = None;
+    let mut cfg_effort: Option<String> = None;
+    if let Ok(raw_cfg) = std::fs::read_to_string(codex_dir.join("config.toml")) {
+        if let Ok(table) = raw_cfg.parse::<toml::Table>() {
+            cfg_model = table
+                .get("model")
+                .and_then(toml::Value::as_str)
+                .and_then(validate_model_id);
+            cfg_effort = table
+                .get("model_reasoning_effort")
+                .and_then(toml::Value::as_str)
+                .and_then(validate_effort);
+        }
+    }
+
+    let mut models: Vec<CliModelInfo> = Vec::new();
+    let default_efforts = || {
+        vec![
+            "low".to_owned(),
+            "medium".to_owned(),
+            "high".to_owned(),
+            "xhigh".to_owned(),
+        ]
+    };
+
+    if let Some(ref m) = cfg_model {
+        models.push(CliModelInfo {
+            id: m.clone(),
+            label: m.clone(),
+            default_effort: cfg_effort.clone().or_else(|| Some("medium".into())),
+            efforts: default_efforts(),
+        });
+    }
+
+    if let Ok(bytes) = std::fs::read(codex_dir.join("models_cache.json")) {
+        if let Ok(cache) = serde_json::from_slice::<Value>(&bytes) {
+            if let Some(arr) = cache.get("models").and_then(Value::as_array) {
+                for entry in arr {
+                    let vis = entry["visibility"].as_str().unwrap_or("list");
+                    let Some(slug) = entry["slug"].as_str().and_then(validate_model_id) else {
+                        continue;
+                    };
+                    if vis == "hide" && cfg_model.as_deref() != Some(slug.as_str()) {
+                        continue;
+                    }
+                    let label = entry["display_name"]
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or(&slug)
+                        .to_owned();
+                    let efforts: Vec<String> = entry["supported_reasoning_levels"]
+                        .as_array()
+                        .map(|levels| {
+                            levels
+                                .iter()
+                                .filter_map(|item| item["effort"].as_str().and_then(validate_effort))
+                                .collect()
+                        })
+                        .filter(|v: &Vec<String>| !v.is_empty())
+                        .unwrap_or_else(default_efforts);
+                    let default_effort = entry["default_reasoning_level"]
+                        .as_str()
+                        .and_then(validate_effort)
+                        .or_else(|| cfg_effort.clone())
+                        .or_else(|| Some("medium".into()));
+                    if let Some(existing) = models.iter_mut().find(|item| item.id == slug) {
+                        existing.label = label;
+                        existing.default_effort = default_effort;
+                        existing.efforts = efforts;
+                    } else {
+                        models.push(CliModelInfo {
+                            id: slug,
+                            label,
+                            default_effort,
+                            efforts,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    if models.is_empty() {
+        for (id, label) in [
+            ("gpt-5.4", "GPT-5.4"),
+            ("gpt-5.3-codex", "GPT-5.3 Codex"),
+            ("gpt-5.4-mini", "GPT-5.4 Mini"),
+        ] {
+            models.push(CliModelInfo {
+                id: id.into(),
+                label: label.into(),
+                default_effort: Some("medium".into()),
+                efforts: default_efforts(),
+            });
+        }
+    }
+
+    (cfg_model, models)
+}
+
+fn discover_agy_models(home: &Path) -> (Option<String>, Vec<CliModelInfo>) {
+    let settings_path = home
+        .join(".gemini")
+        .join("antigravity-cli")
+        .join("settings.json");
+    let mut default_model: Option<String> = None;
+    if let Ok(bytes) = std::fs::read(&settings_path) {
+        if let Ok(val) = serde_json::from_slice::<Value>(&bytes) {
+            default_model = val["model"]
+                .as_str()
+                .or_else(|| val.pointer("/agent/model").and_then(Value::as_str))
+                .and_then(validate_model_id);
+        }
+    }
+    let efforts = vec![
+        "low".to_owned(),
+        "medium".to_owned(),
+        "high".to_owned(),
+        "xhigh".to_owned(),
+    ];
+    let presets = [
+        ("gemini-4-neon-high", "Gemini Neon (High)"),
+        ("gemini-4-neon-medium", "Gemini Neon (Medium)"),
+        ("gemini-4-carbon-high", "Gemini Carbon (High)"),
+        ("gemini-4-carbon-medium", "Gemini Carbon (Medium)"),
+        ("gemini-helium-high", "Gemini Helium (High)"),
+        ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+        ("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"),
+        ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+    ];
+    let mut models: Vec<CliModelInfo> = presets
+        .into_iter()
+        .map(|(id, label)| CliModelInfo {
+            id: id.into(),
+            label: label.into(),
+            default_effort: None,
+            efforts: efforts.clone(),
+        })
+        .collect();
+    if let Some(ref def) = default_model {
+        if !models.iter().any(|m| &m.id == def) {
+            models.insert(
+                0,
+                CliModelInfo {
+                    id: def.clone(),
+                    label: def.clone(),
+                    default_effort: None,
+                    efforts,
+                },
+            );
+        }
+    }
+    (default_model, models)
+}
+
+fn parse_grok_models_output(home: &Path, probe_output: Option<&str>) -> (Option<String>, Vec<CliModelInfo>) {
+    let mut default_model: Option<String> = None;
+    let mut models: Vec<CliModelInfo> = Vec::new();
+    let efforts = vec!["low".to_owned(), "medium".to_owned(), "high".to_owned()];
+
+    if let Ok(raw_cfg) = std::fs::read_to_string(home.join(".grok").join("config.toml")) {
+        if let Ok(table) = raw_cfg.parse::<toml::Table>() {
+            default_model = table
+                .get("model")
+                .and_then(toml::Value::as_str)
+                .and_then(validate_model_id);
+        }
+    }
+
+    if let Some(text) = probe_output {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("Default model:") {
+                if let Some(id) = validate_model_id(rest) {
+                    default_model = Some(id);
+                }
+                continue;
+            }
+            if let Some(rest) = trimmed.strip_prefix("* ").or_else(|| trimmed.strip_prefix("- ")) {
+                let token = rest.split_whitespace().next().unwrap_or("");
+                if let Some(id) = validate_model_id(token) {
+                    if !models.iter().any(|m| m.id == id) {
+                        models.push(CliModelInfo {
+                            id: id.clone(),
+                            label: id,
+                            default_effort: Some("medium".into()),
+                            efforts: efforts.clone(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(ref def) = default_model {
+        if !models.iter().any(|m| &m.id == def) {
+            models.insert(
+                0,
+                CliModelInfo {
+                    id: def.clone(),
+                    label: def.clone(),
+                    default_effort: Some("medium".into()),
+                    efforts: efforts.clone(),
+                },
+            );
+        }
+    }
+
+    if models.is_empty() {
+        for id in ["grok-4.7", "grok-4.6", "grok-4.5"] {
+            models.push(CliModelInfo {
+                id: id.into(),
+                label: id.into(),
+                default_effort: Some("medium".into()),
+                efforts: efforts.clone(),
+            });
+        }
+    }
+    (default_model, models)
+}
+
 fn probe_client(cli: CliId, home: &Path) -> ClientInfo {
     let skills_dir = cli.skills_dir(home).display().to_string();
+    let permission_modes = native_permission_modes(cli);
     let Some(exe) = find_cli_executable(cli, home) else {
         return ClientInfo {
             id: cli,
@@ -672,6 +1034,9 @@ fn probe_client(cli: CliId, home: &Path) -> ClientInfo {
             login_command: cli.login_command().to_owned(),
             skills_dir,
             detail: format!("未检测到本机 {}", cli.label()),
+            default_model: None,
+            models: Vec::new(),
+            permission_modes,
         };
     };
 
@@ -691,9 +1056,13 @@ fn probe_client(cli: CliId, home: &Path) -> ClientInfo {
         CliId::Grok => &["models"],
     };
 
+    let mut grok_output: Option<String> = None;
     let (status, detail) = match run_with_timeout(&exe, probe_args, home, PROBE_TIMEOUT) {
         ProbeOutcome::Finished { success, output } => {
             let st = classify_login_probe(cli, success, &output);
+            if cli == CliId::Grok {
+                grok_output = Some(output);
+            }
             let msg = match st {
                 ClientStatus::Ready => format!("{} 已就绪", cli.label()),
                 ClientStatus::NeedsLogin => format!(
@@ -715,6 +1084,12 @@ fn probe_client(cli: CliId, home: &Path) -> ClientInfo {
         ),
     };
 
+    let (default_model, models) = match cli {
+        CliId::Codex => discover_codex_models(home),
+        CliId::Agy => discover_agy_models(home),
+        CliId::Grok => parse_grok_models_output(home, grok_output.as_deref()),
+    };
+
     ClientInfo {
         id: cli,
         label: cli.label().to_owned(),
@@ -724,6 +1099,9 @@ fn probe_client(cli: CliId, home: &Path) -> ClientInfo {
         login_command: cli.login_command().to_owned(),
         skills_dir,
         detail,
+        default_model,
+        models,
+        permission_modes,
     }
 }
 
@@ -805,7 +1183,7 @@ pub(crate) fn build_turn_command(
     cli: CliId,
     exe: &Path,
     cwd: &Path,
-    mode: ExecutionMode,
+    overrides: &TurnOverrides,
     cli_session_id: Option<&str>,
     home: &Path,
 ) -> Command {
@@ -821,20 +1199,63 @@ pub(crate) fn build_turn_command(
     }
     apply_safe_env(&mut cmd, home);
 
+    let perm = overrides
+        .permission_mode
+        .as_deref()
+        .and_then(|raw| normalize_permission_mode(cli, raw));
+    let model = overrides.model.as_deref().and_then(validate_model_id);
+    let effort = overrides.effort.as_deref().and_then(validate_effort);
+    let resuming = cli_session_id.filter(|s| !s.trim().is_empty());
+
     match cli {
         CliId::Codex => {
             cmd.arg("exec");
-            if let Some(session_id) = cli_session_id.filter(|s| !s.trim().is_empty()) {
+            if let Some(session_id) = resuming {
                 cmd.arg("resume").arg(session_id);
             }
             cmd.arg("--json").arg("--skip-git-repo-check");
-            match mode {
-                ExecutionMode::Plan => {
-                    cmd.args(["--sandbox", "read-only"]);
+            // 默认零附加权限参数，原样沿用本机 ~/.codex/config.toml；
+            // 若用户显式选了单会话原生档位，续聊走 `codex exec resume` 兼容的 `-c` 键。
+            if let Some(p) = perm {
+                if resuming.is_some() {
+                    match p {
+                        "read-only" => {
+                            cmd.args(["-c", "sandbox_mode=\"read-only\""]);
+                        }
+                        "workspace-write" => {
+                            cmd.args(["-c", "sandbox_mode=\"workspace-write\""]);
+                        }
+                        "approve-for-me" => {
+                            cmd.args([
+                                "-c",
+                                "sandbox_mode=\"workspace-write\"",
+                                "-c",
+                                "approvals_reviewer=\"auto_review\"",
+                            ]);
+                        }
+                        _ => {}
+                    }
+                } else {
+                    match p {
+                        "read-only" => {
+                            cmd.args(["--sandbox", "read-only"]);
+                        }
+                        "workspace-write" => {
+                            cmd.args(["--sandbox", "workspace-write"]);
+                        }
+                        "approve-for-me" => {
+                            cmd.arg("--approve-for-me");
+                        }
+                        _ => {}
+                    }
                 }
-                ExecutionMode::Auto => {
-                    cmd.arg("--full-auto");
-                }
+            }
+            if let Some(ref m) = model {
+                cmd.args(["-m", m.as_str()]);
+            }
+            if let Some(ref e) = effort {
+                cmd.arg("-c")
+                    .arg(format!("model_reasoning_effort=\"{e}\""));
             }
             cmd.arg("-");
         }
@@ -846,25 +1267,37 @@ pub(crate) fn build_turn_command(
                 "text",
                 "--output-format",
                 "stream-json",
-                "--mode",
-                mode.as_str(),
             ]);
-            if let Some(session_id) = cli_session_id.filter(|s| !s.trim().is_empty()) {
+            if let Some(p) = perm {
+                cmd.args(["--mode", p]);
+            }
+            if let Some(ref m) = model {
+                cmd.args(["--model", m.as_str()]);
+            }
+            if let Some(ref e) = effort {
+                cmd.args(["--effort", e.as_str()]);
+            }
+            if let Some(session_id) = resuming {
                 cmd.args(["--conversation", session_id]);
             }
         }
         CliId::Grok => {
             cmd.args(["-p", "--output-format", "stream-json", "--cwd"])
                 .arg(cwd);
-            match mode {
-                ExecutionMode::Plan => {
-                    cmd.args(["--sandbox", "enabled"]);
-                }
-                ExecutionMode::Auto => {
+            if let Some(p) = perm {
+                if p == "always-approve" {
                     cmd.arg("--always-approve");
+                } else {
+                    cmd.args(["--permission-mode", p]);
                 }
             }
-            if let Some(session_id) = cli_session_id.filter(|s| !s.trim().is_empty()) {
+            if let Some(ref m) = model {
+                cmd.args(["-m", m.as_str()]);
+            }
+            if let Some(ref e) = effort {
+                cmd.args(["--reasoning-effort", e.as_str()]);
+            }
+            if let Some(session_id) = resuming {
                 cmd.args(["--resume", session_id]);
             }
         }
@@ -949,15 +1382,18 @@ pub(crate) fn parse_stream_line(cli: CliId, line: &str) -> ParsedStreamEvent {
                 }
             }
         }
-        "item.delta" | "agent_message.delta" | "content_block_delta" => {
-            let delta = val["delta"]
+        "item.delta" | "agent_message.delta" | "content_block_delta" | "text" => {
+            let delta = val["data"]
                 .as_str()
+                .or_else(|| val["delta"].as_str())
                 .or_else(|| val.pointer("/delta/text").and_then(Value::as_str))
                 .or_else(|| val["text"].as_str());
             if let Some(d) = delta.filter(|s| !s.is_empty()) {
                 ev.delta = Some(d.to_owned());
             }
         }
+        "thinking" | "reasoning" | "system" | "user" | "tool_call" | "tool_use" | "tool_result"
+        | "retry" | "turn.started" | "thread.started" | "turn.completed" => {}
         "assistant" => {
             if let Some(text) = val["text"]
                 .as_str()
@@ -1085,12 +1521,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let saved = Preferences {
             active_cli: Some(CliId::Agy),
-            execution_mode: ExecutionMode::Auto,
         };
         write_preferences(dir.path(), &saved).unwrap();
         let loaded = read_preferences(dir.path());
         assert_eq!(loaded.active_cli, Some(CliId::Agy));
-        assert_eq!(loaded.execution_mode, ExecutionMode::Auto);
 
         let clients = vec![
             ClientInfo {
@@ -1102,6 +1536,9 @@ mod tests {
                 login_command: "codex login".into(),
                 skills_dir: "/tmp/.codex/skills".into(),
                 detail: String::new(),
+                default_model: None,
+                models: Vec::new(),
+                permission_modes: Vec::new(),
             },
             ClientInfo {
                 id: CliId::Grok,
@@ -1112,6 +1549,9 @@ mod tests {
                 login_command: "grok login".into(),
                 skills_dir: "/tmp/.grok/skills".into(),
                 detail: String::new(),
+                default_model: None,
+                models: Vec::new(),
+                permission_modes: Vec::new(),
             },
         ];
         assert_eq!(resolve_active_cli(None, &clients), Some(CliId::Grok));
@@ -1122,12 +1562,24 @@ mod tests {
     }
 
     #[test]
-    fn stream_line_parser_extracts_session_and_deltas() {
+    fn stream_line_parser_extracts_session_and_ignores_thinking() {
         let codex_started = r#"{"type":"thread.started","thread_id":"thr-123"}"#;
+        let started_ev = parse_stream_line(CliId::Codex, codex_started);
+        assert_eq!(started_ev.session_id.as_deref(), Some("thr-123"));
+        assert!(started_ev.delta.is_none());
+
+        let grok_thinking = r#"{"type":"thinking","subtype":"delta","text":"内部思考不应混入正文","session_id":"grok-1"}"#;
+        let think_ev = parse_stream_line(CliId::Grok, grok_thinking);
+        assert_eq!(think_ev.session_id.as_deref(), Some("grok-1"));
+        assert!(think_ev.delta.is_none());
+        assert!(think_ev.final_text.is_none());
+
+        let grok_text = r#"{"type":"text","data":"正式回复片段"}"#;
         assert_eq!(
-            parse_stream_line(CliId::Codex, codex_started).session_id.as_deref(),
-            Some("thr-123")
+            parse_stream_line(CliId::Grok, grok_text).delta.as_deref(),
+            Some("正式回复片段")
         );
+
         let codex_done = r#"{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"已完成分析"}}"#;
         assert_eq!(
             parse_stream_line(CliId::Codex, codex_done).final_text.as_deref(),
@@ -1137,5 +1589,55 @@ mod tests {
         let parsed = parse_stream_line(CliId::Agy, auth_err);
         assert!(parsed.needs_login);
         assert!(parsed.error.is_some());
+    }
+
+    #[test]
+    fn build_turn_command_defaults_to_native_cli_config_and_supports_resume() {
+        let home = tempfile::tempdir().unwrap();
+        let default_cmd = build_turn_command(
+            CliId::Codex,
+            Path::new("/usr/local/bin/codex"),
+            home.path(),
+            &TurnOverrides::default(),
+            Some("11111111-1111-1111-1111-111111111111"),
+            home.path(),
+        );
+        let args: Vec<String> = default_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                "exec",
+                "resume",
+                "11111111-1111-1111-1111-111111111111",
+                "--json",
+                "--skip-git-repo-check",
+                "-"
+            ]
+        );
+
+        let override_cmd = build_turn_command(
+            CliId::Codex,
+            Path::new("/usr/local/bin/codex"),
+            home.path(),
+            &TurnOverrides {
+                permission_mode: Some("read-only".into()),
+                model: Some("gpt-5.4".into()),
+                effort: Some("high".into()),
+            },
+            Some("11111111-1111-1111-1111-111111111111"),
+            home.path(),
+        );
+        let override_args: Vec<String> = override_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(!override_args.contains(&"--sandbox".to_owned()));
+        assert!(override_args.contains(&"sandbox_mode=\"read-only\"".to_owned()));
+        assert!(override_args.contains(&"-m".to_owned()));
+        assert!(override_args.contains(&"gpt-5.4".to_owned()));
+        assert!(override_args.contains(&"model_reasoning_effort=\"high\"".to_owned()));
     }
 }

@@ -4,6 +4,19 @@ export type LocalCliId = "codex" | "agy" | "grok";
 export type LocalCliExecutionMode = "plan" | "auto";
 export type LocalCliClientStatus = "ready" | "needs_login" | "not_installed" | "probe_timeout";
 
+export interface LocalCliModelInfo {
+  id: string;
+  label: string;
+  defaultEffort?: string | null;
+  efforts?: string[];
+}
+
+export interface LocalCliPermissionOption {
+  id: string;
+  label: string;
+  description: string;
+}
+
 export interface LocalCliClientInfo {
   id: LocalCliId;
   label: string;
@@ -12,12 +25,15 @@ export interface LocalCliClientInfo {
   loginCommand: string;
   skillsDir?: string | null;
   detail?: string | null;
+  defaultModel?: string | null;
+  models?: LocalCliModelInfo[];
+  permissionModes?: LocalCliPermissionOption[];
 }
 
 export interface LocalCliStatusSnapshot {
   ok: boolean;
   activeCli: LocalCliId | null;
-  executionMode: LocalCliExecutionMode;
+  executionMode?: LocalCliExecutionMode;
   clients: LocalCliClientInfo[];
 }
 
@@ -69,11 +85,10 @@ function normalizeSnapshot(raw: LocalCliStatusSnapshot): LocalCliStatusSnapshot 
     raw.activeCli === "codex" || raw.activeCli === "agy" || raw.activeCli === "grok"
       ? raw.activeCli
       : null;
-  const executionMode: LocalCliExecutionMode = raw.executionMode === "plan" ? "plan" : "auto";
   return {
     ok: Boolean(raw.ok),
     activeCli,
-    executionMode,
+    ...(raw.executionMode ? { executionMode: raw.executionMode } : {}),
     clients,
   };
 }

@@ -10,9 +10,6 @@ import { ConversationVoice } from "./ConversationVoice.js";
 import { allowedApprovalMode, approvalPresets, type ApprovalMode, type ApprovalRequirements, type DesktopApprovalMode } from "@core/conversation-permissions.js";
 import { isTauriRuntime } from "../lib/tauri-bridge.js";
 import {
-  LOCAL_CLI_EXECUTION_MODE_LABEL,
-  LOCAL_CLI_STATUS_LABEL,
-  type LocalCliExecutionMode,
   type LocalCliId,
   type LocalCliStatusSnapshot,
 } from "../lib/local-cli-api.js";
@@ -20,18 +17,19 @@ import {
 export interface LocalCliControlProps {
   snapshot: LocalCliStatusSnapshot | null;
   refreshing?: boolean;
-  onSelectCli: (cli: LocalCliId) => void;
-  onSelectMode: (mode: LocalCliExecutionMode) => void;
+  onSelectCli?: (cli: LocalCliId) => void;
   onRefresh: () => void;
 }
 
 function reasoningEffortLabel(effort?: string): string {
   const labels: Record<string, string> = {
+    none: "关闭",
     minimal: "极简",
     low: "轻度",
     medium: "均衡",
     high: "深入",
     xhigh: "极深",
+    max: "最高",
   };
   return effort ? (labels[effort] ?? effort) : "";
 }
@@ -42,10 +40,11 @@ const desktopApprovalChoices = [
   { value: "custom", label: "自定义（config.toml）", description: "使用 config.toml 中的权限设置。" }
 ] as const;
 
-const localCliModeChoices: ReadonlyArray<SelectChoice> = [
-  { value: "auto", label: LOCAL_CLI_EXECUTION_MODE_LABEL.auto, description: "在当前项目目录内自动执行常规操作。" },
-  { value: "plan", label: LOCAL_CLI_EXECUTION_MODE_LABEL.plan, description: "仅阅读分析与制定计划，不修改文件。" },
-];
+const defaultCliPermissionChoice: SelectChoice = {
+  value: "",
+  label: "跟随 CLI 默认权限",
+  description: "不附加覆盖参数，直接沿用本机官方 CLI 配置文件的权限策略。",
+};
 
 export function ConversationControlBar({ value, onChange, runtime, busy, locked, approvalLocked = false, onCompact, addActions, sendAction, localCli }: {
   value: ConversationControls; onChange: (value: ConversationControls) => void; runtime: RuntimeState;
@@ -55,6 +54,9 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   addActions?: ReactNode; sendAction?: ReactNode;
   localCli?: LocalCliControlProps;
 }) {
+  const localCliSnapshot = localCli?.snapshot ?? null;
+  const hasLocalCli = Boolean(localCli && localCliSnapshot);
+
   const [account, setAccount] = useState<CodexAccountStatus | null>(null);
   const [modes, setModes] = useState<Array<{ name: string; mode?: "default" | "plan" | null }>>([]);
   const [profiles, setProfiles] = useState<Array<{ id: string; allowed: boolean; description?: string }>>([]);
@@ -111,6 +113,13 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
   }
 
   useEffect(() => {
+    if (hasLocalCli) {
+      setError("");
+      setModeError("");
+      setApprovalError("");
+      setEnginePending(false);
+      return;
+    }
     let active = true;
     setRequirements(null);
     setEnginePending(false);
@@ -131,15 +140,17 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
       .catch(cause => { if (active) setRequirements(null); directoryError(cause, "审批方式不可用", setApprovalError); });
     const unsubscribe = codexAccountApi.subscribe(status => { if (active) { setAccount(status); setError(status.error ?? ""); } }, () => {});
     return () => { active = false; unsubscribe(); };
-  }, [revision]);
+  }, [revision, hasLocalCli]);
 
   const models = account?.models ?? [];
   const preferred = accountPreference(account);
   const chosen = { ...value, model: value.model ?? preferred?.model, effort: value.effort ?? preferred?.effort };
   const model = models.find(entry => entry.model === chosen.model);
   useEffect(() => {
-    if (value.model && !value.effort && model?.defaultReasoningEffort) onChange({ ...value, effort: model.defaultReasoningEffort });
-  }, [value.model, value.effort, model?.defaultReasoningEffort]);
+    if (!hasLocalCli && value.model && !value.effort && model?.defaultReasoningEffort) {
+      onChange({ ...value, effort: model.defaultReasoningEffort });
+    }
+  }, [hasLocalCli, value.model, value.effort, model?.defaultReasoningEffort]);
 
   const permissionLabel = (id: string) => ({ ":read-only": "只读", ":workspace": "当前项目", ":danger-full-access": "完全访问" } as Record<string, string>)[id] ?? id;
   const customPermission = value.permissions && value.permissions !== approvalPresets[value.approvalMode ?? "request"].permissions ? value.permissions : undefined;
@@ -168,21 +179,56 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
     value: entry.model,
     label: entry.displayName,
   }));
-  const localCliSnapshot = localCli?.snapshot ?? null;
-  const hasLocalCli = Boolean(localCli && localCliSnapshot);
-  const useLocalCliSelector = hasLocalCli && modelChoices.length === 0;
+
   const localCliClients = localCliSnapshot?.clients ?? [];
   const activeCliClient = localCliSnapshot?.activeCli
     ? localCliClients.find(client => client.id === localCliSnapshot.activeCli) ?? null
     : null;
-  const localCliChoices: SelectChoice[] = localCliClients.map(client => ({
-    value: client.id,
-    label: client.label,
-    description: [
-      LOCAL_CLI_STATUS_LABEL[client.status],
-      client.version ? `版本 ${client.version}` : "",
-    ].filter(Boolean).join(" · "),
-  }));
+
+  const cliPermissionModes = activeCliClient?.permissionModes?.length
+    ? activeCliClient.permissionModes.map(item => ({
+        value: item.id,
+        label: item.label,
+        description: item.description,
+      }))
+    : [defaultCliPermissionChoice];
+  const selectedPermissionValue = cliPermissionModes.some(item => item.value === (value.permissionMode ?? ""))
+    ? (value.permissionMode ?? "")
+    : "";
+  const selectedPermissionLabel = cliPermissionModes.find(item => item.value === selectedPermissionValue)?.label
+    ?? "跟随 CLI 默认权限";
+
+  const cliModels = activeCliClient?.models ?? [];
+  const defaultModelChoiceLabel = activeCliClient?.defaultModel
+    ? `默认（${activeCliClient.defaultModel}）`
+    : `跟随 ${activeCliClient?.label ?? "CLI"} 默认模型`;
+  const cliModelChoices: SelectChoice[] = [
+    {
+      value: "",
+      label: defaultModelChoiceLabel,
+      description: `不强制指定模型参数，沿用本机 ${activeCliClient?.label ?? "官方 CLI"} 默认配置。`,
+    },
+    ...cliModels.map(entry => ({
+      value: entry.id,
+      label: entry.label,
+    })),
+  ];
+  const activeCliModel = value.model ? cliModels.find(entry => entry.id === value.model) ?? null : null;
+  const selectedCliModelValue = activeCliModel ? activeCliModel.id : "";
+  const fallbackCliModel = activeCliModel
+    ?? (activeCliClient?.defaultModel ? cliModels.find(entry => entry.id === activeCliClient.defaultModel) ?? null : null)
+    ?? cliModels[0]
+    ?? null;
+  const availableCliEfforts = fallbackCliModel?.efforts ?? [];
+  const selectedCliEffort = value.effort && availableCliEfforts.includes(value.effort) ? value.effort : "";
+  const cliModelDisplayBase = activeCliModel
+    ? activeCliModel.label
+    : activeCliClient?.defaultModel
+      ? `${activeCliClient.defaultModel}（默认）`
+      : `${activeCliClient?.label ?? "CLI"} 默认模型`;
+  const cliModelDisplayLabel = selectedCliEffort
+    ? `${cliModelDisplayBase} · ${reasoningEffortLabel(selectedCliEffort)}`
+    : cliModelDisplayBase;
 
   return <div className="conversation__controls" aria-label="会话控制">
     <details ref={add} className="conversation__input-menu">
@@ -192,29 +238,27 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
       <div onClick={event => { if ((event.target as HTMLElement).closest("button:not(:disabled)")) requestShortPopup(null); }}>
         <small className="conversation__input-menu-heading">添加</small>
         {addActions}
-        <button type="button" aria-label="计划模式" disabled={locked || !modes.some(entry => entry.mode === "plan")} aria-pressed={value.mode === "plan"} onClick={() => onChange({ ...value, mode: value.mode === "plan" ? "default" : "plan" })}>
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 17c0-3-3-3-3-8a7 7 0 0 1 14 0c0 5-3 5-3 8M8 17h8M9 20h6M10 23h4" /></svg>
-          <span>计划模式</span>
-          <small>{value.mode === "plan" ? (isTauriRuntime() ? "仅本轮" : "已开启") : "先制定计划"}</small>
-        </button>
+        {!hasLocalCli && (
+          <button type="button" aria-label="计划模式" disabled={locked || !modes.some(entry => entry.mode === "plan")} aria-pressed={value.mode === "plan"} onClick={() => onChange({ ...value, mode: value.mode === "plan" ? "default" : "plan" })}>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 17c0-3-3-3-3-8a7 7 0 0 1 14 0c0 5-3 5-3 8M8 17h8M9 20h6M10 23h4" /></svg>
+            <span>计划模式</span>
+            <small>{value.mode === "plan" ? (isTauriRuntime() ? "仅本轮" : "已开启") : "先制定计划"}</small>
+          </button>
+        )}
       </div>
     </details>
     {hasLocalCli ? locked || approvalLocked
-      ? <small className="conversation__plan-badge">按会话权限</small>
+      ? <small className="conversation__plan-badge">跟随 CLI 默认权限</small>
       : <WorkbenchSelect
-          label="执行模式"
+          label="CLI 权限"
           variant="toolbar"
           icon={<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z" /><path d="m9 12 2 2 4-4" /></svg>}
-          displayLabel={LOCAL_CLI_EXECUTION_MODE_LABEL[localCliSnapshot!.executionMode]}
-          value={localCliSnapshot!.executionMode}
+          displayLabel={selectedPermissionLabel}
+          value={selectedPermissionValue}
           disabled={Boolean(localCli!.refreshing)}
-          title="切换本机 CLI 执行权限模式"
-          options={[...localCliModeChoices]}
-          onChange={nextMode => {
-            if (nextMode === "plan" || nextMode === "auto") {
-              localCli!.onSelectMode(nextMode);
-            }
-          }}
+          title="默认沿用本机官方 CLI 配置，也可按会话临时选择官方原生权限档位"
+          options={cliPermissionModes}
+          onChange={nextPerm => onChange({ ...value, permissionMode: nextPerm || undefined })}
         />
       : isTauriRuntime() ? locked || approvalLocked
       ? <small className="conversation__plan-badge">按会话权限</small>
@@ -253,71 +297,111 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
           }}
           title="审批与访问范围从下一轮生效。"
         />}
-    {value.mode === "plan" && <small className="conversation__plan-badge">{isTauriRuntime() ? "本轮拟计划" : "计划"}</small>}
-    <div className="conversation__status-group" aria-label="额度、上下文与语音">
-      <details ref={context} className="conversation__context">
-        <summary aria-label="额度与上下文" title={contextLabel(usage)} onClick={event => { event.preventDefault(); toggleDetails(context.current); }}>
-          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" strokeWidth="2" aria-hidden="true">
-            <circle cx="10" cy="10" r="6" stroke="currentColor" opacity=".25" />
-            {contextRatio !== null && <circle cx="10" cy="10" r="6" stroke="currentColor" strokeLinecap="round" strokeDasharray="37.7" strokeDashoffset={37.7 * (1 - contextRatio)} transform="rotate(-90 10 10)" />}
-          </svg>
-        </summary>
-        <div className="conversation__context-content">
-          <section aria-label="上下文用量">
-            <div className="conversation__usage-row"><strong>上下文用量</strong>{percent !== null && <strong>约 {percent}%</strong>}</div>
-            {percent !== null ? <>
-              <div className="conversation__usage-meter" role="meter" aria-label="当前会话占模型容量" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-                <span style={{ width: `${percent}%` }} />
-              </div>
-              <p>AI 处理这段对话已使用的上下文空间。</p>
-            </> : <p>{usage ? "模型容量未知，无法估算占比。" : "暂未取得用量。"}</p>}
-            {usage && <dl className="conversation__usage-numbers">
-              <dt>最近一轮</dt><dd>{usage.last.totalTokens.toLocaleString()}{capacity ? ` / ${capacity.toLocaleString()}` : ""} tokens</dd>
-              {usage.total && <><dt>会话累计</dt><dd>{usage.total.totalTokens.toLocaleString()} tokens</dd></>}
-              {typeof usage.last.inputTokens === "number" && <><dt>最近输入</dt><dd>{usage.last.inputTokens.toLocaleString()}</dd></>}
-              {typeof usage.last.cachedInputTokens === "number" && <><dt>其中缓存</dt><dd>{usage.last.cachedInputTokens.toLocaleString()}</dd></>}
-              {typeof usage.last.outputTokens === "number" && <><dt>最近输出</dt><dd>{usage.last.outputTokens.toLocaleString()}</dd></>}
-            </dl>}
-            {runtime.usageError && <p role="status">读取用量失败：{runtime.usageError}</p>}
-          </section>
-          {windows.length > 0 && (
-            <section aria-label="套餐额度">
-              <strong>套餐剩余额度</strong>
-              {windows.map((period, index) => <div className="conversation__usage-row" key={index} title={resetTime(period)}><span>{rateLimitPeriodLabel(period)}</span><strong>{remainingPercent(period)}</strong></div>)}
+    {!hasLocalCli && value.mode === "plan" && <small className="conversation__plan-badge">{isTauriRuntime() ? "本轮拟计划" : "计划"}</small>}
+    <div className="conversation__status-group" aria-label={hasLocalCli ? "模型与发送" : "额度、上下文与语音"}>
+      {!hasLocalCli && (
+        <details ref={context} className="conversation__context">
+          <summary aria-label="额度与上下文" title={contextLabel(usage)} onClick={event => { event.preventDefault(); toggleDetails(context.current); }}>
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" strokeWidth="2" aria-hidden="true">
+              <circle cx="10" cy="10" r="6" stroke="currentColor" opacity=".25" />
+              {contextRatio !== null && <circle cx="10" cy="10" r="6" stroke="currentColor" strokeLinecap="round" strokeDasharray="37.7" strokeDashoffset={37.7 * (1 - contextRatio)} transform="rotate(-90 10 10)" />}
+            </svg>
+          </summary>
+          <div className="conversation__context-content">
+            <section aria-label="上下文用量">
+              <div className="conversation__usage-row"><strong>上下文用量</strong>{percent !== null && <strong>约 {percent}%</strong>}</div>
+              {percent !== null ? <>
+                <div className="conversation__usage-meter" role="meter" aria-label="当前会话占模型容量" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+                  <span style={{ width: `${percent}%` }} />
+                </div>
+                <p>AI 处理这段对话已使用的上下文空间。</p>
+              </> : <p>{usage ? "模型容量未知，无法估算占比。" : "暂未取得用量。"}</p>}
+              {usage && <dl className="conversation__usage-numbers">
+                <dt>最近一轮</dt><dd>{usage.last.totalTokens.toLocaleString()}{capacity ? ` / ${capacity.toLocaleString()}` : ""} tokens</dd>
+                {usage.total && <><dt>会话累计</dt><dd>{usage.total.totalTokens.toLocaleString()} tokens</dd></>}
+                {typeof usage.last.inputTokens === "number" && <><dt>最近输入</dt><dd>{usage.last.inputTokens.toLocaleString()}</dd></>}
+                {typeof usage.last.cachedInputTokens === "number" && <><dt>其中缓存</dt><dd>{usage.last.cachedInputTokens.toLocaleString()}</dd></>}
+                {typeof usage.last.outputTokens === "number" && <><dt>最近输出</dt><dd>{usage.last.outputTokens.toLocaleString()}</dd></>}
+              </dl>}
+              {runtime.usageError && <p role="status">读取用量失败：{runtime.usageError}</p>}
             </section>
-          )}
-          <div className="conversation__usage-row conversation__usage-footer">
-            <p role="status">{compacting ? "正在压缩…" : runtime.compaction === "failed" ? "压缩未完成，可重试。" : runtime.compaction === "completed" ? "上下文已压缩。" : busy ? "当前回复结束后可压缩。" : "压缩会保留聊天记录。"}</p>
-            <button type="button" className="ghost-button" disabled={!runtime.threadId || busy || compacting} onClick={onCompact}>压缩上下文</button>
+            {windows.length > 0 && (
+              <section aria-label="套餐额度">
+                <strong>套餐剩余额度</strong>
+                {windows.map((period, index) => <div className="conversation__usage-row" key={index} title={resetTime(period)}><span>{rateLimitPeriodLabel(period)}</span><strong>{remainingPercent(period)}</strong></div>)}
+              </section>
+            )}
+            <div className="conversation__usage-row conversation__usage-footer">
+              <p role="status">{compacting ? "正在压缩…" : runtime.compaction === "failed" ? "压缩未完成，可重试。" : runtime.compaction === "completed" ? "上下文已压缩。" : busy ? "当前回复结束后可压缩。" : "压缩会保留聊天记录。"}</p>
+              <button type="button" className="ghost-button" disabled={!runtime.threadId || busy || compacting} onClick={onCompact}>压缩上下文</button>
+            </div>
           </div>
-        </div>
-      </details>
-      {useLocalCliSelector ? (
+        </details>
+      )}
+      {hasLocalCli ? (
         <WorkbenchSelect
-          label="AI 引擎"
+          label="会话模型"
           variant="toolbar"
           icon={<svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor"><path d="M11.5 1.8 3.8 11h5l-.3 7.2 7.7-9.4h-5l.3-7Z" /></svg>}
-          title={activeCliClient ? `${activeCliClient.label} · ${LOCAL_CLI_STATUS_LABEL[activeCliClient.status]}` : "选择本机 AI 引擎"}
-          value={localCliSnapshot?.activeCli ?? ""}
-          displayLabel={activeCliClient ? activeCliClient.label : "选择 AI 引擎"}
-          disabled={Boolean(localCli?.refreshing) || !localCliChoices.length}
-          options={localCliChoices}
+          title={`当前引擎：${activeCliClient?.label ?? "未检测到 CLI"} · 模型：${cliModelDisplayLabel}`}
+          value={selectedCliModelValue}
+          displayLabel={cliModelDisplayLabel}
+          disabled={locked || Boolean(localCli?.refreshing) || !activeCliClient}
+          options={cliModelChoices}
           onChange={nextId => {
-            if (nextId === "codex" || nextId === "agy" || nextId === "grok") {
-              localCli?.onSelectCli(nextId);
+            if (!nextId) {
+              onChange({ ...value, model: undefined });
+              return;
             }
+            const nextModel = cliModels.find(entry => entry.id === nextId);
+            const keepEffort = value.effort && nextModel?.efforts?.includes(value.effort)
+              ? value.effort
+              : undefined;
+            onChange({ ...value, model: nextId, effort: keepEffort });
           }}
           footer={(
-            <div className="local-cli-select-footer">
-              <button
-                type="button"
-                className="ghost-button"
-                disabled={Boolean(localCli?.refreshing)}
-                onClick={() => localCli?.onRefresh()}
-              >
-                {localCli?.refreshing ? "正在检查…" : "重新检查状态"}
-              </button>
-            </div>
+            <>
+              {availableCliEfforts.length > 0 && (
+                <div className="conversation__efforts" role="group" aria-label="思考等级">
+                  <small>思考等级</small>
+                  <div>
+                    <button
+                      type="button"
+                      aria-pressed={!selectedCliEffort}
+                      onClick={() => {
+                        onChange({ ...value, effort: undefined });
+                        requestShortPopup(null);
+                      }}
+                    >
+                      默认
+                    </button>
+                    {availableCliEfforts.map(effort => (
+                      <button
+                        type="button"
+                        key={effort}
+                        aria-pressed={selectedCliEffort === effort}
+                        onClick={() => {
+                          onChange({ ...value, effort });
+                          requestShortPopup(null);
+                        }}
+                      >
+                        {reasoningEffortLabel(effort)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="local-cli-select-footer">
+                <button
+                  type="button"
+                  className="ghost-button"
+                  disabled={Boolean(localCli?.refreshing)}
+                  onClick={() => localCli?.onRefresh()}
+                >
+                  {localCli?.refreshing ? "正在检查…" : "重新检查模型列表"}
+                </button>
+              </div>
+            </>
           )}
         />
       ) : (
@@ -341,7 +425,7 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
           </>}
         />
       )}
-      <ConversationVoice threadId={runtime.threadId} disabled={locked} />
+      {!hasLocalCli && <ConversationVoice threadId={runtime.threadId} disabled={locked} />}
       {sendAction}
     </div>
     {runtime.rerouted && <small role="status">本轮已切换到 {runtime.rerouted.to}</small>}

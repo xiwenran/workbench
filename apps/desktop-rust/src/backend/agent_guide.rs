@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::Arc,
 };
 
@@ -656,8 +656,11 @@ fn sync_skills_to_local_tools(backend: &Backend) -> Result<Value, String> {
     let mut target_roots = vec![
         cli_home.join(".codex").join("skills"),
         cli_home.join(".agents").join("skills"),
+        cli_home.join(".grok").join("skills"),
     ];
-    if cli_home.join(".gemini").join("config").is_dir() {
+    if cli_home.join(".gemini").is_dir()
+        || local_cli::find_cli_executable(local_cli::CliId::Agy, &cli_home).is_some()
+    {
         target_roots.push(cli_home.join(".gemini").join("config").join("skills"));
     }
 
@@ -685,11 +688,44 @@ fn sync_skills_to_local_tools(backend: &Backend) -> Result<Value, String> {
     }
 
     let codex_home = cli_home.join(".codex");
-    let mcp_synced = if baidu_netdisk_configured(app_data) {
-        products::netdisk_mcp_bridge::sync_codex_config(&codex_home, app_data).unwrap_or(false)
-    } else {
-        false
-    };
+    let mut mcp_synced = false;
+    if baidu_netdisk_configured(app_data) {
+        if products::netdisk_mcp_bridge::sync_codex_config(&codex_home, app_data).unwrap_or(false) {
+            mcp_synced = true;
+        }
+        if let (Ok(self_exe), Some(grok_exe)) = (
+            std::env::current_exe(),
+            local_cli::find_cli_executable(local_cli::CliId::Grok, &cli_home),
+        ) {
+            let canonical_app =
+                dunce::canonicalize(app_data).unwrap_or_else(|_| app_data.to_path_buf());
+            let canonical_exe = dunce::canonicalize(&self_exe).unwrap_or(self_exe);
+            let mut cmd = Command::new(grok_exe);
+            cmd.args([
+                "mcp",
+                "add",
+                "--scope",
+                "user",
+                "workbench_baidu_netdisk",
+                "--",
+            ])
+            .arg(&canonical_exe)
+            .arg("--mcp-baidu-netdisk")
+            .arg(&canonical_app)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            local_cli::apply_safe_env(&mut cmd, &cli_home);
+            if cmd.status().is_ok_and(|s| s.success()) {
+                mcp_synced = true;
+            }
+        }
+    }
 
     let targets_display: Vec<String> = target_roots
         .iter()

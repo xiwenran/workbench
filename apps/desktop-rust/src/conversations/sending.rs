@@ -1,7 +1,7 @@
 use super::{index, is_thread_id};
 use crate::{
     backend::{ActiveTurn, Engine},
-    local_cli::{self, CliId, ExecutionMode},
+    local_cli::{self, CliId, TurnOverrides},
     workspace::Workspace,
 };
 use serde_json::{json, Value};
@@ -114,18 +114,14 @@ pub fn create(
         .get("cli")
         .and_then(Value::as_str)
         .and_then(CliId::from_str);
-    let mode = input
-        .get("executionMode")
+    let permission_mode = input
+        .get("permissionMode")
+        .or_else(|| input.get("executionMode"))
         .and_then(Value::as_str)
-        .and_then(ExecutionMode::from_str)
-        .or_else(|| {
-            match requested_access(input).ok() {
-                Some(Access::Auto) => Some(ExecutionMode::Auto),
-                Some(Access::ReadOnly) => Some(ExecutionMode::Plan),
-                _ => None,
-            }
-        });
-    create_resolved(engine, &cwd, project, None, cli, mode)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    create_resolved(engine, &cwd, project, None, cli, permission_mode.as_deref())
 }
 
 pub(crate) fn open_project_draft(
@@ -187,13 +183,14 @@ fn create_resolved(
     project: Option<&str>,
     history_source: Option<Value>,
     requested_cli: Option<CliId>,
-    requested_mode: Option<ExecutionMode>,
+    requested_permission_mode: Option<&str>,
 ) -> Result<Value, String> {
     let id = uuid::Uuid::new_v4().to_string();
     let now = index::now_rfc3339();
     let prefs = local_cli::read_preferences(&engine.app_data);
     let cli = requested_cli.or(prefs.active_cli);
-    let mode = requested_mode.unwrap_or(prefs.execution_mode);
+    let normalized_perm = cli
+        .and_then(|c| requested_permission_mode.and_then(|raw| local_cli::normalize_permission_mode(c, raw)));
     let cwd_str = cwd.display().to_string();
     let mut thread = json!({
         "id": id,
@@ -205,7 +202,7 @@ fn create_resolved(
         "createdAt": now,
         "updatedAt": now,
         "cli": cli.map(CliId::as_str),
-        "executionMode": mode.as_str(),
+        "permissionMode": normalized_perm,
         "cliSessionId": Value::Null,
     });
     if let Some(project_id) = project {
@@ -279,26 +276,43 @@ pub(crate) fn start_turn(
         .get("cli")
         .and_then(Value::as_str)
         .and_then(CliId::from_str);
-    let requested_mode = input
-        .get("executionMode")
-        .and_then(Value::as_str)
-        .and_then(ExecutionMode::from_str)
-        .or_else(|| match input.get("workingMode").and_then(Value::as_str) {
-            Some("plan") => Some(ExecutionMode::Plan),
-            Some("auto") => Some(ExecutionMode::Auto),
-            _ => None,
-        });
 
     let cli_home = local_cli::user_home_for_cli(&engine.home);
-    let (client, mode) = engine
+    let client = engine
         .local_cli
-        .resolve_for_turn(&engine.app_data, &cli_home, requested_cli, requested_mode)
+        .resolve_for_turn(&engine.app_data, &cli_home, requested_cli)
         .map_err(|(status, code, message)| TurnError {
             status,
             code: Some(code),
             cli: requested_cli.map(CliId::as_str),
             message,
         })?;
+
+    let raw_perm = input
+        .get("permissionMode")
+        .or_else(|| input.pointer("/execution/permissionMode"))
+        .and_then(Value::as_str)
+        .or_else(|| match input.get("workingMode").and_then(Value::as_str) {
+            Some("plan") => Some("plan"),
+            _ => None,
+        });
+    let normalized_perm =
+        raw_perm.and_then(|raw| local_cli::normalize_permission_mode(client.id, raw));
+    let requested_model = input
+        .pointer("/execution/model")
+        .or_else(|| input.get("model"))
+        .and_then(Value::as_str)
+        .and_then(local_cli::validate_model_id);
+    let requested_effort = input
+        .pointer("/execution/effort")
+        .or_else(|| input.get("effort"))
+        .and_then(Value::as_str)
+        .and_then(local_cli::validate_effort);
+    let overrides = TurnOverrides {
+        permission_mode: normalized_perm.map(str::to_owned),
+        model: requested_model.clone(),
+        effort: requested_effort.clone(),
+    };
 
     let exe_path = client
         .executable
@@ -352,7 +366,9 @@ pub(crate) fn start_turn(
         "id": turn_id,
         "status": "inProgress",
         "cli": client.id.as_str(),
-        "executionMode": mode.as_str(),
+        "permissionMode": normalized_perm,
+        "model": requested_model,
+        "effort": requested_effort,
         "startedAt": now,
         "items": [user_item],
     });
@@ -374,7 +390,7 @@ pub(crate) fn start_turn(
         }
     }
     record["thread"]["cli"] = json!(client.id.as_str());
-    record["thread"]["executionMode"] = json!(mode.as_str());
+    record["thread"]["permissionMode"] = json!(normalized_perm);
     record["thread"]["status"] = json!("active");
     record["thread"]["updatedAt"] = json!(now);
     if let Some(turns) = record["turns"].as_array_mut() {
@@ -387,12 +403,56 @@ pub(crate) fn start_turn(
     index::upsert_index_entry(&engine.app_data, record["thread"].clone())
         .map_err(TurnError::bad_request)?;
 
-    let prompt_for_stdin = build_prompt_with_attachments(raw_text, &attachments);
+    let mut prompt_attachments = attachments.clone();
+    if let Some(skill_paths) = input.get("skillPaths").and_then(Value::as_array) {
+        for raw_skill in skill_paths {
+            let Some(path_str) = raw_skill
+                .as_str()
+                .or_else(|| raw_skill.get("path").and_then(Value::as_str))
+                .filter(|s| !s.trim().is_empty())
+            else {
+                continue;
+            };
+            let path = Path::new(path_str);
+            if !path.is_absolute() {
+                continue;
+            }
+            if let Ok(resolved) = dunce::canonicalize(path) {
+                if resolved.is_file() {
+                    let resolved_str = resolved.display().to_string();
+                    let already = prompt_attachments.iter().any(|item| {
+                        item["type"] == "skill" && item["path"].as_str() == Some(resolved_str.as_str())
+                    });
+                    if already {
+                        continue;
+                    }
+                    let skill_name = raw_skill
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| {
+                            resolved
+                                .parent()
+                                .and_then(|p| p.file_name())
+                                .and_then(|n| n.to_str())
+                        })
+                        .unwrap_or("技能");
+                    prompt_attachments.push(json!({
+                        "type": "skill",
+                        "name": skill_name,
+                        "path": resolved_str,
+                    }));
+                }
+            }
+        }
+    }
+
+    let prompt_for_stdin = build_prompt_with_attachments(raw_text, &prompt_attachments);
     let mut cmd = local_cli::build_turn_command(
         client.id,
         &exe_path,
         &cwd,
-        mode,
+        &overrides,
         cli_session_id.as_deref(),
         &cli_home,
     );
@@ -666,7 +726,14 @@ pub(crate) fn start_turn(
     Ok(json!({
         "turnId": turn_id,
         "cli": client.id.as_str(),
-        "executionMode": mode.as_str(),
+        "permissionMode": normalized_perm,
+        "execution": match (&requested_model, &requested_effort) {
+            (None, None) => Value::Null,
+            _ => json!({
+                "model": requested_model.unwrap_or_default(),
+                "effort": requested_effort.unwrap_or_default(),
+            }),
+        },
     }))
 }
 

@@ -56,7 +56,8 @@ pub fn catalogue(
     _workspace: &Workspace,
     _thread: Option<&str>,
 ) -> Result<Value, String> {
-    let mut seen = HashSet::new();
+    let mut seen_names = HashSet::new();
+    let mut seen_scoped = HashSet::new();
     let mut skills = Vec::new();
     let active_overlay = engine.app_data.join("updates/active");
     for (base, scope) in [
@@ -64,11 +65,33 @@ pub fn catalogue(
         (engine.resources_dir.join("agent-skills"), "bundled"),
         (engine.resources_dir.join("product-workspace/skills"), "bundled"),
     ] {
-        scan_skills_in_dir(&base, scope, &mut seen, &mut skills);
+        scan_skills_in_dir(&base, scope, &mut seen_scoped, &mut skills);
+    }
+    for item in &skills {
+        if let Some(n) = item["name"].as_str() {
+            seen_names.insert(n.to_owned());
+        }
     }
     let home = local_cli::user_home_for_cli(&engine.home);
-    for cli in local_cli::CliId::ALL {
-        scan_skills_in_dir(&cli.skills_dir(&home), cli.as_str(), &mut seen, &mut skills);
+    let prefs = local_cli::read_preferences(&engine.app_data);
+    let clients = engine.local_cli.probe_all(&home, false);
+    let active_cli = local_cli::resolve_active_cli(prefs.active_cli, &clients);
+
+    let mut extra = Vec::new();
+    if let Some(cli) = active_cli {
+        scan_skills_in_dir(&cli.skills_dir(&home), cli.as_str(), &mut seen_scoped, &mut extra);
+    } else {
+        for cli in local_cli::CliId::ALL {
+            scan_skills_in_dir(&cli.skills_dir(&home), cli.as_str(), &mut seen_scoped, &mut extra);
+        }
+    }
+    scan_skills_in_dir(&home.join(".agents").join("skills"), "agents", &mut seen_scoped, &mut extra);
+    for item in extra {
+        if let Some(n) = item["name"].as_str() {
+            if seen_names.insert(n.to_owned()) {
+                skills.push(item);
+            }
+        }
     }
     skills.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     Ok(json!({

@@ -59,7 +59,10 @@ export function ConversationNativePanel({ threadId, initialAction = "rename", on
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     let active = true;
-    void conversationApi.nativeCapabilities().then((value) => { if (active) setActions(value.actions.filter((action) => (!onlyActions || onlyActions.includes(action.id)) && (!groups || groups.includes(action.group)) && (!embedded || !action.thread || Boolean(threadId)))); }).catch((cause) => { if (active) setError(String(cause)); });
+    void conversationApi.nativeCapabilities().then((value) => {
+      const list = Array.isArray(value?.actions) ? value.actions : [];
+      if (active) setActions(list.filter((action) => (!onlyActions || onlyActions.includes(action.id)) && (!groups || groups.includes(action.group)) && (!embedded || !action.thread || Boolean(threadId))));
+    }).catch((cause) => { if (active) setError(String(cause)); });
     return () => { active = false; };
   }, []);
   const action = actions.find((entry) => entry.id === selected);

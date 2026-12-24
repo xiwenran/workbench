@@ -68,8 +68,8 @@ export function ArchivedConversationsPanel({ onOpen }: { onOpen: (threadId: stri
     </div>
     {cursor && <button className="ghost-button" disabled={loading || Boolean(restoring)} onClick={() => void load(cursor)}>读取更多归档会话</button>}
     </div>}
-    {confirmDelete && <WorkbenchModal compact label="确认永久删除归档会话" onClose={() => { if (!deleting) setConfirmDelete(false); }}>
-      <p>将删除下面 {pickedRecords.length} 条归档会话及其原生子线程。<strong>删除前会先把每条会话的记录文件复制一份到废纸篓</strong>，需要时可手动放回；备份失败的那一条不会被删除。仅会删除所勾选的这些记录。</p>
+    {confirmDelete && <WorkbenchModal compact label="确认删除归档会话" onClose={() => { if (!deleting) setConfirmDelete(false); }}>
+      <p>将删除下面 {pickedRecords.length} 条已勾选的归档会话。<strong>删除前会先把会话记录文件移入废纸篓或本地回收目录</strong>，移入失败的记录不会从列表中移除。</p>
       <ul className="archived-conversations__titles">{pickedRecords.map((record) => <li key={record.id}>{sessionTitle(record, "", false)}</li>)}</ul>
       <div className="archived-conversations__actions"><button className="ghost-button" disabled={deleting} onClick={() => setConfirmDelete(false)}>取消</button><button className="primary-button sc__danger" disabled={deleting} onClick={() => void deletePicked()}>{deleting ? "正在删除…" : `删除 ${pickedRecords.length} 条`}</button></div>
     </WorkbenchModal>}

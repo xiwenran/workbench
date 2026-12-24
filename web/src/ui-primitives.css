@@ -1757,6 +1757,18 @@ html:root .conversation__nav.conversation__nav--sample .conversation__more:hover
 }
 
 /* 对话主区居中阅读宽度与输入框内弹出菜单锚定 */
+.conversation.conversation--embedded {
+  display: flex;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+.conversation.conversation--embedded > .conversation__main {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+}
+
 .conversation {
   --conversation-gutter: 24px;
   --conversation-reading-width: 840px;

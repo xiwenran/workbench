@@ -56,7 +56,7 @@ test("归档面板：多选后先列出标题二次确认，只永久删除所�
     const boxes = [...window.document.querySelectorAll<HTMLInputElement>('article input[type="checkbox"]')];
     await act(async () => boxes[0]!.click()); await act(async () => boxes[2]!.click());
     await click("彻底删除所选");
-    assert.match(window.document.body.textContent!, /删除下面 2 条/); assert.match(window.document.body.textContent!, /复制一份到废纸篓/);
+    assert.match(window.document.body.textContent!, /删除下面 2 条/); assert.match(window.document.body.textContent!, /移入废纸篓或本地回收目录/);
     assert.deepEqual(deleted, [], "确认前不删除任何记录");
     await click("删除 2 条");
     assert.deepEqual(deleted, ["a"], "只删所选且成功的");
