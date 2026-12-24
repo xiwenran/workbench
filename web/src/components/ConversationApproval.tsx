@@ -57,11 +57,11 @@ export function ConversationApproval({ approval, onRespond }: { approval: Approv
     return <div className="conversation__approval" role="group" aria-label="工具请求填写信息">
       <strong>{asText(params.serverName) || "工具"} 请求信息</strong><p>{asText(params.message) || asText(params.description)}</p>
       {mode === "url" && safeUrl && <p><a href={safeUrl} target="_blank" rel="noopener noreferrer">打开工具提供的验证页面</a></p>}
-      {supported && fields.map(([name, field]) => <label className="conversation__approval-field" key={name}>{asText(field.title) || name}{required.includes(name) ? "（必填）" : ""}
+      {supported && fields.map(([name, field]) => <div className="conversation__approval-field" key={name}>{asText(field.title) || name}{required.includes(name) ? "（必填）" : ""}
         {field.type === "boolean" ? <input type="checkbox" checked={form[name] === true} onChange={(event) => setForm((current) => ({ ...current, [name]: event.target.checked }))} />
           : Array.isArray(field.enum) ? <WorkbenchSelect label={asText(field.title) || name} value={asText(form[name])} options={[{ value: "", label: "请选择" }, ...field.enum.map((choice) => ({ value: choice as string, label: choice as string }))]} onChange={(value) => setForm((current) => ({ ...current, [name]: value }))} />
           : <input type={field.format === "password" ? "password" : field.type === "number" || field.type === "integer" ? "number" : "text"} value={asText(form[name])} onChange={(event) => setForm((current) => ({ ...current, [name]: event.target.value }))} />}
-      </label>)}
+      </div>)}
       {!supported && <p>此类表单暂不支持在工作台填写。可取消本次请求后，在原生客户端重新执行相关任务。</p>}
       <button disabled={busy} onClick={() => void submit({ action: "cancel" })}>取消请求</button>
       {supported && <button disabled={busy || required.some((name) => !form[name] && form[name] !== false)} onClick={() => void submit({ action: "accept", content: Object.fromEntries(fields.filter(([name]) => form[name] !== undefined && form[name] !== "").map(([name, field]) => [name, field.type === "number" || field.type === "integer" ? Number(form[name]) : form[name]])) })}>提交信息</button>}

@@ -1,7 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import type { AppSettings } from "@core/types.js";
 import type { BootstrapState } from "../shared/contracts.js";
-import { APP_VERSION } from "../lib/app-version.js";
 import { SettingsCard, SettingsFold, SettingsRow, SettingsStatus } from "./SettingsKit.js";
 import { RuntimeComponentsCard, useRuntimeComponentsContext } from "./RuntimeComponents.js";
 import { UpdateSettingsCard } from "./UpdateSettingsCard.js";
@@ -47,9 +46,6 @@ export function SettingsEditor(props: {
                 </button>
               </div>
             </div>
-          </SettingsRow>
-          <SettingsRow label="版本">
-            <span className="sc-version">{APP_VERSION}</span>
           </SettingsRow>
         </SettingsCard>
         <UpdateSettingsCard />

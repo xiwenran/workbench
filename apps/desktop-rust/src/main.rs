@@ -9,6 +9,7 @@ mod local_cli;
 mod media;
 mod model_choice;
 mod native_commands;
+mod native_dialog;
 mod native_window;
 mod profile;
 mod updates;

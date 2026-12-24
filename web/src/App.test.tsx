@@ -107,6 +107,9 @@ test("业务空间集成：切换已登记和普通 AI 目录后运营数据仍�
     const navLabels = [...host.querySelectorAll(".nav-rail__group-btn:not(.nav-rail__settings-btn)")].map(node => node.textContent?.trim());
     assert.deepEqual(navLabels, ["AI 对话", SIDEBAR_MODULES.rongjing, SIDEBAR_MODULES.zhifa, SIDEBAR_MODULES.products, SIDEBAR_MODULES.research]);
     assert.equal(navLabels.some(label => /知识库|文字工具|历史记录|技能管理/.test(label ?? "")), false);
+    assert.equal(mainConversation().querySelector('.conversation__nav-project-toggle[title="/fixture/business/knowledge"]'), null);
+    assert.equal(mainConversation().querySelector(".conversation__header .local-cli-bar"), null);
+    assert.equal(mainConversation().querySelector(".conversation__env-toggle"), null);
 
     await click(".nav-rail__group-btn", SIDEBAR_MODULES.research);
     assert.deepEqual(feedbackReads, ["business-feedback"]);
@@ -257,7 +260,20 @@ test("侧栏底部显示本机 CLI 引擎状态，待登录与已就绪文案与
   setupBrowserEnv();
   resetLocalCliStoreForTests();
   let resolveCli!: (value: LocalCliStatusSnapshot) => void;
-  context.mock.method(localCliApi, "status", () => new Promise<LocalCliStatusSnapshot>(resolve => { resolveCli = resolve; }));
+  const statusCalls: boolean[] = [];
+  const selectCalls: Array<{ cli?: string; executionMode?: string }> = [];
+  context.mock.method(localCliApi, "status", (refresh?: boolean) => {
+    statusCalls.push(Boolean(refresh));
+    if (statusCalls.length === 1) {
+      return new Promise<LocalCliStatusSnapshot>(resolve => { resolveCli = resolve; });
+    }
+    return Promise.resolve(sampleLocalCliStatus("ready"));
+  });
+  context.mock.method(localCliApi, "select", async (input: { cli?: "codex" | "agy" | "grok"; executionMode?: "plan" | "auto" }) => {
+    selectCalls.push(input);
+    const snap = sampleLocalCliStatus("ready");
+    return { ...snap, activeCli: input.cli ?? snap.activeCli, executionMode: input.executionMode ?? snap.executionMode };
+  });
   context.mock.method(workbenchApi, "bootstrap", async () => ({
     managedCodex: false,
     settings: { ...EMPTY_SETTINGS, projectRoot: "/workspace/project" },
@@ -283,9 +299,29 @@ test("侧栏底部显示本机 CLI 引擎状态，待登录与已就绪文案与
     assert.equal(host.querySelector(".nav-rail__dot-label")?.textContent, "正在检查 CLI…");
     await act(async () => resolveCli(sampleLocalCliStatus("needs_login")));
     assert.match(host.querySelector(".nav-rail__dot-label")?.textContent ?? "", /Codex CLI\s*待登录/);
-    const settingsBtn = host.querySelector<HTMLButtonElement>(".nav-rail__settings-btn");
-    assert.ok(settingsBtn);
-    await act(async () => settingsBtn.click());
+
+    const cliTrigger = host.querySelector<HTMLButtonElement>(".nav-rail__connection-dots");
+    assert.ok(cliTrigger);
+    await act(async () => cliTrigger.click());
+    const cliDialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="选择本机 AI 引擎"]');
+    assert.ok(cliDialog);
+    const agyOption = [...cliDialog.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(btn => btn.textContent?.includes("Antigravity"));
+    assert.ok(agyOption);
+    await act(async () => agyOption.click());
+    assert.deepEqual(selectCalls, [{ cli: "agy" }]);
+    assert.equal(document.querySelector('[role="dialog"][aria-label="选择本机 AI 引擎"]'), null);
+
+    await act(async () => cliTrigger.click());
+    const reopened = document.querySelector<HTMLElement>('[role="dialog"][aria-label="选择本机 AI 引擎"]')!;
+    const refreshBtn = [...reopened.querySelectorAll<HTMLButtonElement>("button")].find(btn => btn.textContent === "重新检查状态");
+    assert.ok(refreshBtn);
+    await act(async () => refreshBtn.click());
+    assert.equal(statusCalls.at(-1), true);
+
+    const openSettingsBtn = [...reopened.querySelectorAll<HTMLButtonElement>("button")].find(btn => btn.textContent === "AI 引擎设置…");
+    assert.ok(openSettingsBtn);
+    await act(async () => openSettingsBtn.click());
+    assert.equal(document.querySelector('[role="dialog"][aria-label="选择本机 AI 引擎"]'), null);
     const settingNavLabels = [...host.querySelectorAll(".studio-settings-nav button")].map(node => node.textContent?.trim());
     assert.equal(settingNavLabels.length, 7);
     assert.ok(settingNavLabels[0]?.startsWith("AI 引擎"));

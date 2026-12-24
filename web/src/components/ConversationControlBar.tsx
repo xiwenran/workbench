@@ -9,6 +9,21 @@ import { WorkbenchSelect, requestShortPopup, SHORT_POPUP_EVENT, type ShortPopupR
 import { ConversationVoice } from "./ConversationVoice.js";
 import { allowedApprovalMode, approvalPresets, type ApprovalMode, type ApprovalRequirements, type DesktopApprovalMode } from "@core/conversation-permissions.js";
 import { isTauriRuntime } from "../lib/tauri-bridge.js";
+import {
+  LOCAL_CLI_EXECUTION_MODE_LABEL,
+  LOCAL_CLI_STATUS_LABEL,
+  type LocalCliExecutionMode,
+  type LocalCliId,
+  type LocalCliStatusSnapshot,
+} from "../lib/local-cli-api.js";
+
+export interface LocalCliControlProps {
+  snapshot: LocalCliStatusSnapshot | null;
+  refreshing?: boolean;
+  onSelectCli: (cli: LocalCliId) => void;
+  onSelectMode: (mode: LocalCliExecutionMode) => void;
+  onRefresh: () => void;
+}
 
 function reasoningEffortLabel(effort?: string): string {
   const labels: Record<string, string> = {
@@ -27,12 +42,18 @@ const desktopApprovalChoices = [
   { value: "custom", label: "自定义（config.toml）", description: "使用 config.toml 中的权限设置。" }
 ] as const;
 
-export function ConversationControlBar({ value, onChange, runtime, busy, locked, approvalLocked = false, onCompact, addActions, sendAction }: {
+const localCliModeChoices: ReadonlyArray<SelectChoice> = [
+  { value: "auto", label: LOCAL_CLI_EXECUTION_MODE_LABEL.auto, description: "在当前项目目录内自动执行常规操作。" },
+  { value: "plan", label: LOCAL_CLI_EXECUTION_MODE_LABEL.plan, description: "仅阅读分析与制定计划，不修改文件。" },
+];
+
+export function ConversationControlBar({ value, onChange, runtime, busy, locked, approvalLocked = false, onCompact, addActions, sendAction, localCli }: {
   value: ConversationControls; onChange: (value: ConversationControls) => void; runtime: RuntimeState;
   busy: boolean; locked: boolean; onCompact: () => void; onManage: () => void;
   providerLocked?: boolean;
   approvalLocked?: boolean;
   addActions?: ReactNode; sendAction?: ReactNode;
+  localCli?: LocalCliControlProps;
 }) {
   const [account, setAccount] = useState<CodexAccountStatus | null>(null);
   const [modes, setModes] = useState<Array<{ name: string; mode?: "default" | "plan" | null }>>([]);
@@ -147,6 +168,21 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
     value: entry.model,
     label: entry.displayName,
   }));
+  const localCliSnapshot = localCli?.snapshot ?? null;
+  const hasLocalCli = Boolean(localCli && localCliSnapshot);
+  const useLocalCliSelector = hasLocalCli && modelChoices.length === 0;
+  const localCliClients = localCliSnapshot?.clients ?? [];
+  const activeCliClient = localCliSnapshot?.activeCli
+    ? localCliClients.find(client => client.id === localCliSnapshot.activeCli) ?? null
+    : null;
+  const localCliChoices: SelectChoice[] = localCliClients.map(client => ({
+    value: client.id,
+    label: client.label,
+    description: [
+      LOCAL_CLI_STATUS_LABEL[client.status],
+      client.version ? `版本 ${client.version}` : "",
+    ].filter(Boolean).join(" · "),
+  }));
 
   return <div className="conversation__controls" aria-label="会话控制">
     <details ref={add} className="conversation__input-menu">
@@ -163,7 +199,24 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
         </button>
       </div>
     </details>
-    {isTauriRuntime() ? locked || approvalLocked
+    {hasLocalCli ? locked || approvalLocked
+      ? <small className="conversation__plan-badge">按会话权限</small>
+      : <WorkbenchSelect
+          label="执行模式"
+          variant="toolbar"
+          icon={<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z" /><path d="m9 12 2 2 4-4" /></svg>}
+          displayLabel={LOCAL_CLI_EXECUTION_MODE_LABEL[localCliSnapshot!.executionMode]}
+          value={localCliSnapshot!.executionMode}
+          disabled={Boolean(localCli!.refreshing)}
+          title="切换本机 CLI 执行权限模式"
+          options={[...localCliModeChoices]}
+          onChange={nextMode => {
+            if (nextMode === "plan" || nextMode === "auto") {
+              localCli!.onSelectMode(nextMode);
+            }
+          }}
+        />
+      : isTauriRuntime() ? locked || approvalLocked
       ? <small className="conversation__plan-badge">按会话权限</small>
       : <WorkbenchSelect
           label="审批方式"
@@ -239,25 +292,55 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
           </div>
         </div>
       </details>
-      <WorkbenchSelect
-        label="会话模型"
-        variant="toolbar"
-        icon={<svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor"><path d="M11.5 1.8 3.8 11h5l-.3 7.2 7.7-9.4h-5l.3-7Z" /></svg>}
-        title={model ? `${model.displayName} · ${reasoningEffortLabel(chosen.effort) || "默认"}${busy ? " · 下轮生效" : ""}` : "选择模型"}
-        value={chosen.model ?? ""}
-        displayLabel={model ? `${model.displayName} · ${reasoningEffortLabel(chosen.effort) || "默认"}` : "选择模型"}
-        disabled={!modelChoices.length}
-        options={modelChoices}
-        onChange={nextId => {
-          const next = models.find(entry => entry.model === nextId);
-          if (next) onChange({ ...value, model: next.model, effort: next.defaultReasoningEffort ?? next.supportedReasoningEfforts[0], serviceTier: undefined });
-        }}
-        footer={<>
-          {model && <div className="conversation__efforts" role="group" aria-label="思考等级"><small>思考等级</small><div>{model.supportedReasoningEfforts.map(effort => <button type="button" key={effort} aria-pressed={chosen.effort === effort} onClick={() => { onChange({ ...value, model: chosen.model, effort }); requestShortPopup(null); }}>{reasoningEffortLabel(effort)}</button>)}</div></div>}
-          {!!model?.serviceTiers?.length && <div className="conversation__efforts" role="group" aria-label="运行速度"><small>运行速度</small><div>{[{ id: "", name: "默认" }, ...model.serviceTiers].map(tier => <button type="button" key={tier.id} aria-pressed={(value.serviceTier ?? "") === tier.id} onClick={() => { onChange({ ...value, serviceTier: tier.id || undefined }); requestShortPopup(null); }}>{tier.name}</button>)}</div></div>}
-          {model && <div className="conversation__efforts" role="group" aria-label="公开摘要"><small>公开摘要</small><div>{[{ id: "", name: "默认" }, { id: "concise", name: "简洁" }, { id: "detailed", name: "详细" }].map(item => <button type="button" key={item.id} aria-pressed={(value.summary ?? "") === item.id} onClick={() => { onChange({ ...value, summary: (item.id || undefined) as ConversationControls["summary"] }); requestShortPopup(null); }}>{item.name}</button>)}</div></div>}
-        </>}
-      />
+      {useLocalCliSelector ? (
+        <WorkbenchSelect
+          label="AI 引擎"
+          variant="toolbar"
+          icon={<svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor"><path d="M11.5 1.8 3.8 11h5l-.3 7.2 7.7-9.4h-5l.3-7Z" /></svg>}
+          title={activeCliClient ? `${activeCliClient.label} · ${LOCAL_CLI_STATUS_LABEL[activeCliClient.status]}` : "选择本机 AI 引擎"}
+          value={localCliSnapshot?.activeCli ?? ""}
+          displayLabel={activeCliClient ? activeCliClient.label : "选择 AI 引擎"}
+          disabled={Boolean(localCli?.refreshing) || !localCliChoices.length}
+          options={localCliChoices}
+          onChange={nextId => {
+            if (nextId === "codex" || nextId === "agy" || nextId === "grok") {
+              localCli?.onSelectCli(nextId);
+            }
+          }}
+          footer={(
+            <div className="local-cli-select-footer">
+              <button
+                type="button"
+                className="ghost-button"
+                disabled={Boolean(localCli?.refreshing)}
+                onClick={() => localCli?.onRefresh()}
+              >
+                {localCli?.refreshing ? "正在检查…" : "重新检查状态"}
+              </button>
+            </div>
+          )}
+        />
+      ) : (
+        <WorkbenchSelect
+          label="会话模型"
+          variant="toolbar"
+          icon={<svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor"><path d="M11.5 1.8 3.8 11h5l-.3 7.2 7.7-9.4h-5l.3-7Z" /></svg>}
+          title={model ? `${model.displayName} · ${reasoningEffortLabel(chosen.effort) || "默认"}${busy ? " · 下轮生效" : ""}` : "选择模型"}
+          value={chosen.model ?? ""}
+          displayLabel={model ? `${model.displayName} · ${reasoningEffortLabel(chosen.effort) || "默认"}` : "选择模型"}
+          disabled={!modelChoices.length}
+          options={modelChoices}
+          onChange={nextId => {
+            const next = models.find(entry => entry.model === nextId);
+            if (next) onChange({ ...value, model: next.model, effort: next.defaultReasoningEffort ?? next.supportedReasoningEfforts[0], serviceTier: undefined });
+          }}
+          footer={<>
+            {model && <div className="conversation__efforts" role="group" aria-label="思考等级"><small>思考等级</small><div>{model.supportedReasoningEfforts.map(effort => <button type="button" key={effort} aria-pressed={chosen.effort === effort} onClick={() => { onChange({ ...value, model: chosen.model, effort }); requestShortPopup(null); }}>{reasoningEffortLabel(effort)}</button>)}</div></div>}
+            {!!model?.serviceTiers?.length && <div className="conversation__efforts" role="group" aria-label="运行速度"><small>运行速度</small><div>{[{ id: "", name: "默认" }, ...model.serviceTiers].map(tier => <button type="button" key={tier.id} aria-pressed={(value.serviceTier ?? "") === tier.id} onClick={() => { onChange({ ...value, serviceTier: tier.id || undefined }); requestShortPopup(null); }}>{tier.name}</button>)}</div></div>}
+            {model && <div className="conversation__efforts" role="group" aria-label="公开摘要"><small>公开摘要</small><div>{[{ id: "", name: "默认" }, { id: "concise", name: "简洁" }, { id: "detailed", name: "详细" }].map(item => <button type="button" key={item.id} aria-pressed={(value.summary ?? "") === item.id} onClick={() => { onChange({ ...value, summary: (item.id || undefined) as ConversationControls["summary"] }); requestShortPopup(null); }}>{item.name}</button>)}</div></div>}
+          </>}
+        />
+      )}
       <ConversationVoice threadId={runtime.threadId} disabled={locked} />
       {sendAction}
     </div>

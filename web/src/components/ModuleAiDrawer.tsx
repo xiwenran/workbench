@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { useLocalCliStatus } from "../lib/local-cli-api.js";
-import { LocalCliHeaderBar } from "./LocalCliEngineBar.js";
+import { LOCAL_CLI_STATUS_LABEL, useLocalCliStatus } from "../lib/local-cli-api.js";
 
 const DEFAULT_WIDTH = 380;
 const MIN_WIDTH = 300;
@@ -123,6 +122,12 @@ export function ModuleAiDrawer({
   }, [dragging, widthKey]);
 
   const drawerStyle = { "--ai-drawer-width": `${width}px` } as CSSProperties;
+  const activeClient = localCli.activeClient;
+  const activeDotTone = activeClient?.status === "ready"
+    ? "is-ready"
+    : activeClient?.status === "needs_login" || activeClient?.status === "probe_timeout"
+      ? "is-needs-login"
+      : "is-missing";
 
   return (
     <div className="ai-drawer-shell">
@@ -150,12 +155,14 @@ export function ModuleAiDrawer({
         <header className="ai-drawer__header">
           <div className="ai-drawer__header-main">
             <h3 className="ai-drawer__title">{title}</h3>
-            <LocalCliHeaderBar
-              compact
-              snapshot={localCli.snapshot}
-              busy={localCli.refreshing}
-              onSelectCli={cli => void localCli.select({ cli })}
-            />
+            {activeClient && (
+              <span
+                className="ai-drawer__cli-status"
+                title={`${activeClient.label} · ${LOCAL_CLI_STATUS_LABEL[activeClient.status]}`}
+              >
+                <span className={`local-cli-dot ${activeDotTone}`} aria-hidden="true" />
+              </span>
+            )}
           </div>
           <button type="button" className="ai-drawer__close" aria-label="收起 AI 助手" onClick={onClose}>×</button>
         </header>

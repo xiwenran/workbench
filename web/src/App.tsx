@@ -1,4 +1,5 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { switchWithTransition } from "./lib/motion.js";
 import { businessWorkspaceContext, keepBusinessWorkspace } from "./lib/business-workspace-context.js";
 import type { AppSettings } from "@core/types.js";
@@ -8,7 +9,8 @@ import { humanizeErrorMessage } from "./lib/helpers.js";
 import { defaultSettingsDraft, EMPTY_SETTINGS } from "./lib/presets.js";
 import { getWorkbenchApi, waitForWorkbenchApi } from "./lib/workbench-api.js";
 import { conversationApi, OPEN_LINKED_CONVERSATION } from "./lib/conversation-api.js";
-import { LOCAL_CLI_STATUS_LABEL, useLocalCliStatus } from "./lib/local-cli-api.js";
+import { LOCAL_CLI_STATUS_LABEL, useLocalCliStatus, type LocalCliClientInfo, type LocalCliId } from "./lib/local-cli-api.js";
+import { requestShortPopup, SHORT_POPUP_EVENT, type ShortPopupRequest } from "./components/WorkbenchSelect.js";
 import { ConversationModule } from "./components/modules/ConversationModule.js";
 import { ConversationRecovery } from "./components/ConversationRecovery.js";
 import { RuntimeComponentsProvider } from "./components/RuntimeComponents.js";
@@ -35,6 +37,17 @@ const SIDEBAR_GROUPS = [
   [["products", "products"], ["research", "research"]],
 ] as const satisfies ReadonlyArray<ReadonlyArray<readonly [SidebarModule, Parameters<typeof ModuleIcon>[0]["kind"]]>>;
 const MODULE_ORDER: string[] = ["conversation", ...SIDEBAR_GROUPS.flatMap(group => group.map(([id]) => id)), "settings"];
+const FALLBACK_CLI_CLIENTS: ReadonlyArray<Pick<LocalCliClientInfo, "id" | "label">> = [
+  { id: "codex", label: "Codex" },
+  { id: "agy", label: "Antigravity (AGY)" },
+  { id: "grok", label: "Grok" },
+];
+
+function cliDotTone(status?: LocalCliClientInfo["status"]): string {
+  if (status === "ready") return "is-ready";
+  if (status === "needs_login" || status === "probe_timeout") return "is-needs-login";
+  return "is-missing";
+}
 
 type AppModule = "conversation" | "rongjing" | "zhifa" | "products" | "research" | "settings";
 
@@ -348,6 +361,67 @@ export function App() {
         ? `${localCli.activeClient.label} ${LOCAL_CLI_STATUS_LABEL[localCli.activeClient.status]}`
         : "CLI 待检查";
 
+  const [cliMenuOpen, setCliMenuOpen] = useState(false);
+  const cliTriggerRef = useRef<HTMLButtonElement>(null);
+  const cliMenuRef = useRef<HTMLElement>(null);
+  const cliRestoreFocus = useRef(true);
+  const [cliMenuPos, setCliMenuPos] = useState<CSSProperties>({ left: 10, bottom: 96, top: "auto", width: 256 });
+
+  const placeCliMenu = useCallback(() => {
+    const rect = cliTriggerRef.current?.getBoundingClientRect();
+    const viewportWidth = Number.isFinite(window.innerWidth) && window.innerWidth > 0 ? window.innerWidth : 1280;
+    const viewportHeight = Number.isFinite(window.innerHeight) && window.innerHeight > 0 ? window.innerHeight : 800;
+    const width = Math.min(256, viewportWidth - 20);
+    if (!rect || !Number.isFinite(rect.left) || !Number.isFinite(rect.top)) {
+      setCliMenuPos({ left: 10, bottom: 96, top: "auto", width });
+      return;
+    }
+    const left = Math.max(10, Math.min(rect.left, viewportWidth - width - 10));
+    const bottom = Math.max(10, viewportHeight - rect.top + 8);
+    setCliMenuPos({ left, bottom, top: "auto", width });
+  }, []);
+
+  useEffect(() => {
+    const coordinate = (event: Event) => {
+      const next = (event as CustomEvent<ShortPopupRequest>).detail;
+      if (next.trigger === cliTriggerRef.current) return;
+      cliRestoreFocus.current = next.trigger === null && next.restoreFocus;
+      setCliMenuOpen(false);
+    };
+    document.addEventListener(SHORT_POPUP_EVENT, coordinate);
+    return () => document.removeEventListener(SHORT_POPUP_EVENT, coordinate);
+  }, []);
+
+  useEffect(() => {
+    if (!cliMenuOpen) return;
+    const close = () => requestShortPopup(null);
+    const outside = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (cliMenuRef.current?.contains(target) || cliTriggerRef.current?.contains(target)) return;
+      requestShortPopup(null, !target?.closest?.("button,input,textarea,select,summary,a,[tabindex]"));
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        requestShortPopup(null);
+      }
+    };
+    window.addEventListener("resize", close);
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("resize", close);
+      document.removeEventListener("mousedown", outside);
+      document.removeEventListener("keydown", escape);
+      if (cliRestoreFocus.current && cliTriggerRef.current?.isConnected) {
+        cliTriggerRef.current.focus({ preventScroll: true });
+      }
+    };
+  }, [cliMenuOpen]);
+
+  const cliMenuClients: ReadonlyArray<{ id: LocalCliId; label: string; status?: LocalCliClientInfo["status"]; version?: string | null }> =
+    localCli.snapshot?.clients.length ? localCli.snapshot.clients : FALLBACK_CLI_CLIENTS;
+
   if (loading) {
     return (
       <div className="splash-screen">
@@ -510,18 +584,109 @@ export function App() {
 
           <div className="nav-rail__footer">
             <button
+              ref={cliTriggerRef}
               type="button"
               className="nav-rail__connection-dots"
-              title="查看本机官方 CLI（Codex / AGY / Grok）状态"
+              aria-haspopup="dialog"
+              aria-expanded={cliMenuOpen}
+              title="切换本机官方 CLI（Codex / Antigravity (AGY) / Grok）"
               onClick={() => {
-                setIntegrationSettingsRequested(undefined);
-                setSettingsSectionRequested("ai");
-                setActiveModule("settings");
+                if (cliMenuOpen) {
+                  requestShortPopup(null);
+                  return;
+                }
+                placeCliMenu();
+                requestShortPopup(cliTriggerRef.current, false);
+                cliRestoreFocus.current = true;
+                setCliMenuOpen(true);
               }}
             >
               <span className={`nav-rail__dot${cliReady ? " is-on" : ""}`} aria-hidden="true" />
               <span className="nav-rail__dot-label">{cliFooterLabel}</span>
+              <svg className="nav-rail__cli-chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 10 4-4 4 4" /></svg>
             </button>
+            {cliMenuOpen && createPortal(
+              <div className="workbench-choice-backdrop">
+                <section
+                  ref={cliMenuRef}
+                  role="dialog"
+                  tabIndex={-1}
+                  aria-label="选择本机 AI 引擎"
+                  className="workbench-choice workbench-choice--anchored nav-rail__cli-menu"
+                  style={cliMenuPos}
+                  onKeyDown={event => {
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      requestShortPopup(null);
+                      return;
+                    }
+                    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                      const buttons = [...(cliMenuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+                      if (!buttons.length) return;
+                      event.preventDefault();
+                      const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+                      buttons[(index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+                    }
+                  }}
+                >
+                  <div className="nav-rail__cli-menu-header">AI 引擎</div>
+                  <div className="nav-rail__cli-menu-list" role="listbox" aria-label="本机官方 CLI 列表">
+                    {cliMenuClients.map(client => {
+                      const active = localCli.snapshot?.activeCli === client.id;
+                      const statusText = client.status ? LOCAL_CLI_STATUS_LABEL[client.status] : "待检查";
+                      return (
+                        <button
+                          key={client.id}
+                          type="button"
+                          role="option"
+                          className="workbench-choice__option nav-rail__cli-option"
+                          aria-selected={active}
+                          disabled={localCli.refreshing || !localCli.snapshot}
+                          onClick={() => {
+                            void localCli.select({ cli: client.id });
+                            cliRestoreFocus.current = true;
+                            setCliMenuOpen(false);
+                          }}
+                        >
+                          <span className="nav-rail__cli-option-main">
+                            <span className={`local-cli-dot ${cliDotTone(client.status)}`} aria-hidden="true" />
+                            <span className="nav-rail__cli-option-name">{client.label}</span>
+                          </span>
+                          <span className="nav-rail__cli-option-meta">
+                            <span className={`nav-rail__cli-option-badge${client.status ? ` is-${client.status}` : ""}`}>{statusText}</span>
+                            {active && <span className="nav-rail__cli-option-check" aria-hidden="true">✓</span>}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="workbench-choice__footer nav-rail__cli-menu-footer">
+                    <button
+                      type="button"
+                      className="nav-rail__cli-menu-action"
+                      disabled={localCli.refreshing || localCli.loading}
+                      onClick={() => void localCli.refresh(true)}
+                    >
+                      {localCli.refreshing ? "正在检查…" : "重新检查状态"}
+                    </button>
+                    <button
+                      type="button"
+                      className="nav-rail__cli-menu-action"
+                      onClick={() => {
+                        cliRestoreFocus.current = false;
+                        setCliMenuOpen(false);
+                        setIntegrationSettingsRequested(undefined);
+                        setSettingsSectionRequested("ai");
+                        setActiveModule("settings");
+                      }}
+                    >
+                      AI 引擎设置…
+                    </button>
+                  </div>
+                </section>
+              </div>,
+              document.body,
+            )}
             <button
               type="button"
               className={`nav-rail__group-btn nav-rail__settings-btn${activeModule === "settings" ? " is-active" : ""}`}

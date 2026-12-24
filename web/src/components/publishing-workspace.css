@@ -13,7 +13,7 @@
 .publishing-workspace h3 { font-size: var(--t-font-17); margin: 0 0 12px; }
 .publishing-workspace p { line-height: 1.7; }
 .publishing-workspace__form { display: grid; gap: 14px; max-width: 740px; }
-.publishing-workspace label { display: grid; gap: 7px; }
+.publishing-workspace label, .publishing-workspace__field { display: grid; gap: 7px; }
 .publishing-workspace input:not([type="checkbox"]), .publishing-workspace textarea { box-sizing: border-box; width: 100%; min-height: 36px; padding: 8px 10px; border: 1px solid var(--t-line-subtle); border-radius: var(--t-radius-sm); background: var(--t-bg-raised); color: var(--t-text-primary); }
 .publishing-workspace textarea { resize: vertical; }
 .publishing-workspace fieldset { border: 1px solid var(--t-line-subtle); border-radius: var(--t-radius-sm); padding: 12px; display: grid; gap: 8px; }

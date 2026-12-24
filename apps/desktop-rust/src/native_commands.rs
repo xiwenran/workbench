@@ -346,16 +346,16 @@ pub async fn workbench_feishu_settings(
     tauri::async_runtime::spawn_blocking(run).await.map_err(|_| "飞书连接操作未完成")?
 }
 
-fn rongjing_output_dialog(
-    window: &WebviewWindow,
+fn rongjing_output_dialog<'a>(
+    window: &'a WebviewWindow,
     host: &Mutex<Option<crate::backend::Server>>,
     slot: RongjingOutputSlot,
     title: &str,
-) -> Result<rfd::AsyncFileDialog, String> {
+) -> Result<crate::native_dialog::WindowFileDialog<'a>, String> {
     let previous = host.lock().map_err(|_| "工作台服务暂不可用")?
         .as_ref().ok_or("工作台服务已停止")?
         .rongjing_output_directory(slot)?;
-    let dialog = rfd::AsyncFileDialog::new().set_title(title).set_parent(window);
+    let dialog = crate::native_dialog::WindowFileDialog::new(window).set_title(title);
     Ok(match previous.filter(|path| path.is_dir()) {
         Some(directory) => dialog.set_directory(directory),
         None => dialog,
@@ -542,7 +542,7 @@ pub async fn workbench_export_document_pages(
         return Err("每份资料请选择导出 1 至 500 页".into());
     }
     let run = runs.begin(run_id.as_deref())?;
-    let dialog = rfd::AsyncFileDialog::new().set_parent(&window);
+    let dialog = crate::native_dialog::WindowFileDialog::new(&window);
     let sources = if folder {
         let Some(chosen) = dialog.set_title("选择资料文件夹（含子文件夹）").pick_folder().await else {
             return Ok(None);
@@ -603,8 +603,7 @@ pub async fn workbench_import_rongjing_presentation(
     let task = runs.begin(run_id.as_deref())?;
     let run = host.lock().map_err(|_| "工作台服务暂不可用")?
         .as_ref().ok_or("工作台服务已停止")?.rongjing_presentation_importer(project)?;
-    let Some(chosen) = rfd::AsyncFileDialog::new()
-        .set_parent(&window)
+    let Some(chosen) = crate::native_dialog::WindowFileDialog::new(&window)
         .set_title("选择一份 PPT")
         .add_filter("PowerPoint", Format::PowerPoint.extensions())
         .pick_file().await else {
@@ -626,9 +625,8 @@ pub async fn workbench_pick_directory(
     origin: State<'_, TrustedOrigin>,
 ) -> Result<Option<String>, String> {
     verify_origin(&window, &origin)?;
-    let folder = rfd::AsyncFileDialog::new()
+    let folder = crate::native_dialog::WindowFileDialog::new(&window)
         .set_title("选择项目目录")
-        .set_parent(&window)
         .pick_folder()
         .await;
     folder
@@ -680,7 +678,7 @@ pub(crate) async fn workbench_save_sketch(
 
 #[cfg(target_os = "macos")]
 async fn choose_conversation_image_path(window: &WebviewWindow, name: &str) -> Option<std::path::PathBuf> {
-    rfd::AsyncFileDialog::new().set_parent(window)
+    crate::native_dialog::WindowFileDialog::new(window)
         .set_title("保存图片并附加到会话").set_file_name(name)
         .add_filter("PNG 图片", &["png"]).save_file().await
         .map(|file| file.path().to_owned())
@@ -922,7 +920,7 @@ pub async fn workbench_pick_attachments(
     if !thread.is_empty() && !crate::conversations::is_thread_id(&thread) {
         return Err("附件会话编号无效".into());
     }
-    let dialog = rfd::AsyncFileDialog::new().set_parent(&window);
+    let dialog = crate::native_dialog::WindowFileDialog::new(&window);
     let chosen = match kind.as_str() {
         "image" => {
             dialog
@@ -1057,8 +1055,7 @@ pub async fn workbench_select_input(
     extensions.sort();
     extensions.dedup();
 
-    let mut dialog = rfd::AsyncFileDialog::new()
-        .set_parent(&window)
+    let mut dialog = crate::native_dialog::WindowFileDialog::new(&window)
         .set_title(&dialog_title);
     if let Some(dir) = start_dir {
         dialog = dialog.set_directory(dir);

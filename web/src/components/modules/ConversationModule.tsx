@@ -23,7 +23,7 @@ import { ConversationSidebar } from "../ConversationSidebar.js";
 import { ConversationNativePanel } from "../ConversationNativePanel.js";
 import { emptyRuntime, runtimeEvent, runtimeTerminalTurn, type ConversationControls } from "../../lib/conversation-controls.js";
 import { isCliNeedsLoginError, useLocalCliStatus } from "../../lib/local-cli-api.js";
-import { LocalCliHeaderBar, LocalCliLoginCard } from "../LocalCliEngineBar.js";
+import { LocalCliLoginCard } from "../LocalCliEngineBar.js";
 import { getNativeBridge } from "../../lib/native-bridge.js";
 import { pastedAttachment, pastedFiles } from "../../lib/clipboard-attachments.js";
 import { ImagePreview, type PreviewImage } from "../ImagePreview.js";
@@ -31,7 +31,6 @@ import { ConversationVisualInput } from "../ConversationVisualInput.js";
 import { applyTimelineEvent, emptyLiveTimeline, retainLiveChecks, timelineItemText } from "../../lib/conversation-timeline.js";
 import { mergeThreadMetadata, sessionMessages, sessionThreads, sessionTitle, sortSessionThreads, turnIsTerminal, useConversationSession, type PendingTurn } from "../../lib/conversation-session-state.js";
 import { workspaceEnvironmentApi, type EnvironmentSnapshot } from "../../lib/workspace-environment-api.js";
-import { WorkspaceEnvironment } from "../WorkspaceEnvironment.js";
 import { ConversationInspector, InspectorTabs, type InspectorTab } from "../ConversationInspector.js";
 
 type Item = { id?: string; type: string; [key: string]: unknown };
@@ -188,7 +187,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const productTemplate = productTemplates.length > 0;
   const projects = bootstrap?.projects ?? [];
   const businessDirectories = Object.entries(bootstrap?.businessWorkspaces ?? {})
-    .filter(([kind]) => !["mobile", "video"].includes(kind)).map(([, entry]) => entry);
+    .filter(([kind]) => !["mobile", "video", "knowledge"].includes(kind)).map(([, entry]) => entry);
   const businessDirectory = (directory: string) => businessDirectories.find(entry => entry.path === directory);
   const listDirectory = (thread: CodexThread) => businessDirectories.find(entry => entry.id === thread.workbenchProjectId)?.path ?? thread.cwd;
   const workspaceName = bootstrap?.settings.workspaceName?.trim() || "工作台";
@@ -411,12 +410,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const [skillFocus, setSkillFocus] = useState(0);
   const [selectedSource, setSelectedSource] = useState(initialSourcePath);
   const [notice, setNotice] = useState("");
-  const [environmentOpen, setEnvironmentOpen] = useState(false);
   const [environment, setEnvironment] = useState<EnvironmentSnapshot | null>(null);
-  const [environmentLoading, setEnvironmentLoading] = useState(false);
-  const [environmentError, setEnvironmentError] = useState("");
-  const [environmentNotice, setEnvironmentNotice] = useState("");
-  const [environmentBusy, setEnvironmentBusy] = useState("");
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("preview");
   const [skills, setSkills] = useState<NativeSkill[]>([]);
   const [selectedSkills, setSelectedSkills] = useState<Array<{ name: string; path: string }>>([]);
@@ -692,17 +686,9 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   }
 
   async function refreshEnvironment() {
-    if (!cwd) { setEnvironment(null); setEnvironmentError("先选择工作目录。"); return; }
-    setEnvironmentLoading(true); setEnvironmentError("");
+    if (!cwd) { setEnvironment(null); return; }
     try { setEnvironment(await workspaceEnvironmentApi.read(cwd)); }
-    catch (cause) { setEnvironmentError(conversationError(cause)); }
-    finally { setEnvironmentLoading(false); }
-  }
-  async function runEnvironment(kind: string, action: () => Promise<unknown>, done: string) {
-    setEnvironmentBusy(kind); setEnvironmentError(""); setEnvironmentNotice("");
-    try { await action(); setEnvironmentNotice(done); await refreshEnvironment(); }
-    catch (cause) { setEnvironmentError(conversationError(cause)); throw cause; }
-    finally { setEnvironmentBusy(""); }
+    catch { setEnvironment(null); }
   }
   async function pickWorkspaceDirectory() {
     if (!onAddWorkspaceDirectory || directoryPicking) return;
@@ -1767,8 +1753,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     <section ref={mainRef} style={{ "--conversation-panel-width": `${visiblePanelWidth}px` } as CSSProperties} className={`conversation__main${rightPanelOpen ? " conversation__main--preview" : ""}${mainWidth >= 840 ? " conversation__main--split" : ""}`}
       onDragOver={event=>{if(Array.from(event.dataTransfer.types).includes('Files'))event.preventDefault();}}
       onDrop={event=>{const files=pastedFiles(event.dataTransfer);if(!files.length)return;event.preventDefault();void attachIncomingFiles(files);}}>
-<header className={`conversation__header${threadId ? "" : " conversation__header--new"}`} onContextMenu={(event) => openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}><div className="conversation__header-title">{threadId && !embedded && directoryLabel(cwd) && <><span className="conversation__header-project" title={cwd}>{directoryLabel(cwd)}</span><span className="conversation__header-sep" aria-hidden="true">/</span></>}<strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : emptyTitle ?? "新会话"}</strong></div>{!embedded && <LocalCliHeaderBar snapshot={localCli.snapshot} busy={localCli.refreshing} onSelectCli={cli => void localCli.select({ cli })} onSelectMode={executionMode => void localCli.select({ executionMode })} onRefresh={() => void localCli.refresh(true)} />}<button type="button" className="conversation__env-toggle" aria-pressed={environmentOpen} aria-label="环境信息" title="环境信息" onClick={() => { setEnvironmentOpen((open) => !open); if (!environmentOpen) void refreshEnvironment(); }}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button><button className="conversation__preview-toggle" onClick={() => { setConversationMenu(null); setManageOpen(false); setEnvironmentOpen(false); if (!rightPanelOpen) setInspectorTab("preview"); setPreviewOpen(!rightPanelOpen); }} aria-pressed={rightPanelOpen} aria-label={rightPanelOpen ? "收起检查器" : "打开检查器"} title={rightPanelOpen ? "收起检查器" : "文件、任务和预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button><button type="button" className="conversation__menu-trigger" aria-label="当前会话的更多操作" aria-haspopup="menu" aria-expanded={!!conversationMenu?.header} disabled={!threadId} onClick={(event) => conversationMenu?.header ? setConversationMenu(null) : openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}>⋯</button>
-      {environmentOpen && <WorkspaceEnvironment snapshot={environment} loading={environmentLoading} error={environmentError} notice={environmentNotice} busy={environmentBusy} records={items.length} sessionBusy={runtime.busy} sources={attachments.map((item) => item.name || item.path.split(/[\\/]/).at(-1) || "附件")} onClose={() => setEnvironmentOpen(false)} onRefresh={() => void refreshEnvironment()} onOpen={(target) => void runEnvironment("open", () => workspaceEnvironmentApi.open(cwd, target), "已打开")} onCommit={(message) => void runEnvironment("commit", () => workspaceEnvironmentApi.commit(cwd, message), "提交已创建")} onPush={() => void runEnvironment("push", () => workspaceEnvironmentApi.push(cwd), "推送已完成")} onSwitch={(branch) => void runEnvironment("switch", () => workspaceEnvironmentApi.switchBranch(cwd, branch), "已切换分支")} onCreateWorktree={(name) => void runEnvironment("worktree", () => workspaceEnvironmentApi.addWorktree(cwd, name), "工作树已创建")} onUseWorktree={(directory) => void runEnvironment("open-tree", async () => { await workspaceEnvironmentApi.registerDirectory(directory); applyCwd(directory); setEnvironmentOpen(false); }, "已打开工作树")} onRemoveWorktree={(directory, force) => runEnvironment("remove", () => workspaceEnvironmentApi.removeWorktree(cwd, directory, force), "工作树已移除")} onAddFiles={(files) => void attachIncomingFiles(files)} />}</header>
+<header className={`conversation__header${threadId ? "" : " conversation__header--new"}`} onContextMenu={(event) => openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}><div className="conversation__header-title">{threadId && !embedded && directoryLabel(cwd) && <><span className="conversation__header-project" title={cwd}>{directoryLabel(cwd)}</span><span className="conversation__header-sep" aria-hidden="true">/</span></>}<strong title={threadId ? originalThreadTitle(headerThread) : undefined}>{threadId ? threadTitle(headerThread) : emptyTitle ?? "新会话"}</strong></div><button className="conversation__preview-toggle" onClick={() => { setConversationMenu(null); setManageOpen(false); if (!rightPanelOpen) setInspectorTab("preview"); setPreviewOpen(!rightPanelOpen); }} aria-pressed={rightPanelOpen} aria-label={rightPanelOpen ? "收起检查器" : "打开检查器"} title={rightPanelOpen ? "收起检查器" : "文件、任务和预览"}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button><button type="button" className="conversation__menu-trigger" aria-label="当前会话的更多操作" aria-haspopup="menu" aria-expanded={!!conversationMenu?.header} disabled={!threadId} onClick={(event) => conversationMenu?.header ? setConversationMenu(null) : openConversationMenu(event, threadId, cwd, originalThreadTitle(headerThread), true)}>⋯</button></header>
       {conversationMenu && <WorkbenchContextMenu anchor={{ x: conversationMenu.x, y: conversationMenu.y }} trigger={conversationMenu.trigger} actions={contextActions} onClose={() => setConversationMenu(null)} onSelect={(action) => {
         if (action === "pin") { setPinnedThreads((current) => { const next = { ...current }; if (next[conversationMenu.id]) delete next[conversationMenu.id]; else next[conversationMenu.id] = { cwd: conversationMenu.cwd, title: conversationMenu.title }; return next; }); return; }
         setManageTarget(conversationMenu.header ? null : { id: conversationMenu.id, cwd: conversationMenu.cwd }); setManageAction(action); setManageOpen(true);
@@ -1899,7 +1884,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
         }} placeholder={chatAnalysis ? "确认聊天中的本人身份，或继续补充分析要求…" : composerPlaceholder ?? (preparation ? "继续补充资料或确认整理方向…" : workflow?.kind === "visual" ? `添加内容或文件，描述${workflow.title}的主题和制作要求…` : workflow?.kind === "text" && workflow.tool === "youtube" ? "粘贴 YouTube 视频链接，提取字幕…" : workflow?.kind === "text" ? "添加内容，描述处理要求…" : "输入消息，或输入 / 选择操作与技能…")} rows={2} />
 {visualInput && <ConversationVisualInput key={`${draftKey}:${visualInput}`} kind={visualInput} onClose={() => setVisualInput(null)} onAttach={attachVisual} />}
 <div className="conversation__composer-footer conversation__composer-footer--sample">
-<ConversationControlBar value={controls} approvalLocked={approvalLocked} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!chatAnalysis || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setPreviewOpen(false); setManageOpen(true); }} addActions={controlledWorkflow?.attachFiles ? <button type="button" disabled={controlledWorkflow.disabled} onClick={() => controlledFilePicker.current?.click()}><ComposerMenuIcon kind="file"/><span>截图或录屏</span><small>录屏提取一帧作为参考</small></button> : controlledWorkflow||chatAnalysis?null:<>
+<ConversationControlBar value={controls} approvalLocked={approvalLocked} onChange={(value) => setControlsByThread((old) => ({ ...old, [draftKey]: value }))} runtime={runtime} busy={running || working || !!activeTurn} providerLocked={Boolean(threadId)} locked={!!preparation || !!chatAnalysis || !!controllerContinuation||!!controlledWorkflow} onCompact={() => void compactContext()} onManage={() => { setManageTarget(null); setManageAction("rename"); setPreviewOpen(false); setManageOpen(true); }} localCli={{ snapshot: localCli.snapshot, refreshing: localCli.refreshing, onSelectCli: cli => void localCli.select({ cli }), onSelectMode: executionMode => void localCli.select({ executionMode }), onRefresh: () => void localCli.refresh(true) }} addActions={controlledWorkflow?.attachFiles ? <button type="button" disabled={controlledWorkflow.disabled} onClick={() => controlledFilePicker.current?.click()}><ComposerMenuIcon kind="file"/><span>截图或录屏</span><small>录屏提取一帧作为参考</small></button> : controlledWorkflow||chatAnalysis?null:<>
   <button aria-label="文件和图片" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("files")}><ComposerMenuIcon kind="file"/><span>文件和图片</span><small>添加参考资料</small></button>
   <button aria-label="参考文件夹" disabled={!!preparation || pasteBusy} onClick={() => void chooseAttachments("folders")}><ComposerMenuIcon kind="folder"/><span>参考文件夹</span><small>引用文件夹中的资料</small></button>
   {project && <button aria-label="引用项目正文" onClick={() => setSelectedSource(`${project.path}/content/normalized.md`)}><ComposerMenuIcon kind="quote"/><span>引用项目正文</span></button>}

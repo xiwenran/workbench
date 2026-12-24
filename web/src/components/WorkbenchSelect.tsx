@@ -39,7 +39,7 @@ export function WorkbenchSelect({ label, value, options, disabled, onChange, onO
   }, []);
   useEffect(() => {
     if (!open) return;
-    (dialog.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]:not(:disabled), button:not(:disabled)') ?? dialog.current)?.focus();
+    (dialog.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]:not(:disabled), button:not(:disabled)') ?? dialog.current)?.focus({ preventScroll: true });
     const close = () => requestShortPopup(null);
     const scroll = (event: Event) => { if (!dialog.current?.contains(event.target as Node)) close(); };
     const outside = (event: Event) => {
@@ -54,14 +54,15 @@ export function WorkbenchSelect({ label, value, options, disabled, onChange, onO
       window.removeEventListener("resize", close); window.removeEventListener("scroll", scroll, true); document.removeEventListener("mousedown", outside);
       if (restoreFocus.current && trigger.current?.isConnected) {
         const closedParent = trigger.current.closest("details:not([open])");
-        (closedParent?.querySelector<HTMLElement>("summary") ?? trigger.current).focus();
+        (closedParent?.querySelector<HTMLElement>("summary") ?? trigger.current).focus({ preventScroll: true });
       }
     };
   }, [open]);
   useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
   const selected = options.find((option) => option.value === value);
   return <>
-    <button ref={trigger} className={`workbench-select${variant === "toolbar" ? " workbench-select--toolbar" : ""}`} type="button" value={value} aria-label={label} aria-haspopup="dialog" aria-expanded={open} disabled={disabled} title={title ?? label} onClick={() => {
+    <button ref={trigger} className={`workbench-select${variant === "toolbar" ? " workbench-select--toolbar" : ""}`} type="button" value={value} aria-label={label} aria-haspopup="dialog" aria-expanded={open} disabled={disabled} title={title ?? label} onClick={(event) => {
+      event.preventDefault();
       if (open) { requestShortPopup(null); return; }
       onOpen?.(); place(); requestShortPopup(trigger.current, false); restoreFocus.current = true; setOpen(true);
     }}>

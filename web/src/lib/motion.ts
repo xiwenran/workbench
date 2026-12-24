@@ -15,14 +15,18 @@ const ACTIVE = ':scope > :is(.is-active, .active, .selected, [aria-selected="tru
 function placeSlider(group: HTMLElement) {
   const active = group.querySelector<HTMLElement>(ACTIVE);
   let thumb = group.querySelector<HTMLElement>(":scope > .wb-slider");
-  if (!active) { thumb?.remove(); return; }
+  if (!active || active.offsetWidth <= 0 || active.offsetHeight <= 0) {
+    thumb?.remove();
+    group.classList.remove("has-wb-slider");
+    return;
+  }
   if (!thumb) {
     thumb = document.createElement("i");
     thumb.className = "wb-slider";
     thumb.setAttribute("aria-hidden", "true");
     group.prepend(thumb);
-    group.classList.add("has-wb-slider");
   }
+  group.classList.add("has-wb-slider");
   const nextW = `${active.offsetWidth}px`;
   const nextH = `${active.offsetHeight}px`;
   const nextT = `translate3d(${active.offsetLeft}px, ${active.offsetTop}px, 0)`;
@@ -33,14 +37,21 @@ function placeSlider(group: HTMLElement) {
 
 export function installMotion(): () => void {
   let frame = 0;
+  let followFrame = 0;
   const refreshAll = () => {
     cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => document.querySelectorAll<HTMLElement>(SLIDER_GROUPS).forEach(placeSlider));
+    cancelAnimationFrame(followFrame);
+    frame = requestAnimationFrame(() => {
+      document.querySelectorAll<HTMLElement>(SLIDER_GROUPS).forEach(placeSlider);
+      followFrame = requestAnimationFrame(() => {
+        document.querySelectorAll<HTMLElement>(SLIDER_GROUPS).forEach(placeSlider);
+      });
+    });
   };
   const onClick = (event: MouseEvent) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
-    if (target.closest(SLIDER_GROUPS) || target.closest(".nav-rail")) {
+    if (target.closest("button, [role='tab'], .nav-rail, " + SLIDER_GROUPS)) {
       refreshAll();
     }
   };
@@ -49,6 +60,7 @@ export function installMotion(): () => void {
   refreshAll();
   return () => {
     cancelAnimationFrame(frame);
+    cancelAnimationFrame(followFrame);
     document.removeEventListener("click", onClick, true);
     window.removeEventListener("resize", refreshAll);
   };

@@ -39,7 +39,7 @@
 /* 分段控件滑块：180ms 平滑跟随，与全站墨黑实心白字选中规范一致 */
 .has-wb-slider { position: relative; isolation: isolate; }
 .wb-slider {
-  position: absolute; top: 0; left: 0; z-index: -1; border-radius: 7px; pointer-events: none;
+  position: absolute; top: 0; left: 0; z-index: 0; display: block; border-radius: 7px; pointer-events: none;
   background: var(--t-accent); box-shadow: none;
   transition: transform 180ms var(--m-ease), width 180ms var(--m-ease), height 180ms var(--m-ease);
 }
@@ -47,7 +47,7 @@
   background: transparent;
   box-shadow: none;
 }
-:root .has-wb-slider > :is(button, a, [role="tab"]) { transition: color 120ms var(--m-out); }
+:root .has-wb-slider > :is(button, a, [role="tab"]) { position: relative; z-index: 1; transition: color 120ms var(--m-out); }
 
 /* 减少动态效果：关闭全部过渡与动画 */
 @media (prefers-reduced-motion: reduce) {

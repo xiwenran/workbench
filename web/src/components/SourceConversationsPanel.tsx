@@ -67,7 +67,7 @@ export function SourceConversationsPanel({ directories, currentCwd, nativeBusy, 
       </article>)}
       {pending && <div className="conversation__source-import">
         <strong>导入「{pending.title || "未命名会话"}」</strong>
-        <label>继续工作的项目<WorkbenchSelect label="导入后的工作目录" value={targetCwd} onChange={setTargetCwd} options={directories.map(entry => ({ value: entry.cwd, label: entry.name }))} /></label>
+        <div className="conversation__source-field"><span>继续工作的项目</span><WorkbenchSelect label="导入后的工作目录" value={targetCwd} onChange={setTargetCwd} options={directories.map(entry => ({ value: entry.cwd, label: entry.name }))} /></div>
         
         <button disabled={importing || nativeBusy || !directories.some((entry) => entry.cwd === targetCwd)} onClick={() => void importSelected()}>{importing ? "正在导入…" : "确认导入并继续"}</button><button disabled={importing} onClick={() => setPending(null)}>取消</button>
       </div>}
