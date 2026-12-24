@@ -38,6 +38,13 @@ impl Tools {
     }
 
     pub(crate) fn load(resources: &Path) -> Result<Self, Box<dyn Error>> {
+        if let Ok(bundled) = Self::load_bundled(resources) {
+            return Ok(bundled);
+        }
+        Self::find_system_tools().map_err(|err| err.into())
+    }
+
+    fn load_bundled(resources: &Path) -> Result<Self, Box<dyn Error>> {
         let resources = resources.canonicalize()?;
         let manifest: Value =
             serde_json::from_reader(File::open(resources.join("video/runtime-manifest.json"))?)?;
@@ -69,6 +76,54 @@ impl Tools {
             ffmpeg: binary("ffmpeg")?,
             ffprobe: binary("ffprobe")?,
         })
+    }
+
+    fn find_system_tools() -> Result<Self, String> {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        let mut push_dir = |dir: PathBuf| {
+            if dir.is_absolute() && !dirs.iter().any(|d| d == &dir) {
+                dirs.push(dir);
+            }
+        };
+        #[cfg(not(windows))]
+        {
+            push_dir(PathBuf::from("/opt/homebrew/bin"));
+            push_dir(PathBuf::from("/usr/local/bin"));
+            push_dir(PathBuf::from("/usr/bin"));
+        }
+        #[cfg(windows)]
+        {
+            if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+                push_dir(PathBuf::from(&local_app).join("Microsoft\\WinGet\\Links"));
+            }
+            if let Ok(profile) = std::env::var("USERPROFILE") {
+                push_dir(PathBuf::from(&profile).join("scoop\\shims"));
+            }
+            push_dir(PathBuf::from("C:\\ffmpeg\\bin"));
+            push_dir(PathBuf::from("C:\\Program Files\\ffmpeg\\bin"));
+        }
+        if let Ok(path_var) = std::env::var("PATH") {
+            for seg in std::env::split_paths(&path_var) {
+                push_dir(seg);
+            }
+        }
+        let exe_name = |base: &str| -> String {
+            if cfg!(windows) {
+                format!("{base}.exe")
+            } else {
+                base.to_owned()
+            }
+        };
+        let find_one = |base: &str| -> Option<PathBuf> {
+            let file_name = exe_name(base);
+            dirs.iter()
+                .map(|d| d.join(&file_name))
+                .find(|candidate| candidate.is_file())
+        };
+        let (Some(ffmpeg), Some(ffprobe)) = (find_one("ffmpeg"), find_one("ffprobe")) else {
+            return Err("未检测到视频处理工具 ffmpeg / ffprobe，请先在本机安装 FFmpeg 后重试".into());
+        };
+        Self::load_from_paths(ffmpeg, ffprobe)
     }
 
     fn probe(&self, input: &Path) -> Result<Probe, Box<dyn Error>> {
@@ -193,24 +248,16 @@ pub(crate) struct PublicationVideoProbe(Tools);
 
 impl PublicationVideoProbe {
     pub(crate) fn load(resources: &Path) -> Result<Self, &'static str> {
-        #[cfg(target_os = "linux")]
-        {
-            if let Ok(tools) = Tools::load(resources) {
-                return Ok(Self(tools));
+        Tools::load(resources).map(Self).map_err(|_| {
+            #[cfg(target_os = "linux")]
+            {
+                "系统视频解析工具（/usr/bin/ffmpeg 或 /usr/bin/ffprobe）不可用"
             }
-            return Tools::load_from_paths(
-                PathBuf::from("/usr/bin/ffmpeg"),
-                PathBuf::from("/usr/bin/ffprobe"),
-            )
-            .map(Self)
-            .map_err(|_| "系统视频解析工具（/usr/bin/ffmpeg 或 /usr/bin/ffprobe）不可用");
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            Tools::load(resources)
-                .map(Self)
-                .map_err(|_| "候选包的视频解析资源不可用")
-        }
+            #[cfg(not(target_os = "linux"))]
+            {
+                "未检测到视频解析工具（随包或系统 ffmpeg / ffprobe 不可用）"
+            }
+        })
     }
 
     pub(crate) fn check(&self, input: &Path) -> Result<PublicationVideoInfo, &'static str> {

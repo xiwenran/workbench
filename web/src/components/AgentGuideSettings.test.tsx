@@ -18,6 +18,7 @@ const SAMPLE_SNAPSHOT: AgentGuideSnapshot = {
     radarDataDir: "~/Documents/内容工作台/业务资料/选题监控",
   },
   mcpConfigJson: '{\n  "mcpServers": {\n    "workbench_baidu_netdisk": {}\n  }\n}',
+  mcpConfigToml: '[mcp_servers.workbench_baidu_netdisk]\nenabled = true',
   doctor: [
     { id: "workbench-socket", label: "工作台运行状态", ok: true, detail: "工作台正在运行" },
     { id: "baidu-netdisk", label: "百度网盘授权", ok: true, detail: "已完成授权" },
@@ -76,11 +77,22 @@ test("AgentGuideSettings 渲染体检、复制接入指引、查看说明与打�
 
   const { createRoot } = await import("react-dom/client");
   const revealed: unknown[] = [];
+  let syncedCalls = 0;
   const client = {
     snapshot: async () => SAMPLE_SNAPSHOT,
     reveal: async (input: { kind: "skill"; skillId: string }) => {
       revealed.push(input);
       return { ok: true, path: "/tmp/opened" };
+    },
+    syncLocal: async () => {
+      syncedCalls += 1;
+      return {
+        ok: true,
+        syncedSkills: 6,
+        mcpSynced: true,
+        targets: ["/tmp/.codex/skills", "/tmp/.agents/skills"],
+        message: "已同步 6 项内置能力至本机技能目录",
+      };
     },
   };
 
@@ -98,6 +110,11 @@ test("AgentGuideSettings 渲染体检、复制接入指引、查看说明与打�
   assert.doesNotMatch(text, /导出脱敏分享包|脱敏|Claude Code|Codex|Cursor/);
 
   const buttons = [...host.querySelectorAll("button")];
+  const syncBtn = buttons.find(b => b.textContent?.trim() === "同步到本机技能目录")!;
+  await act(async () => { syncBtn.click(); });
+  assert.equal(syncedCalls, 1);
+  assert.match(host.textContent ?? "", /已同步 6 项内置能力至本机技能目录/);
+
   const copyMaster = buttons.find(b => b.textContent?.trim() === "复制接入指引")!;
   await act(async () => { copyMaster.click(); });
   assert.equal(copied[0], "完整 6 项能力接入指引");

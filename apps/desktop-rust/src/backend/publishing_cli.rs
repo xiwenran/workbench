@@ -123,12 +123,14 @@ fn ensure_private_bridge_dir(app_data: &Path) -> io::Result<PathBuf> {
 
 #[cfg(windows)]
 fn lock_windows_private_dir(dir: &Path) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     let whoami = Command::new("whoami")
         .args(["/user", "/fo", "csv", "/nh"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .creation_flags(0x0800_0000)
         .output()?;
     if !whoami.status.success() {
         return Err(io::Error::new(
@@ -156,6 +158,7 @@ fn lock_windows_private_dir(dir: &Path) -> io::Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
+        .creation_flags(0x0800_0000)
         .status()?;
     if !status.success() {
         return Err(io::Error::new(

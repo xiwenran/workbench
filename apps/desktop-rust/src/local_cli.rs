@@ -412,6 +412,7 @@ fn search_directories(home: &Path) -> Vec<PathBuf> {
     {
         push_unique(home.join(".local\\bin"));
         push_unique(home.join(".grok\\bin"));
+        push_unique(home.join(".gemini\\antigravity-cli\\bin"));
         if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
             push_unique(PathBuf::from(local_app_data).join("Programs\\Antigravity\\bin"));
         }
@@ -567,6 +568,11 @@ fn run_with_timeout(exe: &Path, args: &[&str], home: &Path, limit: Duration) -> 
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
     apply_safe_env(&mut cmd, home);
     let mut child = match cmd.spawn() {
         Ok(child) => child,
@@ -756,20 +762,24 @@ pub(crate) fn open_login_terminal(cli: CliId, app_data: &Path, home: &Path) -> R
 
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
         let _ = app_data;
-        let status = Command::new("powershell.exe")
+        let mut launcher = Command::new("cmd.exe");
+        launcher
             .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "Start-Process -FilePath $env:WB_LOGIN_EXE -ArgumentList 'login'",
+                "/c",
+                "start",
+                "",
+                "cmd.exe",
+                "/k",
+                "call \"%WB_LOGIN_EXE%\" login",
             ])
             .env("WB_LOGIN_EXE", exe_str)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()
-            .map_err(|_| "无法打开系统终端")?;
+            .creation_flags(0x0800_0000); // CREATE_NO_WINDOW for outer launcher; `start` opens visible console
+        let status = launcher.status().map_err(|_| "无法打开系统终端")?;
         if !status.success() {
             return Err("系统终端未能启动，请复制命令后手动执行。".into());
         }
@@ -804,6 +814,11 @@ pub(crate) fn build_turn_command(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
     apply_safe_env(&mut cmd, home);
 
     match cli {

@@ -18,7 +18,27 @@ fn targets_guard() -> &'static Mutex<()> {
     TARGETS_LOCK.get_or_init(|| Mutex::new(()))
 }
 
+fn lark_command(bin: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
+}
+
 pub(super) fn find_lark_cli() -> Option<String> {
+    #[cfg(windows)]
+    if let Ok(app_data) = std::env::var("APPDATA") {
+        for ext in ["lark-cli.cmd", "lark-cli.exe"] {
+            let npm_bin = Path::new(&app_data).join("npm").join(ext);
+            if npm_bin.is_file() {
+                return Some(npm_bin.to_string_lossy().into_owned());
+            }
+        }
+    }
     for candidate in [
         "/opt/homebrew/bin/lark-cli",
         "/usr/local/bin/lark-cli",
@@ -28,7 +48,7 @@ pub(super) fn find_lark_cli() -> Option<String> {
             if Path::new(candidate).is_file() {
                 return Some(candidate.into());
             }
-        } else if Command::new(candidate)
+        } else if lark_command(candidate)
             .arg("--version")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -143,7 +163,7 @@ pub(crate) fn probe_lark_status() -> Value {
             "error": "未检测到本机飞书命令行工具（lark-cli），可继续使用下方「飞书发布表格」连接。"
         });
     };
-    let ver_out = Command::new(&cli)
+    let ver_out = lark_command(&cli)
         .arg("--version")
         .stdin(Stdio::null())
         .output();
@@ -158,7 +178,7 @@ pub(crate) fn probe_lark_status() -> Value {
                 Some(text)
             }
         });
-    let auth_out = Command::new(&cli)
+    let auth_out = lark_command(&cli)
         .args(["auth", "status"])
         .stdin(Stdio::null())
         .output();

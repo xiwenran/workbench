@@ -688,18 +688,33 @@ fn platform_configured_in(
         }
     } else if platform_token.is_some() {
         return Err("当前平台缺少飞书数据表编号".into());
-    } else if has_non_empty_field(&feishu["tables"][other.key()]["tableId"]) {
-        // 另一平台已配置分表（即使其格式非法也由另一平台自身轮询报错），本平台留空按未启用跳过，不跨平台连坐
-        false
     } else {
+        let other_table_raw = &feishu["tables"][other.key()]["tableId"];
+        let other_has_table = has_non_empty_field(other_table_raw);
         let default_table =
             optional_valid_id(&feishu["tableId"], "飞书默认数据表编号格式无效")?;
         let default_token = read_token("feishuAppToken")?;
-        match (default_table, default_token) {
-            (Some(_), Some(_)) => true,
-            (None, None) => false,
-            (Some(_), None) => return Err("当前平台缺少飞书多维表连接".into()),
-            (None, Some(_)) => return Err("当前平台缺少飞书数据表编号".into()),
+        match default_table {
+            None => {
+                if !other_has_table && default_token.is_some() {
+                    return Err("当前平台缺少飞书数据表编号".into());
+                }
+                false
+            }
+            Some(ref top_tbl) => {
+                // 若顶层默认 tableId 已被另一平台的分表显式占用，则本平台留空代表未启用；
+                // 若另一平台使用的是独立分表 ID（如云端小红书走顶层默认表、抖音走独立分表），本平台继续回退启用顶层默认表。
+                let other_claims_top = other_table_raw
+                    .as_str()
+                    .is_some_and(|s| s.trim() == top_tbl.as_str());
+                if other_claims_top {
+                    false
+                } else if default_token.is_some() {
+                    true
+                } else {
+                    return Err("当前平台缺少飞书多维表连接".into());
+                }
+            }
         }
     };
 
@@ -1728,5 +1743,63 @@ fn platform_configured_skips_unconfigured_douyin_but_reports_malformed_or_half_c
     assert_eq!(
         platform_configured_in(&app_data, Platform::Douyin, &single_conn).unwrap(),
         true
+    );
+
+    // 5. 云端混合模式（小红书回退使用顶层默认 tableId，抖音使用独立分表 tableId） -> 双平台均须识别为启用
+    std::fs::write(
+        state_dir.join("settings.json"),
+        serde_json::to_vec(&json!({
+            "integrations": {
+                "zhifa": {
+                    "feishu": {
+                        "appId": "cli_validapp",
+                        "tableId": "tblZyWM6tXFfOrQK",
+                        "tables": {
+                            "xiaohongshu": { "tableId": "" },
+                            "douyin": { "tableId": "tblbVz7LXgJTp2zo" }
+                        }
+                    }
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        platform_configured_in(&app_data, Platform::Xiaohongshu, &single_conn).unwrap(),
+        true
+    );
+    assert_eq!(
+        platform_configured_in(&app_data, Platform::Douyin, &single_conn).unwrap(),
+        true
+    );
+
+    // 6. 顶层默认 tableId 与小红书分表相同，抖音分表留空 -> 仅小红书启用，抖音跳过不误扫小红书表
+    std::fs::write(
+        state_dir.join("settings.json"),
+        serde_json::to_vec(&json!({
+            "integrations": {
+                "zhifa": {
+                    "feishu": {
+                        "appId": "cli_validapp",
+                        "tableId": "tbl_xhs_same",
+                        "tables": {
+                            "xiaohongshu": { "tableId": "tbl_xhs_same" },
+                            "douyin": { "tableId": "" }
+                        }
+                    }
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        platform_configured_in(&app_data, Platform::Xiaohongshu, &single_conn).unwrap(),
+        true
+    );
+    assert_eq!(
+        platform_configured_in(&app_data, Platform::Douyin, &single_conn).unwrap(),
+        false
     );
 }

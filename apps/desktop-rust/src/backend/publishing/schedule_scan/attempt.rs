@@ -146,7 +146,7 @@ impl Facts {
         let Some(root) = &self.attempts else {
             return Ok(None);
         };
-        if super::exists(root, LOCK)? {
+        if is_scope_locked_by_mutation(root, scope_hash)? {
             return Err(BUSY.into());
         }
         let Some(dir) = child(root, scope_hash)? else {
@@ -184,7 +184,7 @@ impl Facts {
         } else {
             latest
         };
-        if super::exists(root, LOCK)? {
+        if is_scope_locked_by_mutation(root, scope_hash)? {
             return Err(BUSY.into());
         }
         let Some(attempt) = selected else {
@@ -745,6 +745,26 @@ fn stage(dir: &Dir, name: &str, bytes: &[u8]) -> Result<(), String> {
     file.write_all(bytes)
         .and_then(|_| file.sync_all())
         .map_err(|_| WRITE.into())
+}
+
+fn is_scope_locked_by_mutation(root: &Dir, scope_hash: &str) -> Result<bool, String> {
+    if !super::exists(root, LOCK)? {
+        return Ok(false);
+    }
+    match optional_json(Some(root), LOCK) {
+        Ok(None) => Ok(false),
+        Ok(Some(lock)) => {
+            if let Ok(locked_scope) =
+                serde_json::from_value::<PublicationScope>(lock["scope"].clone())
+            {
+                if let Ok(digest) = locked_scope.digest() {
+                    return Ok(digest == scope_hash);
+                }
+            }
+            Ok(true)
+        }
+        Err(_) => Ok(true),
+    }
 }
 
 fn acquire(root: &Dir, retired: &Dir, scope: &PublicationScope) -> Result<String, String> {

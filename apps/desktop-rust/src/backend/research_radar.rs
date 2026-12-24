@@ -1014,15 +1014,19 @@ fn run_refresh(
                 .map(str::to_owned)
         });
 
-    let output = Command::new(resolve_python())
-        .arg(&script)
+    let mut cmd = Command::new(resolve_python());
+    cmd.arg(&script)
         .args(["fetch", "--trigger", "user_initiated", "--data-dir"])
         .arg(dir)
         .env("HOME", home)
         .env("PATH", build_exec_path(home))
-        .env("PYTHONUTF8", "1")
-        .output()
-        .map_err(|err| {
+        .env("PYTHONUTF8", "1");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = cmd.output().map_err(|err| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("启动选题采集脚本失败：{err}"),

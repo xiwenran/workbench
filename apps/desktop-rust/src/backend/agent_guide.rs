@@ -13,12 +13,14 @@ use std::{
 pub(super) enum Action {
     Snapshot,
     Reveal,
+    SyncLocal,
 }
 
 pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
     match (method, uri.path()) {
         (&Method::GET, "/api/agent-guide/snapshot") => Some(Action::Snapshot),
         (&Method::POST, "/api/agent-guide/reveal") => Some(Action::Reveal),
+        (&Method::POST, "/api/agent-guide/sync-local") => Some(Action::SyncLocal),
         _ => None,
     }
 }
@@ -31,6 +33,9 @@ pub(super) async fn handle(
     match action {
         Action::Snapshot => {
             state_json(backend, |backend| Ok(build_snapshot(backend))).await
+        }
+        Action::SyncLocal => {
+            state_json(backend, |backend| sync_skills_to_local_tools(backend).map_err(Into::into)).await
         }
         Action::Reveal => {
             let bytes = match Limited::new(body, 8 * 1024).collect().await {
@@ -185,7 +190,7 @@ fn find_in_path(home: &Path, binary: &str) -> Option<PathBuf> {
 fn resolve_executable_and_bundle() -> (PathBuf, Option<PathBuf>) {
     let exe = std::env::current_exe().unwrap_or_else(|_| {
         if cfg!(target_os = "macos") {
-            PathBuf::from("/Applications/业务工作台.app/Contents/MacOS/workbench-desktop")
+            PathBuf::from("/Applications/工作台.app/Contents/MacOS/workbench-desktop")
         } else {
             PathBuf::from("workbench-desktop.exe")
         }
@@ -273,11 +278,21 @@ fn build_verify_command(
             "{py} \"{}/scripts/shop_ops.py\" --help",
             skill_dir.display()
         ),
-        "baidu-netdisk" => format!(
-            "printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}}' | \"{}\" --mcp-baidu-netdisk \"{}\"",
-            exe.display(),
-            app_data.display()
-        ),
+        "baidu-netdisk" => {
+            if cfg!(windows) {
+                format!(
+                    "'{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}}' | & \"{}\" --mcp-baidu-netdisk \"{}\"",
+                    exe.display(),
+                    app_data.display()
+                )
+            } else {
+                format!(
+                    "printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}}' | \"{}\" --mcp-baidu-netdisk \"{}\"",
+                    exe.display(),
+                    app_data.display()
+                )
+            }
+        }
         "workbench-notes" => format!(
             "\"{node_cmd}\" \"{}/scripts/workbench-notes.mjs\" context",
             skill_dir.display()
@@ -295,25 +310,61 @@ fn build_verify_command(
     }
 }
 
+fn build_mcp_toml_str(exe: &Path, app_data: &Path) -> String {
+    let mut root = toml::Table::new();
+    let mut servers = toml::Table::new();
+    let mut entry = toml::Table::new();
+    entry.insert("enabled".into(), toml::Value::Boolean(true));
+    entry.insert(
+        "command".into(),
+        toml::Value::String(exe.display().to_string()),
+    );
+    entry.insert(
+        "args".into(),
+        toml::Value::Array(vec![
+            toml::Value::String("--mcp-baidu-netdisk".into()),
+            toml::Value::String(app_data.display().to_string()),
+        ]),
+    );
+    entry.insert("startup_timeout_sec".into(), toml::Value::Integer(30));
+    entry.insert("tool_timeout_sec".into(), toml::Value::Integer(60));
+    servers.insert("workbench_baidu_netdisk".into(), toml::Value::Table(entry));
+    root.insert("mcp_servers".into(), toml::Value::Table(servers));
+    toml::to_string_pretty(&root)
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
 fn build_single_skill_prompt(
     spec: &SkillSpec,
     skill_dir: &Path,
     verify_cmd: &str,
     mcp_json_str: &str,
+    mcp_toml_str: &str,
+    cli_home: &Path,
 ) -> String {
+    let codex_skills = cli_home.join(".codex").join("skills");
+    let shared_skills = cli_home.join(".agents").join("skills");
     let mut out = format!(
         "请将「{}」（{}）接入当前 AI 工具的技能目录：\n\
 1. 先读取说明文档：`{}/SKILL.md`。\n\
-2. 将目录 `{}` 链接或复制到目标技能目录（名称保持 `{}`），不改写原目录。\n",
+2. 将目录 `{}` 链接或复制到当前工具的技能目录（如 Codex 桌面端 / CLI 为 `{}` 或 `{}`，名称保持 `{}`），不改写原目录。\n",
         spec.name,
         spec.id,
         skill_dir.display(),
         skill_dir.display(),
+        codex_skills.display(),
+        shared_skills.display(),
         spec.id,
     );
     if spec.requires_baidu {
+        let codex_cfg = cli_home.join(".codex").join("config.toml");
         out.push_str(&format!(
-            "3. 在外部服务配置中添加百度网盘 MCP 服务：\n```json\n{mcp_json_str}\n```\n"
+            "3. 在外部服务配置中添加百度网盘 MCP 服务（Codex 桌面端 / CLI 请合并至 `{}`，其他 JSON 配置工具使用下方 JSON）：\n\
+```toml\n{mcp_toml_str}\n```\n\
+```json\n{mcp_json_str}\n```\n",
+            codex_cfg.display()
         ));
         out.push_str(&format!(
             "4. 运行只读校验命令确认连通（不修改线上数据）：\n```bash\n{verify_cmd}\n```\n"
@@ -338,19 +389,27 @@ fn build_master_prompt(
     node_cmd: &str,
     app_data: &Path,
     radar_dir: &Path,
+    cli_home: &Path,
     mcp_json_str: &str,
+    mcp_toml_str: &str,
     skill_entries: &[(String, String, PathBuf, String)],
 ) -> String {
+    let codex_skills = cli_home.join(".codex").join("skills");
+    let shared_skills = cli_home.join(".agents").join("skills");
+    let agy_skills = cli_home.join(".gemini").join("config").join("skills");
+    let codex_cfg = cli_home.join(".codex").join("config.toml");
     let mut lines = vec![
-        "请将本机已安装的「业务工作台」全部 6 项内置能力与百度网盘 MCP 服务接入当前 AI 工具环境（写入技能目录或配置文件前先确认目标路径，不未经确认覆盖已有配置）：".to_string(),
+        "请将本机已安装的「业务工作台」全部 6 项内置能力与百度网盘 MCP 服务接入当前 AI 工具环境（写入技能目录或配置文件前先确认目标路径，仅合并新增条目，不覆盖已有配置）：".to_string(),
         String::new(),
-        "## 一、本机工作台路径".to_string(),
+        "## 一、本机工作台与目标技能目录".to_string(),
         format!("- 工作台应用：`{app_display}`"),
         format!("- 应用数据目录：`{}`", app_data.display()),
         format!("- 随包 Node.js 运行程序：`{node_cmd}`（笔记制作与发布管理脚本直接使用此程序）"),
         format!("- 选题参考数据目录：`{}`", radar_dir.display()),
+        format!("- Codex 桌面端 / CLI 技能目录：`{}`（通用共享目录：`{}`）", codex_skills.display(), shared_skills.display()),
+        format!("- Antigravity CLI 技能目录：`{}`", agy_skills.display()),
         String::new(),
-        "## 二、需接入的 6 项能力（逐项链接或复制到目标技能目录并阅读对应 SKILL.md）".to_string(),
+        "## 二、需接入的 6 项能力（逐项链接或复制到当前工具对应的技能目录并阅读 SKILL.md）".to_string(),
     ];
     for (idx, (id, name, dir, verify)) in skill_entries.iter().enumerate() {
         lines.push(format!(
@@ -364,10 +423,16 @@ fn build_master_prompt(
     }
     lines.push(String::new());
     lines.push("## 三、添加百度网盘 MCP 服务配置".to_string());
-    lines.push("将以下配置合并到当前 AI 工具的外部服务配置文件中：".to_string());
+    lines.push(format!(
+        "1. Codex 桌面端 / Codex CLI（无损合并到 `{}`）：",
+        codex_cfg.display()
+    ));
+    lines.push(format!("```toml\n{mcp_toml_str}\n```"));
+    lines.push("2. 采用 JSON 配置文件的外部 AI 工具：".to_string());
     lines.push(format!("```json\n{mcp_json_str}\n```"));
     lines.push(String::new());
     lines.push("## 四、按需准备的本机环境".to_string());
+    lines.push("- 使用笔记制作与发布管理时，保持工作台处于打开状态即可通过 127.0.0.1 本地回环桥直接调用。".to_string());
     lines.push("- 使用千帆商品上传或千帆店铺数据时，需在独立虚拟环境中安装各自目录下的 `requirements.txt` 并开启比特浏览器。".to_string());
     lines.push("- 使用选题参考本地导入与检索无需额外依赖；如需自动采集新数据，可按需安装并登录可选采集适配器。".to_string());
     lines.push(String::new());
@@ -416,6 +481,7 @@ fn build_snapshot(backend: &Backend) -> Value {
         }
     });
     let mcp_json_str = serde_json::to_string_pretty(&mcp_config).unwrap_or_else(|_| "{}".into());
+    let mcp_toml_str = build_mcp_toml_str(&exe, app_data);
 
     let mut skills_json = Vec::new();
     let mut prompt_entries = Vec::new();
@@ -450,7 +516,14 @@ fn build_snapshot(backend: &Backend) -> Value {
         }
         let ready_label = if ready { "已就绪" } else { "待配置" };
 
-        let single_prompt = build_single_skill_prompt(spec, &dir, &verify_cmd, &mcp_json_str);
+        let single_prompt = build_single_skill_prompt(
+            spec,
+            &dir,
+            &verify_cmd,
+            &mcp_json_str,
+            &mcp_toml_str,
+            &cli_home,
+        );
         prompt_entries.push((
             spec.id.to_string(),
             spec.name.to_string(),
@@ -480,7 +553,9 @@ fn build_snapshot(backend: &Backend) -> Value {
         &node_cmd,
         app_data,
         &radar_dir,
+        &cli_home,
         &mcp_json_str,
+        &mcp_toml_str,
         &prompt_entries,
     );
 
@@ -563,10 +638,79 @@ fn build_snapshot(backend: &Backend) -> Value {
         },
         "mcpConfig": mcp_config,
         "mcpConfigJson": mcp_json_str,
+        "mcpConfigToml": mcp_toml_str,
         "doctor": doctor,
         "skills": skills_json,
         "masterPrompt": master_prompt
     })
+}
+
+fn sync_skills_to_local_tools(backend: &Backend) -> Result<Value, String> {
+    let app_data = &backend.engine.app_data;
+    let resources = &backend.engine.resources_dir;
+    let cli_home = local_cli::user_home_for_cli(&backend.engine.home);
+    if !cli_home.is_absolute() || !cli_home.is_dir() {
+        return Err("未定位到本机用户主目录，请改用「复制接入指引」手动接入".into());
+    }
+
+    let mut target_roots = vec![
+        cli_home.join(".codex").join("skills"),
+        cli_home.join(".agents").join("skills"),
+    ];
+    if cli_home.join(".gemini").join("config").is_dir() {
+        target_roots.push(cli_home.join(".gemini").join("config").join("skills"));
+    }
+
+    let mut synced_skills = 0usize;
+    for spec in SKILLS {
+        let src = resolve_skill_dir(app_data, resources, spec);
+        if !src.join("SKILL.md").is_file() {
+            continue;
+        }
+        for root in &target_roots {
+            let dest = root.join(spec.id);
+            if let Ok(meta) = fs::symlink_metadata(&dest) {
+                if meta.file_type().is_symlink() {
+                    // 保留用户已建立的自定义软链，不强行覆盖
+                    continue;
+                }
+            }
+            products::copy_skill_tree(&src, &dest)?;
+        }
+        synced_skills += 1;
+    }
+
+    if synced_skills == 0 {
+        return Err("未找到可同步的内置能力说明文件，请检查工作台安装目录".into());
+    }
+
+    let codex_home = cli_home.join(".codex");
+    let mcp_synced = if baidu_netdisk_configured(app_data) {
+        products::netdisk_mcp_bridge::sync_codex_config(&codex_home, app_data).unwrap_or(false)
+    } else {
+        false
+    };
+
+    let targets_display: Vec<String> = target_roots
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    let msg = if mcp_synced {
+        format!(
+            "已同步 {synced_skills} 项内置能力至本机技能目录，并已写入百度网盘服务配置；重启或新建外部 AI 会话即可调用。"
+        )
+    } else {
+        format!(
+            "已同步 {synced_skills} 项内置能力至本机技能目录；重启或新建外部 AI 会话即可调用。"
+        )
+    };
+    Ok(json!({
+        "ok": true,
+        "syncedSkills": synced_skills,
+        "mcpSynced": mcp_synced,
+        "targets": targets_display,
+        "message": msg,
+    }))
 }
 
 fn reveal_allowed_target(backend: &Backend, kind: &str, skill_id: &str) -> Result<Value, String> {

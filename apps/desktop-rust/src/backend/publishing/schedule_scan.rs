@@ -274,7 +274,7 @@ impl Facts {
 
     fn record(&self, source: &ScanSource, id: &str, row: &Value) -> Result<Option<Gate>, String> {
         if let Some(attempts) = &self.attempts {
-            if exists(attempts, "mutation.lock")? {
+            if is_record_locked(attempts, source, id)? {
                 return Ok(Some(Gate::Busy));
             }
             let decision = child(attempts, &source.scope_hash(id)?)?
@@ -283,7 +283,7 @@ impl Facts {
                     attempt_gate(source, id, &state, row)
                 })
                 .transpose()?;
-            if exists(attempts, "mutation.lock")? {
+            if is_record_locked(attempts, source, id)? {
                 return Ok(Some(Gate::Busy));
             }
             if let Some(gate) = decision {
@@ -483,6 +483,23 @@ fn object_file(dir: Option<&Dir>, name: &str) -> Result<Value, String> {
     Ok(data)
 }
 
+fn is_record_locked(attempts: &Dir, source: &ScanSource, id: &str) -> Result<bool, String> {
+    if !exists(attempts, "mutation.lock")? {
+        return Ok(false);
+    }
+    match optional_json(Some(attempts), "mutation.lock") {
+        Ok(None) => Ok(false),
+        Ok(Some(lock)) => {
+            if lock.get("scope").is_some_and(Value::is_object) {
+                Ok(source.matches_scope(&lock["scope"], id))
+            } else {
+                Ok(true)
+            }
+        }
+        Err(_) => Ok(true),
+    }
+}
+
 fn exists(dir: &Dir, name: &str) -> Result<bool, String> {
     match dir.symlink_metadata(name) {
         Ok(_) => Ok(true),
@@ -628,6 +645,34 @@ fn schedule_scan_keeps_unknown_old_and_failed_receipts_out_of_due_rows() {
         facts.record(&source, "new", &fresh).unwrap(),
         Some(Gate::OldProjectFacts)
     );
+
+    // 验证另一条记录持有 mutation.lock 上传期间，不会误伤无关的新待发布记录；仅锁中记录本身判为 Busy
+    fs::remove_file(project_path.join(".zhifa/runtime/history.json")).unwrap();
+    let other_lock = json!({
+        "schema": 2,
+        "origin": "00000000-0000-4000-8000-000000000001",
+        "owner": "00000000-0000-4000-8000-000000000002",
+        "pid": 12345,
+        "at": 1798090000000_i64,
+        "scope": {
+            "baseToken": "fixture-base",
+            "tableId": "fixture-table",
+            "recordId": "in-flight-other",
+            "platform": "xiaohongshu"
+        }
+    });
+    fs::write(
+        shared.join("publish-attempts/mutation.lock"),
+        other_lock.to_string(),
+    )
+    .unwrap();
+    let facts = Facts::open(&app_data, &project, "fixture-project").unwrap();
+    assert_eq!(
+        facts.record(&source, "in-flight-other", &fresh).unwrap(),
+        Some(Gate::Busy)
+    );
+    assert_eq!(facts.record(&source, "new", &fresh).unwrap(), None);
+    fs::remove_file(shared.join("publish-attempts/mutation.lock")).unwrap();
 }
 
 #[cfg(test)]

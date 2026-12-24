@@ -54,15 +54,25 @@ export interface AgentGuideSnapshot {
     radarDataDir: string;
   };
   mcpConfigJson: string;
+  mcpConfigToml?: string;
   doctor: AgentDoctorItem[];
   skills: AgentSkillEntry[];
   masterPrompt: string;
+}
+
+export interface AgentLocalSyncResult {
+  ok: boolean;
+  syncedSkills: number;
+  mcpSynced: boolean;
+  targets: string[];
+  message: string;
 }
 
 export const agentGuideApi = {
   snapshot: () => requestJson<AgentGuideSnapshot>("GET", "/api/agent-guide/snapshot"),
   reveal: (input: { kind: "skill"; skillId: string }) =>
     requestJson<{ ok: boolean; path: string }>("POST", "/api/agent-guide/reveal", input),
+  syncLocal: () => requestJson<AgentLocalSyncResult>("POST", "/api/agent-guide/sync-local", {}),
 };
 
 export function AgentGuideSettings({
@@ -73,6 +83,8 @@ export function AgentGuideSettings({
   const [snapshot, setSnapshot] = useState<AgentGuideSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [syncNotice, setSyncNotice] = useState("");
+  const [syncing, setSyncing] = useState(false);
   const [copiedKey, setCopiedKey] = useState("");
   const [viewingSkill, setViewingSkill] = useState<AgentSkillEntry | null>(null);
 
@@ -114,6 +126,21 @@ export function AgentGuideSettings({
     }
   }
 
+  async function handleSyncLocal() {
+    if (!client.syncLocal) return;
+    setSyncing(true);
+    setError("");
+    setSyncNotice("");
+    try {
+      const res = await client.syncLocal();
+      setSyncNotice(res.message);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "同步到本机技能目录失败");
+    } finally {
+      setSyncing(false);
+    }
+  }
+
   if (loading && !snapshot) {
     return (
       <SettingsCard title="接入外部 AI 工具" description="正在检查内置能力与运行环境…">
@@ -147,13 +174,27 @@ export function AgentGuideSettings({
         </div>
 
         <p className="agent-guide__tip">
-          工作台已内置全部 6 项业务能力。点击「复制接入指引」发送给外部 AI 工具，即可自动完成路径识别与能力接入；如需单独接入百度网盘，可直接复制下方服务配置。
+          工作台已内置全部 6 项业务能力。点击「同步到本机技能目录」可直接安装到本机常用桌面端与 CLI 的技能目录，也可点击「复制接入指引」发送给外部 AI 工具按步骤接入。
         </p>
+
+        {syncNotice && (
+          <p className="agent-guide__tip" role="status">
+            {syncNotice}
+          </p>
+        )}
 
         <div className="agent-guide__hero-actions">
           <button
             type="button"
             className="agent-guide__btn agent-guide__btn--primary"
+            disabled={!snapshot || syncing}
+            onClick={() => void handleSyncLocal()}
+          >
+            {syncing ? "同步中…" : "同步到本机技能目录"}
+          </button>
+          <button
+            type="button"
+            className="agent-guide__btn"
             disabled={!snapshot}
             onClick={() => snapshot && copyText("master", snapshot.masterPrompt)}
           >
@@ -163,7 +204,7 @@ export function AgentGuideSettings({
             type="button"
             className="agent-guide__btn"
             disabled={!snapshot}
-            onClick={() => snapshot && copyText("mcp", snapshot.mcpConfigJson)}
+            onClick={() => snapshot && copyText("mcp", snapshot.mcpConfigToml || snapshot.mcpConfigJson)}
           >
             {copiedKey === "mcp" ? "已复制网盘配置" : "复制网盘配置"}
           </button>
@@ -196,16 +237,30 @@ export function AgentGuideSettings({
         <SettingsCard title="百度网盘服务配置">
           <div className="agent-guide__card-bar">
             <span className="agent-guide__muted">
-              复用工作台已授权的百度网盘账号，无需重复填写密钥；添加到外部 AI 工具的服务配置中即可启用。
+              复用工作台已授权的百度网盘账号，无需重复填写密钥；合并到外部 AI 工具的 TOML（config.toml）或 JSON 配置文件即可启用。
             </span>
-            <button
-              type="button"
-              className="agent-guide__btn agent-guide__btn--sm"
-              onClick={() => copyText("mcp-card", snapshot.mcpConfigJson)}
-            >
-              {copiedKey === "mcp-card" ? "已复制" : "复制配置"}
-            </button>
+            <div className="agent-guide__skill-actions">
+              {snapshot.mcpConfigToml && (
+                <button
+                  type="button"
+                  className="agent-guide__btn agent-guide__btn--sm"
+                  onClick={() => copyText("mcp-toml", snapshot.mcpConfigToml || "")}
+                >
+                  {copiedKey === "mcp-toml" ? "已复制 TOML" : "复制 TOML 配置"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="agent-guide__btn agent-guide__btn--sm agent-guide__btn--ghost"
+                onClick={() => copyText("mcp-card", snapshot.mcpConfigJson)}
+              >
+                {copiedKey === "mcp-card" ? "已复制 JSON" : "复制 JSON 配置"}
+              </button>
+            </div>
           </div>
+          {snapshot.mcpConfigToml && (
+            <pre className="agent-guide__code">{snapshot.mcpConfigToml}</pre>
+          )}
           <pre className="agent-guide__code">{snapshot.mcpConfigJson}</pre>
         </SettingsCard>
       )}

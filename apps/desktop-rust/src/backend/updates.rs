@@ -394,6 +394,11 @@ fn curl_fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>, (StatusCode, &'s
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
 
     let output = cmd.output().map_err(|e| {
         (
@@ -448,6 +453,11 @@ fn curl_download_file(url: &str, dest: &Path) -> Result<(), (StatusCode, &'stati
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
 
     let output = cmd.output().map_err(|e| {
         (

@@ -41,7 +41,13 @@ const BUNDLED_PRODUCT_SKILLS: [&str; 3] = [
     "baidu-netdisk",
 ];
 
-fn copy_skill_tree(source: &Path, destination: &Path) -> Result<(), String> {
+const BUNDLED_AGENT_SKILLS: [&str; 3] = [
+    "workbench-notes",
+    "workbench-publish",
+    "topic-radar",
+];
+
+pub(crate) fn copy_skill_tree(source: &Path, destination: &Path) -> Result<(), String> {
     let source_meta = std::fs::symlink_metadata(source).map_err(|e| format!("读取随包技能失败：{e}"))?;
     if source_meta.file_type().is_symlink() {
         return Err("商品技能资源不能包含重定向".into());
@@ -71,19 +77,28 @@ fn copy_skill_tree(source: &Path, destination: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 将随包商品工作区技能安全同步到工作台独立引擎目录，保证新用户开箱即可挂载。
+/// 将随包业务技能安全同步到指定技能宿主目录，保证开箱即可挂载。
 pub(crate) fn sync_bundled_product_skills(resources: &Path, codex_home: &Path) -> Result<(), String> {
-    let skills_src_root = resources.join("product-workspace/skills");
-    if !skills_src_root.is_dir() {
-        return Ok(());
-    }
     let skills_dst_root = codex_home.join("skills");
-    for name in BUNDLED_PRODUCT_SKILLS {
-        let source = skills_src_root.join(name);
-        if !source.join("SKILL.md").is_file() {
-            continue;
+    let product_root = resources.join("product-workspace/skills");
+    if product_root.is_dir() {
+        for name in BUNDLED_PRODUCT_SKILLS {
+            let source = product_root.join(name);
+            if !source.join("SKILL.md").is_file() {
+                continue;
+            }
+            copy_skill_tree(&source, &skills_dst_root.join(name))?;
         }
-        copy_skill_tree(&source, &skills_dst_root.join(name))?;
+    }
+    let agent_root = resources.join("agent-skills");
+    if agent_root.is_dir() {
+        for name in BUNDLED_AGENT_SKILLS {
+            let source = agent_root.join(name);
+            if !source.join("SKILL.md").is_file() {
+                continue;
+            }
+            copy_skill_tree(&source, &skills_dst_root.join(name))?;
+        }
     }
     Ok(())
 }
