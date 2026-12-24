@@ -330,8 +330,7 @@ pub(crate) fn start_turn(
     let cli_session_id = if existing_cli == Some(client.id) {
         record["thread"]["cliSessionId"]
             .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned)
+            .and_then(local_cli::validate_session_id)
     } else {
         None
     };
@@ -629,7 +628,7 @@ pub(crate) fn start_turn(
                 if trimmed.is_empty() {
                     Some(format!("{worker_cli_label} 执行未完成，请检查终端输出。"))
                 } else {
-                    Some(trimmed.chars().take(300).collect())
+                    Some(sanitize_cli_stderr(trimmed))
                 }
             })
         } else {
@@ -743,6 +742,14 @@ pub(crate) fn interrupt(engine: &Engine, thread_id: &str, _input: &Value) -> Res
     }
     let stopped = engine.interrupt_active_turn(thread_id);
     Ok(json!({"ok": true, "interrupted": stopped}))
+}
+
+fn sanitize_cli_stderr(raw: &str) -> String {
+    let mut text: String = raw.chars().take(300).collect();
+    if let Ok(re) = regex::Regex::new(r"(?i)(Bearer\s+[A-Za-z0-9._\-]+|sk-[A-Za-z0-9_\-]{12,})") {
+        text = re.replace_all(&text, "[已脱敏]").into_owned();
+    }
+    text
 }
 
 fn build_prompt_with_attachments(text: &str, attachments: &[Value]) -> String {

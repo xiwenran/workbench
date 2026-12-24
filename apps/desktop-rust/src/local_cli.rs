@@ -117,6 +117,21 @@ pub(crate) fn validate_effort(raw: &str) -> Option<String> {
     }
 }
 
+pub(crate) fn validate_session_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 || trimmed.starts_with('-') {
+        return None;
+    }
+    if trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':'))
+    {
+        Some(trimmed.to_owned())
+    } else {
+        None
+    }
+}
+
 pub(crate) fn normalize_permission_mode(cli: CliId, raw: &str) -> Option<&'static str> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("default") {
@@ -900,7 +915,11 @@ fn discover_codex_models(home: &Path) -> (Option<String>, Vec<CliModelInfo>) {
     (cfg_model, models)
 }
 
-fn discover_agy_models(home: &Path) -> (Option<String>, Vec<CliModelInfo>) {
+fn discover_agy_models(
+    exe: Option<&Path>,
+    status: ClientStatus,
+    home: &Path,
+) -> (Option<String>, Vec<CliModelInfo>) {
     let settings_path = home
         .join(".gemini")
         .join("antigravity-cli")
@@ -920,25 +939,63 @@ fn discover_agy_models(home: &Path) -> (Option<String>, Vec<CliModelInfo>) {
         "high".to_owned(),
         "xhigh".to_owned(),
     ];
-    let presets = [
-        ("gemini-4-neon-high", "Gemini Neon (High)"),
-        ("gemini-4-neon-medium", "Gemini Neon (Medium)"),
-        ("gemini-4-carbon-high", "Gemini Carbon (High)"),
-        ("gemini-4-carbon-medium", "Gemini Carbon (Medium)"),
-        ("gemini-helium-high", "Gemini Helium (High)"),
-        ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
-        ("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"),
-        ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
-    ];
-    let mut models: Vec<CliModelInfo> = presets
-        .into_iter()
-        .map(|(id, label)| CliModelInfo {
-            id: id.into(),
-            label: label.into(),
-            default_effort: None,
-            efforts: efforts.clone(),
-        })
-        .collect();
+    let mut models: Vec<CliModelInfo> = Vec::new();
+    if status == ClientStatus::Ready {
+        if let Some(agy_exe) = exe {
+            if let ProbeOutcome::Finished {
+                success: true,
+                output,
+            } = run_with_timeout(agy_exe, &["models"], home, PROBE_TIMEOUT)
+            {
+                for line in output.lines() {
+                    let trimmed = line.trim().trim_start_matches(['*', '-']).trim();
+                    if trimmed.is_empty()
+                        || trimmed.starts_with("Available")
+                        || trimmed.starts_with("Default")
+                        || trimmed.starts_with("Model")
+                        || trimmed.starts_with("─")
+                        || trimmed.starts_with("=")
+                    {
+                        continue;
+                    }
+                    let token = trimmed.split_whitespace().next().unwrap_or("");
+                    if let Some(id) = validate_model_id(token) {
+                        if (id.starts_with("gemini-") || id.starts_with("claude-"))
+                            && !models.iter().any(|m| m.id == id)
+                        {
+                            models.push(CliModelInfo {
+                                id: id.clone(),
+                                label: id,
+                                default_effort: None,
+                                efforts: efforts.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if models.is_empty() {
+        let presets = [
+            ("gemini-4-neon-high", "Gemini Neon (High)"),
+            ("gemini-4-neon-medium", "Gemini Neon (Medium)"),
+            ("gemini-4-carbon-high", "Gemini Carbon (High)"),
+            ("gemini-4-carbon-medium", "Gemini Carbon (Medium)"),
+            ("gemini-helium-high", "Gemini Helium (High)"),
+            ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+            ("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"),
+            ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+        ];
+        models = presets
+            .into_iter()
+            .map(|(id, label)| CliModelInfo {
+                id: id.into(),
+                label: label.into(),
+                default_effort: None,
+                efforts: efforts.clone(),
+            })
+            .collect();
+    }
     if let Some(ref def) = default_model {
         if !models.iter().any(|m| &m.id == def) {
             models.insert(
@@ -1086,7 +1143,7 @@ fn probe_client(cli: CliId, home: &Path) -> ClientInfo {
 
     let (default_model, models) = match cli {
         CliId::Codex => discover_codex_models(home),
-        CliId::Agy => discover_agy_models(home),
+        CliId::Agy => discover_agy_models(Some(&exe), status, home),
         CliId::Grok => parse_grok_models_output(home, grok_output.as_deref()),
     };
 
@@ -1205,7 +1262,8 @@ pub(crate) fn build_turn_command(
         .and_then(|raw| normalize_permission_mode(cli, raw));
     let model = overrides.model.as_deref().and_then(validate_model_id);
     let effort = overrides.effort.as_deref().and_then(validate_effort);
-    let resuming = cli_session_id.filter(|s| !s.trim().is_empty());
+    let validated_resume = cli_session_id.and_then(validate_session_id);
+    let resuming = validated_resume.as_deref();
 
     match cli {
         CliId::Codex => {
@@ -1355,8 +1413,8 @@ pub(crate) fn parse_stream_line(cli: CliId, line: &str) -> ParsedStreamEvent {
         "/conversationId",
         "/thread/id",
     ] {
-        if let Some(id) = val.pointer(ptr).and_then(Value::as_str).filter(|s| !s.is_empty()) {
-            ev.session_id = Some(id.to_owned());
+        if let Some(id) = val.pointer(ptr).and_then(Value::as_str).and_then(validate_session_id) {
+            ev.session_id = Some(id);
             break;
         }
     }
@@ -1639,5 +1697,14 @@ mod tests {
         assert!(override_args.contains(&"-m".to_owned()));
         assert!(override_args.contains(&"gpt-5.4".to_owned()));
         assert!(override_args.contains(&"model_reasoning_effort=\"high\"".to_owned()));
+
+        assert!(validate_session_id("--malicious-flag").is_none());
+        assert!(validate_session_id("-c").is_none());
+        assert_eq!(
+            validate_session_id("01a2a8bc-f118-7511-a915-b16f5fac08dd").as_deref(),
+            Some("01a2a8bc-f118-7511-a915-b16f5fac08dd")
+        );
+        assert!(ENV_ALLOWLIST.contains(&"SYSTEMROOT"));
+        assert!(ENV_ALLOWLIST.contains(&"COMSPEC"));
     }
 }

@@ -688,62 +688,96 @@ fn sync_skills_to_local_tools(backend: &Backend) -> Result<Value, String> {
     }
 
     let codex_home = cli_home.join(".codex");
-    let mut mcp_synced = false;
+    let mut mcp_targets: Vec<&'static str> = Vec::new();
+    let mut mcp_warnings: Vec<String> = Vec::new();
     if baidu_netdisk_configured(app_data) {
-        if products::netdisk_mcp_bridge::sync_codex_config(&codex_home, app_data).unwrap_or(false) {
-            mcp_synced = true;
+        match products::netdisk_mcp_bridge::sync_codex_config(&codex_home, app_data) {
+            Ok(true) => mcp_targets.push("Codex"),
+            Ok(false) => {}
+            Err(err) => mcp_warnings.push(format!("Codex 网盘 MCP 未写入：{err}")),
         }
-        if let (Ok(self_exe), Some(grok_exe)) = (
-            std::env::current_exe(),
-            local_cli::find_cli_executable(local_cli::CliId::Grok, &cli_home),
-        ) {
+        if let Ok(self_exe) = std::env::current_exe() {
             let canonical_app =
                 dunce::canonicalize(app_data).unwrap_or_else(|_| app_data.to_path_buf());
             let canonical_exe = dunce::canonicalize(&self_exe).unwrap_or(self_exe);
-            let mut cmd = Command::new(grok_exe);
-            cmd.args([
-                "mcp",
-                "add",
-                "--scope",
-                "user",
-                "workbench_baidu_netdisk",
-                "--",
-            ])
-            .arg(&canonical_exe)
-            .arg("--mcp-baidu-netdisk")
-            .arg(&canonical_app)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x0800_0000);
+
+            if let Some(grok_exe) = local_cli::find_cli_executable(local_cli::CliId::Grok, &cli_home) {
+                let mut cmd = Command::new(grok_exe);
+                cmd.args([
+                    "mcp",
+                    "add",
+                    "--scope",
+                    "user",
+                    "workbench_baidu_netdisk",
+                    "--",
+                ])
+                .arg(&canonical_exe)
+                .arg("--mcp-baidu-netdisk")
+                .arg(&canonical_app)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x0800_0000);
+                }
+                local_cli::apply_safe_env(&mut cmd, &cli_home);
+                if cmd.status().is_ok_and(|s| s.success()) {
+                    mcp_targets.push("Grok");
+                } else {
+                    mcp_warnings.push("Grok 网盘 MCP 自动登记未完成，可复制接入指引手动配置".into());
+                }
             }
-            local_cli::apply_safe_env(&mut cmd, &cli_home);
-            if cmd.status().is_ok_and(|s| s.success()) {
-                mcp_synced = true;
+
+            if let Some(agy_exe) = local_cli::find_cli_executable(local_cli::CliId::Agy, &cli_home) {
+                let mut cmd = Command::new(agy_exe);
+                cmd.args(["mcp", "add", "workbench_baidu_netdisk", "--"])
+                    .arg(&canonical_exe)
+                    .arg("--mcp-baidu-netdisk")
+                    .arg(&canonical_app)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x0800_0000);
+                }
+                local_cli::apply_safe_env(&mut cmd, &cli_home);
+                if cmd.status().is_ok_and(|s| s.success()) {
+                    mcp_targets.push("AGY");
+                } else {
+                    mcp_warnings.push("AGY 网盘 MCP 自动登记未完成，可复制接入指引手动配置".into());
+                }
             }
         }
     }
 
+    let mcp_synced = !mcp_targets.is_empty();
     let targets_display: Vec<String> = target_roots
         .iter()
         .map(|p| p.display().to_string())
         .collect();
-    let msg = if mcp_synced {
+    let mut msg = if mcp_synced {
         format!(
-            "已同步 {synced_skills} 项内置能力至本机技能目录，并已写入百度网盘服务配置；重启或新建外部 AI 会话即可调用。"
+            "已同步 {synced_skills} 项内置能力至本机技能目录，并已写入百度网盘服务配置（{}）；重启或新建外部 AI 会话即可调用。",
+            mcp_targets.join("、")
         )
     } else {
         format!(
             "已同步 {synced_skills} 项内置能力至本机技能目录；重启或新建外部 AI 会话即可调用。"
         )
     };
+    if !mcp_warnings.is_empty() {
+        msg.push_str(&format!("（注意：{}）", mcp_warnings.join("；")));
+    }
     Ok(json!({
         "ok": true,
         "syncedSkills": synced_skills,
         "mcpSynced": mcp_synced,
+        "mcpTargets": mcp_targets,
+        "mcpWarnings": mcp_warnings,
         "targets": targets_display,
         "message": msg,
     }))

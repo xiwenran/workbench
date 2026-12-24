@@ -1222,10 +1222,20 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       const sourceHint = selectedSource && !preparation && !chatAnalysis ? `\n\n参考本地文件：${selectedSource}。请按需要读取，不修改原文。` : "";
       const activeCliModels = localCli.activeClient?.models ?? [];
       const activeCliPerms = localCli.activeClient?.permissionModes ?? [];
+      const validCliModel = controls.model && activeCliModels.some(m => m.id === controls.model) ? controls.model : undefined;
+      const matchedCliModel = validCliModel
+        ? activeCliModels.find(m => m.id === validCliModel)
+        : (localCli.activeClient?.defaultModel
+            ? activeCliModels.find(m => m.id === localCli.activeClient?.defaultModel)
+            : activeCliModels[0]);
+      const allowedCliEfforts = matchedCliModel?.efforts ?? [];
+      const validCliEffort = controls.effort && allowedCliEfforts.includes(controls.effort) ? controls.effort : undefined;
       const effectiveControls: ConversationControls = localCli.activeClient
         ? {
             ...controls,
-            model: controls.model && activeCliModels.some(m => m.id === controls.model) ? controls.model : undefined,
+            mode: undefined,
+            model: validCliModel,
+            effort: validCliEffort,
             permissionMode: controls.permissionMode && activeCliPerms.some(p => p.id === controls.permissionMode) ? controls.permissionMode : undefined,
           }
         : controls;

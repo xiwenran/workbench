@@ -350,7 +350,13 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
           options={cliModelChoices}
           onChange={nextId => {
             if (!nextId) {
-              onChange({ ...value, model: undefined });
+              const defModel = activeCliClient?.defaultModel
+                ? cliModels.find(entry => entry.id === activeCliClient.defaultModel) ?? cliModels[0]
+                : cliModels[0];
+              const keepDefEffort = value.effort && defModel?.efforts?.includes(value.effort)
+                ? value.effort
+                : undefined;
+              onChange({ ...value, model: undefined, effort: keepDefEffort });
               return;
             }
             const nextModel = cliModels.find(entry => entry.id === nextId);
