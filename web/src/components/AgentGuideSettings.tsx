@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { SettingsCard, SettingsStatus } from "./SettingsKit.js";
+import { SettingsActions, SettingsCard, SettingsFold, SettingsStatus } from "./SettingsKit.js";
 import { WorkbenchModal } from "./WorkbenchModal.js";
 
 async function requestJson<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -21,6 +21,7 @@ export interface AgentDoctorItem {
   id: string;
   label: string;
   ok: boolean;
+  optional?: boolean;
   detail: string;
 }
 
@@ -68,8 +69,11 @@ export interface AgentLocalSyncResult {
   message: string;
 }
 
+let cachedDefaultSnapshot: AgentGuideSnapshot | null = null;
+
 export const agentGuideApi = {
-  snapshot: () => requestJson<AgentGuideSnapshot>("GET", "/api/agent-guide/snapshot"),
+  snapshot: (refresh = false) =>
+    requestJson<AgentGuideSnapshot>("GET", refresh ? "/api/agent-guide/snapshot?refresh=1" : "/api/agent-guide/snapshot"),
   reveal: (input: { kind: "skill"; skillId: string }) =>
     requestJson<{ ok: boolean; path: string }>("POST", "/api/agent-guide/reveal", input),
   syncLocal: () => requestJson<AgentLocalSyncResult>("POST", "/api/agent-guide/sync-local", {}),
@@ -80,29 +84,39 @@ export function AgentGuideSettings({
 }: {
   client?: typeof agentGuideApi;
 }) {
-  const [snapshot, setSnapshot] = useState<AgentGuideSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
+  const isDefaultClient = client === agentGuideApi;
+  const [snapshot, setSnapshot] = useState<AgentGuideSnapshot | null>(() => (isDefaultClient ? cachedDefaultSnapshot : null));
+  const [loading, setLoading] = useState(() => !(isDefaultClient && cachedDefaultSnapshot));
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [syncNotice, setSyncNotice] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [copiedKey, setCopiedKey] = useState("");
   const [viewingSkill, setViewingSkill] = useState<AgentSkillEntry | null>(null);
 
-  async function loadSnapshot() {
-    setLoading(true);
+  async function loadSnapshot(forceRefresh = false) {
+    if (forceRefresh || snapshot) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     setError("");
     try {
-      const data = await client.snapshot();
+      const data = await client.snapshot(forceRefresh);
+      if (isDefaultClient) {
+        cachedDefaultSnapshot = data;
+      }
       setSnapshot(data);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "读取 Agent 接入信息失败");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }
 
   useEffect(() => {
-    void loadSnapshot();
+    void loadSnapshot(false);
   }, []);
 
   function copyText(key: string, text: string) {
@@ -143,58 +157,85 @@ export function AgentGuideSettings({
 
   if (loading && !snapshot) {
     return (
-      <SettingsCard title="接入外部 AI 工具" description="正在检查内置能力与运行环境…">
-        <p className="agent-guide__muted">读取中…</p>
-      </SettingsCard>
+      <div className="settings-page-stack agent-guide">
+        <SettingsCard title="外部 AI 工具接入">
+          <SettingsStatus tone="off">正在检查内置能力与本机运行环境…</SettingsStatus>
+        </SettingsCard>
+      </div>
     );
   }
 
   return (
-    <div className="agent-guide">
+    <div className="settings-page-stack agent-guide">
       {error && (
-        <p className="agent-guide__error" role="alert">
+        <p className="sc__alert" role="alert">
           {error}
         </p>
       )}
 
-      <SettingsCard title="接入外部 AI 工具">
-        <div className="agent-guide__status-row">
-          <SettingsStatus
-            tone={
-              snapshot && snapshot.readyCount === snapshot.totalCount
-                ? "ok"
-                : snapshot
-                  ? "warn"
-                  : "off"
-            }
-          >
-            {snapshot ? `${snapshot.readyCount}/${snapshot.totalCount} 项能力已就绪` : "未检测"}
-            {snapshot?.platformNote ? ` · ${snapshot.platformNote}` : ""}
-          </SettingsStatus>
-        </div>
+      <SettingsCard title="外部 AI 工具接入">
+        <SettingsStatus
+          tone={
+            snapshot && snapshot.readyCount === snapshot.totalCount
+              ? "ok"
+              : snapshot
+                ? "warn"
+                : "off"
+          }
+        >
+          {snapshot ? `${snapshot.readyCount}/${snapshot.totalCount} 项能力已就绪` : "未检测"}
+          {snapshot?.platformNote ? ` · ${snapshot.platformNote}` : ""}
+        </SettingsStatus>
 
-        <p className="agent-guide__tip">
-          工作台已内置全部 6 项业务能力。点击「同步到本机技能目录」可直接安装到本机常用桌面端与 CLI 的技能目录，也可点击「复制接入指引」发送给外部 AI 工具按步骤接入。
+        <p className="sc__hint">
+          将工作台内置的 6 项业务能力同步至本机桌面端与 CLI 的技能目录，或复制接入指引发送给外部 AI 工具按步骤接入。
         </p>
 
         {syncNotice && (
-          <p className="agent-guide__tip" role="status">
+          <p className="sc__hint agent-guide__notice" role="status">
             {syncNotice}
           </p>
         )}
 
-        <div className="agent-guide__hero-actions">
+        {snapshot && snapshot.doctor.length > 0 && (
+          <div className="agent-guide__doctor" aria-label="运行环境检查">
+            {snapshot.doctor.map(item => {
+              const stateText = item.ok ? "正常" : item.optional ? "未安装" : "待配置";
+              return (
+                <div key={item.id} className="agent-guide__doctor-item" title={item.detail}>
+                  <span className="agent-guide__doctor-main">
+                    <i
+                      className={`agent-guide__dot ${
+                        item.ok
+                          ? "agent-guide__dot--ok"
+                          : item.optional
+                            ? "agent-guide__dot--muted"
+                            : "agent-guide__dot--warn"
+                      }`}
+                    />
+                    <span className="agent-guide__doctor-label">{item.label}</span>
+                  </span>
+                  <span className={`agent-guide__doctor-state${item.ok ? " is-ok" : ""}`}>
+                    {stateText}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <SettingsActions>
           <button
             type="button"
-            className="agent-guide__btn agent-guide__btn--primary"
+            className="primary-button"
             disabled={!snapshot || syncing}
             onClick={() => void handleSyncLocal()}
           >
-            {syncing ? "同步中…" : "同步到本机技能目录"}
+            {syncing ? "正在同步…" : "同步到本机技能目录"}
           </button>
           <button
             type="button"
-            className="agent-guide__btn"
+            className="ghost-button"
             disabled={!snapshot}
             onClick={() => snapshot && copyText("master", snapshot.masterPrompt)}
           >
@@ -202,73 +243,53 @@ export function AgentGuideSettings({
           </button>
           <button
             type="button"
-            className="agent-guide__btn"
-            disabled={!snapshot}
-            onClick={() => snapshot && copyText("mcp", snapshot.mcpConfigToml || snapshot.mcpConfigJson)}
+            className="ghost-button"
+            disabled={loading || refreshing}
+            onClick={() => void loadSnapshot(true)}
           >
-            {copiedKey === "mcp" ? "已复制网盘配置" : "复制网盘配置"}
+            {refreshing ? "正在检查…" : "重新检查"}
           </button>
-          <button
-            type="button"
-            className="agent-guide__btn agent-guide__btn--ghost"
-            disabled={loading}
-            onClick={() => void loadSnapshot()}
-          >
-            {loading ? "检查中…" : "重新检查"}
-          </button>
-        </div>
-
-        {snapshot && snapshot.doctor.length > 0 && (
-          <div className="agent-guide__doctor" aria-label="运行环境检查">
-            {snapshot.doctor.map(item => (
-              <div key={item.id} className="agent-guide__doctor-item" title={item.detail}>
-                <i className={`agent-guide__dot ${item.ok ? "agent-guide__dot--ok" : "agent-guide__dot--muted"}`} />
-                <span className="agent-guide__doctor-label">{item.label}</span>
-                <span className={`agent-guide__doctor-state${item.ok ? " is-ok" : ""}`}>
-                  {item.ok ? "正常" : "待配置"}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
+        </SettingsActions>
       </SettingsCard>
 
       {snapshot && (
-        <SettingsCard title="百度网盘服务配置">
-          <div className="agent-guide__card-bar">
-            <span className="agent-guide__muted">
-              复用工作台已授权的百度网盘账号，无需重复填写密钥；合并到外部 AI 工具的 TOML（config.toml）或 JSON 配置文件即可启用。
-            </span>
-            <div className="agent-guide__skill-actions">
-              {snapshot.mcpConfigToml && (
-                <button
-                  type="button"
-                  className="agent-guide__btn agent-guide__btn--sm"
-                  onClick={() => copyText("mcp-toml", snapshot.mcpConfigToml || "")}
-                >
-                  {copiedKey === "mcp-toml" ? "已复制 TOML" : "复制 TOML 配置"}
-                </button>
-              )}
+        <SettingsCard title="百度网盘 MCP 配置">
+          <p className="sc__hint">
+            复用工作台已授权的百度网盘账号，无需单独填写密钥。执行「同步到本机技能目录」会自动写入配置；如需手动接入其他外部工具，可按格式复制配置片段。
+          </p>
+          <SettingsActions>
+            {snapshot.mcpConfigToml && (
               <button
                 type="button"
-                className="agent-guide__btn agent-guide__btn--sm agent-guide__btn--ghost"
-                onClick={() => copyText("mcp-card", snapshot.mcpConfigJson)}
+                className="ghost-button"
+                onClick={() => copyText("mcp-toml", snapshot.mcpConfigToml || "")}
               >
-                {copiedKey === "mcp-card" ? "已复制 JSON" : "复制 JSON 配置"}
+                {copiedKey === "mcp-toml" ? "已复制 TOML 配置" : "复制 TOML 配置"}
               </button>
+            )}
+            <button
+              type="button"
+              className="ghost-button"
+              onClick={() => copyText("mcp-card", snapshot.mcpConfigJson)}
+            >
+              {copiedKey === "mcp-card" ? "已复制 JSON 配置" : "复制 JSON 配置"}
+            </button>
+          </SettingsActions>
+          <SettingsFold summary="查看 TOML 与 JSON 配置片段">
+            <div className="agent-guide__code-stack">
+              {snapshot.mcpConfigToml && (
+                <pre className="agent-guide__code">{snapshot.mcpConfigToml}</pre>
+              )}
+              <pre className="agent-guide__code">{snapshot.mcpConfigJson}</pre>
             </div>
-          </div>
-          {snapshot.mcpConfigToml && (
-            <pre className="agent-guide__code">{snapshot.mcpConfigToml}</pre>
-          )}
-          <pre className="agent-guide__code">{snapshot.mcpConfigJson}</pre>
+          </SettingsFold>
         </SettingsCard>
       )}
 
       {snapshot && (
         <SettingsCard title={`内置业务能力（${snapshot.skills.length} 项）`}>
-          <p className="agent-guide__sub-lead">
-            所有能力均随正式版工作台打包内置，支持按单项复制接入指引、查看说明或在文件管理器中打开目录。
+          <p className="sc__hint">
+            所有能力均随应用内置，支持按单项复制接入指引、查看说明或在系统文件管理器中打开目录。
           </p>
           <div className="agent-guide__skills">
             {snapshot.skills.map(skill => (
@@ -295,21 +316,21 @@ export function AgentGuideSettings({
                 <div className="agent-guide__skill-actions">
                   <button
                     type="button"
-                    className="agent-guide__btn agent-guide__btn--sm"
+                    className="ghost-button agent-guide__action-btn"
                     onClick={() => copyText(`skill:${skill.id}`, skill.agentPrompt)}
                   >
                     {copiedKey === `skill:${skill.id}` ? "已复制指引" : "复制接入指引"}
                   </button>
                   <button
                     type="button"
-                    className="agent-guide__btn agent-guide__btn--sm agent-guide__btn--ghost"
+                    className="ghost-button agent-guide__action-btn"
                     onClick={() => setViewingSkill(skill)}
                   >
                     查看说明
                   </button>
                   <button
                     type="button"
-                    className="agent-guide__btn agent-guide__btn--sm agent-guide__btn--ghost"
+                    className="ghost-button agent-guide__action-btn"
                     onClick={() => void handleReveal(skill.id)}
                   >
                     打开目录
@@ -332,7 +353,7 @@ export function AgentGuideSettings({
                 <strong>快速校验命令</strong>
                 <button
                   type="button"
-                  className="agent-guide__btn agent-guide__btn--sm"
+                  className="ghost-button agent-guide__action-btn"
                   onClick={() => copyText(`verify:${viewingSkill.id}`, viewingSkill.verifyCommand)}
                 >
                   {copiedKey === `verify:${viewingSkill.id}` ? "已复制" : "复制命令"}
@@ -345,7 +366,7 @@ export function AgentGuideSettings({
                 <strong>能力说明文档</strong>
                 <button
                   type="button"
-                  className="agent-guide__btn agent-guide__btn--sm"
+                  className="ghost-button agent-guide__action-btn"
                   onClick={() => copyText(`prompt:${viewingSkill.id}`, viewingSkill.agentPrompt)}
                 >
                   {copiedKey === `prompt:${viewingSkill.id}` ? "已复制指引" : "复制接入指引"}

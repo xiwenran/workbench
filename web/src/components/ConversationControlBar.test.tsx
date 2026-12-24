@@ -134,9 +134,12 @@ test('本机 CLI 模式下底部控制栏沿用原官方 CLI 权限并支持切�
     const modelTrigger = host.querySelector<HTMLButtonElement>('button[aria-label="会话模型"]')!;
     assert.ok(modelTrigger);
     assert.equal(modelTrigger.disabled, false);
-    assert.match(modelTrigger.textContent ?? '', /gpt-6\.2-sol（默认）/);
+    assert.match(modelTrigger.textContent ?? '', /GPT-6\.2 Sol/);
     await act(async () => modelTrigger.click());
-    const modelOption = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(btn => btn.textContent?.includes('GPT-5.4'));
+    const options = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    assert.equal(options.length, 2, '默认模型不应在选项列表中重复出现两次');
+    assert.match(options[0].textContent ?? '', /GPT-6\.2 Sol（默认）/);
+    const modelOption = options.find(btn => btn.textContent?.includes('GPT-5.4'));
     assert.ok(modelOption);
     await act(async () => modelOption.click());
     assert.equal(controls.model, 'gpt-5.4');

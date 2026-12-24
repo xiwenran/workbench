@@ -280,8 +280,20 @@ export function App() {
         setWorkspaceDirectories(await getWorkbenchApi().removeWorkspaceDirectory({ cwd }));
       }
       await setConversationDirectoryHidden(cwd, true);
-      showToast("已移出列表，本地文件夹保留");
+      showToast("已从侧栏移除，本地文件夹保留");
     });
+  }
+
+  async function handleRemoveSidebarDirectory(cwd: string) {
+    const businessPaths = new Set(Object.values(bootstrap?.businessWorkspaces ?? {}).map(entry => entry.path));
+    const matchedProject = !businessPaths.has(cwd)
+      ? (bootstrap?.projects ?? []).find(entry => entry.path === cwd)
+      : undefined;
+    if (matchedProject) {
+      await handleRemoveProject(matchedProject.id);
+      return;
+    }
+    await handleRemoveWorkspaceDirectory(cwd);
   }
 
   function openProjectFolder(cwd: string) {
@@ -728,6 +740,7 @@ export function App() {
             <div className="main-stage__content" style={{ display: activeModule === "conversation" ? undefined : "none" }}>
               <ConversationModule
                 onAddWorkspaceDirectory={addPickedWorkspaceDirectory}
+                onRemoveDirectory={handleRemoveSidebarDirectory}
                 openThreadRequest={openConversation}
                 onThreadRequestConsumed={() => setOpenConversation(null)}
                 active={activeModule === "conversation"}

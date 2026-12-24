@@ -4,21 +4,53 @@ use http_body_util::{BodyExt, Limited};
 use hyper::{body::Incoming, Method, Response, StatusCode, Uri};
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Arc,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
+const ENV_PROBE_TTL: Duration = Duration::from_secs(300);
+
+#[derive(Clone)]
+struct CachedEnvProbe {
+    probed_at: Instant,
+    bundled_node: Option<PathBuf>,
+    python_bin: Option<PathBuf>,
+    yizhuan_bin: Option<PathBuf>,
+    skill_docs: HashMap<&'static str, (PathBuf, bool, String)>,
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    env_cache: Mutex<Option<CachedEnvProbe>>,
+}
+
+pub(super) fn spawn_startup_warmup(backend: Arc<Backend>) {
+    std::thread::spawn(move || {
+        if backend.closing.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        let _ = build_snapshot(&backend, false);
+    });
+}
+
 pub(super) enum Action {
-    Snapshot,
+    Snapshot { refresh: bool },
     Reveal,
     SyncLocal,
 }
 
 pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
     match (method, uri.path()) {
-        (&Method::GET, "/api/agent-guide/snapshot") => Some(Action::Snapshot),
+        (&Method::GET, "/api/agent-guide/snapshot") => {
+            let refresh = uri
+                .query()
+                .is_some_and(|q| q.split('&').any(|pair| pair == "refresh=1" || pair == "refresh=true"));
+            Some(Action::Snapshot { refresh })
+        }
         (&Method::POST, "/api/agent-guide/reveal") => Some(Action::Reveal),
         (&Method::POST, "/api/agent-guide/sync-local") => Some(Action::SyncLocal),
         _ => None,
@@ -31,8 +63,8 @@ pub(super) async fn handle(
     body: Incoming,
 ) -> Response<Body> {
     match action {
-        Action::Snapshot => {
-            state_json(backend, |backend| Ok(build_snapshot(backend))).await
+        Action::Snapshot { refresh } => {
+            state_json(backend, move |backend| Ok(build_snapshot(backend, refresh))).await
         }
         Action::SyncLocal => {
             state_json(backend, |backend| sync_skills_to_local_tools(backend).map_err(Into::into)).await
@@ -441,12 +473,52 @@ fn build_master_prompt(
     lines.join("\n")
 }
 
-fn build_snapshot(backend: &Backend) -> Value {
+fn load_env_probe(backend: &Backend, cli_home: &Path, refresh: bool) -> CachedEnvProbe {
+    if !refresh {
+        if let Ok(guard) = backend.agent_guide.env_cache.lock() {
+            if let Some(cached) = guard.as_ref() {
+                if cached.probed_at.elapsed() < ENV_PROBE_TTL {
+                    return cached.clone();
+                }
+            }
+        }
+    }
+    let resources = &backend.engine.resources_dir;
+    let app_data = &backend.engine.app_data;
+    let bundled_node = resolve_bundled_node(resources);
+    let python_bin = find_in_path(cli_home, "python3").or_else(|| find_in_path(cli_home, "python"));
+    let yizhuan_bin = find_in_path(cli_home, "yizhuan");
+    let mut skill_docs = HashMap::with_capacity(SKILLS.len());
+    for spec in SKILLS {
+        let dir = resolve_skill_dir(app_data, resources, spec);
+        let skill_file = dir.join("SKILL.md");
+        let exists = skill_file.is_file();
+        let markdown = if exists {
+            fs::read_to_string(&skill_file).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        skill_docs.insert(spec.id, (dir, exists, markdown));
+    }
+    let fresh = CachedEnvProbe {
+        probed_at: Instant::now(),
+        bundled_node,
+        python_bin,
+        yizhuan_bin,
+        skill_docs,
+    };
+    if let Ok(mut guard) = backend.agent_guide.env_cache.lock() {
+        *guard = Some(fresh.clone());
+    }
+    fresh
+}
+
+fn build_snapshot(backend: &Backend, refresh: bool) -> Value {
     let resources = &backend.engine.resources_dir;
     let home = &backend.engine.home;
     let app_data = &backend.engine.app_data;
     let cli_home = local_cli::user_home_for_cli(home);
-    let cli_snapshot = backend.engine.local_cli.snapshot(app_data, &cli_home, false);
+    let cli_snapshot = backend.engine.local_cli.snapshot(app_data, &cli_home, refresh);
     let cli_ready_count = cli_snapshot["clients"]
         .as_array()
         .map(|arr| {
@@ -461,13 +533,14 @@ fn build_snapshot(backend: &Backend) -> Value {
         .as_ref()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| exe.display().to_string());
-    let bundled_node = resolve_bundled_node(resources);
+    let env_probe = load_env_probe(backend, &cli_home, refresh);
+    let bundled_node = env_probe.bundled_node;
     let node_cmd = bundled_node
         .as_ref()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "node".to_string());
-    let python_bin = find_in_path(&cli_home, "python3").or_else(|| find_in_path(&cli_home, "python"));
-    let yizhuan_bin = find_in_path(&cli_home, "yizhuan");
+    let python_bin = env_probe.python_bin;
+    let yizhuan_bin = env_probe.yizhuan_bin;
     let (bridge_ok, _bridge_path) = bridge_channel_ready(app_data);
     let baidu_ok = baidu_netdisk_configured(app_data);
     let radar_dir = research_radar::resolve_radar_dir(&backend.workspace, home);
@@ -488,10 +561,18 @@ fn build_snapshot(backend: &Backend) -> Value {
     let mut ready_count = 0usize;
 
     for spec in SKILLS {
-        let dir = resolve_skill_dir(app_data, resources, spec);
+        let (dir, file_exists, markdown) = env_probe
+            .skill_docs
+            .get(spec.id)
+            .cloned()
+            .unwrap_or_else(|| {
+                let d = resolve_skill_dir(app_data, resources, spec);
+                let f = d.join("SKILL.md");
+                let ex = f.is_file();
+                let md = if ex { fs::read_to_string(&f).unwrap_or_default() } else { String::new() };
+                (d, ex, md)
+            });
         let skill_file = dir.join("SKILL.md");
-        let file_exists = skill_file.is_file();
-        let markdown = fs::read_to_string(&skill_file).unwrap_or_default();
         let verify_cmd = build_verify_command(spec, &dir, &exe, app_data, &node_cmd, &radar_dir);
 
         let mut missing = Vec::new();
@@ -582,7 +663,7 @@ fn build_snapshot(backend: &Backend) -> Value {
         },
         {
             "id": "bundled-node",
-            "label": "随包 Node.js 运行环境",
+            "label": "随包 Node.js 环境",
             "ok": bundled_node.is_some(),
             "detail": if bundled_node.is_some() {
                 "已随应用内置 bundled-node，无需额外安装"
@@ -612,19 +693,20 @@ fn build_snapshot(backend: &Backend) -> Value {
         },
         {
             "id": "topic-radar-adapter",
-            "label": "选题采集适配器（可选）",
+            "label": "选题采集工具（可选）",
             "ok": yizhuan_bin.is_some(),
+            "optional": true,
             "detail": if yizhuan_bin.is_some() {
                 "已检测到可选采集工具，支持自动抓取最新选题数据"
             } else {
-                "未检测到可选采集工具（不影响本地 JSON / CSV 导入与看板浏览）"
+                "未安装可选采集工具（不影响本地 JSON / CSV 导入与看板浏览）"
             }
         }
     ]);
 
     json!({
         "platform": current_platform(),
-        "platformNote": "当前系统支持全部 6 项内置业务能力与 macOS / Windows 跨平台 127.0.0.1 本地回环桥，外部 AI 工具直接复用工作台本机授权，不读取凭据文件。",
+        "platformNote": "支持 macOS 与 Windows 本地 127.0.0.1 回环调用，外部 AI 工具直接复用工作台本机授权",
         "readyCount": ready_count,
         "totalCount": SKILLS.len(),
         "localCli": cli_snapshot,

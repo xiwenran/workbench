@@ -146,7 +146,7 @@ function sameDraft(left: ConversationDraft, right: ConversationDraft) {
     && JSON.stringify(left.attachments ?? []) === JSON.stringify(right.attachments ?? []);
 }
 
-export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, embedded = false, reopenUnfinishedOnEntry = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplates = [], onClearProductTemplate, attachmentLimit = 16, controlledWorkflow, productConversation, researchJobId }: {
+export function ConversationModule({ bootstrap, workspaceDirectories = [], selectedProjectId, initialSourcePath = "", skillConfigurationRevision = 0, onActivate, onSelectProject, onCwdChange, onAddWorkspaceDirectory, onRemoveDirectory, embedded = false, reopenUnfinishedOnEntry = false, workflow, active = true, openThreadRequest, onThreadRequestConsumed, onThreadChange, onTurnCompleted, draftHandoff, onDraftHandoffConsumed, pinnedSkill, insertTextRequest, composerPlaceholder, emptyTitle, emptyMessage, productTemplates = [], onClearProductTemplate, attachmentLimit = 16, controlledWorkflow, productConversation, researchJobId }: {
   controlledWorkflow?: { threadId:string;disabled:boolean;start?:(text:string)=>Promise<void>;send:(text:string)=>Promise<{turnId:string}>;stop:()=>Promise<unknown>;formatEntries?:(entries:import('../../lib/conversation-timeline.js').TimelineEntry[])=>import('../../lib/conversation-timeline.js').TimelineEntry[];results?:ReactNode;attachmentPreview?:ReactNode;attachFiles?:(files:File[])=>void };
   bootstrap: BootstrapState | null;
   embedded?: boolean;
@@ -181,13 +181,28 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   onSelectProject?: (projectId: string) => void;
   onCwdChange?: (cwd: string) => void;
   onAddWorkspaceDirectory?: () => Promise<string | null>;
+  onRemoveDirectory?: (cwd: string) => Promise<void> | void;
 }) {
   const localCli = useLocalCliStatus(active);
   const cliBlocked = Boolean(localCli.snapshot && (localCli.allNotInstalled || (localCli.activeClient && localCli.activeClient.status !== "ready")));
   const productTemplate = productTemplates.length > 0;
   const projects = bootstrap?.projects ?? [];
+  const removedBusinessKinds = new Set(["mobile", "video", "knowledge", "creation"]);
+  const businessLabelByKind: Record<string, string> = {
+    rongjing: "笔记制作",
+    publishing: "发布管理",
+    products: "商品管理",
+    research: "选题参考",
+    feedback: "运营数据",
+  };
+  const removedBusinessPaths = new Set(
+    Object.entries(bootstrap?.businessWorkspaces ?? {})
+      .filter(([kind]) => removedBusinessKinds.has(kind))
+      .map(([, entry]) => entry.path),
+  );
   const businessDirectories = Object.entries(bootstrap?.businessWorkspaces ?? {})
-    .filter(([kind]) => !["mobile", "video", "knowledge"].includes(kind)).map(([, entry]) => entry);
+    .filter(([kind]) => !removedBusinessKinds.has(kind))
+    .map(([kind, entry]) => ({ ...entry, businessKind: kind }));
   const businessDirectory = (directory: string) => businessDirectories.find(entry => entry.path === directory);
   const listDirectory = (thread: CodexThread) => businessDirectories.find(entry => entry.id === thread.workbenchProjectId)?.path ?? thread.cwd;
   const workspaceName = bootstrap?.settings.workspaceName?.trim() || "工作台";
@@ -630,10 +645,13 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     return () => { active = false; };
   }, [embedded, reloadKey, searchTerm]);
 
-  function applyCwd(next: string, moveDraft = true) {
+  function applyCwd(next: string, moveDraft = true, unhide = true) {
     if (!isAbsoluteDirectory(next)) { setError("工作目录请输入绝对路径。"); return; }
     const unavailable = workspaceDirectories.find((entry) => entry.cwd === next && entry.status !== "available");
     if (unavailable) { setError(unavailable.error || "目录不可用，请检查文件夹位置。"); return; }
+    if (unhide && hiddenDirectories.includes(next)) {
+      setHiddenDirectories((old) => old.filter((entry) => entry !== next));
+    }
     setVisualInput(null);
     setDirectoryMenuOpen(false);
     const matchingProject = projects.find((entry) => entry.path === next && entry.status !== "missing");
@@ -1546,7 +1564,18 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
     ...workspaceDirectories.map((entry) => entry.cwd),
     ...Object.values(pinnedThreads).map((entry) => entry.cwd),
     ...(isAbsoluteDirectory(cwd) ? [cwd] : [])
-  ])].filter((directory) => !hiddenDirectories.includes(directory));
+  ])].filter((directory) => !hiddenDirectories.includes(directory) && (!removedBusinessPaths.has(directory) || Boolean(threadId && cwd === directory)));
+  useEffect(() => {
+    if (embedded || threadId || !cwd) return;
+    if (removedBusinessPaths.has(cwd) || (preferencesLoaded && hiddenDirectories.includes(cwd))) {
+      const fallback = directories.find((dir) => dir !== cwd && !removedBusinessPaths.has(dir));
+      if (fallback) {
+        applyCwd(fallback, false, false);
+      } else {
+        setCwd("");
+      }
+    }
+  }, [embedded, threadId, cwd, preferencesLoaded, hiddenDirectories, directories.join("|")]);
   const directoryKey = directories.join("|");
   useEffect(() => { autoLoadedDirectories.current.clear(); }, [searchTerm]);
   useEffect(() => {
@@ -1563,9 +1592,11 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
   const basenameCounts = new Map<string, number>();
   for (const directory of directories) basenameCounts.set(baseName(directory), (basenameCounts.get(baseName(directory)) ?? 0) + 1);
   const directoryLabel = (directory: string) => {
+    const matchedBusiness = businessDirectory(directory);
+    const businessLabel = matchedBusiness ? businessLabelByKind[matchedBusiness.businessKind] : undefined;
     const registered = projects.find((entry) => entry.path === directory && entry.status !== "missing");
-    const name = registered?.name || workspaceDirectories.find((entry) => entry.cwd === directory)?.name || baseName(directory);
-    return (basenameCounts.get(baseName(directory)) ?? 0) > 1
+    const name = businessLabel || registered?.name || workspaceDirectories.find((entry) => entry.cwd === directory)?.name || baseName(directory);
+    return !businessLabel && (basenameCounts.get(baseName(directory)) ?? 0) > 1
       ? `${name} · ${directory.split("/").filter(Boolean).at(-2) ?? "/"}` : name;
   };
   const skillQuery = slashStart === null ? "" : draft.slice(slashStart + 1).toLocaleLowerCase();
@@ -1780,6 +1811,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
       }} />}
       {directoryContextMenu && (() => {
         const fileManagerName = typeof navigator !== "undefined" && /win/i.test(navigator.platform || navigator.userAgent) ? "资源管理器" : "访达";
+        const targetIsActiveBusy = Boolean((running || working || ownActiveTurn) && cwd === directoryContextMenu.directory);
         return <WorkbenchContextMenu
         anchor={{ x: directoryContextMenu.x, y: directoryContextMenu.y }}
         trigger={directoryContextMenu.trigger}
@@ -1789,6 +1821,7 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
           { id: "refresh", label: "刷新会话列表" },
           ...(getNativeBridge()?.revealPath ? [{ id: "reveal", label: `在${fileManagerName}中打开`, separatorBefore: true }] : []),
           { id: "copy-path", label: "复制文件夹路径", separatorBefore: !getNativeBridge()?.revealPath },
+          { id: "remove", label: "从侧栏移除", separatorBefore: true, disabled: !preferencesLoaded || targetIsActiveBusy },
         ]}
         onClose={() => setDirectoryContextMenu(null)}
         onSelect={(action) => {
@@ -1808,6 +1841,25 @@ export function ConversationModule({ bootstrap, workspaceDirectories = [], selec
             const bridge = getNativeBridge();
             const runCopy = bridge?.copyText ? bridge.copyText(targetDir) : navigator.clipboard.writeText(targetDir);
             void runCopy.then(() => setNotice("已复制文件夹路径")).catch(() => setError("复制文件夹路径失败。"));
+          } else if (action === "remove") {
+            setHiddenDirectories((old) => old.includes(targetDir) ? old : [...old, targetDir]);
+            if (cwd === targetDir) {
+              const fallback = directories.find((dir) => dir !== targetDir) ?? "";
+              if (threadId) {
+                void chooseThread("");
+                setThreadLoading(false); setThreadError(""); setOlderCursor(null); setOlderError("");
+              }
+              if (fallback) {
+                applyCwd(fallback, false, false);
+              } else {
+                setCwd("");
+              }
+            }
+            if (onRemoveDirectory) {
+              void Promise.resolve(onRemoveDirectory(targetDir)).catch((cause) => setError(`未能移除目录：${conversationError(cause)}`));
+            } else {
+              setNotice("已从侧栏移除，本地文件夹保留");
+            }
           }
         }}
       />;

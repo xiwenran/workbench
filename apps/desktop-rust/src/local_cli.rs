@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
-const CACHE_TTL: Duration = Duration::from_secs(30);
+const CACHE_TTL: Duration = Duration::from_secs(300);
 const PREFS_FILE: &str = "local-cli-preferences.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -325,10 +325,16 @@ impl LocalCliState {
                 }
             }
         }
-        let fresh: Vec<ClientInfo> = CliId::ALL
-            .into_iter()
-            .map(|id| probe_client(id, home))
-            .collect();
+        let fresh: Vec<ClientInfo> = std::thread::scope(|scope| {
+            let handles: Vec<_> = CliId::ALL
+                .into_iter()
+                .map(|id| scope.spawn(move || probe_client(id, home)))
+                .collect();
+            handles
+                .into_iter()
+                .filter_map(|handle| handle.join().ok())
+                .collect()
+        });
         if let Ok(mut guard) = self.cache.lock() {
             *guard = Some((Instant::now(), fresh.clone()));
         }
@@ -808,6 +814,30 @@ pub(crate) fn classify_login_probe(cli: CliId, success: bool, output: &str) -> C
     }
 }
 
+fn format_codex_model_label(slug: &str) -> String {
+    slug.split('-')
+        .map(|part| {
+            if part.eq_ignore_ascii_case("gpt") {
+                "GPT".to_owned()
+            } else if part.eq_ignore_ascii_case("mini")
+                || part.eq_ignore_ascii_case("nano")
+                || part.eq_ignore_ascii_case("pro")
+                || part.eq_ignore_ascii_case("codex")
+                || part.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            {
+                let mut chars = part.chars();
+                match chars.next() {
+                    Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+                    None => String::new(),
+                }
+            } else {
+                part.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
 fn discover_codex_models(home: &Path) -> (Option<String>, Vec<CliModelInfo>) {
     let codex_dir = std::env::var("CODEX_HOME")
         .ok()
@@ -843,7 +873,7 @@ fn discover_codex_models(home: &Path) -> (Option<String>, Vec<CliModelInfo>) {
     if let Some(ref m) = cfg_model {
         models.push(CliModelInfo {
             id: m.clone(),
-            label: m.clone(),
+            label: format_codex_model_label(m),
             default_effort: cfg_effort.clone().or_else(|| Some("medium".into())),
             efforts: default_efforts(),
         });

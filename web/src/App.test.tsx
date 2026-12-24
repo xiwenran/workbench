@@ -108,6 +108,7 @@ test("业务空间集成：切换已登记和普通 AI 目录后运营数据仍�
     assert.deepEqual(navLabels, ["AI 对话", SIDEBAR_MODULES.rongjing, SIDEBAR_MODULES.zhifa, SIDEBAR_MODULES.products, SIDEBAR_MODULES.research]);
     assert.equal(navLabels.some(label => /知识库|文字工具|历史记录|技能管理/.test(label ?? "")), false);
     assert.equal(mainConversation().querySelector('.conversation__nav-project-toggle[title="/fixture/business/knowledge"]'), null);
+    assert.equal(mainConversation().querySelector('.conversation__nav-project-toggle[title="/fixture/business/creation"]'), null);
     assert.equal(mainConversation().querySelector(".conversation__header .local-cli-bar"), null);
     assert.equal(mainConversation().querySelector(".conversation__env-toggle"), null);
 

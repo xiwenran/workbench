@@ -243,6 +243,7 @@ struct Backend {
     publishing_import_jobs: publishing::ImportJobs,
     publishing_scheduler: OnceLock<JoinHandle<()>>,
     source_uploads: tokio::sync::Semaphore,
+    agent_guide: agent_guide::State,
     rongjing: rongjing::State,
     updates: updates::UpdateState,
     zhifa_backups: publishing::ZhifaBackupPreviews,
@@ -439,6 +440,7 @@ impl Server {
             publishing_import_jobs: Default::default(),
             publishing_scheduler: OnceLock::new(),
             source_uploads: tokio::sync::Semaphore::new(2),
+            agent_guide: Default::default(),
             rongjing: Default::default(),
             updates: Default::default(),
             zhifa_backups: Default::default(),
@@ -463,6 +465,7 @@ impl Server {
             &backend,
         )));
         if let Some(channel) = channel {
+            agent_guide::spawn_startup_warmup(Arc::clone(&backend));
             runtime.spawn(publishing_cli::run(Arc::clone(&backend), channel));
         }
         let state = Arc::clone(&backend);

@@ -39,8 +39,19 @@ export function WorkbenchContextMenu({ anchor, actions, onSelect, onClose, trigg
   }}>{actions.map(action => <div key={action.id}>
     {action.separatorBefore && <div role="separator" className="workbench-context-menu__separator" />}
     <button type="button" role="menuitem" disabled={action.disabled} onClick={() => { if (!action.disabled) { onClose(); onSelect(action.id); } }}>
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        {action.id === "rename" ? <><path d="m4 16 12-12 4 4-12 12H4zM14 6l4 4" /></> : action.id === "pin" ? <><path d="m8 3 8 0-1 7 3 3H6l3-3zM12 13v8" /></> : action.id === "fork" ? <><circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10M18 7c0 5-12 2-12 7"/></> : action.id === "archive" ? <><rect x="4" y="4" width="16" height="4" rx="1"/><path d="M5 8v12h14V8M10 12h4"/></> : action.id === "review" ? <><path d="M5 3h10l4 4v14H5zM15 3v5h4M8 14l2 2 5-5"/></> : <><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></>}
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {action.id === "rename" ? <path d="m4 16 12-12 4 4-12 12H4zM14 6l4 4" />
+          : action.id === "pin" ? <path d="m8 3 8 0-1 7 3 3H6l3-3zM12 13v8" />
+          : action.id === "fork" ? <><circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10M18 7c0 5-12 2-12 7"/></>
+          : action.id === "archive" ? <><rect x="4" y="4" width="16" height="4" rx="1"/><path d="M5 8v12h14V8M10 12h4"/></>
+          : action.id === "review" ? <path d="M5 3h10l4 4v14H5zM15 3v5h4M8 14l2 2 5-5"/>
+          : action.id === "new-chat" ? <path d="M12 5v14M5 12h14" />
+          : action.id === "toggle" ? <path d="M4 7h16M4 12h16M4 17h10" />
+          : action.id === "refresh" ? <path d="M20 11a8 8 0 1 0 2 5.3M20 4v7h-7" />
+          : action.id === "reveal" ? <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+          : action.id === "copy-path" ? <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>
+          : action.id === "remove" ? <><circle cx="12" cy="12" r="9" /><path d="M8 12h8" /></>
+          : <path d="M5 12h14" />}
       </svg><span>{action.label}</span>
     </button>
   </div>)}</div>, document.body);

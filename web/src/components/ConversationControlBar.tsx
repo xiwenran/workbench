@@ -199,33 +199,40 @@ export function ConversationControlBar({ value, onChange, runtime, busy, locked,
     ?? "跟随 CLI 默认权限";
 
   const cliModels = activeCliClient?.models ?? [];
-  const defaultModelChoiceLabel = activeCliClient?.defaultModel
-    ? `默认（${activeCliClient.defaultModel}）`
+  const defaultCliModelEntry = activeCliClient?.defaultModel
+    ? cliModels.find(entry => entry.id === activeCliClient.defaultModel) ?? null
+    : null;
+  const defaultModelDisplay = defaultCliModelEntry?.label ?? activeCliClient?.defaultModel ?? "";
+  const defaultModelChoiceLabel = defaultModelDisplay
+    ? `${defaultModelDisplay}（默认）`
     : `跟随 ${activeCliClient?.label ?? "CLI"} 默认模型`;
+  const extraCliModels = activeCliClient?.defaultModel
+    ? cliModels.filter(entry => entry.id !== activeCliClient.defaultModel)
+    : cliModels;
   const cliModelChoices: SelectChoice[] = [
     {
       value: "",
       label: defaultModelChoiceLabel,
-      description: `不强制指定模型参数，沿用本机 ${activeCliClient?.label ?? "官方 CLI"} 默认配置。`,
     },
-    ...cliModels.map(entry => ({
+    ...extraCliModels.map(entry => ({
       value: entry.id,
       label: entry.label,
     })),
   ];
-  const activeCliModel = value.model ? cliModels.find(entry => entry.id === value.model) ?? null : null;
+  const activeCliModel = value.model
+    && value.model !== activeCliClient?.defaultModel
+    ? cliModels.find(entry => entry.id === value.model) ?? null
+    : null;
   const selectedCliModelValue = activeCliModel ? activeCliModel.id : "";
   const fallbackCliModel = activeCliModel
-    ?? (activeCliClient?.defaultModel ? cliModels.find(entry => entry.id === activeCliClient.defaultModel) ?? null : null)
+    ?? defaultCliModelEntry
     ?? cliModels[0]
     ?? null;
   const availableCliEfforts = fallbackCliModel?.efforts ?? [];
   const selectedCliEffort = value.effort && availableCliEfforts.includes(value.effort) ? value.effort : "";
   const cliModelDisplayBase = activeCliModel
     ? activeCliModel.label
-    : activeCliClient?.defaultModel
-      ? `${activeCliClient.defaultModel}（默认）`
-      : `${activeCliClient?.label ?? "CLI"} 默认模型`;
+    : defaultModelDisplay || `${activeCliClient?.label ?? "CLI"} 默认模型`;
   const cliModelDisplayLabel = selectedCliEffort
     ? `${cliModelDisplayBase} · ${reasoningEffortLabel(selectedCliEffort)}`
     : cliModelDisplayBase;
