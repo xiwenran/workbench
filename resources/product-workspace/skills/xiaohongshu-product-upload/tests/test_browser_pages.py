@@ -14,13 +14,15 @@ import browser_pages
 class Page:
     def __init__(self, target='owned-target', marker='', session='ready'):
         self.target, self.marker, self.session = target, marker, session
-        self.url, self.closed = 'about:blank', False
+        self.url, self.closed, self.brought_to_front = 'about:blank', False, False
 
     def is_closed(self): return self.closed
     def close(self): self.closed = True
+    def bring_to_front(self): self.brought_to_front = True
     def evaluate(self, expression, value=None):
         if 'window.name =' in expression: self.marker = value
         elif 'window.name' in expression: return self.marker
+        elif callable(self.session): return self.session()
         else: return self.session
 
 
@@ -41,11 +43,17 @@ class Cdp:
 
 
 class Context:
-    def __init__(self):
+    def __init__(self, *, allow_new_page=True):
         self.calls, self.pages, self.unsupported = [], [], False
+        self.allow_new_page = allow_new_page
         self.foreign_event = None
         self.browser = self
-    def new_page(self): raise AssertionError('不能回退普通新建标签')
+    def new_page(self):
+        if not self.allow_new_page:
+            raise AssertionError('隔离窗口模式下不能回退普通新建标签')
+        page = Page()
+        self.pages.append(page)
+        return page
     def new_browser_cdp_session(self): return Cdp(self)
     def new_cdp_session(self, page): return Cdp(self, page)
     @contextlib.contextmanager
@@ -58,21 +66,30 @@ class Context:
 
 
 class BrowserPageTests(unittest.TestCase):
-    def test_new_page_is_owned_minimized_window_and_closed_after_use(self):
+    def test_default_managed_page_uses_visible_tab_and_closes_after_use(self):
         context = Context()
         with tempfile.TemporaryDirectory() as run:
             with browser_pages.managed_page(context, 'product', run) as page:
                 self.assertFalse(page.closed)
                 self.assertIn(browser_pages.PREFIX, page.marker)
             self.assertTrue(page.closed)
+        self.assertEqual(context.calls, [])
+
+    def test_isolated_page_is_owned_minimized_window_and_closed_after_use(self):
+        context = Context(allow_new_page=False)
+        with tempfile.TemporaryDirectory() as run:
+            with browser_pages.managed_page(context, 'product', run, isolate_window=True) as page:
+                self.assertFalse(page.closed)
+                self.assertIn(browser_pages.PREFIX, page.marker)
+            self.assertTrue(page.closed)
         self.assertEqual(context.calls[0], ('Target.createTarget', {
             'url': 'about:blank', 'background': True, 'newWindow': True, 'windowState': 'minimized'}))
 
-    def test_protocol_error_does_not_fall_back_to_foreground_tab(self):
-        context = Context(); context.unsupported = True
+    def test_protocol_error_does_not_fall_back_to_foreground_tab_when_isolated(self):
+        context = Context(allow_new_page=False); context.unsupported = True
         with tempfile.TemporaryDirectory() as run:
             with self.assertRaisesRegex(RuntimeError, 'unsupported protocol'):
-                with browser_pages.managed_page(context, 'product', run): self.fail('不能进入表单')
+                with browser_pages.managed_page(context, 'product', run, isolate_window=True): self.fail('不能进入表单')
         self.assertEqual([m for m, _ in context.calls], ['Target.createTarget'])
 
     def test_review_page_is_reused_without_changing_window_state(self):
@@ -126,6 +143,21 @@ class BrowserPageTests(unittest.TestCase):
 
     def test_valid_session_does_not_depend_on_shop_name_alone(self):
         browser_pages.assert_page_session(Page(session='ready'))
+
+    def test_verification_challenge_brings_page_to_front_and_resumes_after_human_clears(self):
+        states = iter(['verify:向右滑动', 'verify:向右滑动', 'ready'])
+        page = Page(session=lambda: next(states))
+        notices = []
+        browser_pages.assert_page_session(
+            page,
+            verify_timeout_seconds=10,
+            poll_interval=0.01,
+            notify=notices.append,
+            sleep=lambda _s: None,
+        )
+        self.assertTrue(page.brought_to_front)
+        self.assertTrue(any('需要人工验证' in m and '向右滑动' in m for m in notices))
+        self.assertTrue(any('人工验证已通过' in m for m in notices))
 
 
 if __name__ == '__main__': unittest.main()

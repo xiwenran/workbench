@@ -1,12 +1,29 @@
-"""仅管理本工具自己的页面；只读页用完即关，每种表单最多保留一页。"""
+"""仅管理本工具自己的页面；默认使用可见标签页防后台节流，遇二次验证自动切前台暂停等待。"""
 from contextlib import contextmanager
 import json
 import sys
+import time
 from pathlib import Path
 
+from audit_log import record
 from product_state import atomic_json
 
 PREFIX = 'codex-product-tool:'
+
+VERIFICATION_KEYWORDS = (
+    '安全验证',
+    '短信验证',
+    '手机验证',
+    '身份验证',
+    '扫码验证',
+    '导出验证',
+    '请输入验证码',
+    '获取验证码',
+    '向右滑动',
+    '拖动滑块',
+    '请完成安全验证',
+    '人机验证',
+)
 
 
 def background_page(context):
@@ -40,25 +57,113 @@ def background_page(context):
         connection.detach()
 
 
-def assert_page_session(page):
-    """只检查页面公开状态，不读取登录凭据，不刷新或提交表单。"""
-    state = page.evaluate('''() => {
+def _inspect_session_state(page):
+    return page.evaluate('''(keywords) => {
         if (location.hostname === 'ark.xiaohongshu.com' &&
             /^\\/(?:login|logout)(?:\\/|$)/.test(location.pathname)) return 'login';
-        const dialogs = document.querySelectorAll('.d-modal-mask,[role="dialog"]');
-        for (const dialog of dialogs) {
-            if (!dialog.getClientRects().length || getComputedStyle(dialog).visibility === 'hidden') continue;
-            const text = dialog.textContent || '';
-            if (text.includes('页面过期提醒') && text.includes('当前页面已失效')) return 'stale';
+        const selectors = [
+            '.d-modal-mask',
+            '.d-modal',
+            '[role="dialog"]',
+            '.ant-modal',
+            '.el-dialog',
+            '[class*="verify"]',
+            '[class*="captcha"]',
+            '[class*="risk"]',
+            '[class*="security"]'
+        ];
+        const seen = new Set();
+        for (const selector of selectors) {
+            for (const dialog of document.querySelectorAll(selector)) {
+                if (seen.has(dialog)) continue;
+                seen.add(dialog);
+                if (!dialog.getClientRects().length) continue;
+                const style = getComputedStyle(dialog);
+                if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0') continue;
+                const text = (dialog.innerText || dialog.textContent || '').trim();
+                if (!text) continue;
+                if (text.includes('页面过期提醒') && text.includes('当前页面已失效')) return 'stale';
+                if (text.includes('请先登录') || text.includes('登录已过期')) return 'login';
+                for (const kw of keywords) {
+                    if (text.includes(kw)) return 'verify:' + kw;
+                }
+            }
         }
         return 'ready';
-    }''')
+    }''', list(VERIFICATION_KEYWORDS))
+
+
+def wait_for_human_verification(
+    page,
+    keyword,
+    *,
+    timeout_seconds=300,
+    poll_interval=1.5,
+    notify=None,
+    clock=time.monotonic,
+    sleep=time.sleep,
+):
+    """检测到滑块/短信等二次验证弹窗时切到前台暂停等待人工处理，避免后台直接超时锁店。"""
+    started = clock()
+    try:
+        page.bring_to_front()
+    except Exception:
+        pass
+    msg = (
+        f'[需要人工验证] 检测到「{keyword}」弹窗，商品脚本已暂停。'
+        f'请在比特浏览器当前店铺窗口完成验证（最长等待 {int(timeout_seconds)} 秒），通过后将自动继续...'
+    )
+    if notify is not None:
+        notify(msg)
+    else:
+        print(msg, file=sys.stderr, flush=True)
+    record('human_verification_required', stage='verification', reason_code='verification_dialog')
+
+    deadline = started + float(timeout_seconds)
+    while clock() < deadline:
+        sleep(poll_interval)
+        state = _inspect_session_state(page)
+        if state == 'ready':
+            waited = round(clock() - started, 2)
+            done_msg = f'[人工验证已通过] 耗时 {waited} 秒，继续执行商品步骤。'
+            if notify is not None:
+                notify(done_msg)
+            else:
+                print(done_msg, file=sys.stderr, flush=True)
+            record('human_verification_cleared', stage='verification', wait_seconds=waited)
+            return {'paused': True, 'waited_seconds': waited, 'keyword': keyword}
+        if state == 'stale' or state == 'login' or not (isinstance(state, str) and state.startswith('verify:')):
+            _raise_for_session_state(state)
+
+    raise TimeoutError(
+        f'等待人工完成「{keyword}」二次验证超时（已等待 {int(timeout_seconds)} 秒），已保留现场页面并停止'
+    )
+
+
+def _raise_for_session_state(state):
     if state == 'stale':
         raise RuntimeError('千帆页面的店铺状态已变化，当前表单已失效；请先保留未保存内容并核对该窗口的店铺，再手动刷新。本次未自动刷新或提交')
     if state == 'login':
         raise RuntimeError('千帆页面已进入登录页，请先在该店铺窗口恢复登录；本次未自动刷新或提交')
     if state != 'ready':
         raise RuntimeError('千帆页面登录状态无法确认，保留页面并停止操作')
+
+
+def assert_page_session(page, *, verify_timeout_seconds=300, poll_interval=1.5, notify=None, clock=time.monotonic, sleep=time.sleep):
+    """检查页面登录与有效状态；若遇二次验证则切前台等待人工完成，绝不刷掉未存表单或绕过验证。"""
+    state = _inspect_session_state(page)
+    if isinstance(state, str) and state.startswith('verify:'):
+        wait_for_human_verification(
+            page,
+            state.split(':', 1)[1],
+            timeout_seconds=verify_timeout_seconds,
+            poll_interval=poll_interval,
+            notify=notify,
+            clock=clock,
+            sleep=sleep,
+        )
+        return
+    _raise_for_session_state(state)
 
 
 def _marker(page):
@@ -111,7 +216,7 @@ def close_review(context, role, run):
 
 
 @contextmanager
-def managed_page(context, role, run, review=False, readonly=False):
+def managed_page(context, role, run, review=False, readonly=False, isolate_window=False):
     if role not in ('product', 'promotion'):
         raise ValueError('页面用途必须为 product 或 promotion')
     if readonly and review:
@@ -133,7 +238,7 @@ def managed_page(context, role, run, review=False, readonly=False):
         page = existing
         break
     if page is None:
-        page = background_page(context)
+        page = background_page(context) if isolate_window else context.new_page()
         _mark(page, {'role': role, 'run': key, 'review': False})
     failure = None
     try:

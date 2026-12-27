@@ -138,19 +138,26 @@ def _run_doctor():
     python_ok = sys.version_info >= (3, 10)
     playwright_ok = importlib.util.find_spec('playwright') is not None
     lock_ok = os.name in ('posix', 'nt')
+    next_steps = []
+    if not python_ok:
+        next_steps.append('当前 python3 版本低于 3.10（macOS 系统默认通常为 3.9），请改用 Python 3.10+ 或虚拟环境 .venv/bin/python 执行')
+    if not playwright_ok:
+        next_steps.append('当前 Python 环境未安装 playwright，请先在虚拟环境运行 pip install -r requirements.txt')
+    next_steps.extend([
+        '在外部工作目录准备店铺 config.json，或直接使用工作台 店铺窗口.json（--window）',
+        '确认目标店铺比特浏览器窗口已打开（或加 --auto-open）且无同店商品上架任务在运行',
+        '先使用单个店铺试跑 orders-export 或 datacenter-export',
+    ])
     result = {
         'python_3_10_or_later': python_ok,
         'python_version': '.'.join(map(str, sys.version_info[:3])),
+        'python_executable': sys.executable,
         'playwright_installed': playwright_ok,
         'runtime_missing': missing,
         'posix_lock_supported': os.name == 'posix',
         'durable_control_supported': lock_ok,
         'real_connections_checked': False,
-        'next_steps': [
-            '在外部工作目录准备店铺 config.json（可与商品上传包共用 shop_name、window_id、bit_api）',
-            '确认目标店铺比特浏览器窗口已打开且无同店商品上架任务在运行',
-            '先使用单个店铺试跑 orders-export 或 datacenter-export',
-        ],
+        'next_steps': next_steps,
     }
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if (python_ok and playwright_ok and not missing and lock_ok) else 2
@@ -170,7 +177,7 @@ def build_parser():
         cmd_parser.add_argument('--config', help='位于工作目录内的单店配置文件（与 --window 二选一）')
         cmd_parser.add_argument('--window', help='直接按工作台 店铺窗口.json 匹配窗口（可填备注名、序号或 windowId）')
         cmd_parser.add_argument('--windows-file', help='自定义 店铺窗口.json 路径（省略则读取内容工作台默认路径）')
-        cmd_parser.add_argument('--shop-name', help='覆盖页面校验用的千帆右上角显示店名（例如「可乐的店」）')
+        cmd_parser.add_argument('--shop-name', help='覆盖页面校验用的千帆右上角显示店名（例如「示例店铺A」）')
         cmd_parser.add_argument('--auto-open', action='store_true', help='窗口未打开时允许脚本调用比特本机 /browser/open 拉起一次')
 
     orders = sub.add_parser('orders-export', help='导出千帆订单（支持二次验证暂停与异步下载等待）')

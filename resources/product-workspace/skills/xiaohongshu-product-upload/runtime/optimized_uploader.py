@@ -1452,7 +1452,7 @@ def _legacy_main():
     parser.add_argument('--config', default='optimized-config.json')
     parser.add_argument('--save-draft', action='store_true')
     parser.add_argument('--submit', action='store_true', help='获本人明确授权后首次正式提交新商品并回读正式商品ID与SKU ID')
-    parser.add_argument('--no-spec-images', action='store_true', help='无规格图模式：关闭千帆添加规格图开关，不上传或校验规格图')
+    parser.add_argument('--no-spec-images', '--without-spec-images', dest='no_spec_images', action='store_true', help='无规格图模式：关闭千帆添加规格图开关，不上传或校验规格图')
     args = parser.parse_args()
     config_path = ROOT / args.config
     config = json.loads(config_path.read_text(encoding='utf-8'))

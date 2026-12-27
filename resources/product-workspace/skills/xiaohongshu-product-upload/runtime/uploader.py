@@ -158,10 +158,18 @@ def lark(args, cwd=ROOT, binary=False):
 
 
 def _lark(args, cwd, binary):
-    executable = shutil.which("lark-cli")
+    env = dict(os.environ)
+    if os.name != 'nt':
+        extras = [str(Path.home() / '.local' / 'bin'), '/opt/homebrew/bin', '/usr/local/bin']
+        parts = [p for p in env.get('PATH', '').split(os.pathsep) if p]
+        for item in reversed(extras):
+            if item not in parts:
+                parts.insert(0, item)
+        env['PATH'] = os.pathsep.join(parts)
+    executable = shutil.which("lark-cli", path=env.get("PATH") or None)
     if not executable:
         raise RuntimeError("未找到已配置的 lark-cli")
-    proc = subprocess.run([executable, *args], cwd=cwd, capture_output=True, text=True, timeout=90, encoding='utf-8')
+    proc = subprocess.run([executable, *args], cwd=cwd, capture_output=True, text=True, timeout=90, encoding='utf-8', env=env)
     if proc.returncode:
         raise RuntimeError(f"飞书命令失败：{proc.stderr.strip() or proc.stdout.strip()}")
     if binary:

@@ -541,7 +541,7 @@ def main(argv=None):
     parser.add_argument('--delivery-status',choices=['test','ready'],help='显式标记本次新规格发货资料状态')
     parser.add_argument('--mode',choices=['snapshot','plan','fill','commit','recover'],default='plan')
     parser.add_argument('--run')
-    parser.add_argument('--without-spec-images',action='store_true',help='本人明确授权后关闭全部规格图，仅新增规格和发货资料')
+    parser.add_argument('--without-spec-images', '--no-spec-images', dest='without_spec_images', action='store_true', help='本人明确授权后关闭全部规格图，仅新增规格和发货资料')
     args=parser.parse_args(argv);config=json.loads(Path(args.config).read_text(encoding='utf-8'))
     if args.mode in ('snapshot', 'recover') and (args.input or args.sku_record or args.delivery_status or args.without_spec_images):
         parser.error('只读模式不接受新规格、发货或重新填写参数')

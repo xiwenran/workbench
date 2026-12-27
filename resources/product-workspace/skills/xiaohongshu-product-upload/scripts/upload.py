@@ -16,6 +16,18 @@ MODULES = ('uploader', 'optimized_uploader', 'product_updates', 'sku_updates', '
            'audit_log', 'operation_control', 'batch_upload')
 
 
+def _lark_search_path():
+    raw = os.environ.get('PATH', '')
+    if os.name == 'nt':
+        return raw or None
+    extras = [str(Path.home() / '.local' / 'bin'), '/opt/homebrew/bin', '/usr/local/bin']
+    parts = [p for p in raw.split(os.pathsep) if p]
+    for item in reversed(extras):
+        if item not in parts:
+            parts.insert(0, item)
+    return os.pathsep.join(parts)
+
+
 def main(argv=None):
     values = list(sys.argv[1:] if argv is None else argv)
     if values and values[0] == 'batch':
@@ -40,14 +52,23 @@ def main(argv=None):
     python_ok = sys.version_info >= (3, 10)
     playwright_ok = importlib.util.find_spec('playwright') is not None
     pillow_ok = importlib.util.find_spec('PIL') is not None
-    lark_ok = shutil.which('lark-cli') is not None
+    lark_ok = shutil.which('lark-cli', path=_lark_search_path()) is not None
     durable_control_supported = os.name in ('posix', 'nt')
     if args.command == 'doctor':
-        result = {'python_3_10_or_later': python_ok, 'runtime_missing': missing,
+        hints = []
+        if not python_ok:
+            hints.append('当前 python3 版本低于 3.10（macOS 系统默认通常为 3.9），请改用 Python 3.10+ 或虚拟环境 .venv/bin/python 执行')
+        if not playwright_ok or not pillow_ok:
+            hints.append('当前 Python 环境缺少依赖，请在虚拟环境运行 pip install -r requirements.txt')
+        if not lark_ok:
+            hints.append('未在 PATH 或 /opt/homebrew/bin 中找到 lark-cli，请先安装并完成 lark-cli auth login')
+        result = {'python_3_10_or_later': python_ok, 'python_version': '.'.join(map(str, sys.version_info[:3])),
+                  'python_executable': sys.executable, 'runtime_missing': missing,
                   'playwright_installed': playwright_ok, 'pillow_installed': pillow_ok, 'lark_cli_on_path': lark_ok,
                   'durable_control_supported': durable_control_supported,
                   'lark_cli_required_for': ['create', 'update', 'sku (非 snapshot 模式)', 'promotion'],
                   'real_connections_checked': False,
+                  'hints': hints,
                   'connection_steps': ['飞书授权及表权限（涉及飞书读写命令时）', '比特本机 API 与指定店铺窗口', '千帆店铺登录', '百度网盘 Skill 的独立 MCP 授权']}
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if python_ok and not missing and playwright_ok and pillow_ok and durable_control_supported else 2

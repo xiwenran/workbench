@@ -286,7 +286,11 @@ def _snapshot_browser_downloads(window_sequence=None):
     for d in dirs:
         if not d.is_dir():
             continue
-        for item in d.iterdir():
+        try:
+            entries = list(d.iterdir())
+        except OSError:
+            continue
+        for item in entries:
             if item.is_file() and item.suffix.lower() in ALLOWED_EXPORT_EXTENSIONS:
                 try:
                     st = item.stat()
@@ -301,11 +305,15 @@ def _find_new_browser_download(dirs, before_snapshot, min_mtime):
     for d in dirs:
         if not d.is_dir():
             continue
+        try:
+            entries = list(d.iterdir())
+        except OSError:
+            continue
         # 若目录内仍有 .crdownload 临时文件说明正在写入，继续等
-        if any(p.name.endswith('.crdownload') for p in d.iterdir() if p.is_file()):
+        if any(p.name.endswith('.crdownload') for p in entries if p.is_file()):
             continue
         candidates = []
-        for item in d.iterdir():
+        for item in entries:
             if not item.is_file() or item.suffix.lower() not in ALLOWED_EXPORT_EXTENSIONS:
                 continue
             try:

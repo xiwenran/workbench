@@ -4,7 +4,7 @@
 
 ## 环境与店铺配置
 
-运行依赖 Python 3.10+ 与 `playwright`（连接本机已安装的比特浏览器内核，无需额外下载 Chromium）：
+运行依赖 Python 3.10+ 与 `playwright`（连接本机已安装的比特浏览器内核，无需额外下载 Chromium；macOS 系统自带 `/usr/bin/python3` 通常为 3.9，建议使用 Python 3.10+ 建立独立虚拟环境并通过 `.venv/bin/python` 调用）：
 
 ```bash
 python3 -B scripts/shop_ops.py doctor

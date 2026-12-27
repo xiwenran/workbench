@@ -33,14 +33,14 @@ class StaticContractTests(unittest.TestCase):
             work.mkdir()
             cfg = work / 'config.json'
             cfg.write_text(json.dumps({
-                'shop_name': '可乐的店',
+                'shop_name': '示例店铺A',
                 'window_id': 'win-001',
                 'bit_api': 'http://127.0.0.1:54345',
             }), encoding='utf-8')
             resolved_work, resolved_cfg, data = shop_ops._validate_workdir_and_config(str(work), 'config.json')
             self.assertEqual(resolved_work, work.resolve())
             self.assertEqual(resolved_cfg, cfg.resolve())
-            self.assertEqual(data['shop_name'], '可乐的店')
+            self.assertEqual(data['shop_name'], '示例店铺A')
 
             # workdir 不能在 Skill 目录内
             with self.assertRaises(ValueError):
@@ -60,17 +60,17 @@ class StaticContractTests(unittest.TestCase):
 
     def test_shop_lock_matches_uploader_scope_and_blocks_concurrency(self):
         with tempfile.TemporaryDirectory() as tmp:
-            expected_key = hashlib.sha256(canonical(['可乐的店', '__shop_control__']).encode('utf-8')).hexdigest()
-            lock1 = ShopLock(tmp, '可乐的店')
+            expected_key = hashlib.sha256(canonical(['示例店铺A', '__shop_control__']).encode('utf-8')).hexdigest()
+            lock1 = ShopLock(tmp, '示例店铺A')
             self.assertEqual(lock1.path.name, f'{expected_key}.lock')
             with lock1:
                 with self.assertRaises(RuntimeError):
-                    with ShopLock(tmp, '可乐的店'):
+                    with ShopLock(tmp, '示例店铺A'):
                         pass
 
     def test_audit_log_blocks_sensitive_values_and_writes_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
-            audit = OpsAuditLog(tmp, {'shop_name': '可乐的店', 'window_id': 'win-1', 'command': 'orders-export'})
+            audit = OpsAuditLog(tmp, {'shop_name': '示例店铺A', 'window_id': 'win-1', 'command': 'orders-export'})
             audit.record('order_page_ready', stage='orders', status='ok')
             with self.assertRaises(ValueError):
                 audit.record('bad_event', reason='token=secret123')
@@ -90,15 +90,15 @@ class StaticContractTests(unittest.TestCase):
             src = Path(tmp) / 'a.csv'
             src.write_text('order_id,amount\n1,19.9\n', encoding='utf-8')
             dest = Path(tmp) / 'archive'
-            first = copy_archive_file(src, dest, '可乐的店_订单.csv')
-            second = copy_archive_file(src, dest, '可乐的店_订单.csv')
+            first = copy_archive_file(src, dest, '示例店铺A_订单.csv')
+            second = copy_archive_file(src, dest, '示例店铺A_订单.csv')
             self.assertFalse(first['deduplicated'])
             self.assertTrue(second['deduplicated'])
 
             # 同名不同内容不覆盖，自动带短哈希后缀
             src2 = Path(tmp) / 'b.csv'
             src2.write_text('order_id,amount\n2,29.9\n', encoding='utf-8')
-            third = copy_archive_file(src2, dest, '可乐的店_订单.csv')
+            third = copy_archive_file(src2, dest, '示例店铺A_订单.csv')
             self.assertNotEqual(third['path'], first['path'])
             self.assertTrue(Path(third['path']).is_file())
 
@@ -153,26 +153,26 @@ class StaticContractTests(unittest.TestCase):
                 'schemaVersion': 1,
                 'bitBrowserUrl': 'http://127.0.0.1:54354',
                 'windows': [
-                    {'windowName': '可乐店铺', 'qianfanShopName': '可乐的店', 'windowSequence': 7, 'windowId': 'win-kele-007'},
-                    {'windowName': '青柠派', 'windowSequence': 1, 'windowId': 'win-qn-001'},
+                    {'windowName': '示例窗口A', 'qianfanShopName': '示例店铺A', 'windowSequence': 7, 'windowId': 'win-demo-007'},
+                    {'windowName': '示例店铺B', 'windowSequence': 1, 'windowId': 'win-demo-001'},
                 ],
             }, ensure_ascii=False), encoding='utf-8')
 
             # 未传 --shop-name 时自动优先读取 qianfanShopName
-            cfg_auto = shop_ops._resolve_config_from_windows(str(win_file), '可乐店铺')
-            self.assertEqual(cfg_auto['window_id'], 'win-kele-007')
+            cfg_auto = shop_ops._resolve_config_from_windows(str(win_file), '示例窗口A')
+            self.assertEqual(cfg_auto['window_id'], 'win-demo-007')
             self.assertEqual(cfg_auto['bit_api'], 'http://127.0.0.1:54354')
-            self.assertEqual(cfg_auto['shop_name'], '可乐的店')
+            self.assertEqual(cfg_auto['shop_name'], '示例店铺A')
 
             # 也可直接按 qianfanShopName 匹配窗口，并用 --shop-name 覆盖
-            cfg_by_qf = shop_ops._resolve_config_from_windows(str(win_file), '可乐的店', shop_name_override='自定义覆写店')
-            self.assertEqual(cfg_by_qf['window_id'], 'win-kele-007')
+            cfg_by_qf = shop_ops._resolve_config_from_windows(str(win_file), '示例店铺A', shop_name_override='自定义覆写店')
+            self.assertEqual(cfg_by_qf['window_id'], 'win-demo-007')
             self.assertEqual(cfg_by_qf['shop_name'], '自定义覆写店')
 
             # 按序号匹配默认回退窗口名
             cfg_by_seq = shop_ops._resolve_config_from_windows(str(win_file), '1')
-            self.assertEqual(cfg_by_seq['window_id'], 'win-qn-001')
-            self.assertEqual(cfg_by_seq['shop_name'], '青柠派')
+            self.assertEqual(cfg_by_seq['window_id'], 'win-demo-001')
+            self.assertEqual(cfg_by_seq['shop_name'], '示例店铺B')
 
             # list-windows 子命令正常返回 0
             self.assertEqual(shop_ops.main(['list-windows', '--windows-file', str(win_file)]), 0)
@@ -187,7 +187,7 @@ class StaticContractTests(unittest.TestCase):
                 'orders-export',
                 '--workdir', str(Path(tmp) / 'w'),
                 '--config', 'config.json',
-                '--window', '可乐店铺',
+                '--window', '示例窗口A',
             ])
             with self.assertRaises(ValueError):
                 shop_ops._resolve_runtime_target(bad_args)
@@ -196,7 +196,7 @@ class StaticContractTests(unittest.TestCase):
 MOCK_ORDERS_HTML = '''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>订单查询</title></head>
 <body>
-  <header><span>小红书千帆</span><span id="shop">可乐的店</span></header>
+  <header><span>小红书千帆</span><span id="shop">示例店铺A</span></header>
   <main>
     <input placeholder="下单时间开始日期" value="2026-11-01" />
     <input placeholder="下单时间结束日期" value="2026-12-08" />
@@ -211,7 +211,7 @@ MOCK_ORDERS_HTML = '''<!doctype html>
       <button id="openHistoryBtn" type="button">查看导出记录</button>
       <div id="historyDrawer" role="dialog" style="display:none">
         <span id="exportStatus">导出生成中...</span>
-        <a id="downloadLink" style="display:none" download="orders_kele.csv">下载</a>
+        <a id="downloadLink" style="display:none" download="orders_demo.csv">下载</a>
       </div>
     </div>
   </main>
@@ -240,7 +240,7 @@ MOCK_ORDERS_HTML = '''<!doctype html>
 MOCK_DATACENTER_HTML = '''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>数据总览</title></head>
 <body>
-  <header><span>小红书千帆数据</span><span>可乐的店</span></header>
+  <header><span>小红书千帆数据</span><span>示例店铺A</span></header>
   <aside>
     <button type="button" data-view="overview">总览</button>
     <button type="button" data-view="note">笔记</button>
@@ -336,8 +336,8 @@ class OfflinePlaywrightFlowTests(unittest.TestCase):
             work = Path(tmp) / 'work'
             archive_root = Path(tmp) / 'orders-archive'
             run_dir = work / 'runs' / 'orders' / 'test-run'
-            config = {'shop_name': '可乐的店', 'window_id': 'win-7', 'bit_api': 'http://127.0.0.1:54345'}
-            audit = OpsAuditLog(work, {'shop_name': '可乐的店', 'window_id': 'win-7', 'command': 'orders-export'})
+            config = {'shop_name': '示例店铺A', 'window_id': 'win-7', 'bit_api': 'http://127.0.0.1:54345'}
+            audit = OpsAuditLog(work, {'shop_name': '示例店铺A', 'window_id': 'win-7', 'command': 'orders-export'})
             pacer = ReadPacer(interval_seconds=2.0, sleep=lambda _s: None)
 
             context = self.browser.new_context(accept_downloads=True)
@@ -382,8 +382,8 @@ class OfflinePlaywrightFlowTests(unittest.TestCase):
             work = Path(tmp) / 'work'
             archive_root = work / 'exports' / 'datacenter'
             run_dir = work / 'runs' / 'datacenter' / 'test-dc'
-            config = {'shop_name': '可乐的店', 'window_id': 'win-7', 'bit_api': 'http://127.0.0.1:54345'}
-            audit = OpsAuditLog(work, {'shop_name': '可乐的店', 'window_id': 'win-7', 'command': 'datacenter-export'})
+            config = {'shop_name': '示例店铺A', 'window_id': 'win-7', 'bit_api': 'http://127.0.0.1:54345'}
+            audit = OpsAuditLog(work, {'shop_name': '示例店铺A', 'window_id': 'win-7', 'command': 'datacenter-export'})
             pacer = ReadPacer(interval_seconds=2.0, sleep=lambda _s: None)
 
             context = self.browser.new_context(accept_downloads=True)
