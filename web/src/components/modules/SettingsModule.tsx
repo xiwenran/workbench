@@ -2,20 +2,18 @@ import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useState } from "react";
 import type { AppSettings } from "@core/types.js";
 import { SIDEBAR_MODULES, VISIBLE_SIDEBAR_MODULES, type SidebarModule } from "@core/sidebar-navigation.js";
-import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
+import type { BootstrapState } from "../../shared/contracts.js";
 import { SettingsEditor } from "../SettingsEditor.js";
-import { ProjectSelector } from "../ProjectSelector.js";
 import { APP_VERSION } from "../../lib/app-version.js";
 import { LarkConnectionPanel } from "../LarkConnectionPanel.js";
 import { RongjingSettings } from "../RongjingSettings.js";
 import { ZhifaSettings } from "../ZhifaSettings.js";
-import { XiaohongshuProductSettings } from "../XiaohongshuProductSettings.js";
-import { SettingsNavIcon } from "../SettingsNavIcon.js";
-import { SettingsCard, SettingsSwitch } from "../SettingsKit.js";
+import { SettingsNavIcon, type SettingsNavIconKind } from "../SettingsNavIcon.js";
+import { SettingsCard, SettingsRow, SettingsSwitch } from "../SettingsKit.js";
 import { ZhifaBackupPanel } from "../ZhifaBackupPanel.js";
 
 export type SettingsNavSection =
-  | "project"
+  | "general"
   | "publishing"
   | "connections"
   | "rongjing"
@@ -31,16 +29,22 @@ const PUBLISH_SERVER_NAV_ITEMS: { id: SettingsNavSection; name: string; desc: st
 
 /** 精简收口后的 5 大纯业务设置分区 */
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
-  { id: "project", name: "项目管理", desc: "项目目录登记与侧栏显示" },
-  { id: "publishing", name: "发布与店铺", desc: "发布账号与千帆店铺配置" },
-  { id: "connections", name: "外部连接", desc: "飞书、百度网盘与发布渠道" },
+  { id: "general", name: "常规与导航", desc: "侧栏显示、工作台名称与保存位置" },
+  { id: "publishing", name: "发布配置", desc: "发布账号与渠道连接" },
+  { id: "connections", name: "外部连接", desc: "飞书授权与 Skill 数据来源说明" },
   { id: "rongjing", name: "制作与排期", desc: "制作缓存、备份与排期设置" },
-  { id: "about", name: "关于与更新", desc: "工作台名称、目录与版本更新" },
+  { id: "about", name: "关于与更新", desc: "版本更新与运行环境状态" },
 ];
+
+function iconKindForSection(id: SettingsNavSection): SettingsNavIconKind {
+  if (id === "general") return "sidebar";
+  if (id === "publishing" || id === "publish-feishu" || id === "zhifa") return "zhifa";
+  return id;
+}
 
 export function SettingsModule(props: {
   initialSection?: SettingsNavSection;
-  initialIntegration?: "rongjing" | "zhifa" | "publishing" | "products";
+  initialIntegration?: "rongjing" | "zhifa" | "publishing";
   preparationRequest?: string;
   bootstrap: BootstrapState | null;
   sidebarNavigation?: {
@@ -49,20 +53,6 @@ export function SettingsModule(props: {
     error: string;
     onChange: (module: SidebarModule, visible: boolean) => void;
   };
-  selectedProjectId: string;
-  selectedCwd?: string;
-  newProjectName: string;
-  onSelectProject: (id: string) => void;
-  onNewProjectNameChange: (name: string) => void;
-  onCreateProject: () => void;
-  onRemoveProject: (id: string) => void;
-  onDeleteProject: (id: string) => void;
-  onManageProject: (id: string) => void;
-  workspaceDirectories: WorkspaceDirectory[];
-  onAddWorkspaceDirectory: () => void;
-  onRemoveWorkspaceDirectory: (cwd: string) => void;
-  onSelectWorkspaceDirectory?: (cwd: string) => void;
-  onManageWorkspaceDirectory?: (cwd: string) => void;
   settingsDraft: AppSettings;
   onSettingsChange: Dispatch<SetStateAction<AppSettings>>;
   onPickProjectDirectory: () => Promise<void>;
@@ -79,13 +69,12 @@ export function SettingsModule(props: {
     if (props.preparationRequest) return "about";
     if (props.initialSection) return props.initialSection;
     if (props.initialIntegration === "rongjing" || props.initialIntegration === "zhifa") return "rongjing";
-    if (props.initialIntegration === "products" || props.initialIntegration === "publishing") return "publishing";
-    return "project";
+    if (props.initialIntegration === "publishing") return "publishing";
+    return "general";
   }
 
   const [navSection, setNavSection] = useState<SettingsNavSection>(resolveInitialNav);
-  const [publishingTab, setPublishingTab] = useState(props.initialIntegration === "products" ? "shop" : "accounts");
-  const [connectionTab, setConnectionTab] = useState<"feishu" | "baidu" | "channel">("feishu");
+  const [publishingTab, setPublishingTab] = useState<"accounts" | "connection">("accounts");
   const [feishuTab, setFeishuTab] = useState<"account" | "publishing">("account");
   const [rongjingCacheRevision, setRongjingCacheRevision] = useState(0);
 
@@ -101,41 +90,10 @@ export function SettingsModule(props: {
   const shownSection = visibleNavItems.some(item => item.id === navSection) ? navSection : visibleNavItems[0]!.id;
   const activeItem = visibleNavItems.find(item => item.id === shownSection) ?? visibleNavItems[0]!;
 
-  const currentProjectName = props.selectedCwd
-    ? (props.bootstrap?.projects ?? []).find(project => project.path === props.selectedCwd)?.name ??
-      (props.workspaceDirectories ?? []).find(directory => directory.cwd === props.selectedCwd)?.name ??
-      props.selectedCwd.split(/[\\/]/).filter(Boolean).at(-1) ??
-      ""
-    : (props.bootstrap?.projects ?? []).find(project => project.id === props.selectedProjectId)?.name ?? "";
-
-  function navItemDesc(id: SettingsNavSection, fallback: string): string {
-    if (id === "project") return currentProjectName || "未选择项目";
-    return fallback;
-  }
-
   function renderSection(section: SettingsNavSection) {
-    if (section === "project") {
+    if (section === "general") {
       return (
         <div className="settings-page-stack">
-          <ProjectSelector
-            bootstrap={props.bootstrap}
-            selectedProjectId={props.selectedProjectId}
-            selectedCwd={props.selectedCwd}
-            newProjectName={props.newProjectName}
-            onSelectProject={props.onSelectProject}
-            onNewProjectNameChange={props.onNewProjectNameChange}
-            onCreateProject={props.onCreateProject}
-            onRemoveProject={props.onRemoveProject}
-            onDeleteProject={props.onDeleteProject}
-            onManageProject={props.onManageProject}
-            variant="flat"
-            hideLabel
-            workspaceDirectories={props.workspaceDirectories}
-            onAddWorkspaceDirectory={props.onAddWorkspaceDirectory}
-            onRemoveWorkspaceDirectory={props.onRemoveWorkspaceDirectory}
-            onSelectWorkspaceDirectory={props.onSelectWorkspaceDirectory}
-            onManageWorkspaceDirectory={props.onManageWorkspaceDirectory}
-          />
           {sidebar && (
             <SettingsCard title="侧栏导航显示">
               <p className="sc__hint">「设置」常驻显示。隐藏其他业务模块入口不影响命令行调用。</p>
@@ -151,16 +109,21 @@ export function SettingsModule(props: {
               {sidebar.error && <p className="sc__alert" role="alert">{sidebar.error}</p>}
             </SettingsCard>
           )}
+          <SettingsEditor
+            mode="general"
+            bootstrap={props.bootstrap}
+            settingsDraft={props.settingsDraft}
+            onSettingsChange={props.onSettingsChange}
+            onPickProjectDirectory={props.onPickProjectDirectory}
+          />
         </div>
       );
     }
     if (section === "publishing") {
-      const tabs = publishServerMode
-        ? ([["accounts", "发布账号"], ["connection", "渠道连接"]] as const)
-        : ([["accounts", "发布账号"], ["connection", "渠道连接"], ["shop", "千帆店铺"], ["feishu", "商品资料"]] as const);
+      const tabs = [["accounts", "发布账号"], ["connection", "渠道连接"]] as const;
       return (
         <div className="settings-page-stack">
-          <div className="studio-settings-tabs" role="tablist" aria-label="发布与店铺设置">
+          <div className="studio-settings-tabs" role="tablist" aria-label="发布配置">
             {tabs.map(([value, label]) => (
               <button
                 type="button"
@@ -180,16 +143,6 @@ export function SettingsModule(props: {
           <div hidden={publishingTab !== "connection"}>
             <ZhifaSettings projectId={integrationProjectId || null} part="yixiaoer" />
           </div>
-          {!publishServerMode && (
-            <div hidden={publishingTab !== "shop"}>
-              <XiaohongshuProductSettings part="shop" />
-            </div>
-          )}
-          {!publishServerMode && (
-            <div hidden={publishingTab !== "feishu"}>
-              <XiaohongshuProductSettings part="feishu" />
-            </div>
-          )}
         </div>
       );
     }
@@ -202,48 +155,38 @@ export function SettingsModule(props: {
     if (section === "connections") {
       return (
         <div className="settings-page-stack">
-          <div className="studio-settings-tabs" role="tablist" aria-label="外部连接设置">
-            {([["feishu", "飞书"], ["baidu", "百度网盘"], ["channel", "发布渠道"]] as const).map(([value, label]) => (
+          <div className="zf-seg" role="tablist" aria-label="飞书用途">
+            {([["account", "账号授权"], ["publishing", "发布表格"]] as const).map(([value, label]) => (
               <button
                 type="button"
                 role="tab"
                 key={value}
-                aria-selected={connectionTab === value}
-                className={connectionTab === value ? "is-active" : ""}
-                onClick={() => setConnectionTab(value)}
+                aria-selected={feishuTab === value}
+                aria-pressed={feishuTab === value}
+                onClick={() => setFeishuTab(value)}
               >
                 {label}
               </button>
             ))}
           </div>
-          <div hidden={connectionTab !== "feishu"}>
-            <div className="settings-page-stack">
-              <div className="zf-seg" role="tablist" aria-label="飞书用途">
-                {([["account", "账号授权"], ["publishing", "发布表格"]] as const).map(([value, label]) => (
-                  <button
-                    type="button"
-                    role="tab"
-                    key={value}
-                    aria-selected={feishuTab === value}
-                    aria-pressed={feishuTab === value}
-                    onClick={() => setFeishuTab(value)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <div hidden={feishuTab !== "account"}><LarkConnectionPanel /></div>
-              <div hidden={feishuTab !== "publishing"}>
-                <ZhifaSettings projectId={integrationProjectId || null} part="feishu" />
-              </div>
-            </div>
+          <div hidden={feishuTab !== "account"}><LarkConnectionPanel /></div>
+          <div hidden={feishuTab !== "publishing"}>
+            <ZhifaSettings projectId={integrationProjectId || null} part="feishu" />
           </div>
-          <div hidden={connectionTab !== "baidu"}>
-            <XiaohongshuProductSettings part="baidu" />
-          </div>
-          <div hidden={connectionTab !== "channel"}>
-            <ZhifaSettings projectId={integrationProjectId || null} part="yixiaoer" />
-          </div>
+          <SettingsCard
+            title="外部 Skill 协作说明"
+            description="下列业务能力由随包或独立 Skill 维护，工作台仅承担只读看板展示或无头命令调用，无需在界面重复配置。"
+          >
+            <SettingsRow label="店铺数据看板">
+              <span className="sc-row__value">由 xiaohongshu-shop-ops Skill 拉取千帆订单与数据中心并聚合 digest/latest.json，工作台只读展示并支持切换目录。</span>
+            </SettingsRow>
+            <SettingsRow label="选题参考看板">
+              <span className="sc-row__value">由 topic-radar Skill 同步，或在「运营数据 → 选题参考」直接导入本地 JSON / CSV 快照。</span>
+            </SettingsRow>
+            <SettingsRow label="商品上传与百度网盘">
+              <span className="sc-row__value">由 xiaohongshu-product-upload 与 baidu-netdisk Skill 独立维护；网盘无头命令优先读取环境变量 BAIDU_NETDISK_ACCESS_TOKEN，并自动兼容本机历史凭据。</span>
+            </SettingsRow>
+          </SettingsCard>
         </div>
       );
     }
@@ -269,6 +212,7 @@ export function SettingsModule(props: {
     }
     return (
       <SettingsEditor
+        mode="about"
         bootstrap={props.bootstrap}
         settingsDraft={props.settingsDraft}
         onSettingsChange={props.onSettingsChange}
@@ -282,21 +226,16 @@ export function SettingsModule(props: {
       <nav className="studio-settings-nav" aria-label="设置分区">
         {visibleNavItems.map(item => {
           const active = shownSection === item.id;
-          const desc = navItemDesc(item.id, item.desc);
-          const iconKind =
-            item.id === "publishing" || item.id === "publish-feishu"
-              ? "zhifa"
-              : item.id;
           return (
             <button
               key={item.id}
               type="button"
               className={`studio-settings-nav__item${active ? " is-active" : ""}`}
               aria-current={active ? "page" : undefined}
-              title={desc}
+              title={item.desc}
               onClick={() => setNavSection(item.id)}
             >
-              <SettingsNavIcon kind={iconKind} />
+              <SettingsNavIcon kind={iconKindForSection(item.id)} />
               <span className="studio-settings-nav__text">
                 <span className="studio-settings-nav__name">{item.name}</span>
               </span>
@@ -318,7 +257,7 @@ export function SettingsModule(props: {
           <span className="studio-settings-version" title="应用版本与构建提交">
             {APP_VERSION}
           </span>
-          {shownSection === "about" && (
+          {shownSection === "general" && !publishServerMode && (
             <button
               type="button"
               className="studio-settings-save primary-button"

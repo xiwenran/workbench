@@ -15,6 +15,56 @@ use std::path::Path;
 use url::Url;
 
 const MCP: &str = "https://mcp-pan.baidu.com/sse";
+const BAIDU_ENV_TOKEN_KEY: &str = "BAIDU_NETDISK_ACCESS_TOKEN";
+
+pub(in crate::backend) fn parse_baidu_token_input(raw: &str) -> Result<String, String> {
+    let mut token = raw.trim().to_owned();
+    if token.is_empty() {
+        return Err("环境变量 BAIDU_NETDISK_ACCESS_TOKEN 不能为空".into());
+    }
+    if token.contains("://") {
+        let parsed = Url::parse(&token)
+            .map_err(|_| "环境变量 BAIDU_NETDISK_ACCESS_TOKEN 仅接受百度官方回调网址或纯 Token")?;
+        if parsed.scheme() != "https"
+            || parsed.host_str() != Some("openapi.baidu.com")
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err("环境变量 BAIDU_NETDISK_ACCESS_TOKEN 仅接受百度官方回调网址或纯 Token".into());
+        }
+        let param_source = parsed.fragment().or_else(|| parsed.query()).unwrap_or("");
+        let helper = Url::parse(&format!("https://openapi.baidu.com/?{param_source}"))
+            .map_err(|_| "百度回调网址缺少有效 access_token 参数")?;
+        let values: Vec<String> = helper
+            .query_pairs()
+            .filter(|(k, _)| k == "access_token")
+            .map(|(_, v)| v.into_owned())
+            .collect();
+        if values.len() != 1 || values[0].is_empty() {
+            return Err("百度回调网址缺少唯一有效的 access_token 参数".into());
+        }
+        token = values[0].clone();
+    }
+    if token.is_empty()
+        || token.len() > 8192
+        || token
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return Err("环境变量 BAIDU_NETDISK_ACCESS_TOKEN 格式无效".into());
+    }
+    Ok(token)
+}
+
+pub(in crate::backend) fn env_baidu_token() -> Result<Option<String>, String> {
+    let Ok(raw) = std::env::var(BAIDU_ENV_TOKEN_KEY) else {
+        return Ok(None);
+    };
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    parse_baidu_token_input(&raw).map(Some)
+}
 
 fn verify_local_product_browser(address: &str) -> Result<(), String> {
     let url = Url::parse(address).map_err(|_| "本机比特接口地址无效")?;
@@ -283,6 +333,12 @@ pub(super) fn qianfan_binding(app: &Path) -> Result<[String; 3], String> {
 }
 
 pub(in crate::backend) fn netdisk_profile(app: &Path) -> Result<netdisk::Profile, String> {
+    if let Some(env_token) = env_baidu_token()? {
+        return Ok(netdisk::Profile {
+            url: MCP.to_owned(),
+            secrets: [Some(env_token), None, None],
+        });
+    }
     let (config, vault) = read_current(app)?;
     let [token, upload, feishu] = read_secrets(vault.as_ref().map(Option::as_ref));
     let url = config["mcp"]["url"]
@@ -462,4 +518,29 @@ fn products_settings_keep_legacy_fields_and_credentials_separate() {
         read_secrets(vault.as_ref().map(Option::as_ref))[0],
         Ok(None)
     );
+}
+
+#[cfg(test)]
+#[test]
+fn parse_baidu_token_input_accepts_plain_token_and_official_callback_url() {
+    assert_eq!(
+        parse_baidu_token_input("  plain-token-1234567890  ").unwrap(),
+        "plain-token-1234567890"
+    );
+    assert_eq!(
+        parse_baidu_token_input(
+            "https://openapi.baidu.com/oauth/2.0/login_success#expires_in=2592000&access_token=cb-token-abc&scope=basic+netdisk"
+        )
+        .unwrap(),
+        "cb-token-abc"
+    );
+    assert_eq!(
+        parse_baidu_token_input("https://openapi.baidu.com/cb?access_token=query-token-xyz")
+            .unwrap(),
+        "query-token-xyz"
+    );
+    assert!(parse_baidu_token_input("https://evil.example.com/#access_token=stolen").is_err());
+    assert!(parse_baidu_token_input("https://openapi.baidu.com/#expires_in=10").is_err());
+    assert!(parse_baidu_token_input("token with space").is_err());
+    assert!(parse_baidu_token_input("   ").is_err());
 }

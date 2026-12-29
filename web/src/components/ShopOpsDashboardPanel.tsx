@@ -400,7 +400,7 @@ export function ShopOpsDashboardPanel({
           {!digest || !shopNames.length ? (
             <div className="feedback-dashboard__empty shop-ops__empty">
               <p>当前目录尚无已聚合的店铺数据摘要。</p>
-              <p>可点击右上角「AI 助手」拉取千帆订单与数据中心（拉取后自动聚合刷新），或点击上方「关联已有目录」选择已有导出目录。</p>
+              <p>请使用 xiaohongshu-shop-ops Skill 拉取千帆订单与数据中心并生成摘要，或点击上方「关联已有目录」选择已有导出目录。</p>
               <small>读取目录：{state.dataDir}</small>
             </div>
           ) : (

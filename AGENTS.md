@@ -1,17 +1,16 @@
 # 业务工作台 — 项目开发说明
 
-> 类型：`code` ｜ 路径：`~/workbench` ｜ Updated: 2026-12-29 ｜ 全局规范以当前端自动加载的 Echo 共享规则为准。
+> 类型：`code` ｜ 路径：`~/workbench` ｜ Updated: 2026-12-30 ｜ 全局规范以当前端自动加载的 Echo 共享规则为准。
 
 ## 项目定位与模块架构
 
-业务工作台按固定项目目录组织内容制作、发布排期、商品上架与运营数据；正式桌面端由 Tauri 2 / Rust 加载 React 界面，同时提供零窗口本机回环守护 `workbench-desktop --headless-bridge` 与零 Tauri 编译依赖的云端发布服务 `workbench-publish-server`。
+业务工作台按固定项目目录组织内容制作、发布排期与运营数据看板；正式桌面端由 Tauri 2 / Rust 加载 React 界面，同时提供零窗口本机回环守护 `workbench-desktop --headless-bridge` 与零 Tauri 编译依赖的云端发布服务 `workbench-publish-server`。
 
-- 主界面固定收口为 4 个一级业务模块 + 1 个设置入口：
+- 主界面固定收口为 3 个一级业务模块 + 1 个设置入口：
   - `笔记制作`（默认首页）：模板配置、图片与视频合成、批量导出、拼图、资料导出与去水印。
   - `发布管理`：飞书排期同步、素材扫描、任务预演、蚁小二自动发布（个人蚁小二已停续费过渡，日常多号矩阵发布主力迁至 `~/IP内容实操/tools/fp-browser/`）与单条核验补发。
-  - `商品与网盘`：千帆商品上传、模板管理、百度网盘批量上传与分享链接管理。
-  - `运营数据`：包含「账号数据」「店铺数据」「选题参考」3 个页签；「选题参考」支持本地 JSON / CSV 快照导入，未配置外部采集器时自动降级为只读展示。
-  - `设置`：收口为 5 个纯业务分区——「项目管理」「发布与店铺」「外部连接」「制作与排期」「关于与更新」。
+  - `运营数据`：包含「店铺数据」「选题参考」2 个只读看板页签；「店铺数据」由 `xiaohongshu-shop-ops` Skill 聚合 `digest/latest.json`，「选题参考」支持 `topic-radar` Skill 同步或本地 JSON / CSV 快照导入。
+  - `设置`：收口为 5 个纯业务分区——「常规与导航」（侧栏显示开关、工作台名称与保存位置）、「发布配置」（发布账号与渠道连接）、「外部连接」（飞书授权/发布表格与外部 Skill 协作说明）、「制作与排期」、「关于与更新」。
 - 桌面开发使用独立候选配置目录，不直接覆盖正式安装配置；涉及文件写入、建档与发布时须回读原任务编号验真。
 
 ## 现行 UI 与文案规范
@@ -40,4 +39,4 @@
 - **3 个无头 Rust 引擎绑定 Skill（`127.0.0.1` 回环桥 `{app_data}/bridge/{channel}.json` + `Bearer` 鉴权）**：
   - `workbench-notes`（`resources/agent-skills/workbench-notes/SKILL.md`，`scripts/workbench-notes.mjs`，由桌面端或 `workbench-desktop --headless-bridge` 承载）
   - `workbench-publish`（`resources/agent-skills/workbench-publish/SKILL.md`，`scripts/workbench-publish.mjs`，支持 `--headless-bridge` 或 `workbench-publish-server --bridge-only --app-data <dir>/app-data`）
-  - `baidu-netdisk`（`resources/product-workspace/skills/baidu-netdisk/SKILL.md`，支持 `workbench-desktop` 或 `workbench-publish-server` 的 `--netdisk-upload` / `--mcp-baidu-netdisk` / `--doctor --data-dir`）
+  - `baidu-netdisk`（`resources/product-workspace/skills/baidu-netdisk/SKILL.md`，支持 `workbench-desktop` 或 `workbench-publish-server` 的 `--netdisk-upload` / `--mcp-baidu-netdisk` / `--doctor --data-dir`，优先读取环境变量 `BAIDU_NETDISK_ACCESS_TOKEN` 并自动兼容本机历史凭据）

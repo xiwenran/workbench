@@ -1,7 +1,6 @@
 export const SIDEBAR_MODULES = {
   rongjing: "笔记制作",
   zhifa: "发布管理",
-  products: "商品与网盘",
   research: "运营数据",
 } as const;
 
@@ -11,7 +10,6 @@ export type SidebarModule = keyof typeof SIDEBAR_MODULES;
 export const VISIBLE_SIDEBAR_MODULES: readonly SidebarModule[] = [
   "rongjing",
   "zhifa",
-  "products",
   "research",
 ] as const;
 

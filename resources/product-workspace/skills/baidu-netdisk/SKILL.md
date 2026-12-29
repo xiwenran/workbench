@@ -5,9 +5,11 @@ description: "百度网盘文件上传、批次续传、到账核对、目录搜
 
 # 百度网盘（baidu-netdisk）
 
-## 工作台受控入口
+## 工作台受控入口与凭据来源
 
-- **本机终端 Agent 与批处理受控命令入口**：在终端或批处理脚本中调用正式版工作台命令行接口，复用工作台网盘授权且不暴露明文凭据：
+- **凭据优先读取环境变量**：本机或无头分片上传与 MCP 桥接均优先读取环境变量 `BAIDU_NETDISK_ACCESS_TOKEN`（支持纯 Token 或百度官方 `https://openapi.baidu.com` 回调网址，与独立包一致，不依赖工作台设置界面）；未设置该环境变量时自动兼容读取 `<app_data 目录>` 内已保存的历史凭据槽，已有凭据不丢失。
+
+- **本机终端 Agent 与批处理受控命令入口**：在终端或批处理脚本中调用正式版工作台命令行接口，不暴露明文凭据：
   - macOS 分片上传单文件（自动逐级建目录）：`/Applications/工作台.app/Contents/MacOS/workbench-desktop --netdisk-upload ~/.config/content-workbench <本地文件> <网盘目标目录> [预期账号 ID]`
   - macOS 官方网盘 MCP 桥接（JSON-RPC over stdio，支持 `user_info`、`file_list`、`file_keyword_search`、`file_sharelink_set`）：`/Applications/工作台.app/Contents/MacOS/workbench-desktop --mcp-baidu-netdisk ~/.config/content-workbench`
   - Windows 分片上传单文件：`%LOCALAPPDATA%\Programs\ContentWorkbench\workbench-desktop.exe --netdisk-upload %APPDATA%\content-workbench <本地文件> <网盘目标目录> [预期账号 ID]`

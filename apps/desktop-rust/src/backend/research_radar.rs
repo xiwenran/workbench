@@ -14,8 +14,6 @@ use std::{
 
 const RADAR_REL_DIR: &str = "Documents/内容工作台/业务资料/选题监控";
 const BUNDLED_SYNC_SCRIPT_REL: &str = "agent-skills/topic-radar/scripts/yizhuan_radar_sync.py";
-const LEGACY_SYNC_SCRIPT_REL: &str = "teacher/tools/yizhuan_radar_sync.py";
-const LAUNCHD_PLIST_REL: &str = "Library/LaunchAgents/com.xili.yizhuan-radar-sync.plist";
 const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_IMPORT_BYTES: usize = 20 * 1024 * 1024;
 const MAX_WORKS_LIMIT: usize = 200;
@@ -224,43 +222,24 @@ fn read_themes_config(dir: &Path) -> Option<Value> {
 pub(super) fn resolve_sync_script(
     app_data: Option<&Path>,
     resources: Option<&Path>,
-    home: &Path,
-) -> PathBuf {
+) -> Option<PathBuf> {
     if let Some(app) = app_data {
         let overlay = app.join("updates/active").join(BUNDLED_SYNC_SCRIPT_REL);
         if overlay.is_file() {
-            return overlay;
+            return Some(overlay);
         }
     }
     if let Some(res) = resources {
         let bundled = res.join(BUNDLED_SYNC_SCRIPT_REL);
         if bundled.is_file() {
-            return bundled;
+            return Some(bundled);
         }
     }
-    home.join(LEGACY_SYNC_SCRIPT_REL)
+    None
 }
 
-fn schedule_info(home: &Path) -> Value {
-    let plist = home.join(LAUNCHD_PLIST_REL);
-    let Ok(content) = fs::read_to_string(&plist) else {
-        return json!({ "configured": false, "label": "未配置定时采集" });
-    };
-    let hour = extract_plist_int(&content, "Hour");
-    let minute = extract_plist_int(&content, "Minute");
-    let label = match (hour, minute) {
-        (Some(h), Some(m)) => format!("每日 {:02}:{:02} 自动", h, m),
-        _ => "每日定时自动".to_string(),
-    };
-    json!({ "configured": true, "label": label })
-}
-
-fn extract_plist_int(content: &str, key: &str) -> Option<u32> {
-    let tag = format!("<key>{key}</key>");
-    let rest = content.split_once(&tag)?.1;
-    let after_int = rest.split_once("<integer>")?.1;
-    let raw = after_int.split_once("</integer>")?.0.trim();
-    raw.parse::<u32>().ok()
+fn schedule_info() -> Value {
+    json!({ "configured": false, "label": "由 topic-radar Skill 或本地导入更新" })
 }
 
 fn read_json_file(path: &Path) -> Result<Option<Value>, String> {
@@ -289,14 +268,14 @@ fn read_snapshot_at(
     dir: &Path,
     app_data: Option<&Path>,
     resources: Option<&Path>,
-    home: &Path,
+    _home: &Path,
     refreshing: bool,
 ) -> Result<Value, String> {
     let dashboard_path = dir.join("aggregated-dashboard.json");
     let run_state_path = dir.join("state/run-state.json");
     let hot_topics_path = dir.join("douyin-hot-topics.json");
-    let script_available = resolve_sync_script(app_data, resources, home).is_file();
-    let schedule = schedule_info(home);
+    let script_available = resolve_sync_script(app_data, resources).is_some();
+    let schedule = schedule_info();
 
     let dashboard = read_json_file(&dashboard_path)?;
     let run_state = read_json_file(&run_state_path)?;
@@ -1020,13 +999,13 @@ fn run_refresh(
     resources: Option<&Path>,
     home: &Path,
 ) -> Result<Value, (StatusCode, String)> {
-    let script = resolve_sync_script(app_data, resources, home);
-    if !script.is_file() {
+    let Some(script) = resolve_sync_script(app_data, resources) else {
         return Err((
             StatusCode::PRECONDITION_FAILED,
-            format!("未找到可选选题采集脚本：{}", script.display()),
+            "未安装可选选题采集脚本，请使用本地 JSON / CSV 导入或通过 topic-radar Skill 同步"
+                .to_string(),
         ));
-    }
+    };
 
     let before_run_at = read_json_file(&dir.join("state/run-state.json"))
         .ok()

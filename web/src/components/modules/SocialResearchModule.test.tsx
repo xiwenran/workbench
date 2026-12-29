@@ -5,16 +5,15 @@ import { parseHTML } from "linkedom";
 import type { BootstrapState } from "../../shared/contracts.js";
 import { socialResearchApi } from "../../lib/social-research-api.js";
 import { xiaohongshuProductApi } from "../../lib/xiaohongshu-product-api.js";
-import { operationsFeedbackApi } from "../../lib/operations-feedback-api.js";
 import { SocialResearchModule } from "./SocialResearchModule.js";
 
-test("运营数据按账号数据、店铺数据与选题参考三页签展示纯业务只读看板", async context => {
+test("运营数据按店铺数据与选题参考双页签展示纯业务只读看板", async context => {
   const productProject = { id: "prod", path: "/product", name: "商品项目", status: "available" } as unknown as BootstrapState["projects"][number];
   const radarRead = context.mock.method(socialResearchApi, "radarDashboard", async () => ({
     available: true,
     refreshing: false,
     scriptAvailable: true,
-    schedule: { configured: true, label: "每日 08:30 自动" },
+    schedule: { configured: false, label: "由 topic-radar Skill 或本地导入更新" },
     dashboard: {
       schemaVersion: 1,
       updatedAt: "2026-12-16 16:30",
@@ -55,9 +54,6 @@ test("运营数据按账号数据、店铺数据与选题参考三页签展示�
     hotTopics: { total: 1, items: [{ rank: 1, title: "抖音测试热榜", hot: 1200000, url: "https://www.douyin.com/hot/1" }] }
   }));
   const radarRefresh = context.mock.method(socialResearchApi, "refreshRadarDashboard", async () => (await radarRead.mock.calls[0]?.result) as unknown as Awaited<ReturnType<typeof socialResearchApi.radarDashboard>>);
-  context.mock.method(operationsFeedbackApi, "view", async () => ({
-    accounts: [], publications: [], imports: [], collectionPlans: []
-  }));
   context.mock.method(xiaohongshuProductApi, "shopDigest", async () => ({
     dataDir: "/product/店铺数据",
     defaultDataDir: "/product/店铺数据",
@@ -94,26 +90,23 @@ test("运营数据按账号数据、店铺数据与选题参考三页签展示�
   const root = createRoot(host);
   try {
     await act(async () => root.render(<SocialResearchModule
-      active feedbackProjectId="fb"
+      active
       productWorkspace={{ bootstrap: { projects: [productProject], settings: { projectRoot: "/product" } } as BootstrapState, projectId: "prod" }}
     />));
     const tabs = [...host.querySelectorAll<HTMLButtonElement>(".research-nav__items button")];
-    assert.deepEqual(tabs.map(b => b.textContent), ["账号数据", "店铺数据", "选题参考"]);
-    assert.doesNotMatch(host.textContent ?? "", /热点与选题|作品采集|动态监控/);
+    assert.deepEqual(tabs.map(b => b.textContent), ["店铺数据", "选题参考"]);
+    assert.doesNotMatch(host.textContent ?? "", /账号数据|热点与选题|作品采集|动态监控/);
 
-    assert.ok(host.querySelector(".ops-feedback"));
+    assert.ok(host.querySelector(".shop-ops-panel"));
+    assert.match(host.querySelector(".shop-ops-panel")?.textContent ?? "", /测试店铺A/);
+    assert.match(host.querySelector(".shop-ops-panel")?.textContent ?? "", /英语语法课件/);
     assert.equal(host.querySelector(".ai-drawer"), null);
     assert.equal(host.querySelector(".ai-drawer-trigger"), null);
 
     await act(async () => tabs[1]!.click());
-    assert.ok(host.querySelector(".shop-ops-panel"));
-    assert.match(host.querySelector(".shop-ops-panel")?.textContent ?? "", /测试店铺A/);
-    assert.match(host.querySelector(".shop-ops-panel")?.textContent ?? "", /英语语法课件/);
-
-    await act(async () => tabs[2]!.click());
     assert.equal(radarRead.mock.calls.length, 1);
     assert.ok(host.querySelector(".topic-radar"));
-    assert.match(host.querySelector(".topic-radar__status")?.getAttribute("title") ?? "", /每日 08:30 自动/);
+    assert.match(host.querySelector(".topic-radar__status")?.getAttribute("title") ?? "", /topic-radar Skill/);
     assert.equal(host.querySelector(".topic-radar__hot"), null);
     assert.match(host.textContent ?? "", /课件PPT/);
     assert.match(host.textContent ?? "", /做PPT的底层逻辑/);

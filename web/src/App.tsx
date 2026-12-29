@@ -3,7 +3,7 @@ import { switchWithTransition } from "./lib/motion.js";
 import { businessWorkspaceContext } from "./lib/business-workspace-context.js";
 import type { AppSettings } from "@core/types.js";
 import { SIDEBAR_MODULES, type SidebarModule } from "@core/sidebar-navigation.js";
-import type { BootstrapState, WorkspaceDirectory } from "./shared/contracts.js";
+import type { BootstrapState } from "./shared/contracts.js";
 import { humanizeErrorMessage } from "./lib/helpers.js";
 import { defaultSettingsDraft, EMPTY_SETTINGS } from "./lib/presets.js";
 import { getWorkbenchApi, waitForWorkbenchApi } from "./lib/workbench-api.js";
@@ -16,8 +16,6 @@ const SettingsModule = lazy(() => import("./components/modules/SettingsModule.js
 const RongjingModule = lazy(() => import("./components/modules/RongjingModule.js").then(m => ({ default: m.RongjingModule })));
 const ZhifaModule = lazy(() => import("./components/modules/ZhifaModule.js").then(m => ({ default: m.ZhifaModule })));
 const SocialResearchModule = lazy(() => import("./components/modules/SocialResearchModule.js").then(m => ({ default: m.SocialResearchModule })));
-const XiaohongshuProductModule = lazy(() => import("./components/modules/XiaohongshuProductModule.js").then(m => ({ default: m.XiaohongshuProductModule })));
-import "./components/xiaohongshu-product.css";
 import "./components/social-research.css";
 import "./settings.css";
 import "./components/rongjing.css";
@@ -25,22 +23,18 @@ import "./components/zhifa.css";
 
 const SIDEBAR_GROUPS = [
   [["rongjing", "collage"], ["zhifa", "clock"]],
-  [["products", "products"], ["research", "research"]],
+  [["research", "research"]],
 ] as const satisfies ReadonlyArray<ReadonlyArray<readonly [SidebarModule, Parameters<typeof ModuleIcon>[0]["kind"]]>>;
 const MODULE_ORDER: string[] = [...SIDEBAR_GROUPS.flatMap(group => group.map(([id]) => id)), "settings"];
 
-type AppModule = "rongjing" | "zhifa" | "products" | "research" | "settings";
+type AppModule = "rongjing" | "zhifa" | "research" | "settings";
 
 export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
-  const [workspaceDirectories, setWorkspaceDirectories] = useState<WorkspaceDirectory[]>([]);
   const publishServerMode = bootstrap?.publishServerMode === true;
   const [settingsDraft, setSettingsDraft] = useState<AppSettings>(defaultSettingsDraft(EMPTY_SETTINGS, ""));
-  const [selectedProjectId, setSelectedProjectId] = useState("");
-  const [selectedCwd, setSelectedCwd] = useState("");
 
   const business = useMemo(() => ({
-    feedback: businessWorkspaceContext(bootstrap, "feedback"),
     rongjing: businessWorkspaceContext(bootstrap, "rongjing"),
     publishing: businessWorkspaceContext(bootstrap, "publishing"),
     products: businessWorkspaceContext(bootstrap, "products"),
@@ -60,8 +54,8 @@ export function App() {
 
   const [researchVisited, setResearchVisited] = useState(false);
   const [settingsSectionRequested, setSettingsSectionRequested] = useState<SettingsNavSection | undefined>();
-  const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | "products" | "publishing" | undefined>();
-  const [visitedIntegrations, setVisitedIntegrations] = useState<{ rongjing?: boolean; zhifa?: boolean; products?: boolean }>({ rongjing: true });
+  const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | "publishing" | undefined>();
+  const [visitedIntegrations, setVisitedIntegrations] = useState<{ rongjing?: boolean; zhifa?: boolean }>({ rongjing: true });
   const [sidebarPending, setSidebarPending] = useState<{ module: SidebarModule; visible: boolean } | null>(null);
   const sidebarSaving = useRef(false);
   const [sidebarError, setSidebarError] = useState("");
@@ -87,7 +81,7 @@ export function App() {
     }
   }
 
-  function openIntegration(kind: "rongjing" | "zhifa" | "products") {
+  function openIntegration(kind: "rongjing" | "zhifa") {
     setVisitedIntegrations(current => ({ ...current, [kind]: true }));
     setActiveModule(kind);
   }
@@ -95,7 +89,6 @@ export function App() {
   const sidebarActions: Record<SidebarModule, () => void> = {
     rongjing: () => openIntegration("rongjing"),
     zhifa: () => openIntegration("zhifa"),
-    products: () => openIntegration("products"),
     research: () => {
       setResearchVisited(true);
       setActiveModule("research");
@@ -107,7 +100,6 @@ export function App() {
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const toastTimerRef = useRef<number | null>(null);
-  const [newProjectName, setNewProjectName] = useState("新内容项目");
   const [preparationRequest, setPreparationRequest] = useState<string>();
 
   function showToast(msg: string) {
@@ -123,20 +115,11 @@ export function App() {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
   }, []);
 
-  async function refreshBootstrap(preferredProjectId?: string) {
+  async function refreshBootstrap() {
     const workbenchApi = await waitForWorkbenchApi();
-    const [next, directories] = await Promise.all([workbenchApi.bootstrap(), workbenchApi.listWorkspaceDirectories()]);
+    const next = await workbenchApi.bootstrap();
     setBootstrap(next);
-    setWorkspaceDirectories(directories);
     setSettingsDraft(defaultSettingsDraft(next.settings, next.settings.projectRoot || ""));
-    setSelectedProjectId(current => {
-      const valid = next.projects.filter(project => project.status !== "missing");
-      if (!preferredProjectId && !current && selectedCwd && !valid.some(project => project.path === selectedCwd)) return "";
-      return valid.find(project => project.id === preferredProjectId)?.id
-        ?? valid.find(project => project.id === current)?.id
-        ?? valid.find(project => project.path === next.settings.projectRoot)?.id
-        ?? valid[0]?.id ?? "";
-    });
     return next;
   }
 
@@ -151,7 +134,7 @@ export function App() {
           setVisitedIntegrations(current => ({ ...current, zhifa: true }));
           setActiveModule("zhifa");
         } else if (!next.settings.projectRoot) {
-          setSettingsSectionRequested("about");
+          setSettingsSectionRequested("general");
           setActiveModule("settings");
         }
       } catch (cause) {
@@ -188,17 +171,8 @@ export function App() {
         extensions: (settingsDraft.extensions ?? []).filter(e => e.url.trim()),
       };
       await getWorkbenchApi().saveSettings(sanitized);
-      await refreshBootstrap(selectedProjectId);
+      await refreshBootstrap();
       showToast("设置已保存");
-    });
-  }
-
-  async function handleCreateProject() {
-    await withBusy("正在创建项目", async () => {
-      const project = await getWorkbenchApi().createProject({ name: newProjectName, primaryLanguage: "zh-CN" });
-      await refreshBootstrap(project.id);
-      setSelectedProjectId(project.id);
-      showToast(`「${newProjectName}」已创建`);
     });
   }
 
@@ -206,78 +180,6 @@ export function App() {
     const picked = await getWorkbenchApi().pickProjectDirectory();
     if (!picked) return;
     setSettingsDraft(current => ({ ...current, projectRoot: picked.path }));
-  }
-
-  async function addPickedWorkspaceDirectory(): Promise<string | null> {
-    const picked = await getWorkbenchApi().pickProjectDirectory();
-    if (!picked) return null;
-    setWorkspaceDirectories(await getWorkbenchApi().addWorkspaceDirectory({ cwd: picked.path }));
-    showToast("文件夹已登记");
-    return picked.path;
-  }
-
-  async function handleAddWorkspaceDirectory() {
-    await withBusy("正在添加已有文件夹", addPickedWorkspaceDirectory);
-  }
-
-  async function handleRemoveWorkspaceDirectory(cwd: string) {
-    await withBusy("正在移出目录登记", async () => {
-      if (workspaceDirectories.some(directory => directory.cwd === cwd)) {
-        setWorkspaceDirectories(await getWorkbenchApi().removeWorkspaceDirectory({ cwd }));
-      }
-      showToast("已从列表移除，本地文件夹保留");
-    });
-  }
-
-  function handleSelectProjectFolder(projectId: string) {
-    const project = bootstrap?.projects.find(entry => entry.id === projectId && entry.status !== "missing");
-    if (!project) return;
-    setSelectedProjectId(projectId);
-    setSelectedCwd(project.path);
-  }
-
-  function handleSelectWorkspaceFolder(cwd: string) {
-    if (workspaceDirectories.some(entry => entry.cwd === cwd && entry.status !== "available")) return;
-    setSelectedProjectId("");
-    setSelectedCwd(cwd);
-  }
-
-  async function handleRevealWorkspaceFolder(cwd: string) {
-    await withBusy("正在打开项目位置", async () => {
-      await getWorkbenchApi().revealPath(cwd);
-      showToast("已打开项目位置");
-    });
-  }
-
-  async function handleRevealProject(projectId: string) {
-    const project = bootstrap?.projects.find(item => item.id === projectId);
-    if (!project) return;
-    await withBusy("正在打开项目位置", async () => {
-      await getWorkbenchApi().revealPath(project.path);
-      showToast("已打开项目位置");
-    });
-  }
-
-  async function handleRemoveProject(projectId: string) {
-    const currentProjects = bootstrap?.projects ?? [];
-    const remainingProjects = currentProjects.filter(project => project.id !== projectId);
-    const nextSelectedProjectId = projectId === selectedProjectId ? (remainingProjects[0]?.id ?? "") : selectedProjectId;
-    await withBusy("正在移除项目", async () => {
-      const result = await getWorkbenchApi().removeProject({ projectId });
-      await refreshBootstrap(nextSelectedProjectId);
-      showToast(`「${result.removedProject.name}」已从列表移除`);
-    });
-  }
-
-  async function handleDeleteProject(projectId: string) {
-    const currentProjects = bootstrap?.projects ?? [];
-    const remainingProjects = currentProjects.filter(project => project.id !== projectId);
-    const nextSelectedProjectId = projectId === selectedProjectId ? (remainingProjects[0]?.id ?? "") : selectedProjectId;
-    await withBusy("正在删除项目", async () => {
-      const result = await getWorkbenchApi().deleteProject({ projectId });
-      await refreshBootstrap(nextSelectedProjectId);
-      showToast(`「${result.deletedProject.name}」已删除，文件夹已移入废纸篓`);
-    });
   }
 
   if (loading) {
@@ -370,18 +272,6 @@ export function App() {
                 <SettingsModule
                   initialIntegration={integrationSettingsRequested}
                   bootstrap={bootstrap}
-                  selectedProjectId={selectedProjectId}
-                  selectedCwd={selectedCwd}
-                  newProjectName={newProjectName}
-                  onSelectProject={handleSelectProjectFolder}
-                  onNewProjectNameChange={setNewProjectName}
-                  onCreateProject={() => undefined}
-                  onRemoveProject={() => undefined}
-                  workspaceDirectories={[]}
-                  onAddWorkspaceDirectory={() => undefined}
-                  onRemoveWorkspaceDirectory={() => undefined}
-                  onDeleteProject={() => undefined}
-                  onManageProject={() => undefined}
                   settingsDraft={settingsDraft}
                   onSettingsChange={setSettingsDraft}
                   onPickProjectDirectory={async () => undefined}
@@ -485,22 +375,10 @@ export function App() {
               </div>
             )}
 
-            {visitedIntegrations.products && (
-              <div className="main-stage__content" hidden={activeModule !== "products"} style={{ display: activeModule === "products" ? undefined : "none" }}>
-                <XiaohongshuProductModule
-                  bootstrap={business.products.bootstrap}
-                  selectedProjectId={business.products.projectId}
-                  active={activeModule === "products"}
-                  onOpenSettings={() => { setIntegrationSettingsRequested("products"); setActiveModule("settings"); }}
-                />
-              </div>
-            )}
-
             {researchVisited && (
               <div className="main-stage__content" hidden={activeModule !== "research"} style={{ display: activeModule === "research" ? undefined : "none" }}>
                 <SocialResearchModule
                   active={activeModule === "research"}
-                  feedbackProjectId={business.feedback.projectId}
                   productWorkspace={{
                     bootstrap: business.products.bootstrap,
                     projectId: business.products.projectId,
@@ -522,20 +400,6 @@ export function App() {
                     error: sidebarError,
                     onChange: handleSidebarVisibility,
                   }}
-                  selectedProjectId={selectedProjectId}
-                  selectedCwd={selectedCwd}
-                  newProjectName={newProjectName}
-                  onSelectProject={handleSelectProjectFolder}
-                  onNewProjectNameChange={setNewProjectName}
-                  onCreateProject={() => void handleCreateProject()}
-                  onRemoveProject={projectId => void handleRemoveProject(projectId)}
-                  workspaceDirectories={workspaceDirectories}
-                  onAddWorkspaceDirectory={() => void handleAddWorkspaceDirectory()}
-                  onRemoveWorkspaceDirectory={cwd => void handleRemoveWorkspaceDirectory(cwd)}
-                  onSelectWorkspaceDirectory={handleSelectWorkspaceFolder}
-                  onManageWorkspaceDirectory={cwd => void handleRevealWorkspaceFolder(cwd)}
-                  onDeleteProject={projectId => void handleDeleteProject(projectId)}
-                  onManageProject={projectId => void handleRevealProject(projectId)}
                   settingsDraft={settingsDraft}
                   onSettingsChange={setSettingsDraft}
                   onPickProjectDirectory={() => handlePickProjectDirectory()}

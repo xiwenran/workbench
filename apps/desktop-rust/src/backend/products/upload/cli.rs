@@ -69,10 +69,13 @@ where
 }
 
 fn cli_token(app: &Path) -> Result<String, String> {
+    if let Some(env_token) = super::super::settings::env_baidu_token()? {
+        return Ok(env_token);
+    }
     let (_, vault) = read_settings_root(app)?;
     let vault = vault
         .map_err(|_| "网盘上传授权目录不可核对")?
-        .ok_or("请先配置百度网盘资料授权")?;
+        .ok_or("请先设置环境变量 BAIDU_NETDISK_ACCESS_TOKEN（或保留本机历史网盘凭据）")?;
     if let Some(mcp_token) = account_slot(&vault, "productMcpToken")
         .map_err(|_| "网盘资料授权无法核对")?
         .filter(|value| {
