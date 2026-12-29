@@ -35,6 +35,7 @@ Obsidian 知识库中本项目名为 **workbench**（中文显示名「业务工
 | 类别 | 路径 |
 |---|---|
 | 项目主线路线图（本地） | `~/workbench/docs/roadmap.md` |
+| 功能与自验地图（本地） | `~/workbench/docs/feature-map.md` |
 | Obsidian 项目主页 | `~/Obsidian/PersonalWiki/项目/workbench/README.md` |
 | Obsidian 进度记录 | `~/Obsidian/PersonalWiki/项目/workbench/changelog/`（按日期命名，取最新文件） |
 | Obsidian 踩坑记录 | `~/Obsidian/PersonalWiki/项目/workbench/踩坑记录.md` |
