@@ -27,7 +27,7 @@ export function ZhifaImportPreferences({ projectId }: { projectId: string | null
   }
   const { windows, intervalMin, startDate } = state;
   return <section className="settings-card zf-settings-card"><h3>批量导入排期</h3>
-    {!projectId && <p className="zf-empty">先在项目管理中选择项目</p>}
+    {!projectId && <p className="zf-empty">请先在「设置 → 常规与导航」配置项目保存位置</p>}
     {error && <p className="zf-feedback zf-error" role="alert">{error}</p>}
     <fieldset className="zf-fieldset" disabled={!projectId || !ready || busy}>
       <div className="zf-row"><span className="zf-row__label">起始日期</span><div className="zf-row__control"><input type="date" aria-label="起始日期" value={startDate} onChange={event => update({ startDate: event.target.value })} /></div></div>

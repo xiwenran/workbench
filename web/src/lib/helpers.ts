@@ -72,11 +72,11 @@ export function imageProviderReady(provider?: ImageProviderSecretConfig | null) 
   return Boolean(provider.apiKey?.trim()) && Boolean(provider.model?.trim());
 }
 
-/** 当前项目文件夹是否已不存在（僵尸项目），判定复用项目管理页已有的 ProjectRecord.status 字段。 */
+/** 当前项目文件夹是否已不存在（僵尸项目），判定复用 ProjectRecord.status 字段。 */
 export function isProjectMissing(bootstrap: BootstrapState | null, projectId: string) {
   if (!projectId) return false;
   const project = bootstrap?.projects.find((p) => p.id === projectId);
   return project?.status === "missing";
 }
 
-export const MISSING_PROJECT_HINT = "当前项目的文件夹已不存在，请到设置 → 项目管理切换或新建项目。";
+export const MISSING_PROJECT_HINT = "当前工作区目录已不存在，请到「设置 → 常规与导航」重新选择项目保存位置。";

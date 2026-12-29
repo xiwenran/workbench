@@ -325,7 +325,7 @@ fn fetch_official_tools(app_data: &Path) -> Result<Vec<Value>, String> {
         }
     }
     if filtered.is_empty() {
-        return Err("百度网盘官方 MCP 未返回可用工具，请检查工作台设置中的百度网盘授权".into());
+        return Err("百度网盘官方 MCP 未返回可用工具，请检查环境变量 BAIDU_NETDISK_ACCESS_TOKEN 或本机历史网盘凭据".into());
     }
     Ok(filtered)
 }

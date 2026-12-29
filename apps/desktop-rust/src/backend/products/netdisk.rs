@@ -35,7 +35,7 @@ impl Profile {
             .filter(|value| {
                 !value.is_empty() && value.len() <= 8192 && !value.chars().any(char::is_control)
             })
-            .ok_or_else(|| "请先保存百度网盘资料连接凭据".into())
+            .ok_or_else(|| "请先设置环境变量 BAIDU_NETDISK_ACCESS_TOKEN（或保留本机历史网盘凭据）".into())
     }
 
     pub(super) fn hide_private(&self, output: &Value) -> Result<(), String> {
