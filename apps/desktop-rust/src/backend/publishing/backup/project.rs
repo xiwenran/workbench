@@ -3,7 +3,7 @@ use crate::{
     file_identity::export_directory_is_current,
     conversations::is_thread_id,
     file_identity::{identify, Identity},
-    workspace::{history::publishing_image_names, read_scoped_bytes, write_record_checked_with_limit},
+    workspace::{read_scoped_bytes, scoped_fs::publishing_image_names, write_record_checked_with_limit},
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
@@ -446,7 +446,7 @@ fn restored_draft_uses_the_same_ordered_images_as_the_live_project() {
         &[Path::new("text-tools/tool/credentials.png")]).is_err());
     std::fs::create_dir(root.join("visuals")).unwrap();
     std::fs::write(root.join(image), b"fixture").unwrap();
-    assert_eq!(crate::workspace::history::publishing_images(&dir, artifact).unwrap(), preview);
+    assert_eq!(crate::workspace::scoped_fs::publishing_images(&dir, artifact).unwrap(), preview);
 }
 
 fn rel_text(path: &Path) -> Option<String> {

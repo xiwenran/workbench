@@ -1,8 +1,7 @@
 use super::{initialize, wire, ACCOUNT, FILES, SHARE};
-use crate::backend::{
-    products::{settings, share::normalize_baidu_share_url},
-    Engine,
-};
+use crate::backend::products::{settings, share::normalize_baidu_share_url};
+#[cfg(feature = "desktop")]
+use crate::backend::Engine;
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -35,6 +34,7 @@ pub(crate) fn sync_codex_config(codex_home: &Path, app_data: &Path) -> Result<bo
     sync_codex_config_with_exe(codex_home, app_data, &exe)
 }
 
+#[cfg(feature = "desktop")]
 pub(crate) fn sync_and_reload(engine: &Engine) {
     let _ = sync_codex_config(&engine.codex_home, &engine.app_data);
 }
@@ -410,7 +410,7 @@ fn normalize_share_payload(payload: &mut Value) -> bool {
         let Some(raw) = target.get(field).and_then(Value::as_str) else {
             continue;
         };
-        if let Ok(parsed) = tauri::Url::parse(raw) {
+        if let Ok(parsed) = url::Url::parse(raw) {
             if parsed.host_str() == Some("pan.baidu.com")
                 && parsed
                     .query_pairs()

@@ -1,5 +1,5 @@
 use super::{error, json_response, state_json, Backend, Body};
-use crate::local_cli::atomic_write_file;
+use crate::fs_util::atomic_write_file;
 use http_body_util::{BodyExt, Limited};
 use hyper::{body::Incoming, Method, Response, StatusCode, Uri};
 use serde_json::{json, Value};
@@ -959,14 +959,37 @@ fn rebuild_dashboard_from_items(
     })
 }
 
-fn resolve_python() -> &'static str {
-    const PY313: &str = "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3";
-    if Path::new(PY313).is_file() {
-        PY313
-    } else if cfg!(windows) {
-        "python"
+fn resolve_python() -> String {
+    let names: &[&str] = if cfg!(windows) {
+        &["python.exe", "python", "py.exe", "py"]
     } else {
-        "python3"
+        &["python3", "python"]
+    };
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            for name in names {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return candidate.to_string_lossy().into_owned();
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    for fallback in [
+        "/opt/homebrew/bin/python3",
+        "/usr/local/bin/python3",
+        "/usr/bin/python3",
+        "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3",
+    ] {
+        if Path::new(fallback).is_file() {
+            return fallback.to_owned();
+        }
+    }
+    if cfg!(windows) {
+        "python".to_owned()
+    } else {
+        "python3".to_owned()
     }
 }
 

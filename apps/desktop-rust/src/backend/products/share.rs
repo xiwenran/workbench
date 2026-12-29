@@ -1,19 +1,23 @@
+#[cfg(feature = "desktop")]
 use super::{
     ambient, directory_current, ensure_dir, netdisk, product_scope, project_directory,
     read_limited, settings, Backend,
 };
+#[cfg(not(feature = "desktop"))]
+use super::{ambient, directory_current, ensure_dir, netdisk, read_limited};
 use crate::backend::publishing::private_new_file;
 use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+#[cfg(feature = "desktop")]
+use std::sync::atomic::Ordering;
 use std::{
     collections::{BTreeMap, HashSet},
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
-    sync::atomic::Ordering,
 };
-use tauri::Url;
+use url::Url;
 
 const MAX_RECORD: u64 = 2 * 1024 * 1024;
 
@@ -314,6 +318,7 @@ fn identities(
     Ok(keys)
 }
 
+#[cfg(feature = "desktop")]
 fn inspect(
     backend: &Backend,
     profile: &netdisk::Profile,
@@ -398,6 +403,7 @@ fn object_type(
     Err("无法从原目录核对对象类型".into())
 }
 
+#[cfg(feature = "desktop")]
 fn linked_account(
     backend: &Backend,
     profile: &netdisk::Profile,
@@ -409,6 +415,7 @@ fn linked_account(
         .ok_or_else(|| "原网盘账号无法核对".into())
 }
 
+#[cfg(feature = "desktop")]
 #[allow(dead_code)]
 pub(super) fn offer(
     backend: &Backend,
@@ -646,6 +653,7 @@ pub(super) enum Action {
     },
 }
 
+#[cfg(feature = "desktop")]
 pub(super) fn handle(backend: &Backend, input: Action) -> Result<Value, String> {
     let (project, key) = match &input {
         Action::List { project_id } => (project_id, None),

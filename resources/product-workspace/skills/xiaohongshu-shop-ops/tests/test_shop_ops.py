@@ -1,5 +1,7 @@
 """离线单元测试与本地模拟 DOM 验证（零外网请求、不连接比特浏览器）。"""
+import contextlib
 import hashlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -7,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 RUNTIME_DIR = PACKAGE_DIR / 'runtime'
@@ -23,9 +26,37 @@ import shop_ops
 
 
 class StaticContractTests(unittest.TestCase):
-    def test_doctor_passes_in_current_python_env(self):
-        code = shop_ops.main(['doctor'])
+    def test_doctor_passes_when_bit_browser_reachable(self):
+        buf = io.StringIO()
+        reachable = {
+            'url': 'http://127.0.0.1:54345',
+            'host': '127.0.0.1',
+            'port': 54345,
+            'reachable': True,
+            'detail': '本机比特浏览器端口可连通',
+        }
+        with patch.object(shop_ops, '_probe_bit_browser_port', return_value=reachable), contextlib.redirect_stdout(buf):
+            code = shop_ops.main(['doctor'])
+        payload = json.loads(buf.getvalue())
         self.assertEqual(code, 0)
+        self.assertTrue(payload['ok'])
+        self.assertTrue(payload['bit_browser_probe']['reachable'])
+
+    def test_doctor_fails_nonzero_when_bit_browser_unreachable(self):
+        buf = io.StringIO()
+        unreachable = {
+            'url': 'http://127.0.0.1:54345',
+            'host': '127.0.0.1',
+            'port': 54345,
+            'reachable': False,
+            'detail': '未探测到本机比特浏览器监听（ConnectionRefusedError）',
+        }
+        with patch.object(shop_ops, '_probe_bit_browser_port', return_value=unreachable), contextlib.redirect_stdout(buf):
+            code = shop_ops.main(['doctor'])
+        payload = json.loads(buf.getvalue())
+        self.assertEqual(code, 1)
+        self.assertFalse(payload['ok'])
+        self.assertFalse(payload['bit_browser_probe']['reachable'])
 
     def test_workdir_and_config_isolation(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -9,7 +9,7 @@ export function switchWithTransition(update: () => void, _direction: 1 | -1): vo
   update();
 }
 
-const SLIDER_GROUPS = ".rj-seg, .rj-modes, .zf-seg, .publishing-workspace__seg";
+const SLIDER_GROUPS = ".rj-seg, .rj-modes, .zf-seg";
 const ACTIVE = ':scope > :is(.is-active, .active, .selected, [aria-selected="true"], [aria-pressed="true"], [aria-current="page"])';
 
 function placeSlider(group: HTMLElement) {

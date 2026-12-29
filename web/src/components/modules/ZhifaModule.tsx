@@ -2,7 +2,6 @@ import type { PlanEntry } from "@core/zhifa-planning.js";
 import { useZhifaWorkspaceState } from "../zhifa/zhifa-workspace-types.js";
 import { useZhifaRemoteWorkspace } from "../zhifa/ZhifaRemoteWorkspace.js";
 import { ZhifaScheduleDashboard } from "../zhifa/ZhifaScheduleDashboard.js";
-import type { PublishingConversationProps } from '../PublishingConversation.js';
 function windowMinutes(windows: { start: string; end: string }[], interval: number): number[] {
   const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
   if (!Number.isFinite(interval) || interval < 5 || interval > 480) throw new Error("请选择有效发布间隔");
@@ -36,10 +35,10 @@ export function zhifaTimeSlots(count: number, windows: { start: string; end: str
   });
 }
 
-export function ZhifaModule(props: { projectId: string | null; onOpenSettings: () => void; onOpenLegacySettings?: () => void; conversation?: PublishingConversationProps }) {
+export function ZhifaModule(props: { projectId: string | null; onOpenSettings: () => void; onOpenLegacySettings?: () => void; active?: boolean }) {
   const workspace = useZhifaWorkspaceState(props.projectId);
   const openScheduleSettings = props.onOpenLegacySettings || props.onOpenSettings;
-  const remote = useZhifaRemoteWorkspace({ projectId: props.projectId, tab: "overview", workspace, onOpenSettings: openScheduleSettings, onSelectRemote: () => undefined, active: props.conversation?.active });
+  const remote = useZhifaRemoteWorkspace({ projectId: props.projectId, tab: "overview", workspace, onOpenSettings: openScheduleSettings, onSelectRemote: () => undefined, active: props.active });
 
   return <section className="zhifa-module zhifa-module--single zhifa-module--unified" aria-label="发布排期">
     <div className="zf-content">

@@ -112,7 +112,7 @@ def main():
     args = parser.parse_args()
 
     repo = Path(__file__).resolve().parent.parent
-    dirty = run(["git", "diff", "--name-only", "--", "apps/desktop-rust", "web", "packages", "resources/product-workspace/skills", "resources/agent-skills", "scripts/workbench-notes.mjs", "scripts/workbench-publish.mjs"], cwd=repo).stdout.strip()
+    dirty = run(["git", "diff", "--name-only", "--", "apps/desktop-rust", "web", "packages", "resources/product-workspace/skills", "resources/agent-skills", "scripts/workbench-bridge-client.mjs", "scripts/workbench-notes.mjs", "scripts/workbench-publish.mjs"], cwd=repo).stdout.strip()
     if dirty:
         raise RuntimeError(f"核心源码存在未提交改动，禁止替换正式版：\n{dirty}")
 
@@ -187,8 +187,9 @@ def main():
             shutil.rmtree(dst_dir)
         shutil.copytree(src_dir, dst_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     for dst_rel, src_rel in (
+        ("workbench-publish/scripts/workbench-bridge-client.mjs", "scripts/workbench-bridge-client.mjs"),
         ("workbench-publish/scripts/workbench-publish.mjs", "scripts/workbench-publish.mjs"),
-        ("workbench-notes/scripts/workbench-publish.mjs", "scripts/workbench-publish.mjs"),
+        ("workbench-notes/scripts/workbench-bridge-client.mjs", "scripts/workbench-bridge-client.mjs"),
         ("workbench-notes/scripts/workbench-notes.mjs", "scripts/workbench-notes.mjs"),
     ):
         dst_file = agent_skills_dst / dst_rel
@@ -205,6 +206,7 @@ def main():
 
     # 清理已下线重资产运行时与旧资源
     for obsolete in (
+        candidate / resources_rel / "app",
         candidate / resources_rel / "vendor/codex",
         candidate / resources_rel / "echo",
         candidate / resources_rel / "wechat-runtime",

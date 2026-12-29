@@ -15,7 +15,6 @@ export interface TuyanDesktopBridge {
   onRuntimeComponentsChanged?(listener: (snapshot: import("@core/runtime-component-types.js").RuntimeComponentsSnapshot) => void): () => void;
   credentialMigrationStatus?(): Promise<{ pending: Array<{ id: string; label: string }> }>;
   migrateCredentials?(): Promise<{ cancelled: boolean; migrated: string[]; skipped: string[]; failed: Array<{ label: string; error: string }> }>;
-  confirmCollaboration?(threadId: string, input: import("@core/conversation-types.js").CollaborationConfirmInput): Promise<import("@core/conversation-types.js").CollaborationConfirmResult | null | { rejected: true; error: string }>;
   readonly platform?: string;
   copyText?(text: string): Promise<void>;
   selectDirectory(title?: string, defaultPath?: string, rongjingScope?: RongjingOutputScope): Promise<string | null>;
@@ -24,17 +23,6 @@ export interface TuyanDesktopBridge {
   importRongjingPresentation?(projectId: string, runId?: string): Promise<ImportedPresentationResult | null>;
   revealRongjingOutput?(options: { projectId?: string | null; slot?: RongjingOutputScope; directory: string }): Promise<void>;
   selectInput?(options: { mode: "files" | "directory"; title?: string; defaultPath?: string; accept?: string; multiple?: boolean; maxBytes?: number; rongjingScope?: "batch-input" | "office-input" }): Promise<{ directory: string | null; files: { name: string; relativePath: string; data: Uint8Array }[] } | null>;
-  selectConversationFiles?(kind?: "files" | "folders"): Promise<string[]>;
-  selectDraftAttachments?(kind: "files" | "folders", owner: string): Promise<Array<{ path: string; previewToken?: string }>>;
-  clipboardFilePath?(file: File): string;
-  saveClipboardFile?(name: string, mime: string, data: Uint8Array): Promise<string>;
-  importClipboardAttachment?(file: File, threadId: string): Promise<{ path: string; name: string; type: "localImage" | "mention" }>;
-  saveConversationImage?(dataUrl: string, kind: "sketch" | "snapshot"): Promise<string | null>;
-  saveDraftConversationImage?(dataUrl: string, kind: "sketch" | "snapshot", owner: string): Promise<{ path: string; previewToken?: string } | null>;
-  listSnapshotWindows?(): Promise<Array<{ token: string; name: string }>>;
-  captureSnapshotWindow?(token: string): Promise<string>;
-  cancelSnapshotSelection?(): Promise<void>;
-  requestMicrophone?(): Promise<boolean>;
   copyCloudPublisherInstallInstructions?(): Promise<void>;
   openExternal(url: string): Promise<void>;
   revealPath(filePath: string): Promise<void>;

@@ -5,7 +5,9 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import sys
+import urllib.parse
 
 sys.dont_write_bytecode = True
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -14,6 +16,47 @@ MODULES = ('uploader', 'optimized_uploader', 'product_updates', 'sku_updates', '
            'promotion_browser', 'promotion_results', 'promotion_rules', 'product_state',
            'browser_pages', 'sku_order', 'delivery_shares', 'local_assets', 'main_assets',
            'audit_log', 'operation_control', 'batch_upload')
+
+
+def _probe_bit_browser_port(bit_api_url='http://127.0.0.1:54345'):
+    parsed = urllib.parse.urlsplit(bit_api_url)
+    host = parsed.hostname or '127.0.0.1'
+    port = parsed.port or 54345
+    try:
+        with socket.create_connection((host, port), timeout=1.0):
+            return {
+                'url': f'http://{host}:{port}',
+                'host': host,
+                'port': port,
+                'reachable': True,
+                'detail': '本机比特浏览器端口可连通',
+            }
+    except OSError as exc:
+        return {
+            'url': f'http://{host}:{port}',
+            'host': host,
+            'port': port,
+            'reachable': False,
+            'detail': f'未探测到本机比特浏览器监听（{exc.__class__.__name__}），请确认比特浏览器已启动且端口配置一致',
+        }
+
+
+def _resolve_doctor_bit_api(args):
+    default_url = os.environ.get('BIT_BROWSER_URL', 'http://127.0.0.1:54345').strip() or 'http://127.0.0.1:54345'
+    if args.config:
+        try:
+            cfg_path = Path(args.config).expanduser()
+            if not cfg_path.is_absolute() and args.workdir:
+                cfg_path = Path(args.workdir).expanduser().resolve() / cfg_path
+            if cfg_path.is_file():
+                cfg = json.loads(cfg_path.read_text(encoding='utf-8'))
+                if isinstance(cfg, dict):
+                    candidate = str(cfg.get('bit_api') or '').strip()
+                    if candidate and 'YOUR_' not in candidate:
+                        return candidate
+        except (OSError, ValueError):
+            pass
+    return default_url
 
 
 def _lark_search_path():
@@ -55,23 +98,33 @@ def main(argv=None):
     lark_ok = shutil.which('lark-cli', path=_lark_search_path()) is not None
     durable_control_supported = os.name in ('posix', 'nt')
     if args.command == 'doctor':
+        bit_api = _resolve_doctor_bit_api(args)
+        bit_probe = _probe_bit_browser_port(bit_api)
+        static_ok = python_ok and not missing and playwright_ok and pillow_ok and durable_control_supported
+        ok = static_ok and bool(bit_probe['reachable'])
         hints = []
         if not python_ok:
             hints.append('当前 python3 版本低于 3.10（macOS 系统默认通常为 3.9），请改用 Python 3.10+ 或虚拟环境 .venv/bin/python 执行')
         if not playwright_ok or not pillow_ok:
             hints.append('当前 Python 环境缺少依赖，请在虚拟环境运行 pip install -r requirements.txt')
+        if not bit_probe['reachable']:
+            hints.append(f'本机比特浏览器接口 {bit_probe["url"]} 未连通，执行上架前请先启动比特浏览器并确认端口配置一致')
         if not lark_ok:
             hints.append('未在 PATH 或 /opt/homebrew/bin 中找到 lark-cli，请先安装并完成 lark-cli auth login')
-        result = {'python_3_10_or_later': python_ok, 'python_version': '.'.join(map(str, sys.version_info[:3])),
+        result = {'ok': ok, 'python_3_10_or_later': python_ok, 'python_version': '.'.join(map(str, sys.version_info[:3])),
                   'python_executable': sys.executable, 'runtime_missing': missing,
                   'playwright_installed': playwright_ok, 'pillow_installed': pillow_ok, 'lark_cli_on_path': lark_ok,
                   'durable_control_supported': durable_control_supported,
+                  'bit_api': bit_probe['url'],
+                  'bit_browser_probe': bit_probe,
                   'lark_cli_required_for': ['create', 'update', 'sku (非 snapshot 模式)', 'promotion'],
                   'real_connections_checked': False,
                   'hints': hints,
                   'connection_steps': ['飞书授权及表权限（涉及飞书读写命令时）', '比特本机 API 与指定店铺窗口', '千帆店铺登录', '百度网盘 Skill 的独立 MCP 授权']}
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0 if python_ok and not missing and playwright_ok and pillow_ok and durable_control_supported else 2
+        if not static_ok:
+            return 2
+        return 0 if ok else 1
     local_change = args.command == 'prepare-main-change'
     control_command = args.command in ('control-status', 'acknowledge-stop')
     needs_lark = args.command in ('create', 'update', 'promotion') or (args.command == 'sku' and not snapshot)

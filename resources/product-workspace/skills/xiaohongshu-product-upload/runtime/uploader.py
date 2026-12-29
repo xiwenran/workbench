@@ -333,30 +333,6 @@ def bit_json(config, route):
     return result.get("data")
 
 
-@controlled('local', 'browser_connection_read')
-def existing_page(playwright, config):
-    ports = bit_json(config, "/browser/ports")
-    port = ports.get(config["window_id"])
-    if not port or not 0 < int(port) < 65536:
-        raise RuntimeError("指定比特窗口尚未打开")
-    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{port}/json/version", timeout=10) as response:
-        ws = json.load(response)["webSocketDebuggerUrl"]
-    if urllib.parse.urlsplit(ws).hostname not in ("localhost", "127.0.0.1"):
-        raise RuntimeError("浏览器连接地址不是本机")
-    browser = playwright.chromium.connect_over_cdp(ws, timeout=15000)
-    pages = [page for context in browser.contexts for page in context.pages
-             if urllib.parse.urlsplit(page.url).hostname == "ark.xiaohongshu.com"
-             and urllib.parse.urlsplit(page.url).path == "/app-item/good/create"]
-    if len(pages) != 1:
-        raise RuntimeError("必须唯一匹配当前商品创建页，不会自动创建重复商品")
-    page = pages[0]
-    page.set_default_timeout(12000)
-    from browser_pages import assert_page_session
-    assert_page_session(page)
-    expect(page.get_by_text(config["shop_name"], exact=True)).to_be_visible()
-    return page
-
-
 def field(page, label):
     return page.locator(".FormItemLine").filter(has=page.get_by_text(label, exact=True))
 
@@ -469,109 +445,14 @@ def _upload_into(page, container, paths, state, key, current, signature):
     log("upload_verified", sha256=signature, count=len(added))
 
 
-@controlled('local', 'sku_fields_fill')
-def fill_rows(page, data):
-    pending = []
-    for sku in data["skus"]:
-        row = page.locator("tbody tr").filter(has_text=sku["name"])
-        expect(row).to_have_count(1)
-        amount = row.get_by_placeholder("请输入", exact=True).first
-        amount.fill(sku["price"])
-        amount.press("Tab")
-        base = sku["price"].rstrip("0").rstrip(".")
-        pattern = re.escape(base) + (r"0*" if "." in base else r"(?:\.0*)?")
-        expect(amount).to_have_value(re.compile("^" + pattern + "$"))
-        link = row.get_by_placeholder(re.compile("请输入准确的发货内容链接"))
-        note = row.get_by_placeholder(re.compile("请输入准确的发货内容说明"))
-        if sku["link"]:
-            link.fill(sku["link"])
-            expect(link).to_have_value(sku["link"])
-        else:
-            pending.append({"spec": sku["name"], "field": "发货链接"})
-        if sku["note"]:
-            note.fill(sku["note"])
-            expect(note).to_have_value(sku["note"])
-            note.press("Tab")
-        else:
-            pending.append({"spec": sku["name"], "field": "发货说明"})
-        log("sku_filled", record_id=sku.get('record_id'), stage='fields_verified')
-    return pending
-
-
-@controlled('local', 'page_range_fill')
-def set_page_range(page, data):
-    value = f"{min(s['pages'] for s in data['skus'])}-{max(s['pages'] for s in data['skus'])}页"
-    area = field(page, "页数范围").last
-    if value not in area.inner_text():
-        area.locator(".d-select-wrapper").click()
-        custom = page.get_by_placeholder("请输入自定义名称，回车即添加", exact=True).filter(visible=True)
-        custom.fill(value)
-        custom.press("Enter")
-    expect(area).to_contain_text(value)
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["run", "prepare", "inspect", "fill"])
-    args = parser.parse_args()
+    parser.parse_args()
     config = json.loads((ROOT / "config.json").read_text(encoding='utf-8'))
     from product_state import assert_no_terminal
     assert_no_terminal(config, ROOT)
     raise RuntimeError('旧逐项上传入口仅保留工具函数；请使用 optimized_uploader.py 或 product_updates.py')
-    if args.action in ("run", "prepare"):
-        data = prepare(config)
-        if args.action == "prepare":
-            return
-    else:
-        data = json.loads((ROOT / "prepared.json").read_text(encoding='utf-8'))
-    with sync_playwright() as p:
-        page = existing_page(p, config)
-        if args.action == "inspect":
-            log("inspect", title=page.title(), specs=page.locator(".goods-variants").inner_text(),
-                tables=page.locator("table").all_inner_texts())
-            return
-        title = page.get_by_placeholder("系统已自动在商品标题前拼接品牌名称，请勿重复填写品牌名称。", exact=True)
-        title.fill(data["title"])
-        expect(title).to_have_value(data["title"])
-        started = time.monotonic()
-        try:
-            close_upload_drawers(page)
-            set_page_range(page, data)
-            ensure_specs(page, data)
-            pending = fill_rows(page, data)
-            state_path = ROOT / "state.json"
-            state = json.loads(state_path.read_text(encoding='utf-8')) if state_path.exists() else {}
-            upload_into(page, field(page, "详情页图片"), data["details"], state, "details")
-            for sku in data["skus"]:
-                inputs = page.get_by_placeholder("请输入规格值", exact=True)
-                indices = [i for i in range(inputs.count()) if inputs.nth(i).input_value() == sku["name"]]
-                if len(indices) != 1:
-                    raise RuntimeError("规格图找不到唯一名称对应")
-                box = inputs.nth(indices[0]).locator("xpath=ancestor::div[starts-with(@id,'anchor-cell-variantValue')][1]")
-                upload_into(page, box, [sku["image"]], state, "sku:" + sku["record_id"])
-                preview = box.locator(".upload-image img").first
-                preview.scroll_into_view_if_needed()
-                page.wait_for_function("image=>image.complete&&image.naturalWidth>100",
-                                       arg=preview.element_handle(), timeout=15000)
-            page.locator(".goods-variants").screenshot(path=str(ROOT / "specs-filled.png"))
-            page.locator("tbody").last.screenshot(path=str(ROOT / "prices-delivery-filled.png"))
-            for sku in data["skus"]:
-                row = page.locator("tbody tr").filter(has_text=sku["name"])
-                expect(row.locator(".upload-image img")).to_have_count(1)
-            required_hints = page.get_by_text(re.compile(r"^\d+ 项必填$"))
-            if not pending:
-                expect(required_hints).to_have_count(0, timeout=15000)
-            report = {"submitted": False, "fill_elapsed_seconds": round(time.monotonic() - started, 2),
-                      "title": title.input_value(), "sku_count": len(data["skus"]), "pending": pending,
-                      "details_preview_count": field(page, "详情页图片").locator(".upload-image img").count(),
-                      "page_range": field(page, "页数范围").last.inner_text(),
-                      "required_hint_count": required_hints.count(),
-                      "ready_for_review": not pending and required_hints.count() == 0}
-            (ROOT / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-            log("stopped_before_submit", **report)
-        except Exception:
-            page.screenshot(path=str(ROOT / "failure.png"), full_page=True)
-            raise
 
 
 if __name__ == "__main__":

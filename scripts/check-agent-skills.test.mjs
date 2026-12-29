@@ -169,3 +169,29 @@ test('本地桥 CLI 支持 candidate 通道路径并移除后端已删除发布�
     await assert.rejects(runPublishingCli([removed, '--confirm']), /不支持此发布命令/);
   }
 });
+
+test('最小公共桥客户端单源同步、无冗余跨技能副本且检测僵尸 PID', async () => {
+  // 1. workbench-notes 目录不应再保留冗余的 workbench-publish.mjs 整文件拷贝
+  const redundant = await fs.lstat(path.join(repoRoot, 'resources/agent-skills/workbench-notes/scripts/workbench-publish.mjs')).catch(() => null);
+  assert.equal(redundant, null, 'workbench-notes/scripts/workbench-publish.mjs 冗余副本应已移除');
+
+  // 2. 单源桥客户端与技能目录内副本字节一致
+  const [srcBridge, notesBridge, pubBridge, srcNotes, skillNotes, srcPub, skillPub] = await Promise.all([
+    fs.readFile(path.join(repoRoot, 'scripts/workbench-bridge-client.mjs'), 'utf8'),
+    fs.readFile(path.join(repoRoot, 'resources/agent-skills/workbench-notes/scripts/workbench-bridge-client.mjs'), 'utf8'),
+    fs.readFile(path.join(repoRoot, 'resources/agent-skills/workbench-publish/scripts/workbench-bridge-client.mjs'), 'utf8'),
+    fs.readFile(path.join(repoRoot, 'scripts/workbench-notes.mjs'), 'utf8'),
+    fs.readFile(path.join(repoRoot, 'resources/agent-skills/workbench-notes/scripts/workbench-notes.mjs'), 'utf8'),
+    fs.readFile(path.join(repoRoot, 'scripts/workbench-publish.mjs'), 'utf8'),
+    fs.readFile(path.join(repoRoot, 'resources/agent-skills/workbench-publish/scripts/workbench-publish.mjs'), 'utf8'),
+  ]);
+  assert.equal(notesBridge, srcBridge, 'workbench-notes 的 workbench-bridge-client.mjs 须与真源一致');
+  assert.equal(pubBridge, srcBridge, 'workbench-publish 的 workbench-bridge-client.mjs 须与真源一致');
+  assert.equal(skillNotes, srcNotes, 'workbench-notes.mjs 副本须与真源一致');
+  assert.equal(skillPub, srcPub, 'workbench-publish.mjs 副本须与真源一致');
+
+  // 3. PID 存活检测对不存在的 PID 必须报僵尸握手文件提示
+  const { assertBridgePidAlive } = await import('./workbench-bridge-client.mjs');
+  assert.doesNotThrow(() => assertBridgePidAlive(process.pid));
+  assert.throws(() => assertBridgePidAlive(99999999), /检测到上次异常退出的残留握手文件/);
+});

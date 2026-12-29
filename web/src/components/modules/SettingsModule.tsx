@@ -5,27 +5,20 @@ import { SIDEBAR_MODULES, VISIBLE_SIDEBAR_MODULES, type SidebarModule } from "@c
 import type { BootstrapState, WorkspaceDirectory } from "../../shared/contracts.js";
 import { SettingsEditor } from "../SettingsEditor.js";
 import { ProjectSelector } from "../ProjectSelector.js";
-import { LocalCliSettingsPanel } from "../LocalCliSettingsPanel.js";
 import { APP_VERSION } from "../../lib/app-version.js";
-import { ConversationDataSettings } from "../ConversationDataSettings.js";
 import { LarkConnectionPanel } from "../LarkConnectionPanel.js";
 import { RongjingSettings } from "../RongjingSettings.js";
 import { ZhifaSettings } from "../ZhifaSettings.js";
 import { XiaohongshuProductSettings } from "../XiaohongshuProductSettings.js";
-import { conversationApi } from "../../lib/conversation-api.js";
 import { SettingsNavIcon } from "../SettingsNavIcon.js";
-import { AgentGuideSettings } from "../AgentGuideSettings.js";
 import { SettingsCard, SettingsSwitch } from "../SettingsKit.js";
 import { ZhifaBackupPanel } from "../ZhifaBackupPanel.js";
-import { useLocalCliStatus } from "../../lib/local-cli-api.js";
 
 export type SettingsNavSection =
-  | "ai"
   | "project"
   | "publishing"
   | "connections"
   | "rongjing"
-  | "agent"
   | "about"
   | "publish-feishu"
   | "zhifa";
@@ -36,14 +29,12 @@ const PUBLISH_SERVER_NAV_ITEMS: { id: SettingsNavSection; name: string; desc: st
   { id: "zhifa", name: "排期与主机", desc: "发布主机开关与扫描间隔" },
 ];
 
-/** 精简收口后的 7 大设置分区 */
+/** 精简收口后的 5 大纯业务设置分区 */
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
-  { id: "ai", name: "AI 引擎", desc: "本机官方 CLI 与执行模式" },
   { id: "project", name: "项目管理", desc: "项目目录登记与侧栏显示" },
   { id: "publishing", name: "发布与店铺", desc: "发布账号与千帆店铺配置" },
   { id: "connections", name: "外部连接", desc: "飞书、百度网盘与发布渠道" },
   { id: "rongjing", name: "制作与排期", desc: "制作缓存、备份与排期设置" },
-  { id: "agent", name: "Agent 接入", desc: "三端 CLI 与 6 项内置业务能力" },
   { id: "about", name: "关于与更新", desc: "工作台名称、目录与版本更新" },
 ];
 
@@ -51,7 +42,6 @@ export function SettingsModule(props: {
   initialSection?: SettingsNavSection;
   initialIntegration?: "rongjing" | "zhifa" | "publishing" | "products";
   preparationRequest?: string;
-  onImportedConversation?: (threadId: string, cwd: string) => void;
   bootstrap: BootstrapState | null;
   sidebarNavigation?: {
     hiddenModules: ReadonlySet<SidebarModule>;
@@ -81,7 +71,6 @@ export function SettingsModule(props: {
   const sidebar = props.sidebarNavigation;
   const integrationProjectId = props.bootstrap?.businessWorkspaces?.publishing.id || "";
   const publishServerMode = props.bootstrap?.publishServerMode === true;
-  const localCli = useLocalCliStatus(!publishServerMode);
 
   function resolveInitialNav(): SettingsNavSection {
     if (publishServerMode) {
@@ -91,16 +80,13 @@ export function SettingsModule(props: {
     if (props.initialSection) return props.initialSection;
     if (props.initialIntegration === "rongjing" || props.initialIntegration === "zhifa") return "rongjing";
     if (props.initialIntegration === "products" || props.initialIntegration === "publishing") return "publishing";
-    return "ai";
+    return "project";
   }
 
   const [navSection, setNavSection] = useState<SettingsNavSection>(resolveInitialNav);
   const [publishingTab, setPublishingTab] = useState(props.initialIntegration === "products" ? "shop" : "accounts");
   const [connectionTab, setConnectionTab] = useState<"feishu" | "baidu" | "channel">("feishu");
   const [feishuTab, setFeishuTab] = useState<"account" | "publishing">("account");
-  const [conversationDirectories, setConversationDirectories] = useState<string[]>([]);
-  const [hiddenDirectories, setHiddenDirectories] = useState<string[]>([]);
-  const [directoryError, setDirectoryError] = useState("");
   const [rongjingCacheRevision, setRongjingCacheRevision] = useState(0);
 
   useEffect(() => {
@@ -111,36 +97,9 @@ export function SettingsModule(props: {
     if (props.initialSection) setNavSection(props.initialSection);
   }, [props.initialSection]);
 
-  useEffect(() => {
-    if (publishServerMode || navSection !== "project") return;
-    let active = true;
-    void Promise.all([
-      conversationApi.list(undefined, undefined, false, { archived: false }),
-      conversationApi.preferences(),
-    ])
-      .then(([recent, preferences]) => {
-        if (!active) return;
-        setConversationDirectories([
-          ...new Set(
-            [
-              ...recent.threads.map(thread => thread.cwd),
-              ...preferences.pinnedThreads.map(thread => thread.cwd),
-            ].filter((cwd): cwd is string => typeof cwd === "string" && /^(\/|[A-Za-z]:[\\/])/.test(cwd)),
-          ),
-        ]);
-        setHiddenDirectories(preferences.hiddenCwds ?? []);
-        setDirectoryError("");
-      })
-      .catch((error: unknown) => {
-        if (active) setDirectoryError(error instanceof Error ? error.message : "会话目录读取失败");
-      });
-    return () => { active = false; };
-  }, [navSection, publishServerMode]);
-
   const visibleNavItems = publishServerMode ? PUBLISH_SERVER_NAV_ITEMS : NAV_ITEMS;
   const shownSection = visibleNavItems.some(item => item.id === navSection) ? navSection : visibleNavItems[0]!.id;
   const activeItem = visibleNavItems.find(item => item.id === shownSection) ?? visibleNavItems[0]!;
-  const cliReady = localCli.activeClient?.status === "ready";
 
   const currentProjectName = props.selectedCwd
     ? (props.bootstrap?.projects ?? []).find(project => project.path === props.selectedCwd)?.name ??
@@ -151,14 +110,10 @@ export function SettingsModule(props: {
 
   function navItemDesc(id: SettingsNavSection, fallback: string): string {
     if (id === "project") return currentProjectName || "未选择项目";
-    if (id === "ai") return cliReady ? `${localCli.activeClient?.label ?? "CLI"} 已就绪` : "检查本机官方 CLI 状态";
     return fallback;
   }
 
   function renderSection(section: SettingsNavSection) {
-    if (section === "ai") {
-      return <LocalCliSettingsPanel />;
-    }
     if (section === "project") {
       return (
         <div className="settings-page-stack">
@@ -175,22 +130,15 @@ export function SettingsModule(props: {
             onManageProject={props.onManageProject}
             variant="flat"
             hideLabel
-            workspaceDirectories={props.workspaceDirectories.filter(
-              directory => !hiddenDirectories.includes(directory.cwd),
-            )}
-            recentDirectories={conversationDirectories.filter(cwd => !hiddenDirectories.includes(cwd))}
+            workspaceDirectories={props.workspaceDirectories}
             onAddWorkspaceDirectory={props.onAddWorkspaceDirectory}
-            onRemoveWorkspaceDirectory={cwd => {
-              setHiddenDirectories(current => [...new Set([...current, cwd])]);
-              props.onRemoveWorkspaceDirectory(cwd);
-            }}
+            onRemoveWorkspaceDirectory={props.onRemoveWorkspaceDirectory}
             onSelectWorkspaceDirectory={props.onSelectWorkspaceDirectory}
             onManageWorkspaceDirectory={props.onManageWorkspaceDirectory}
-            directoryError={directoryError}
           />
           {sidebar && (
             <SettingsCard title="侧栏导航显示">
-              <p className="sc__hint">「AI 对话」与「设置」常驻显示。隐藏其他业务模块入口不影响命令行调用。</p>
+              <p className="sc__hint">「设置」常驻显示。隐藏其他业务模块入口不影响命令行调用。</p>
               {VISIBLE_SIDEBAR_MODULES.map(module => (
                 <SettingsSwitch
                   key={module}
@@ -303,11 +251,6 @@ export function SettingsModule(props: {
       return (
         <div className="settings-page-stack">
           <ZhifaSettings projectId={integrationProjectId || null} part="schedule" />
-          <ConversationDataSettings
-            bootstrap={props.bootstrap}
-            directories={props.workspaceDirectories}
-            onImported={(threadId, cwd) => props.onImportedConversation?.(threadId, cwd)}
-          />
           <SettingsCard title="导出备份">
             <RongjingSettings slot="export" />
             <ZhifaBackupPanel slot="export" projectId={integrationProjectId || null} onRestored={async () => {}} />
@@ -323,9 +266,6 @@ export function SettingsModule(props: {
           </SettingsCard>
         </div>
       );
-    }
-    if (section === "agent") {
-      return <AgentGuideSettings />;
     }
     return (
       <SettingsEditor
@@ -346,9 +286,7 @@ export function SettingsModule(props: {
           const iconKind =
             item.id === "publishing" || item.id === "publish-feishu"
               ? "zhifa"
-              : item.id === "agent"
-                ? "skills"
-                : item.id;
+              : item.id;
           return (
             <button
               key={item.id}
@@ -362,9 +300,6 @@ export function SettingsModule(props: {
               <span className="studio-settings-nav__text">
                 <span className="studio-settings-nav__name">{item.name}</span>
               </span>
-              {item.id === "ai" && (
-                <span className={`studio-settings-nav__dot${cliReady ? " is-on" : ""}`} />
-              )}
             </button>
           );
         })}

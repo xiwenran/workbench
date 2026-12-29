@@ -33,7 +33,7 @@ const sourceCommit = execFileSync('git', ['rev-parse', '--short=8', 'HEAD'], { c
 const sourceModified = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal', '--',
   'apps/desktop-rust', 'web/src', 'web/index.html', 'web/vite.config.ts', 'web/public/branding',
   'resources/product-workspace/skills',
-  'resources/agent-skills', 'scripts/workbench-notes.mjs', 'scripts/workbench-publish.mjs'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
+  'resources/agent-skills', 'scripts/workbench-bridge-client.mjs', 'scripts/workbench-notes.mjs', 'scripts/workbench-publish.mjs'], { cwd: root, encoding: 'utf8' }).trim().length > 0;
 const version = `v${config.version} (${sourceCommit})`;
 if (production && sourceModified) {
   throw new Error('正式更新包需要已提交的源码');
@@ -182,8 +182,9 @@ try {
     await copySkillTree(srcSkill, path.join(agentSkillsRoot, skill));
   }
   for (const [dstRel, srcRel] of [
+    ['workbench-publish/scripts/workbench-bridge-client.mjs', 'scripts/workbench-bridge-client.mjs'],
     ['workbench-publish/scripts/workbench-publish.mjs', 'scripts/workbench-publish.mjs'],
-    ['workbench-notes/scripts/workbench-publish.mjs', 'scripts/workbench-publish.mjs'],
+    ['workbench-notes/scripts/workbench-bridge-client.mjs', 'scripts/workbench-bridge-client.mjs'],
     ['workbench-notes/scripts/workbench-notes.mjs', 'scripts/workbench-notes.mjs'],
   ]) {
     const dst = path.join(agentSkillsRoot, dstRel);

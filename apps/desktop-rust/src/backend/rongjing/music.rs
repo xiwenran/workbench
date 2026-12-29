@@ -223,6 +223,114 @@ pub(super) fn read(root: &Path, id: &str) -> Result<Track, String> {
     track_from(&path, &dir, &read_index(&dir)?, id)
 }
 
+pub(in crate::backend) fn verify_tracks(root: &Path, ids: &[String]) -> Result<Value, String> {
+    if ids.is_empty() || ids.len() > 100 {
+        return Err("请提供 1 至 100 个音频素材编号".into());
+    }
+    let dir = child(&ambient(root)?, "music")?.ok_or("音乐库还没有曲目")?;
+    let path = root.join("music");
+    directory_current(&path, &dir)?;
+    let index = read_index(&dir)?;
+    let mut matched = Vec::with_capacity(ids.len());
+    for id in ids {
+        let track = track_from(&path, &dir, &index, id)?;
+        matched.push(json!({
+            "id": track.id,
+            "name": track.name,
+            "previewUrl": format!("/api/rongjing/music/{}/content", track.id),
+        }));
+    }
+    Ok(json!({
+        "imported": matched,
+        "tracks": dto(&index)["tracks"],
+    }))
+}
+
+pub(in crate::backend) fn import_file(
+    backend: &Backend,
+    project: &str,
+    file: &Path,
+) -> Result<Value, String> {
+    if backend.closing.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("工作台正在关闭".into());
+    }
+    let selected = project_root(backend, project)?;
+    let canonical = dunce::canonicalize(file).map_err(|_| "所选音频文件不可读取")?;
+    let name = canonical
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| {
+            !name.starts_with('.')
+                && name.len() <= 720
+                && !name.chars().any(|ch| ch.is_control() || "/\\".contains(ch))
+        })
+        .ok_or("音频文件名称无效")?
+        .to_owned();
+    let meta = std::fs::metadata(&canonical).map_err(|_| "所选音频文件不可读取")?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > 512 * 1024 * 1024 {
+        return Err("请选择 512 MB 以内的普通音频或视频文件".into());
+    }
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .ok_or("音频文件缺少扩展名")?;
+    let before = list(&backend.engine.app_data.join("rongjing"))
+        .ok()
+        .and_then(|v| v["tracks"].as_array().cloned())
+        .unwrap_or_default();
+    let before_ids: HashSet<String> = before
+        .iter()
+        .filter_map(|row| row["id"].as_str().map(str::to_owned))
+        .collect();
+    let list_result = import(
+        backend,
+        &backend.engine.app_data,
+        project,
+        &selected,
+        &name,
+        &canonical,
+    )?;
+    let stem = Path::new(&name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("音乐");
+    let imported_track = list_result["tracks"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| {
+                    row["id"]
+                        .as_str()
+                        .is_some_and(|id| !before_ids.contains(id))
+                })
+                .or_else(|| {
+                    if audio_format(&ext).is_some() {
+                        File::open(&canonical)
+                            .ok()
+                            .and_then(|fp| hash_copy(fp, io::sink()).ok())
+                            .and_then(|digest| rows.iter().find(|row| row["id"] == digest))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| rows.iter().rev().find(|row| row["name"] == stem))
+        })
+        .cloned();
+    let asset_id = imported_track
+        .as_ref()
+        .and_then(|row| row["id"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    Ok(json!({
+        "assetId": asset_id,
+        "name": name,
+        "kind": "audio",
+        "bytes": meta.len(),
+        "track": imported_track,
+        "tracks": list_result["tracks"],
+    }))
+}
+
 pub(super) fn import(
     backend: &Backend,
     app_root: &Path,

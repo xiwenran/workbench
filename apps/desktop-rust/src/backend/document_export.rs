@@ -86,15 +86,6 @@ pub(crate) enum Format {
 }
 
 impl Format {
-    pub(crate) fn from_selection(value: &str) -> Result<Self, String> {
-        match value {
-            "pdf" => Ok(Self::Pdf),
-            "ppt" => Ok(Self::PowerPoint),
-            "word" => Ok(Self::Word),
-            _ => Err("资料类型无效".into()),
-        }
-    }
-
     pub(crate) fn extensions(self) -> &'static [&'static str] {
         match self {
             Self::Pdf => &["pdf"],

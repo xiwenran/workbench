@@ -8,13 +8,6 @@ use std::sync::Mutex;
 
 mod business;
 mod directories;
-#[cfg(feature = "desktop")]
-mod drafts;
-#[cfg(feature = "desktop")]
-pub(crate) mod history;
-#[cfg(feature = "desktop")]
-pub(crate) use history::writes::{existing as read_scoped_bytes, write_record_checked, write_record_checked_with_limit};
-#[cfg(not(feature = "desktop"))]
 mod record_write {
     use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
     use cap_std::fs::{Dir, OpenOptions};
@@ -100,26 +93,21 @@ mod record_write {
         result
     }
 }
-#[cfg(not(feature = "desktop"))]
 pub(crate) use record_write::{read_scoped_bytes, write_record_checked};
+#[cfg(feature = "desktop")]
+pub(crate) use record_write::write_record_checked_with_limit;
+#[cfg(feature = "desktop")]
+pub(crate) mod scoped_fs;
 mod preferences;
 mod projects;
 mod publishing_schedule;
 #[cfg(feature = "desktop")]
 pub(crate) mod research;
-#[cfg(feature = "desktop")]
-mod skill_registrations;
 pub(crate) use publishing_schedule::PublishingSchedule;
 #[cfg(feature = "desktop")]
 pub(crate) use projects::now as timestamp;
 #[cfg(feature = "desktop")]
-pub(crate) use skill_registrations::{RegistrationChange, RegistrationError};
-#[cfg(feature = "desktop")]
 pub use directories::{DirectoryInput, DirectoryUpdateError};
-#[cfg(feature = "desktop")]
-pub use drafts::draft_input;
-#[cfg(feature = "desktop")]
-pub use preferences::normalize_preferences;
 #[cfg(feature = "desktop")]
 pub(crate) use preferences::RongjingOutputSlot;
 
@@ -157,6 +145,7 @@ impl Workspace {
         &self.projects_root
     }
 
+    #[allow(dead_code)]
     pub fn bootstrap(&self) -> Result<Value, Box<dyn Error>> {
         self.bootstrap_with_resources(None)
     }

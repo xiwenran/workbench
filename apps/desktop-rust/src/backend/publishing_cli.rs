@@ -278,10 +278,11 @@ where
             json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":message}),
         ));
     }
-    let Ok(_slot) = slots.try_acquire_owned() else {
+    let Ok(Ok(_slot)) = timeout(Duration::from_secs(30), Arc::clone(&slots).acquire_owned()).await
+    else {
         return Ok(json_bridge_response(
             StatusCode::TOO_MANY_REQUESTS,
-            json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":"本地桥并发请求过多，请稍后重试"}),
+            json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":"本地桥并发排队等待超时（30s），请稍后重试"}),
         ));
     };
 
@@ -367,12 +368,19 @@ fn open_bridge(app_data: &Path, channel: &str) -> io::Result<(BridgeHandle, StdT
 }
 
 pub(super) async fn run(backend: Arc<Backend>, channel: &'static str) {
-    let Ok((handle, std_listener)) = open_bridge(&backend.engine.app_data, channel) else {
-        eprintln!("工作台本地回环桥未启动，请检查数据目录权限");
-        return;
+    let (handle, std_listener) = match open_bridge(&backend.engine.app_data, channel) {
+        Ok(pair) => pair,
+        Err(err) => {
+            eprintln!("工作台本地回环桥未启动，请检查数据目录权限：{err}");
+            return;
+        }
     };
-    let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) else {
-        return;
+    let listener = match tokio::net::TcpListener::from_std(std_listener) {
+        Ok(listener) => listener,
+        Err(err) => {
+            eprintln!("工作台本地回环桥异步监听初始化失败：{err}");
+            return;
+        }
     };
     serve_bridge(handle, listener, backend.closing.clone(), move |request| {
         dispatch(Arc::clone(&backend), request)
@@ -667,7 +675,7 @@ fn query(
     } else {
         command
     };
-    let mut address = tauri::Url::parse(&format!("http://127.0.0.1/api/zhifa/{path}"))
+    let mut address = url::Url::parse(&format!("http://127.0.0.1/api/zhifa/{path}"))
         .map_err(|_| "工作台查询路径无效")?;
     let mut parameters = address.query_pairs_mut();
     parameters.append_pair("projectId", project);

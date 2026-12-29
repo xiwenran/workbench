@@ -10,20 +10,12 @@ impl PickedFile {
     pub fn path(&self) -> &Path {
         &self.path
     }
-
-    pub fn file_name(&self) -> String {
-        self.path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    }
 }
 
 pub struct WindowFileDialog<'a> {
     window: &'a WebviewWindow,
     title: Option<String>,
     directory: Option<PathBuf>,
-    file_name: Option<String>,
     filters: Vec<(String, Vec<String>)>,
 }
 
@@ -33,7 +25,6 @@ impl<'a> WindowFileDialog<'a> {
             window,
             title: None,
             directory: None,
-            file_name: None,
             filters: Vec::new(),
         }
     }
@@ -45,12 +36,6 @@ impl<'a> WindowFileDialog<'a> {
 
     pub fn set_directory(mut self, directory: impl AsRef<Path>) -> Self {
         self.directory = Some(directory.as_ref().to_path_buf());
-        self
-    }
-
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub fn set_file_name(mut self, file_name: impl Into<String>) -> Self {
-        self.file_name = Some(file_name.into());
         self
     }
 
@@ -72,10 +57,6 @@ impl<'a> WindowFileDialog<'a> {
             .and_then(|mut list| list.drain(..).next())
     }
 
-    pub async fn pick_folders(self) -> Option<Vec<PickedFile>> {
-        self.run_open(false, true, true).await
-    }
-
     pub async fn pick_file(self) -> Option<PickedFile> {
         self.run_open(true, false, false)
             .await
@@ -86,11 +67,6 @@ impl<'a> WindowFileDialog<'a> {
         self.run_open(true, false, true).await
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub async fn save_file(self) -> Option<PickedFile> {
-        self.run_save().await
-    }
-
     #[cfg(not(target_os = "macos"))]
     fn into_rfd(self) -> rfd::AsyncFileDialog {
         let mut dialog = rfd::AsyncFileDialog::new().set_parent(self.window);
@@ -99,9 +75,6 @@ impl<'a> WindowFileDialog<'a> {
         }
         if let Some(dir) = &self.directory {
             dialog = dialog.set_directory(dir);
-        }
-        if let Some(name) = &self.file_name {
-            dialog = dialog.set_file_name(name);
         }
         for (name, exts) in &self.filters {
             let refs: Vec<&str> = exts.iter().map(String::as_str).collect();
@@ -161,14 +134,6 @@ impl<'a> WindowFileDialog<'a> {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
-    async fn run_save(self) -> Option<PickedFile> {
-        let handle = self.into_rfd().save_file().await?;
-        Some(PickedFile {
-            path: handle.path().to_path_buf(),
-        })
-    }
-
     #[cfg(target_os = "macos")]
     async fn run_open(
         self,
@@ -180,7 +145,6 @@ impl<'a> WindowFileDialog<'a> {
             self.window,
             self.title,
             self.directory,
-            self.file_name,
             self.filters,
             can_choose_files,
             can_choose_dirs,
@@ -188,19 +152,6 @@ impl<'a> WindowFileDialog<'a> {
         )
         .await
         .map(|paths| paths.into_iter().map(|path| PickedFile { path }).collect())
-    }
-
-    #[cfg(target_os = "macos")]
-    async fn run_save(self) -> Option<PickedFile> {
-        macos::present_save_sheet(
-            self.window,
-            self.title,
-            self.directory,
-            self.file_name,
-            self.filters,
-        )
-        .await
-        .map(|path| PickedFile { path })
     }
 }
 
@@ -221,7 +172,6 @@ mod macos {
         panel: &NSSavePanel,
         title: Option<&str>,
         directory: Option<&PathBuf>,
-        file_name: Option<&str>,
         filters: &[(String, Vec<String>)],
     ) {
         panel.setCanCreateDirectories(true);
@@ -233,9 +183,6 @@ mod macos {
         if let Some(dir) = directory.and_then(|p| p.to_str()) {
             let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(dir), true);
             panel.setDirectoryURL(Some(&url));
-        }
-        if let Some(name) = file_name.filter(|n| !n.is_empty()) {
-            panel.setNameFieldStringValue(&NSString::from_str(name));
         }
         let exts: Vec<String> = filters
             .iter()
@@ -253,7 +200,6 @@ mod macos {
         window: &WebviewWindow,
         title: Option<String>,
         directory: Option<PathBuf>,
-        file_name: Option<String>,
         filters: Vec<(String, Vec<String>)>,
         can_choose_files: bool,
         can_choose_dirs: bool,
@@ -287,7 +233,6 @@ mod macos {
                 &panel,
                 title.as_deref(),
                 directory.as_ref(),
-                file_name.as_deref(),
                 &filters,
             );
 
@@ -307,65 +252,6 @@ mod macos {
                     } else {
                         Some(paths)
                     }
-                } else {
-                    None
-                };
-                if let Some(tx) = sender.take() {
-                    let _ = tx.send(result);
-                }
-            });
-            panel.beginSheetModalForWindow_completionHandler(&ns_window, &block);
-        });
-        if dispatch.is_err() {
-            return None;
-        }
-        rx.await.ok().flatten()
-    }
-
-    pub async fn present_save_sheet(
-        window: &WebviewWindow,
-        title: Option<String>,
-        directory: Option<PathBuf>,
-        file_name: Option<String>,
-        filters: Vec<(String, Vec<String>)>,
-    ) -> Option<PathBuf> {
-        let (tx, rx) = oneshot::channel::<Option<PathBuf>>();
-        let win = window.clone();
-        let dispatch = window.run_on_main_thread(move || {
-            let Some(mtm) = MainThreadMarker::new() else {
-                let _ = tx.send(None);
-                return;
-            };
-            let Ok(ns_window_ptr) = win.ns_window() else {
-                let _ = tx.send(None);
-                return;
-            };
-            if ns_window_ptr.is_null() {
-                let _ = tx.send(None);
-                return;
-            }
-            let Some(ns_window) = (unsafe { Retained::retain(ns_window_ptr.cast::<NSWindow>()) })
-            else {
-                let _ = tx.send(None);
-                return;
-            };
-            let panel = NSSavePanel::savePanel(mtm);
-            configure_save_panel(
-                &panel,
-                title.as_deref(),
-                directory.as_ref(),
-                file_name.as_deref(),
-                &filters,
-            );
-
-            let sender = Cell::new(Some(tx));
-            let panel_in_block = panel.clone();
-            let block = RcBlock::new(move |response: NSModalResponse| {
-                let result = if response == NSModalResponseOK {
-                    panel_in_block
-                        .URL()
-                        .and_then(|url| url.path())
-                        .map(|path| PathBuf::from(path.to_string()))
                 } else {
                     None
                 };

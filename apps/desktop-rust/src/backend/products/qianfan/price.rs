@@ -278,7 +278,7 @@ fn valid_value(value: &SkuValue) -> bool {
             (link.is_empty()
                 || (link.len() <= 8192
                     && !link.chars().any(char::is_control)
-                    && tauri::Url::parse(link).ok().is_some_and(|url| {
+                    && url::Url::parse(link).ok().is_some_and(|url| {
                         matches!(url.scheme(), "http" | "https")
                             && url.host_str().is_some()
                             && url.username().is_empty()

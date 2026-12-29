@@ -59,8 +59,9 @@ async function stageAgentSkills(skillsDir, targetStageRoot) {
     await copySkillTree(src, path.join(targetStageRoot, 'agent-skills', name));
   }
   const scriptsPairs = [
+    ['workbench-publish/scripts/workbench-bridge-client.mjs', path.join(REPO_ROOT, 'scripts/workbench-bridge-client.mjs')],
     ['workbench-publish/scripts/workbench-publish.mjs', path.join(REPO_ROOT, 'scripts/workbench-publish.mjs')],
-    ['workbench-notes/scripts/workbench-publish.mjs', path.join(REPO_ROOT, 'scripts/workbench-publish.mjs')],
+    ['workbench-notes/scripts/workbench-bridge-client.mjs', path.join(REPO_ROOT, 'scripts/workbench-bridge-client.mjs')],
     ['workbench-notes/scripts/workbench-notes.mjs', path.join(REPO_ROOT, 'scripts/workbench-notes.mjs')],
   ];
   for (const [dstRel, srcFile] of scriptsPairs) {

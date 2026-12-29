@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     file_identity::Identity,
-    workspace::{history::writes::existing, projects::now},
+    workspace::{projects::now, read_scoped_bytes as existing},
 };
 use cap_fs_ext::DirExt;
 use serde_json::{json, Value};

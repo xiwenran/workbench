@@ -15,7 +15,7 @@ python3 -B scripts/shop_ops.py doctor
 1. **先确认数据存放目录（`--workdir`）**：
    - 若用户已提供显式 `--workdir` / `--archive-dir`，或本机已有规范好的导出目录配置（如外部工作区配置文件或自有批处理脚本），直接复用，不覆盖原有目录结构。
    - 若为新成员首次使用、未指定保存目录，AI 在执行首次拉取前必须先询问用户希望将数据存放到哪个本地目录（可提供 `<当前商品工作区>/店铺数据/` 作为默认选项），确认后再落盘，绝不写入 Skill 目录内。
-2. **直接复用工作台 `店铺窗口.json`（推荐）**：包含 `bitBrowserUrl`（如 `http://127.0.0.1:54354`）与 `windows` 列表，每项含 `windowName`、`windowSequence`、`windowId` 及可选的 `qianfanShopName`（千帆页面右上角真实显示店名）。
+2. **直接复用工作台 `店铺窗口.json`（推荐）**：包含 `bitBrowserUrl`（如 `http://127.0.0.1:54345`）与 `windows` 列表，每项含 `windowName`、`windowSequence`、`windowId` 及可选的 `qianfanShopName`（千帆页面右上角真实显示店名）。
    - 自动查找顺序：`--windows-file` 显式路径 → 环境变量 `XHS_SHOP_WINDOWS_FILE` → `--workdir/店铺窗口.json` → `~/Documents/内容工作台/业务资料/商品管理/店铺窗口.json`。
    - 先只读列出可用窗口：
      ```bash
@@ -75,13 +75,13 @@ python3 -B scripts/shop_ops.py datacenter-export \
     {
       "name": "英语课件",
       "products": [
-        {"product_id": "68e72ad04096550015a5255f", "title": "可选标题备注"}
+        {"product_id": "000000000000000000000001", "title": "可选标题备注"}
       ]
     },
     {
       "name": "初中语文",
       "products": [
-        {"product_id": "6968f3a644a6c90001558af3"}
+        {"product_id": "000000000000000000000002"}
       ]
     }
   ]

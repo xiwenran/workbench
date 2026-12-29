@@ -124,6 +124,12 @@ def register_many(store, entries, apply=False):
         if not apply:
             return {task: {'status': 'registration-plan', 'created': False} for e in prepared for task in e['tasks']}
 
+        write_errors = {}
+
+        def _error_summary(exc):
+            msg = str(exc).strip().replace('\n', ' ')
+            return f'{exc.__class__.__name__}: {msg[:200]}' if msg else exc.__class__.__name__
+
         def write_share(item):
             if not item['needs_write']: return
             status = 'registry-update-attempted' if item['rid'] else 'registry-create-attempted'
@@ -132,9 +138,12 @@ def register_many(store, entries, apply=False):
             if item['rid']: args += ['--record-id', item['rid']]
             try:
                 store.cli('+record-upsert', store.config['share_table'], *args)
-            except Exception:
-                # 写入可能已成功；只能由统一回读判定，不在此重发。
-                pass
+            except Exception as exc:
+                # 写入可能已成功；记录错误供回读核对，不在此重发。
+                err_text = _error_summary(exc)
+                write_errors[item['key']] = err_text
+                store.save_journal(item['key'], {'status': status, 'record_id': item['rid'],
+                                                 'envelope': item['envelope'], 'write_error': err_text})
         with ThreadPoolExecutor(max_workers=2) as pool:
             list(pool.map(write_share, prepared))
         after = store.records()
@@ -144,7 +153,10 @@ def register_many(store, entries, apply=False):
             found = [row for row in after if row['fields'].get('分享唯一键') == item['key']]
             if len(found) > 1: raise ValueError('分享登记重复，停止绑定')
             if len(found) != 1 or not matches_fields(found[0]['fields'], item['verify_fields']):
-                for task in item['tasks']: result[task] = {'status': 'registration-pending', 'created': False}
+                entry_result = {'status': 'registration-pending', 'created': False}
+                if item['key'] in write_errors:
+                    entry_result['error'] = write_errors[item['key']]
+                for task in item['tasks']: result[task] = dict(entry_result)
                 continue
             item['rid'] = found[0]['record_id']
             item['patch'] = {'网盘账号标识': item['fields']['网盘账号标识'], '网盘对象ID': item['fields']['网盘对象ID'],
@@ -152,14 +164,19 @@ def register_many(store, entries, apply=False):
             store.save_journal(item['key'], {'status': 'registry-share-confirmed', 'record_id': item['rid'], 'envelope': item['envelope']})
             ready.append(item)
 
+        sku_errors = {}
+
         def write_sku(item):
             if not item['sku'] or matches_fields(skus[item['sku']], item['patch']): return
             store.save_journal(item['key'], {'status': 'registry-sku-attempted', 'record_id': item['rid'], 'envelope': item['envelope']})
             try:
                 store.cli('+record-upsert', store.config['sku_table'], '--record-id', item['sku'],
                           '--json', json.dumps(item['patch'], ensure_ascii=False))
-            except Exception:
-                pass
+            except Exception as exc:
+                err_text = _error_summary(exc)
+                sku_errors[item['key']] = err_text
+                store.save_journal(item['key'], {'status': 'registry-sku-attempted', 'record_id': item['rid'],
+                                                 'envelope': item['envelope'], 'write_error': err_text})
         with ThreadPoolExecutor(max_workers=2) as pool:
             list(pool.map(write_sku, ready))
         final = {row['record_id']: row['fields'] for row in store.records()}
@@ -171,6 +188,9 @@ def register_many(store, entries, apply=False):
             if ok:
                 store.save_journal(item['key'], {'status': 'registered', 'record_id': item['rid'], 'envelope': item['envelope']})
             for task in item['tasks']:
-                result[task] = {'status': 'registered' if ok else 'registration-pending', 'created': False,
+                entry_result = {'status': 'registered' if ok else 'registration-pending', 'created': False,
                                 'registration': {'record_id': item['rid'], 'delivery_fields_changed': False}}
+                if not ok and item['key'] in sku_errors:
+                    entry_result['error'] = sku_errors[item['key']]
+                result[task] = entry_result
         return result

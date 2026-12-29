@@ -9,13 +9,20 @@ description: "业务工作台选题参考 CLI Skill：支持本地 JSON 与 CSV 
 
 ## 适用环境与前置条件
 
-- **平台**：macOS、Windows、Linux（依赖 Python 3 标准库，无第三方 pip 包依赖）。
+- **平台与独立复现**：单文件夹零工作台依赖即发即用，支持 macOS、Windows、Linux（仅依赖 Python 3 标准库，无第三方 pip 包依赖）。拷贝本技能目录后即可直接运行 `python3 scripts/yizhuan_radar_sync.py doctor`。
 - **数据源解耦**：默认支持通过 `import` 导入本地标准 JSON 或 CSV 选题快照；如需自动在线抓取，可按需安装可选采集工具 `yizhuan`（未安装时不影响本地快照导入与看板浏览）。
-- **数据目录**：默认读取 `$WORKBENCH_RADAR_DATA_DIR`，未设置时读取 `~/Documents/内容工作台/业务资料/选题监控`。
+- **数据目录**：优先读取 `$TOPIC_RADAR_DATA_DIR` 或 `$WORKBENCH_RADAR_DATA_DIR`；未设置时，若已存在 `~/Documents/内容工作台/业务资料/选题监控` 则兼容沿用，否则默认使用 `~/.topic-radar/data`。
 
 ## 运行入口
 
-macOS 示例：
+独立目录即发即用（推荐）：
+
+```bash
+RADAR_CLI="scripts/yizhuan_radar_sync.py"
+python3 "$RADAR_CLI" doctor
+```
+
+随工作台调用示例（macOS）：
 
 ```bash
 WORKBENCH_APP="/Applications/工作台.app"

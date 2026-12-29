@@ -4,7 +4,9 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import socket
 import sys
+import urllib.parse
 import uuid
 
 sys.dont_write_bytecode = True
@@ -133,22 +135,52 @@ def _resolve_runtime_target(args):
     raise ValueError('请提供 --config（单店配置文件），或提供 --window（直接从工作台 店铺窗口.json 读取）')
 
 
+def _probe_bit_browser_port(bit_api_url='http://127.0.0.1:54345'):
+    parsed = urllib.parse.urlsplit(bit_api_url)
+    host = parsed.hostname or '127.0.0.1'
+    port = parsed.port or 54345
+    try:
+        with socket.create_connection((host, port), timeout=1.0):
+            return {
+                'url': f'http://{host}:{port}',
+                'host': host,
+                'port': port,
+                'reachable': True,
+                'detail': '本机比特浏览器端口可连通',
+            }
+    except OSError as exc:
+        return {
+            'url': f'http://{host}:{port}',
+            'host': host,
+            'port': port,
+            'reachable': False,
+            'detail': f'未探测到本机比特浏览器监听（{exc.__class__.__name__}），请确认比特浏览器已启动且端口配置一致',
+        }
+
+
 def _run_doctor():
     missing = [f'{name}.py' for name in RUNTIME_MODULES if not (RUNTIME_DIR / f'{name}.py').is_file()]
     python_ok = sys.version_info >= (3, 10)
     playwright_ok = importlib.util.find_spec('playwright') is not None
     lock_ok = os.name in ('posix', 'nt')
+    bit_api = os.environ.get('BIT_BROWSER_URL', 'http://127.0.0.1:54345').strip() or 'http://127.0.0.1:54345'
+    bit_probe = _probe_bit_browser_port(bit_api)
     next_steps = []
     if not python_ok:
-        next_steps.append('当前 python3 版本低于 3.10（macOS 系统默认通常为 3.9），请改用 Python 3.10+ 或虚拟环境 .venv/bin/python 执行')
+        next_steps.append('当前 python3 版本低于 3.10（macOS 系统默认通常为 3.9），请改用 Python 3.10+ 或使用 uv run python scripts/shop_ops.py doctor 执行')
     if not playwright_ok:
-        next_steps.append('当前 Python 环境未安装 playwright，请先在虚拟环境运行 pip install -r requirements.txt')
+        next_steps.append('当前 Python 环境未安装 playwright，请运行 uv run python scripts/shop_ops.py doctor 或在虚拟环境执行 pip install -r requirements.txt')
+    if not bit_probe['reachable']:
+        next_steps.append(f'本机比特浏览器接口 {bit_probe["url"]} 未连通，执行导出前请先启动比特浏览器并确认端口')
     next_steps.extend([
         '在外部工作目录准备店铺 config.json，或直接使用工作台 店铺窗口.json（--window）',
         '确认目标店铺比特浏览器窗口已打开（或加 --auto-open）且无同店商品上架任务在运行',
         '先使用单个店铺试跑 orders-export 或 datacenter-export',
     ])
+    static_ok = python_ok and playwright_ok and not missing and lock_ok
+    ok = static_ok and bool(bit_probe['reachable'])
     result = {
+        'ok': ok,
         'python_3_10_or_later': python_ok,
         'python_version': '.'.join(map(str, sys.version_info[:3])),
         'python_executable': sys.executable,
@@ -156,11 +188,14 @@ def _run_doctor():
         'runtime_missing': missing,
         'posix_lock_supported': os.name == 'posix',
         'durable_control_supported': lock_ok,
+        'bit_browser_probe': bit_probe,
         'real_connections_checked': False,
         'next_steps': next_steps,
     }
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if (python_ok and playwright_ok and not missing and lock_ok) else 2
+    if not static_ok:
+        return 2
+    return 0 if ok else 1
 
 
 def build_parser():

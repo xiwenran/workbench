@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     backend::{error, json_response},
-    conversations::{is_thread_id, public_value},
+    conversations::is_thread_id,
     file_identity::Identity,
     workspace::{read_scoped_bytes, write_record_checked},
 };
@@ -1207,6 +1207,120 @@ pub(in crate::backend) fn job(backend: &Backend, project: &str, id: &str) -> Res
         .map(|result| public_value(result, 0))
         .collect::<Vec<_>>());
     Ok(visible)
+}
+
+const PUBLIC_ARRAY_LIMIT: usize = 100;
+const PUBLIC_TEXT_LIMIT: usize = 16_384;
+
+fn public_value(value: &Value, depth: u8) -> Value {
+    if let Some(text) = value.as_str() {
+        return public_text(text).into();
+    }
+    if depth >= 6 {
+        return "[内容层级过深]".into();
+    }
+    match value {
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .take(PUBLIC_ARRAY_LIMIT)
+                .map(|item| public_value(item, depth + 1))
+                .collect(),
+        ),
+        Value::Object(items) => Value::Object(
+            items
+                .iter()
+                .filter(|(key, _)| !private_field(key))
+                .map(|(key, value)| (key.clone(), public_value(value, depth + 1)))
+                .collect(),
+        ),
+        _ => value.clone(),
+    }
+}
+
+fn private_field(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    matches!(
+        key.as_str(),
+        "token"
+            | "password"
+            | "secret"
+            | "credentials"
+            | "authorization"
+            | "env"
+            | "headers"
+            | "rawcontent"
+            | "bytes"
+            | "base64"
+            | "savedpath"
+            | "imagepath"
+    ) || ["access", "refresh", "id", "auth", "session"]
+        .iter()
+        .any(|prefix| {
+            key.strip_prefix(prefix)
+                .is_some_and(|suffix| matches!(suffix, "token" | "_token" | "-token"))
+        })
+        || matches!(key.as_str(), "apikey" | "api_key" | "api-key")
+}
+
+fn public_text(text: &str) -> String {
+    if text.starts_with("sk-")
+        || text.starts_with("cli_")
+        || text
+            .strip_prefix("Bearer")
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(char::is_whitespace)
+    {
+        return "[认证信息已隐藏]".into();
+    }
+    let ascii_head = |prefix: &str| {
+        text.len() >= prefix.len()
+            && text.is_char_boundary(prefix.len())
+            && text[..prefix.len()].eq_ignore_ascii_case(prefix)
+    };
+    if ascii_head("data:image/")
+        || ascii_head("data:application/octet-stream;base64")
+        || text.split_once(',').is_some_and(|(prefix, _)| {
+            let prefix = prefix.to_ascii_lowercase();
+            (prefix.starts_with("data:image") || prefix.starts_with("data:application/octet-stream"))
+                && prefix.ends_with(";base64")
+        })
+        || text.len() > 256
+            && text
+                .bytes()
+                .take(256)
+                .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
+    {
+        return "[媒体内容已隐藏]".into();
+    }
+    let mut text = text.to_owned();
+    let mut units = 0;
+    for (index, ch) in text.char_indices() {
+        units += ch.len_utf16();
+        if units > PUBLIC_TEXT_LIMIT {
+            text.truncate(index);
+            text.push('…');
+            break;
+        }
+    }
+    text
+}
+
+#[cfg(test)]
+#[test]
+fn public_text_redacts_media_and_base64_payloads() {
+    assert_eq!(
+        public_text("data:image/png;base64,iVBORw0KGgo="),
+        "[媒体内容已隐藏]"
+    );
+    assert_eq!(
+        public_text("data:application/octet-stream;base64,AAAA"),
+        "[媒体内容已隐藏]"
+    );
+    let long_base64 = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0NTY3ODkrLz0=".repeat(8);
+    assert!(long_base64.len() > 256);
+    assert_eq!(public_text(&long_base64), "[媒体内容已隐藏]");
+    assert_eq!(public_text("普通发布正文内容"), "普通发布正文内容");
 }
 
 #[cfg(test)]

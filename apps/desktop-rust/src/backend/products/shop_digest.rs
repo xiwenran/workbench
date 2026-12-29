@@ -47,7 +47,7 @@ fn write_configured_dir(app: &Path, dir: Option<String>) -> Result<(), String> {
     let path = config_path(app);
     let config = ShopOpsConfig { data_dir: dir };
     let text = serde_json::to_string_pretty(&config).map_err(|_| "店铺数据配置编码失败")?;
-    crate::local_cli::atomic_write_file(&path, text.as_bytes())
+    crate::fs_util::atomic_write_file(&path, text.as_bytes())
         .map_err(|_| "无法保存店铺数据目录配置")?;
     Ok(())
 }

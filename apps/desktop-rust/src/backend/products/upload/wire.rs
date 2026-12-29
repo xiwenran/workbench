@@ -6,7 +6,7 @@ use std::{
     path::Path,
     process::Stdio,
 };
-use tauri::Url;
+use url::Url;
 use uuid::Uuid;
 
 const MAX_RESPONSE: u64 = 8 * 1024 * 1024;

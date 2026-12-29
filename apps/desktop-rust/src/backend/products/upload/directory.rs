@@ -16,7 +16,7 @@ use std::{
     sync::{atomic::Ordering, Arc},
     time::UNIX_EPOCH,
 };
-use tauri::Url;
+use url::Url;
 use uuid::Uuid;
 
 const MAX_RECORD: u64 = 8 * 1024 * 1024;

@@ -26,17 +26,13 @@ mod import_write;
 pub(super) use import_write::Writer as ImportWriter;
 mod media;
 mod transport;
-#[cfg(feature = "desktop")]
 pub(in crate::backend) use transport::system_command;
 #[cfg(not(feature = "desktop"))]
 pub(in crate::backend) use transport::verify_system_curl;
 pub(crate) use connection::SettingsAction;
 pub(in crate::backend) use connection::{apply_settings, ConnectionState};
 pub(super) use connection::integration_state;
-#[cfg(feature = "desktop")]
 pub(in crate::backend) use connection::{persist_account_slot, private_new_file, read_settings_root};
-#[cfg(not(feature = "desktop"))]
-pub(in crate::backend) use connection::{private_new_file, read_settings_root};
 pub(super) use media::MediaBatch;
 pub(super) use transport::{
     get_yixiaoer, submit_yixiaoer, upload_yixiaoer_asset, upload_yixiaoer_file,

@@ -1,5 +1,5 @@
 use super::{json_response, Backend, Body};
-use crate::local_cli::atomic_write_file;
+use crate::fs_util::atomic_write_file;
 use crate::updates::{
     classify_update, install_overlay_zip, read_active_manifest, read_bundled_commit, staging_dir,
     updates_root, InstalledOverlay, UpdateLevel, UpdateManifest, HOST_VERSION, STATE_FILE,

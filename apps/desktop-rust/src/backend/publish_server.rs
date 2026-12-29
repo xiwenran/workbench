@@ -1,5 +1,108 @@
 pub(crate) mod publishing;
 
+#[allow(dead_code)]
+pub(crate) mod products {
+    use crate::file_identity::{identify, matches_directory};
+    use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+    use cap_std::{
+        ambient_authority,
+        fs::{Dir, OpenOptions},
+    };
+    use std::{
+        io::{ErrorKind, Read},
+        path::Path,
+    };
+
+    pub(crate) mod netdisk;
+    pub(super) mod settings;
+    pub(super) mod share;
+    pub(crate) mod upload;
+
+    pub(super) fn ambient(path: &Path) -> Result<Dir, String> {
+        Dir::open_ambient_dir(path, ambient_authority()).map_err(|_| "商品资料目录无法读取".into())
+    }
+
+    pub(super) fn directory_current(path: &Path, dir: &Dir) -> Result<(), String> {
+        let file = dir
+            .try_clone()
+            .map_err(|_| "商品资料目录无法核对")?
+            .into_std_file();
+        if !identify(&file).is_ok_and(|id| matches_directory(path, &id)) {
+            return Err("商品资料目录已变化，请重新选择".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn child(dir: &Dir, name: &str) -> Result<Option<Dir>, String> {
+        match dir.open_dir_nofollow(name) {
+            Ok(child) => Ok(Some(child)),
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+            Err(_) => Err("商品资料目录无法读取或包含非预期链接".into()),
+        }
+    }
+
+    pub(super) fn ensure_dir(dir: &Dir, name: &str) -> Result<Dir, String> {
+        match dir.create_dir(name) {
+            Ok(()) => (),
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => (),
+            Err(_) => return Err("无法创建商品资料目录".into()),
+        }
+        child(dir, name)?.ok_or_else(|| "商品资料目录在创建后已变化".into())
+    }
+
+    pub(super) fn metadata(dir: &Dir, name: &str, limit: u64) -> Result<std::fs::File, String> {
+        metadata_between(dir, name, 1, limit)
+    }
+
+    pub(super) fn metadata_between(
+        dir: &Dir,
+        name: &str,
+        minimum: u64,
+        limit: u64,
+    ) -> Result<std::fs::File, String> {
+        let mut options = OpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        let file = dir
+            .open_with(name, &options)
+            .map_err(|_| "商品资料文件无法读取")?
+            .into_std();
+        let meta = file.metadata().map_err(|_| "商品资料文件无法核对")?;
+        let id = identify(&file).map_err(|_| "商品资料文件无法核对")?;
+        if !meta.is_file() || id.links != 1 || !(minimum..=limit).contains(&meta.len()) {
+            return Err("商品资料文件格式或大小无效".into());
+        }
+        Ok(file)
+    }
+
+    pub(super) fn read_limited(dir: &Dir, name: &str, limit: u64) -> Result<Vec<u8>, String> {
+        let file = metadata(dir, name, limit)?;
+        let initial = file.metadata().map_err(|_| "商品资料文件无法核对")?;
+        let mut bytes = Vec::with_capacity(initial.len() as usize);
+        (&file)
+            .take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "商品资料文件无法读取")?;
+        let after = file.metadata().map_err(|_| "商品资料文件无法核对")?;
+        let current = metadata(dir, name, limit)?;
+        if bytes.len() as u64 != initial.len()
+            || after.len() != initial.len()
+            || initial.modified().ok() != after.modified().ok()
+            || identify(&current).ok() != identify(&file).ok()
+        {
+            return Err("商品资料文件在读取时发生变化".into());
+        }
+        Ok(bytes)
+    }
+}
+
+pub(crate) use products::netdisk::mcp_bridge as netdisk_mcp_bridge;
+pub(crate) use products::upload::cli as netdisk_upload_cli;
+
 use crate::workspace::{PublishingSchedule, Workspace};
 use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
@@ -63,6 +166,7 @@ pub(crate) struct ServeConfig {
     pub host: String,
     pub port: u16,
     pub host_label: String,
+    pub bridge_channel: Option<String>,
 }
 
 pub(crate) struct Engine {
@@ -265,6 +369,9 @@ pub(crate) fn run_doctor(
         "publishingWorkspaceId": publishing_id,
         "publishingWorkspacePresent": boot["businessWorkspaces"]["publishing"].is_object(),
         "webDist": web_dist_ok,
+        "headlessBridgeSupported": true,
+        "netdiskUploadSupported": true,
+        "mcpBaiduNetdiskSupported": true,
     }))
 }
 
@@ -435,8 +542,15 @@ pub(crate) fn serve(config: ServeConfig) -> Result<(), Box<dyn Error>> {
     );
 
     let serve_backend = Arc::clone(&backend);
+    let bridge_channel = config.bridge_channel.clone();
     let result = runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(addr).await?;
+        let bridge_task = bridge_channel.map(|channel| {
+            let b = Arc::clone(&serve_backend);
+            tokio::spawn(async move {
+                run_headless_bridge(b, channel).await;
+            })
+        });
         loop {
             if shutdown_requested() {
                 break;
@@ -458,6 +572,10 @@ pub(crate) fn serve(config: ServeConfig) -> Result<(), Box<dyn Error>> {
                 Err(_) => continue,
             }
         }
+        serve_backend.closing.store(true, Ordering::Release);
+        if let Some(task) = bridge_task {
+            let _ = task.await;
+        }
         Ok::<(), Box<dyn Error>>(())
     });
 
@@ -474,6 +592,360 @@ pub(crate) fn serve(config: ServeConfig) -> Result<(), Box<dyn Error>> {
         eprintln!("[workbench-publish-server] shutdown complete.");
     }
     result
+}
+
+pub(crate) fn serve_bridge_only(
+    data_dir: PathBuf,
+    channel: String,
+    host_label: String,
+) -> Result<(), Box<dyn Error>> {
+    validate_bridge_channel(&channel)?;
+    let _ = publishing::verify_system_curl()?;
+    let data_dir = ensure_private_dir(&data_dir)?;
+    let app_data = ensure_private_dir(&data_dir.join("app-data"))?;
+    let projects_root = ensure_private_dir(&data_dir.join("publishing-workspace"))?;
+    let workspace = Workspace::new(app_data.clone(), projects_root);
+    let _ = workspace.bootstrap()?;
+    let publishing_id = workspace
+        .registered_business_id("publishing")?
+        .ok_or("最小发布工作区未能完成登记")?;
+    let resources = ensure_private_dir(&data_dir.join("resources"))?;
+    let home = crate::profile::system_home().unwrap_or_else(|_| data_dir.clone());
+    let backend = Arc::new(Backend {
+        credentials: Credentials::new(18769, &app_data)?,
+        renderer: data_dir.clone(),
+        host_label: host_label.clone(),
+        engine: Engine {
+            app_data,
+            home,
+            resources_dir: resources,
+        },
+        workspace,
+        yixiaoer_connection_gate: Mutex::new(()),
+        publishing_feishu: Mutex::new(Default::default()),
+        publishing_scan: Default::default(),
+        publishing_scheduler: OnceLock::new(),
+        closing: Arc::new(AtomicBool::new(false)),
+    });
+    #[cfg(unix)]
+    install_shutdown_handlers();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    eprintln!(
+        "[workbench-publish-server] headless bridge ready host_label={} channel={} workspace_id={}",
+        host_label, channel, publishing_id
+    );
+    runtime.block_on(async move {
+        run_headless_bridge(backend, channel).await;
+    });
+    Ok(())
+}
+
+pub(crate) fn validate_bridge_channel(channel: &str) -> Result<(), String> {
+    if matches!(channel, "production" | "candidate" | "development") {
+        Ok(())
+    } else {
+        Err("工作台回环桥通道无效，仅支持 production、candidate 或 development".into())
+    }
+}
+
+struct HeadlessBridgeHandle {
+    handshake_path: PathBuf,
+    pid: u32,
+    port: u16,
+    token: String,
+}
+
+impl Drop for HeadlessBridgeHandle {
+    fn drop(&mut self) {
+        if let Ok(bytes) = fs::read(&self.handshake_path) {
+            if let Ok(val) = serde_json::from_slice::<Value>(&bytes) {
+                let same_pid = val["pid"].as_u64() == Some(u64::from(self.pid));
+                let same_token = val["token"]
+                    .as_str()
+                    .is_some_and(|t| bool::from(t.as_bytes().ct_eq(self.token.as_bytes())));
+                if same_pid && same_token {
+                    let _ = fs::remove_file(&self.handshake_path);
+                }
+            }
+        }
+    }
+}
+
+fn open_headless_bridge(
+    app_data: &Path,
+    channel: &str,
+) -> std::io::Result<(HeadlessBridgeHandle, std::net::TcpListener)> {
+    let bridge_dir = app_data.join("bridge");
+    fs::create_dir_all(&bridge_dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&bridge_dir, fs::Permissions::from_mode(0o700))?;
+    }
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    let token = random_hex_32().map_err(std::io::Error::other)?;
+    let pid = std::process::id();
+    let payload = json!({
+        "protocolVersion": 1,
+        "channel": channel,
+        "pid": pid,
+        "port": port,
+        "token": token,
+        "appData": app_data.display().to_string(),
+        "mode": "headless",
+    });
+    let bytes = serde_json::to_vec_pretty(&payload).map_err(std::io::Error::other)?;
+    let dest = bridge_dir.join(format!("{channel}.json"));
+    let mut tmp = tempfile::NamedTempFile::new_in(&bridge_dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    tmp.write_all(&bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(&dest).map_err(|e| e.error)?;
+    Ok((
+        HeadlessBridgeHandle {
+            handshake_path: dest,
+            pid,
+            port,
+            token,
+        },
+        listener,
+    ))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HeadlessBridgeCommand {
+    command: String,
+    project_id: Option<String>,
+    input: Option<serde_json::Map<String, Value>>,
+    #[allow(dead_code)]
+    confirmed: Option<bool>,
+}
+
+async fn run_headless_bridge(backend: Arc<Backend>, channel: String) {
+    let (handle, std_listener) = match open_headless_bridge(&backend.engine.app_data, &channel) {
+        Ok(pair) => pair,
+        Err(err) => {
+            eprintln!("[workbench-publish-server] 无头本地回环桥未启动：{err}");
+            return;
+        }
+    };
+    let listener = match tokio::net::TcpListener::from_std(std_listener) {
+        Ok(listener) => listener,
+        Err(err) => {
+            eprintln!("[workbench-publish-server] 无头本地回环桥监听初始化失败：{err}");
+            return;
+        }
+    };
+    let port = handle.port;
+    let token = Arc::new(handle.token.clone());
+    let slots = Arc::new(tokio::sync::Semaphore::new(4));
+    eprintln!(
+        "[workbench-publish-server] local-cli bridge listening on 127.0.0.1:{port} ({})",
+        handle.handshake_path.display()
+    );
+    loop {
+        if shutdown_requested() || backend.closing.load(Ordering::Acquire) {
+            break;
+        }
+        let Ok(Ok((stream, _))) =
+            tokio::time::timeout(Duration::from_millis(500), listener.accept()).await
+        else {
+            continue;
+        };
+        let b = Arc::clone(&backend);
+        let tok = Arc::clone(&token);
+        let sem = Arc::clone(&slots);
+        tokio::spawn(async move {
+            let svc = service_fn(move |req| {
+                let b = Arc::clone(&b);
+                let tok = Arc::clone(&tok);
+                let sem = Arc::clone(&sem);
+                async move { Ok::<_, Infallible>(handle_headless_bridge_req(req, port, tok, sem, b).await) }
+            });
+            let _ = http1::Builder::new()
+                .timer(hyper_util::rt::TokioTimer::new())
+                .header_read_timeout(Duration::from_secs(10))
+                .serve_connection(TokioIo::new(stream), svc)
+                .await;
+        });
+    }
+    drop(handle);
+}
+
+async fn handle_headless_bridge_req(
+    req: Request<Incoming>,
+    port: u16,
+    token: Arc<String>,
+    slots: Arc<tokio::sync::Semaphore>,
+    backend: Arc<Backend>,
+) -> Response<Body> {
+    if req.method() != Method::POST || req.uri().path() != "/api/local-cli/invoke" {
+        return json_response(
+            StatusCode::NOT_FOUND,
+            json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":"未找到对应的本地桥接口"}),
+        );
+    }
+    let expected_host = format!("127.0.0.1:{port}");
+    let host_ok = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|h| h == expected_host);
+    if !host_ok
+        || req.headers().contains_key(header::ORIGIN)
+        || req
+            .headers()
+            .keys()
+            .any(|k| k.as_str().to_ascii_lowercase().starts_with("sec-fetch-"))
+    {
+        return json_response(
+            StatusCode::FORBIDDEN,
+            json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":"无头本地桥请求头校验未通过"}),
+        );
+    }
+    let presented = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| raw.strip_prefix("Bearer "));
+    if !matches_token(presented, &token) {
+        return json_response(
+            StatusCode::UNAUTHORIZED,
+            json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":"本地桥认证令牌无效"}),
+        );
+    }
+    let Ok(Ok(_slot)) =
+        tokio::time::timeout(Duration::from_secs(30), Arc::clone(&slots).acquire_owned()).await
+    else {
+        return json_response(
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":"本地桥并发排队等待超时（30s），请稍后重试"}),
+        );
+    };
+    let bytes = match tokio::time::timeout(
+        Duration::from_secs(15),
+        Limited::new(req.into_body(), 2 * 1024 * 1024).collect(),
+    )
+    .await
+    {
+        Ok(Ok(collected)) => collected.to_bytes(),
+        _ => {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":"读取命令请求超时或参数过大"}),
+            );
+        }
+    };
+    let cmd = match serde_json::from_slice::<HeadlessBridgeCommand>(&bytes) {
+        Ok(cmd) => cmd,
+        Err(_) => {
+            return json_response(
+                StatusCode::OK,
+                json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":"工作台命令参数无效"}),
+            );
+        }
+    };
+    let outcome = dispatch_headless_bridge(backend, cmd).await;
+    let body = match outcome {
+        Ok(value) => json!({"backend":"workbench","protocolVersion":1,"ok":true,"value":value}),
+        Err(error) => json!({"backend":"workbench","protocolVersion":1,"ok":false,"error":error}),
+    };
+    json_response(StatusCode::OK, body)
+}
+
+async fn dispatch_headless_bridge(
+    backend: Arc<Backend>,
+    cmd: HeadlessBridgeCommand,
+) -> Result<Value, String> {
+    let id = backend
+        .workspace
+        .registered_business_id("publishing")
+        .map_err(|e| e.to_string())?
+        .ok_or("无头发布工作区未登记")?;
+    if cmd.project_id.as_deref().is_some_and(|p| p != id) {
+        return Err("命令指定的项目不属于当前发布工作区".into());
+    }
+    let owner = backend
+        .workspace
+        .registered_business("publishing", &id)
+        .map_err(|e| e.to_string())?
+        .ok_or("无头发布工作区记录不可读取")?;
+    let fields = cmd.input.unwrap_or_default();
+    match cmd.command.as_str() {
+        "context" => Ok(json!({
+            "backend": "workbench",
+            "mode": "headless",
+            "workspace": "publishing",
+            "project": { "id": id, "name": owner["name"] },
+            "protocolVersion": 1,
+        })),
+        "status" => {
+            let uri: hyper::Uri = format!("/api/zhifa/status?projectId={id}")
+                .parse()
+                .map_err(|_| "状态查询路径无效")?;
+            decode_bridge_response(publishing::zhifa_status(backend, &uri).await).await
+        }
+        "accounts" | "records" | "product-cards" => {
+            let path = if cmd.command == "product-cards" {
+                "yixiaoer/product-cards"
+            } else {
+                cmd.command.as_str()
+            };
+            let mut url = url::Url::parse(&format!("http://127.0.0.1/api/zhifa/{path}"))
+                .map_err(|_| "无头查询路径无效")?;
+            {
+                let mut q = url.query_pairs_mut();
+                q.append_pair("projectId", &id);
+                for (k, v) in fields {
+                    if let Some(s) = v.as_str() {
+                        q.append_pair(&k, s);
+                    } else if let Some(n) = v.as_u64() {
+                        q.append_pair(&k, &n.to_string());
+                    }
+                }
+            }
+            let raw_uri = format!(
+                "{}{}",
+                url.path(),
+                url.query().map(|q| format!("?{q}")).unwrap_or_default()
+            );
+            let uri: hyper::Uri = raw_uri.parse().map_err(|_| "无头查询路径编码失败")?;
+            let resp = match cmd.command.as_str() {
+                "accounts" => publishing::yixiaoer_accounts(backend, &uri).await,
+                "records" => publishing::feishu_records(backend, &uri).await,
+                _ => publishing::yixiaoer_product_cards(backend, &uri).await,
+            };
+            decode_bridge_response(resp).await
+        }
+        _ => Err("云端轻量发布引擎（workbench-publish-server）仅开放 context、status、accounts、records、product-cards；笔记制作与素材上传建档请连接 workbench-desktop --headless-bridge（无窗口后台桥）或桌面工作台".into()),
+    }
+}
+
+async fn decode_bridge_response(resp: Response<Body>) -> Result<Value, String> {
+    let status = resp.status();
+    let bytes = Limited::new(resp.into_body(), 20 * 1024 * 1024)
+        .collect()
+        .await
+        .map_err(|_| "无头响应过大或读取失败")?
+        .to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| "无头响应格式无效")?;
+    if !status.is_success() {
+        return Err(value["error"]
+            .as_str()
+            .unwrap_or("无头命令执行失败")
+            .to_owned());
+    }
+    Ok(value)
 }
 
 async fn route(backend: Arc<Backend>, request: Request<Incoming>) -> Response<Body> {
@@ -1076,6 +1548,7 @@ mod tests {
             host: "127.0.0.1".into(),
             port: 18769,
             host_label: "test-oracle".into(),
+            bridge_channel: None,
         };
         let (backend, _) = init_backend(&cfg).unwrap();
         (dir, backend)
@@ -1162,6 +1635,7 @@ mod tests {
                 host: "127.0.0.1".into(),
                 port,
                 host_label: "e2e-oracle".into(),
+                bridge_channel: None,
             };
             let (backend, _) = init_backend(&cfg).unwrap();
             let launch_code = backend.credentials.issue_launch_code().unwrap();

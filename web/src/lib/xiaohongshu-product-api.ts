@@ -1,5 +1,4 @@
 import { isTauriRuntime, tauriInvoke } from "./tauri-bridge.js";
-import type { CodexThread, ConversationLink, ConversationTurnInput } from "@core/conversation-types.js";
 
 export type ProductEntry = "templates" | "drive" | "upload" | "ops";
 export interface ProductTemplate { id: string; name: string; previewUrl: string; referencePath: string; custom: boolean; images?: Omit<ProductTemplate, "images">[] }
@@ -8,10 +7,7 @@ export interface ProductWorkspace {
   bindings: Partial<Record<ProductEntry, { name: string; path: string }>>;
   outputDirectory?: string;
   configPath?: string;
-  nativeConversations?: boolean;
 }
-export type ProductAttachment = NonNullable<ConversationTurnInput["attachments"]>[number] | { type: "skill"; name: string; path: string };
-type ProductConversation = { thread: CodexThread; link: ConversationLink; draftState: { attachments: ProductAttachment[] }; notice?: string };
 
 const skillNames = {
   templates: "xiaohongshu-product-upload",
@@ -55,35 +51,6 @@ function readWorkspace(value: unknown, projectId: string): ProductWorkspace {
     templates, bindings,
     ...(pathIsAbsolute(data.outputDirectory) ? { outputDirectory: data.outputDirectory } : {}),
     ...(pathIsAbsolute(data.configPath) ? { configPath: data.configPath } : {}),
-    nativeConversations: isTauriRuntime() && data.projectId === projectId && pathIsAbsolute(data.outputDirectory)
-  };
-}
-
-export function productConversationTask(link: unknown, projectId: string): ProductEntry | undefined {
-  const record = object(link);
-  const source = object(record?.historySource);
-  const task = object(source?.productWorkspace)?.task;
-  if (record?.projectId === projectId && source?.projectId === projectId
-    && (task === "templates" || task === "drive" || task === "upload" || task === "ops")) return task;
-}
-
-export function ownsProductConversation(link: unknown, projectId: string, task: ProductEntry): boolean {
-  return productConversationTask(link, projectId) === task;
-}
-
-export function nativeProductTurn(input: ConversationTurnInput, supplied: ProductAttachment[] = [], steering = false) {
-  const files: ProductAttachment[] = [...supplied, ...(input.attachments ?? []), ...(input.skillPaths ?? []).map((skill) => ({ ...skill, type: "skill" as const }))];
-  const source = input.composerSource;
-  const direct = source?.text === input.text && source.userRanges.length === 1 && source.userRanges[0]?.start === 0 && source.userRanges[0]?.end === input.text.length;
-  const hasExecution = !steering && Boolean(input.model || input.effort);
-  return {
-    text: input.text,
-    ...(direct ? { composerText: input.text } : {}),
-    ...(hasExecution ? { execution: { ...(input.model ? { model: input.model } : {}), ...(input.effort ? { effort: input.effort } : {}) } } : {}),
-    ...(!steering && input.permissionMode ? { permissionMode: input.permissionMode } : {}),
-    ...(!steering && input.mode ? { workingMode: input.mode } : {}),
-    ...(!steering && input.desktopApprovalMode ? { approvalPreset: input.desktopApprovalMode } : {}),
-    attachments: [...new Map(files.map(file => [`${file.type}:${file.path}`, file])).values()]
   };
 }
 export interface ProductSettings {
@@ -223,13 +190,6 @@ export const xiaohongshuProductApi = {
   workspace: async (projectId: string, signal?: AbortSignal) => {
     activeProductProjectId = projectId;
     return readWorkspace(await request<unknown>("GET", `workspace?projectId=${encodeURIComponent(projectId)}`, undefined, signal), projectId);
-  },
-  async startConversation(projectId: string, task: ProductEntry, cwd: string, requestId: string, templateIds: string[], sourceThreadId?: string) {
-    const reply = await request<ProductConversation>("POST", "conversations", { projectId, task, requestId, templateIds, sourceThreadId });
-    if (!reply.thread?.id || reply.thread.cwd !== cwd || !ownsProductConversation(reply.link, projectId, task) || !Array.isArray(reply.draftState?.attachments)) {
-      throw new Error("商品会话归属或参考资料无法核对，请重试原请求。");
-    }
-    return reply;
   },
   settings: async () => {
     if (isTauriRuntime()) {

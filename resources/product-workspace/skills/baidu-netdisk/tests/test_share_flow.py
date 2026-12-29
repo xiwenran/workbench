@@ -246,4 +246,40 @@ class ShareFlowTests(unittest.IsolatedAsyncioTestCase):
             share_result({'errno': 0, 'data': {'link': 'https://pan.baidu.com/s/1First', 'short_url': 'https://pan.baidu.com/s/1Second', 'pwd': '6666', 'period': 0}}, '6666', 0)
 
 
+class NetdiskDoctorTests(unittest.TestCase):
+    def _run_doctor(self, env_updates, lark_found=True):
+        import contextlib, io, json, os
+        from unittest.mock import patch
+        import netdisk
+        buf = io.StringIO()
+        with patch.dict(os.environ, env_updates, clear=False), \
+             patch.object(netdisk, '_lark_cli_available', return_value=lark_found), \
+             patch.object(sys, 'argv', ['netdisk.py', 'doctor']), \
+             contextlib.redirect_stdout(buf):
+            code = netdisk.main()
+        return code, json.loads(buf.getvalue()), buf.getvalue()
+
+    def test_doctor_rejects_missing_and_short_tokens_and_reports_lark(self):
+        code, data, _ = self._run_doctor({'BAIDU_NETDISK_ACCESS_TOKEN': ''}, lark_found=False)
+        self.assertEqual(code, 2)
+        self.assertEqual(data['status'], 'authorization-required')
+        self.assertFalse(data['token_format_ok'])
+        self.assertFalse(data['lark_cli_installed'])
+        self.assertIn('lark-cli', data['lark_cli_note'])
+
+        code, data, raw = self._run_doctor({'BAIDU_NETDISK_ACCESS_TOKEN': 'short_tok'}, lark_found=True)
+        self.assertEqual(code, 2)
+        self.assertEqual(data['status'], 'invalid-credential-format')
+        self.assertFalse(data['token_format_ok'])
+        self.assertNotIn('short_tok', raw)
+        self.assertTrue(data['lark_cli_installed'])
+
+        valid_token = '121.valid_example_token_0123456789abcdef'
+        code, data, raw = self._run_doctor({'BAIDU_NETDISK_ACCESS_TOKEN': valid_token}, lark_found=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(data['status'], 'credential-present-not-yet-verified')
+        self.assertTrue(data['token_format_ok'])
+        self.assertNotIn(valid_token, raw)
+
+
 if __name__ == '__main__': unittest.main()

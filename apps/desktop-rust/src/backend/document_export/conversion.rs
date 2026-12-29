@@ -173,7 +173,7 @@ fn libreoffice(
     )
     .map_err(|_| "无法保存 LibreOffice 临时配置")?;
     let profile =
-        tauri::Url::from_directory_path(profile).map_err(|_| "LibreOffice 配置路径无效")?;
+        url::Url::from_directory_path(profile).map_err(|_| "LibreOffice 配置路径无效")?;
     let output = stage.join("libreoffice-pdf");
     fs::create_dir(&output).map_err(|_| "无法创建 LibreOffice 输出目录")?;
     let mut command = Command::new(executable);

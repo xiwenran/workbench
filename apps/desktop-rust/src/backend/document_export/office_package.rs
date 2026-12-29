@@ -195,7 +195,7 @@ fn inspect_xml(
 
 fn absolute_target(target: &str) -> bool {
     let target = target.trim();
-    target.starts_with("//") || target.starts_with('\\') || tauri::Url::parse(target).is_ok()
+    target.starts_with("//") || target.starts_with('\\') || url::Url::parse(target).is_ok()
 }
 
 fn passive_hyperlink(kind: Option<&str>, target: Option<&str>) -> bool {
@@ -206,7 +206,7 @@ fn passive_hyperlink(kind: Option<&str>, target: Option<&str>) -> bool {
                 | "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink"
         )
     ) && target
-        .and_then(|url| tauri::Url::parse(url).ok())
+        .and_then(|url| url::Url::parse(url).ok())
         .is_some_and(|url| matches!(url.scheme(), "https" | "http" | "mailto"))
 }
 

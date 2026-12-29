@@ -276,7 +276,7 @@ fn normalize_target(input: &Value) -> Result<(Option<String>, String, String, St
         .filter(|s| !s.is_empty() && s.len() <= 2048)
         .ok_or_else(|| "请输入有效的飞书链接".to_string())?;
     let mut parsed =
-        tauri::Url::parse(raw_url).map_err(|_| "请输入有效的飞书 HTTPS 链接".to_string())?;
+        url::Url::parse(raw_url).map_err(|_| "请输入有效的飞书 HTTPS 链接".to_string())?;
     if parsed.scheme() != "https"
         || !parsed.username().is_empty()
         || parsed.password().is_some()

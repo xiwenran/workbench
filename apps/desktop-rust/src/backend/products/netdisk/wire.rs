@@ -8,7 +8,7 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-use tauri::Url;
+use url::Url;
 
 const BYTE_LIMIT: u64 = 2 * 1024 * 1024;
 const SESSION_LIFE: Duration = Duration::from_secs(20);

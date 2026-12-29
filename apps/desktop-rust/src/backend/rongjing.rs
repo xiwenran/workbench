@@ -37,6 +37,8 @@ mod collage;
 mod clean;
 mod page_video;
 mod music;
+pub(super) use music::import_file as register_audio_asset;
+pub(super) use music::verify_tracks as verify_music_tracks;
 mod office;
 pub(super) use office::register as register_office_asset;
 mod video_embed;
@@ -436,7 +438,7 @@ pub(super) async fn handle(
     request: Request<Incoming>,
 ) -> Response<Body> {
     if let Action::CacheStats(days)=&mut action {
-        if let Some(value)=request.uri().query().and_then(|query|tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
+        if let Some(value)=request.uri().query().and_then(|query|url::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
             .and_then(|url|url.query_pairs().find(|(key,_)|key=="days").map(|(_,value)|value.into_owned())){
             match cache::days(&value.parse::<u64>().ok().map_or(Value::Null,|value|json!(value))){
                 Ok(value)=>*days=value,
@@ -456,7 +458,7 @@ pub(super) async fn handle(
     let mut original = false;
     let preview_range = if matches!(&action, Action::ReadPreview(_) | Action::Result(_,_,_) | Action::MusicTrack(_) | Action::BackupContent(_)) {
         if let Some(query) = request.uri().query() {
-            let variant = tauri::Url::parse(&format!("http://127.0.0.1/?{query}"))
+            let variant = url::Url::parse(&format!("http://127.0.0.1/?{query}"))
                 .ok().and_then(|url| url.query_pairs().find(|(key, _)| key == "variant")
                     .map(|(_, value)| value.into_owned()));
             match variant.as_deref() {
@@ -538,7 +540,7 @@ async fn upload_music(backend:Arc<Backend>,project:String,request:Request<Incomi
 }
 
 async fn upload_asset(backend:Arc<Backend>,project:String,request:Request<Incoming>)->Response<Body>{
-    let parsed=request.uri().query().and_then(|query|tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
+    let parsed=request.uri().query().and_then(|query|url::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
         .and_then(|query| {
             let kind=query.query_pairs().find(|(key,_)|key=="kind").map(|(_,value)|value.into_owned())?;
             let name=query.query_pairs().find(|(key,_)|key=="name").map(|(_,value)|value.into_owned())?;
@@ -2026,10 +2028,6 @@ pub(super) fn select_output(
     Ok(target.path)
 }
 
-pub(super) fn select_batch_output(backend: &Backend, path: &Path) -> Result<PathBuf, String> {
-    select_output(backend, crate::workspace::RongjingOutputSlot::Batch, path)
-}
-
 fn authorized_output_target(
     workspace: &crate::workspace::Workspace,
     slot: crate::workspace::RongjingOutputSlot,
@@ -2059,10 +2057,6 @@ pub(super) fn output_directory(
     slot: crate::workspace::RongjingOutputSlot,
 ) -> Result<Option<PathBuf>, String> {
     Ok(authorized_output_target(&backend.workspace, slot)?.map(|target| target.path))
-}
-
-pub(super) fn batch_output(backend: &Backend) -> Result<Option<PathBuf>, String> {
-    output_directory(backend, crate::workspace::RongjingOutputSlot::Batch)
 }
 
 #[test]
@@ -2781,7 +2775,7 @@ impl<'a> ProjectMedia<'a> {
             }
             Ok(())
         };
-        crate::workspace::history::tools::write_scoped_new(
+        crate::workspace::scoped_fs::write_scoped_new(
             &parent,
             directory,
             name,
@@ -3136,7 +3130,7 @@ fn capture_reference(
             (root.to_owned(), relative, file, expected)
         }
     } else {
-        let (relative, file) = crate::workspace::history::publishing_image(&directory, artifact, index)
+        let (relative, file) = crate::workspace::scoped_fs::publishing_image(&directory, artifact, index)
             .map_err(|_| "请选择当前项目的图片成品")?;
         (root.to_owned(), relative, file, None)
     };
@@ -3418,8 +3412,8 @@ fn copy_job_results(
         let relative = source.strip_prefix(&visuals).map_err(|_| "成品不属于当前项目")?.to_owned();
         let proof = result.get("sourceProof").map(|value| serde_json::from_value::<ExportImageProof>(value.clone()))
             .transpose().map_err(|_| "成品来源凭据无效")?;
-        if automatic && proof.is_none() { return Err("本次制作品缺少来源凭据，已保留项目成品".into()); }
         let is_video = result["kind"] == "video";
+        if automatic && !is_video && proof.is_none() { return Err("本次制作品缺少来源凭据，已保留项目成品".into()); }
         images.push((relative, proof, is_video));
     }
     if images.is_empty() {
@@ -3468,11 +3462,16 @@ fn copy_job_results(
             let output = export_parent(&destination, relative, true)?;
             let parent = export_dir_id(&output)?;
             let name = relative.file_name().ok_or("成品保存路径无效")?;
-            let written = if let Some(expected) = source_proof {
+            let written = if *is_video {
+                if let Some(expected) = source_proof {
+                    let stamp = copy_verified_export_video(&source, relative, &output, name, expected)?;
+                    ExportImageProof { stamp, digest: expected.digest }
+                } else {
+                    copy_export_video(&source, relative, &output, name)?
+                }
+            } else if let Some(expected) = source_proof {
                 let stamp = copy_verified_export_image(&source, relative, &output, name, expected)?;
                 ExportImageProof { stamp, digest: expected.digest }
-            } else if *is_video {
-                copy_export_video(&source, relative, &output, name)?
             } else {
                 copy_export_image(&source, relative, &output, name)?
             };
@@ -3653,9 +3652,9 @@ fn export_parent(directory: &Dir, relative: &Path, create: bool) -> Result<Dir, 
 
 type ExportFileStamp = (crate::file_identity::Identity, u64, std::time::SystemTime);
 
-#[derive(serde::Serialize, serde::Deserialize)]
-pub(super) struct ExportImageProof {
-    stamp: ExportFileStamp,
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(in crate::backend) struct ExportImageProof {
+    pub(in crate::backend) stamp: ExportFileStamp,
     digest: [u8; 32],
 }
 
@@ -3769,6 +3768,56 @@ fn copy_export_video(
         return Err("导出期间保存的视频字节数已变化".into());
     }
     Ok(ExportImageProof { stamp: written, digest })
+}
+
+pub(super) fn prove_video_file(file: &Path) -> Result<ExportImageProof, String> {
+    let mut source = open_read_only(file).map_err(|_| "视频成品无法核对")?;
+    let metadata = source.metadata().map_err(|_| "视频成品无法核对")?;
+    let identity = identify(&source).map_err(|_| "视频成品身份无法核对")?;
+    if !metadata.is_file() || identity.links != 1 || metadata.len() < 12 || metadata.len() > music::MAX_UPLOAD {
+        return Err("视频成品类型或大小无效".into());
+    }
+    let mut head = [0u8; 12];
+    source.read_exact(&mut head).map_err(|_| "视频成品格式无法核对")?;
+    if &head[4..8] != b"ftyp" {
+        return Err("请保存有效 MP4 视频成品".into());
+    }
+    source.seek(SeekFrom::Start(0)).map_err(|_| "视频成品无法核对")?;
+    let stamp = export_file_stamp(&source)?;
+    let (copied, digest) = super::document_export::copy_with_digest(
+        (&mut source).take(music::MAX_UPLOAD + 1),
+        io::sink(),
+    )
+    .map_err(|_| "视频成品摘要无法计算")?;
+    if copied != stamp.1 || export_file_stamp(&source)? != stamp {
+        return Err("视频成品在核对期间发生变化".into());
+    }
+    Ok(ExportImageProof { stamp, digest })
+}
+
+fn copy_verified_export_video(
+    root: &Dir, input: &Path, output: &Dir, name: &std::ffi::OsStr, expected: &ExportImageProof,
+) -> Result<ExportFileStamp, String> {
+    if !input.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("mp4")) {
+        return Err("请导出 MP4 视频成品".into());
+    }
+    let mut source = open_export_source(root, input).map_err(|_| "视频成品无法读取")?;
+    let mut head = [0u8; 12];
+    source.read_exact(&mut head).map_err(|_| "视频成品格式无法读取")?;
+    if &head[4..8] != b"ftyp" {
+        return Err("请导出有效 MP4 视频成品".into());
+    }
+    source.seek(SeekFrom::Start(0)).map_err(|_| "视频成品无法读取")?;
+    let mut destination = output
+        .open_with(name, OpenOptions::new().write(true).create_new(true))
+        .map_err(|_| "视频成品无法保存")?;
+    verify_export_bytes_with_limit(source, expected, music::MAX_UPLOAD, &mut destination)?;
+    destination.sync_all().map_err(|_| "视频成品保存未确认")?;
+    let stamp = export_file_stamp(&destination.into_std())?;
+    if stamp.1 != expected.stamp.1 {
+        return Err("视频成品保存长度不符".into());
+    }
+    Ok(stamp)
 }
 
 pub(super) fn copy_verified_export_image(

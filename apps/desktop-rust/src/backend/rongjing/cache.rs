@@ -792,12 +792,43 @@ fn active_records(root: &Path, anchor: &Dir, now: u64) -> Result<HashSet<String>
         }
         if value["state"] == "active"
             && expiration > now
-            && !crate::conversations::recovery::process_exited(pid)
+            && !process_exited(pid)
         {
             active.insert(id.to_owned());
         }
     }
     Ok(active)
+}
+
+fn process_exited(pid: u32) -> bool {
+    if pid == 0 {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        if result == 0 {
+            return false;
+        }
+        std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return true;
+            }
+            let mut code = 0u32;
+            let ok = GetExitCodeProcess(handle, &mut code);
+            CloseHandle(handle);
+            ok == 0 || code != STILL_ACTIVE as u32
+        }
+    }
 }
 
 fn entry(parent: &Path, caches: &Dir, id: &str, now: u64) -> Result<Entry, String> {

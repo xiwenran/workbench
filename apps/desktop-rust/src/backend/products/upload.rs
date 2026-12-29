@@ -1,7 +1,10 @@
+#[cfg(feature = "desktop")]
 use super::{
     ambient, directory_current, ensure_dir, metadata, product_scope, project_directory,
     read_limited, source_parent, Backend,
 };
+#[cfg(not(feature = "desktop"))]
+use super::{ambient, directory_current, ensure_dir, metadata, read_limited};
 use crate::{
     backend::publishing::{account_slot, private_new_file, read_settings_root},
     file_identity::{identify, Identity},
@@ -11,26 +14,33 @@ use md5::Md5;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+#[cfg(feature = "desktop")]
+use std::sync::atomic::Ordering;
 use std::{
     collections::HashSet,
     fs::File,
     io::{ErrorKind, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::atomic::Ordering,
     time::SystemTime,
 };
-use tauri::Url;
+use url::Url;
 
 pub(crate) mod cli;
+#[cfg(feature = "desktop")]
 mod directory;
+#[cfg(feature = "desktop")]
 mod draft;
 mod wire;
+#[cfg(feature = "desktop")]
 pub(super) use directory::{action as directory_action, read_account as directory_account};
+#[cfg(feature = "desktop")]
 #[allow(unused_imports)]
 pub(super) use directory::list as directory_batches;
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 pub(in crate::backend) use directory::{seed_directory_fixture, DirectoryFixture};
+#[cfg(feature = "desktop")]
 pub(in crate::backend) use draft::Board;
+#[cfg(feature = "desktop")]
 pub(super) use draft::{approve, list as drafts};
 use wire::Payload;
 
@@ -89,6 +99,7 @@ impl Receipt {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub(super) fn account(backend: &Backend, project: &str) -> Result<Value, String> {
     let (cwd, root) = project_directory(backend, project)?;
     let app = &backend.engine.app_data;
@@ -104,6 +115,7 @@ pub(super) fn account(backend: &Backend, project: &str) -> Result<Value, String>
     Ok(json!({"projectId":project,"accountId":id}))
 }
 
+#[cfg(feature = "desktop")]
 pub(super) fn upload(backend: &Backend, input: Input) -> Result<Value, String> {
     if !input.confirmed
         || input.mode.as_deref().is_some_and(|mode| mode != "single")
@@ -131,6 +143,7 @@ pub(super) fn upload(backend: &Backend, input: Input) -> Result<Value, String> {
     )
 }
 
+#[cfg(feature = "desktop")]
 fn execute(
     backend: &Backend,
     project: &str,
@@ -180,6 +193,7 @@ fn credential(app: &Path) -> Result<String, String> {
         .ok_or_else(|| "请先配置独立的百度网盘上传凭据".into())
 }
 
+#[cfg(feature = "desktop")]
 fn current(
     backend: &Backend,
     project: &str,
@@ -209,10 +223,12 @@ fn paths_overlap(first: &str, second: &str) -> bool {
             .is_some_and(|tail| tail.starts_with('/'))
 }
 
+#[cfg(feature = "desktop")]
 fn claim(backend: &Backend, path: &str) -> Result<Lease, String> {
     claim_named(backend, path, None)
 }
 
+#[cfg(feature = "desktop")]
 fn claim_named(backend: &Backend, path: &str, batch: Option<String>) -> Result<Lease, String> {
     let mut targets = backend
         .product_upload_targets
@@ -227,10 +243,12 @@ fn claim_named(backend: &Backend, path: &str, batch: Option<String>) -> Result<L
         path: path.into(),
     })
 }
+#[cfg(feature = "desktop")]
 struct Lease {
     targets: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Option<String>>>>,
     path: String,
 }
+#[cfg(feature = "desktop")]
 impl Drop for Lease {
     fn drop(&mut self) {
         if let Ok(mut active) = self.targets.lock() {

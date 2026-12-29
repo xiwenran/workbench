@@ -328,7 +328,7 @@ pub(crate) fn install_overlay_zip(
 
     let manifest_bytes =
         serde_json::to_vec_pretty(manifest).map_err(|e| format!("序列化更新清单失败：{e}"))?;
-    crate::local_cli::atomic_write_file(&unpacked.join(MANIFEST_FILE), &manifest_bytes)
+    crate::fs_util::atomic_write_file(&unpacked.join(MANIFEST_FILE), &manifest_bytes)
         .map_err(|e| format!("写入更新清单失败：{e}"))?;
 
     // 原子三槽切换：active -> previous, unpacked -> active
@@ -343,7 +343,9 @@ pub(crate) fn install_overlay_zip(
     }
     if let Err(err) = fs::rename(&unpacked, &active) {
         if had_active && previous.exists() {
-            let _ = fs::rename(&previous, &active);
+            if let Err(rollback_err) = fs::rename(&previous, &active) {
+                eprintln!("增量更新切换失败后回滚旧目录失败：{rollback_err}");
+            }
         }
         return Err(format!("切换到新增量版本失败：{err}"));
     }
@@ -352,7 +354,9 @@ pub(crate) fn install_overlay_zip(
     if let Err(err) = verify_active_overlay(app_data, current_host_version) {
         let _ = fs::remove_dir_all(&active);
         if had_active && previous.exists() {
-            let _ = fs::rename(&previous, &active);
+            if let Err(rollback_err) = fs::rename(&previous, &active) {
+                eprintln!("增量更新校验失败后回滚旧目录失败：{rollback_err}");
+            }
         }
         return Err(format!("新增量版本启动前校验失败，已自动回退：{err}"));
     }
@@ -367,7 +371,7 @@ pub(crate) fn install_overlay_zip(
         installed_at: now,
     };
     if let Ok(state_bytes) = serde_json::to_vec_pretty(&installed) {
-        let _ = crate::local_cli::atomic_write_file(&root.join(STATE_FILE), &state_bytes);
+        let _ = crate::fs_util::atomic_write_file(&root.join(STATE_FILE), &state_bytes);
     }
     Ok(installed)
 }

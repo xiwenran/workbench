@@ -1,9 +1,6 @@
-use crate::local_cli::{self, CliId, LocalCliState};
-use crate::workspace::{
-    DirectoryInput, DirectoryUpdateError, RegistrationChange, RegistrationError, Workspace,
-};
-use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, Limited, StreamBody};
-use hyper::body::{Bytes, Frame, Incoming};
+use crate::workspace::{DirectoryInput, DirectoryUpdateError, Workspace};
+use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, Limited};
+use hyper::body::{Bytes, Incoming};
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -22,10 +19,7 @@ use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
 use tokio::sync::oneshot;
 
-pub(crate) mod agent_guide;
 pub(crate) mod document_export;
-#[cfg(target_os = "macos")]
-pub(crate) mod fs_cleanup;
 mod lark_status;
 mod media_stream;
 mod products;
@@ -46,8 +40,6 @@ pub(crate) use publishing::{FeishuSettingsAction, YixiaoerSettingsAction};
 
 const LAUNCH_TTL: Duration = Duration::from_secs(30);
 const CHECK_BOOTSTRAP: u8 = 1;
-const CHECK_LOCAL_CLI: u8 = 2;
-const CHECK_ATTACHMENT: u8 = 4;
 const POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 struct Credentials {
@@ -111,20 +103,11 @@ fn read_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name)?.to_str().ok()
 }
 
-pub(crate) struct ActiveTurn {
-    pub(crate) turn_id: String,
-    pub(crate) child: Arc<Mutex<Option<std::process::Child>>>,
-    pub(crate) cancelled: Arc<AtomicBool>,
-}
-
 pub struct Engine {
     pub resources_dir: PathBuf,
     pub app_data: PathBuf,
     pub codex_home: PathBuf,
     pub home: PathBuf,
-    pub(crate) local_cli: LocalCliState,
-    pub(crate) events: crate::conversations::EventBus,
-    active_turns: Mutex<HashMap<String, ActiveTurn>>,
 }
 
 impl Engine {
@@ -139,75 +122,6 @@ impl Engine {
             app_data,
             codex_home,
             home,
-            local_cli: LocalCliState::default(),
-            events: crate::conversations::EventBus::default(),
-            active_turns: Mutex::new(HashMap::new()),
-        }
-    }
-
-    pub(crate) fn register_active_turn(&self, thread_id: String, turn: ActiveTurn) {
-        if let Ok(mut guard) = self.active_turns.lock() {
-            guard.insert(thread_id, turn);
-        }
-    }
-
-    pub(crate) fn clear_active_turn(&self, thread_id: &str, turn_id: &str) {
-        if let Ok(mut guard) = self.active_turns.lock() {
-            if guard
-                .get(thread_id)
-                .is_some_and(|active| active.turn_id == turn_id)
-            {
-                guard.remove(thread_id);
-            }
-        }
-    }
-
-    pub(crate) fn is_turn_active(&self, thread_id: &str) -> bool {
-        self.active_turns
-            .lock()
-            .ok()
-            .is_some_and(|guard| guard.contains_key(thread_id))
-    }
-
-    pub(crate) fn active_turn_id(&self, thread_id: &str) -> Option<String> {
-        self.active_turns
-            .lock()
-            .ok()
-            .and_then(|guard| guard.get(thread_id).map(|t| t.turn_id.clone()))
-    }
-
-    pub(crate) fn interrupt_active_turn(&self, thread_id: &str) -> bool {
-        let Some(turn) = self
-            .active_turns
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.remove(thread_id))
-        else {
-            return false;
-        };
-        turn.cancelled.store(true, Ordering::Release);
-        if let Ok(mut child_guard) = turn.child.lock() {
-            if let Some(child) = child_guard.as_mut() {
-                let _ = child.kill();
-            }
-        }
-        true
-    }
-
-    pub(crate) fn interrupt_all_turns(&self) {
-        let turns: Vec<ActiveTurn> = self
-            .active_turns
-            .lock()
-            .ok()
-            .map(|mut guard| guard.drain().map(|(_, v)| v).collect())
-            .unwrap_or_default();
-        for turn in turns {
-            turn.cancelled.store(true, Ordering::Release);
-            if let Ok(mut child_guard) = turn.child.lock() {
-                if let Some(child) = child_guard.as_mut() {
-                    let _ = child.kill();
-                }
-            }
         }
     }
 }
@@ -216,7 +130,6 @@ struct Backend {
     credentials: Credentials,
     renderer: PathBuf,
     engine: Arc<Engine>,
-    clipboard_root: Result<crate::conversations::clipboard_file::Root, String>,
     workspace: Workspace,
     confirmed_requests: Arc<AtomicU8>,
     native_mutation: Mutex<()>,
@@ -227,7 +140,6 @@ struct Backend {
     product_upload_drafts: products::ProductUploadDrafts,
     #[cfg(test)]
     directory_upload_fixture: Mutex<Option<products::DirectoryFixture>>,
-    selected_images: crate::conversations::preview::SelectedImages,
     feedback_previews: Mutex<research_feedback::Pending>,
     feedback_remote: Mutex<research_feedback::RemotePending>,
     feedback_fetching: Mutex<research_feedback::ActiveReads>,
@@ -235,7 +147,6 @@ struct Backend {
     yixiaoer_connection_gate: Mutex<()>,
     radar_refresh: Mutex<()>,
     project_initializations: Mutex<project_initialization::Previews>,
-    workspace_git_mutation: Mutex<()>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
     publishing_scan: publishing::ScheduleScanState,
     publishing_source_scans: publishing::SourceScans,
@@ -243,7 +154,6 @@ struct Backend {
     publishing_import_jobs: publishing::ImportJobs,
     publishing_scheduler: OnceLock<JoinHandle<()>>,
     source_uploads: tokio::sync::Semaphore,
-    agent_guide: agent_guide::State,
     rongjing: rongjing::State,
     updates: updates::UpdateState,
     zhifa_backups: publishing::ZhifaBackupPreviews,
@@ -253,7 +163,6 @@ struct Backend {
 pub struct Server {
     port: u16,
     pub launch_code: String,
-    pub selected_images: crate::conversations::preview::SelectedImages,
     confirmed_requests: Arc<AtomicU8>,
     backend: Arc<Backend>,
     closing: Arc<AtomicBool>,
@@ -268,31 +177,6 @@ impl Server {
         products::seed_directory_fixture(&self.backend, project)
     }
 
-    pub(crate) fn prepare_clipboard_attachment(
-        &self,
-        thread: String,
-        name: String,
-        mime: String,
-        bytes: Vec<u8>,
-    ) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
-        let backend = Arc::clone(&self.backend);
-        move || {
-            if backend.closing.load(Ordering::Acquire) {
-                return Err("工作台正在关闭，附件未加入草稿".into());
-            }
-            let root = backend.clipboard_root.as_ref().map_err(Clone::clone)?;
-            crate::conversations::clipboard_file::save(
-                root,
-                &backend.selected_images,
-                &thread,
-                &name,
-                &mime,
-                bytes,
-            )
-            .map_err(|error| error.to_string())
-        }
-    }
-
     pub(crate) fn open_workspace_directory(
         &self,
         cwd: String,
@@ -304,62 +188,6 @@ impl Server {
                 return workspace_environment::reveal_path(&backend.workspace, &cwd);
             }
             workspace_environment::open_directory(&backend.workspace, &cwd, &target)
-        }
-    }
-
-    pub(crate) fn prepare_workspace_git(
-        &self,
-        mut input: Value,
-    ) -> impl FnOnce() -> Result<(workspace_environment::MutationPlan, Option<String>), String>
-        + Send
-        + 'static {
-        let backend = Arc::clone(&self.backend);
-        move || {
-            let _lock = backend
-                .workspace_git_mutation
-                .try_lock()
-                .map_err(|_| "正在处理 Git 操作")?;
-            let owner = if input["action"] == "removeWorktree" {
-                let owner = input
-                    .as_object_mut()
-                    .and_then(|fields| fields.remove("threadId"))
-                    .and_then(|id| {
-                        id.as_str()
-                            .filter(|id| crate::conversations::is_thread_id(id))
-                            .map(str::to_owned)
-                    })
-                    .ok_or("无法确认当前会话的工作目录")?;
-                let cwd = input["cwd"].as_str().ok_or("无法确认当前会话的工作目录")?;
-                check_workspace_git_session(&backend.engine, &owner, Path::new(cwd))?;
-                Some(owner)
-            } else {
-                None
-            };
-            let plan = workspace_environment::prepare(&backend.workspace, &input)
-                .map_err(|error| error.to_string())?;
-            Ok((plan, owner))
-        }
-    }
-
-    pub(crate) fn apply_workspace_git(
-        &self,
-        plan: workspace_environment::MutationPlan,
-        owner: Option<String>,
-    ) -> impl FnOnce() -> Result<Value, String> + Send + 'static {
-        let backend = Arc::clone(&self.backend);
-        move || {
-            let _lock = backend
-                .workspace_git_mutation
-                .try_lock()
-                .map_err(|_| "正在处理 Git 操作")?;
-            if backend.closing.load(Ordering::Acquire) {
-                return Err("工作台正在关闭，Git 操作尚未开始".into());
-            }
-            if let Some(owner) = owner.as_deref() {
-                check_workspace_git_session(&backend.engine, owner, plan.source_directory())?;
-            }
-            workspace_environment::apply(&backend.workspace, plan)
-                .map_err(|error| error.to_string())
         }
     }
 
@@ -402,7 +230,6 @@ impl Server {
         let port = socket.local_addr()?.port();
         let launch_code = random_token()?;
         let confirmed_requests = Arc::new(AtomicU8::new(0));
-        let selected_images = crate::conversations::preview::SelectedImages::open(&engine.app_data);
         let closing = Arc::new(AtomicBool::new(false));
         let engine = Arc::new(engine);
         let backend = Arc::new(Backend {
@@ -413,8 +240,6 @@ impl Server {
             },
             renderer,
             workspace: Workspace::new(engine.app_data.clone(), projects),
-            clipboard_root: crate::conversations::clipboard_file::Root::open(&engine.app_data)
-                .map_err(|error| format!("剪贴板附件目录暂不可用：{error}")),
             confirmed_requests: Arc::clone(&confirmed_requests),
             native_mutation: Mutex::new(()),
             product_settings: Mutex::new(()),
@@ -424,7 +249,6 @@ impl Server {
             product_upload_drafts: Default::default(),
             #[cfg(test)]
             directory_upload_fixture: Default::default(),
-            selected_images: selected_images.clone(),
             feedback_previews: Mutex::new(Default::default()),
             feedback_remote: Mutex::new(Default::default()),
             feedback_fetching: Mutex::new(Default::default()),
@@ -432,7 +256,6 @@ impl Server {
             yixiaoer_connection_gate: Mutex::new(()),
             radar_refresh: Mutex::new(()),
             project_initializations: Default::default(),
-            workspace_git_mutation: Mutex::new(()),
             publishing_feishu: Mutex::new(Default::default()),
             publishing_scan: Default::default(),
             publishing_source_scans: Default::default(),
@@ -440,7 +263,6 @@ impl Server {
             publishing_import_jobs: Default::default(),
             publishing_scheduler: OnceLock::new(),
             source_uploads: tokio::sync::Semaphore::new(2),
-            agent_guide: Default::default(),
             rongjing: Default::default(),
             updates: Default::default(),
             zhifa_backups: Default::default(),
@@ -465,7 +287,6 @@ impl Server {
             &backend,
         )));
         if let Some(channel) = channel {
-            agent_guide::spawn_startup_warmup(Arc::clone(&backend));
             runtime.spawn(publishing_cli::run(Arc::clone(&backend), channel));
         }
         let state = Arc::clone(&backend);
@@ -494,7 +315,6 @@ impl Server {
         Ok(Self {
             port,
             launch_code,
-            selected_images,
             confirmed_requests,
             backend,
             closing,
@@ -526,13 +346,6 @@ impl Server {
             .workspace
             .remember_rongjing_output_directory(slot, directory)
             .map_err(|error| error.to_string())
-    }
-
-    pub(crate) fn rongjing_exporter(
-        &self,
-    ) -> impl FnOnce(&str, &str, &Path) -> Result<Value, String> + Send + 'static {
-        let backend = Arc::clone(&self.backend);
-        move |project, job, directory| rongjing::export(&backend, project, job, directory)
     }
 
     pub(crate) fn rongjing_output_picker(
@@ -573,20 +386,6 @@ impl Server {
         }
     }
 
-    pub(crate) fn rongjing_batch_output_picker(
-        &self,
-    ) -> impl FnOnce(PathBuf) -> Result<PathBuf, String> + Send + 'static {
-        let backend = Arc::clone(&self.backend);
-        move |path| rongjing::select_batch_output(&backend, &path)
-    }
-
-    pub(crate) fn rongjing_batch_output_reader(
-        &self,
-    ) -> impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static {
-        let backend = Arc::clone(&self.backend);
-        move || rongjing::batch_output(&backend)
-    }
-
     pub(crate) fn rongjing_batch_starter(
         &self,
     ) -> impl FnOnce(String, Value, PathBuf) -> Result<Value, String> + Send + 'static {
@@ -608,11 +407,9 @@ impl Server {
         rongjing::presentation_importer(Arc::clone(&self.backend), project)
     }
 
-    pub fn window_check(&self, with_attachment: bool) -> impl Fn() -> bool + Send + 'static {
+    pub fn window_check(&self, _with_attachment: bool) -> impl Fn() -> bool + Send + 'static {
         let requests = Arc::clone(&self.confirmed_requests);
-        let expected =
-            CHECK_BOOTSTRAP | CHECK_LOCAL_CLI | if with_attachment { CHECK_ATTACHMENT } else { 0 };
-        move || requests.load(Ordering::Acquire) & expected == expected
+        move || requests.load(Ordering::Acquire) & CHECK_BOOTSTRAP == CHECK_BOOTSTRAP
     }
 
     pub(crate) fn feishu_settings_action(
@@ -643,32 +440,9 @@ impl Server {
     }
 }
 
-fn check_workspace_git_session(engine: &Engine, id: &str, cwd: &Path) -> Result<(), String> {
-    if engine.is_turn_active(id) {
-        return Err("当前会话仍在运行，请等待回合结束后再操作".into());
-    }
-    let Some(record) =
-        crate::conversations::read(engine, &Workspace::new(engine.app_data.clone(), cwd.to_path_buf()), id, crate::conversations::HistoryQuery::Recent)
-            .ok()
-    else {
-        return Err("无法核对当前会话的工作目录".into());
-    };
-    let actual = record["thread"]["cwd"]
-        .as_str()
-        .and_then(|path| dunce::canonicalize(path).ok());
-    if record["thread"]["id"] != id
-        || actual.as_ref() != dunce::canonicalize(cwd).ok().as_ref()
-        || actual.is_none()
-    {
-        return Err("当前会话的工作目录已变化，请刷新后确认".into());
-    }
-    Ok(())
-}
-
 impl Drop for Server {
     fn drop(&mut self) {
         self.closing.store(true, Ordering::Release);
-        self.backend.engine.interrupt_all_turns();
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -695,12 +469,6 @@ async fn route(
     let method = request.method();
     let confirmed_request = match (method, path) {
         (&Method::GET, "/api/bootstrap") => CHECK_BOOTSTRAP,
-        (&Method::GET, "/api/local-cli/status" | "/api/local-cli/health") => CHECK_LOCAL_CLI,
-        (&Method::GET, path)
-            if path.starts_with("/api/conversations/") && path.ends_with("/file-preview") =>
-        {
-            CHECK_ATTACHMENT
-        }
         _ => 0,
     };
     let credentials = &backend.credentials;
@@ -709,26 +477,6 @@ async fn route(
     } else if (path == "/api" || path.starts_with("/api/")) && !credentials.verify_session(headers)
     {
         error(StatusCode::UNAUTHORIZED, "工作台会话未授权")
-    } else if method == Method::GET && path == "/api/local-cli/status" {
-        let refresh = request
-            .uri()
-            .query()
-            .is_some_and(|q| q.split('&').any(|pair| pair == "refresh=1" || pair == "refresh=true"));
-        state_json(backend.clone(), move |state| {
-            let home = local_cli::user_home_for_cli(&state.engine.home);
-            Ok(state.engine.local_cli.snapshot(&state.engine.app_data, &home, refresh))
-        })
-        .await
-    } else if method == Method::GET && path == "/api/local-cli/health" {
-        state_json(backend.clone(), |state| {
-            let home = local_cli::user_home_for_cli(&state.engine.home);
-            Ok(state.engine.local_cli.health(&state.engine.app_data, &home))
-        })
-        .await
-    } else if method == Method::POST && path == "/api/local-cli/select" {
-        local_cli_select_request(backend.clone(), request.into_body()).await
-    } else if method == Method::POST && path == "/api/local-cli/open-login" {
-        local_cli_open_login_request(backend.clone(), request.into_body()).await
     } else if publishing::zhifa_backup_route(method, path) {
         let query = request.uri().query().map(str::to_owned);
         publishing::handle_zhifa_backup(
@@ -755,24 +503,6 @@ async fn route(
         && matches!(method, &Method::GET | &Method::PUT | &Method::DELETE)
     {
         lark_status::handle_targets(backend.clone(), method.clone(), request.into_body()).await
-    } else if method == Method::GET
-        && path.starts_with("/api/conversations/")
-        && (path.ends_with("/context-usage") || path.ends_with("/usage"))
-    {
-        let snapshot = path.ends_with("/usage");
-        let thread = path
-            .trim_start_matches("/api/conversations/")
-            .trim_end_matches("/context-usage")
-            .trim_end_matches("/usage")
-            .to_owned();
-        native_state(backend.clone(), move |engine| {
-            if snapshot {
-                crate::conversations::usage_snapshot(engine, &thread)
-            } else {
-                crate::conversations::latest_context_usage(engine, &thread)
-            }
-        })
-        .await
     } else if let Some(action) = updates::route(method, path) {
         updates::handle(backend.clone(), action, request.into_body()).await
     } else if let Some((project, action)) = project_initialization::route(method, path) {
@@ -787,8 +517,6 @@ async fn route(
         workspace_environment::handle(backend.clone(), request.uri()).await
     } else if let Some(action) = rongjing::route(method, path) {
         rongjing::handle(backend.clone(), action, request).await
-    } else if let Some(action) = agent_guide::route(method, request.uri()) {
-        agent_guide::handle(backend.clone(), action, request.into_body()).await
     } else if let Some(action) = research_radar::route(method, request.uri()) {
         research_radar::handle(backend.clone(), action, request.into_body()).await
     } else if let (&Method::GET, Some(project)) =
@@ -937,29 +665,6 @@ async fn route(
         products::handle(backend.clone(), action, request).await
     } else if let Some(action) = project_action(method, path) {
         project_request(backend.clone(), action, request.into_body()).await
-    } else if let Some(action) = sending_path(method, path) {
-        sending_request(backend.clone(), action, request.into_body()).await
-    } else if let Some(id) = events_thread(method, path) {
-        let cursor = read_header(headers, "last-event-id")
-            .map(str::to_owned)
-            .or_else(|| {
-                let url =
-                    tauri::Url::parse(&format!("http://127.0.0.1/?{}", request.uri().query()?))
-                        .ok()?;
-                url.query_pairs()
-                    .find(|(name, _)| name == "after")
-                    .map(|(_, value)| value.into_owned())
-            });
-        let paged_history = request.uri().query() == Some("recent=1");
-        conversation_event_stream(backend.clone(), id.to_owned(), cursor, paged_history).await
-    } else if let Some((id, action)) = native_action_path(method, path) {
-        native_action_request(
-            backend.clone(),
-            id.to_owned(),
-            action.to_owned(),
-            request.into_body(),
-        )
-        .await
     } else {
         match (method, path) {
             (&Method::GET, "/health") => json_response(
@@ -1062,370 +767,10 @@ async fn route(
             (&Method::GET, "/api/conversations/directories") => {
                 state_json(backend.clone(), |backend| backend.workspace.directories()).await
             }
-            (&Method::GET, "/api/conversations/skills") => {
-                let thread = request
-                    .uri()
-                    .query()
-                    .and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
-                    .and_then(|url| {
-                        url.query_pairs()
-                            .find(|(key, _)| key == "threadId")
-                            .map(|(_, value)| value.into_owned())
-                    });
-                state_json(backend.clone(), move |backend| {
-                    crate::conversations::skills::catalogue(
-                        &backend.engine,
-                        &backend.workspace,
-                        thread.as_deref(),
-                    )
-                    .map_err(Into::into)
-                })
-                .await
-            }
-            (&Method::POST, "/api/conversations/skills/config") => {
-                skill_config_request(backend.clone(), request.into_body()).await
-            }
-            (&Method::GET, "/api/conversations/skill-registrations") => {
-                state_json(backend.clone(), |state| {
-                    state.workspace.skill_registrations()
-                })
-                .await
-            }
-            (&Method::POST, "/api/conversations/skill-registrations")
-            | (&Method::DELETE, "/api/conversations/skill-registrations") => {
-                let save = method == Method::POST;
-                skill_registration_request(backend.clone(), request.into_body(), save).await
-            }
             (&Method::POST, "/api/conversations/directories")
             | (&Method::DELETE, "/api/conversations/directories") => {
                 let add = method == Method::POST;
                 directories_request(backend.clone(), request.into_body(), add).await
-            }
-            (&Method::GET, "/api/conversations/preferences") => {
-                state_json(backend.clone(), |state| state.workspace.preferences()).await
-            }
-            (&Method::GET, "/api/conversations/recovery") => {
-                recovery_state(
-                    backend.clone(),
-                    StatusCode::OK,
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    crate::conversations::recovery::list,
-                )
-                .await
-            }
-            (&Method::POST, "/api/conversations/recovery/dismiss") => {
-                update_recovery(backend.clone(), None, request.into_body()).await
-            }
-            (&Method::POST, path)
-                if path
-                    .strip_prefix("/api/conversations/recovery/")
-                    .is_some_and(crate::conversations::recovery_id) =>
-            {
-                let id = path
-                    .trim_start_matches("/api/conversations/recovery/")
-                    .to_owned();
-                update_recovery(backend.clone(), Some(id), request.into_body()).await
-            }
-            (&Method::GET, "/api/conversations/native-capabilities") => json_response(
-                StatusCode::OK,
-                crate::conversations::actions::capabilities(),
-            ),
-            (&Method::GET, "/api/conversations/approval-requirements") => {
-                native_state(
-                    backend.clone(),
-                    crate::conversations::actions::approval_requirements,
-                )
-                .await
-            }
-            (&Method::GET, "/api/conversations/modes") => json_response(
-                StatusCode::OK,
-                json!({"data": [{"id": "plan", "label": "只读规划"}, {"id": "auto", "label": "工作区自动执行"}]}),
-            ),
-            (&Method::GET, "/api/conversations/client-state") => {
-                state_json(backend.clone(), |state| state.workspace.drafts()).await
-            }
-            (&Method::PATCH, "/api/conversations/client-state") => {
-                patch_draft_request(backend.clone(), request.into_body()).await
-            }
-            (&Method::PUT, "/api/conversations/client-state") => {
-                match Limited::new(request.into_body(), 2 * 1024 * 1024)
-                    .collect()
-                    .await
-                {
-                    Ok(body) => match serde_json::from_slice::<Value>(&body.to_bytes()) {
-                        Ok(input) => match crate::workspace::draft_input(input) {
-                            Ok((key, value)) => {
-                                state_json(backend.clone(), move |state| {
-                                    let _guard = state
-                                        .native_mutation
-                                        .lock()
-                                        .map_err(|_| "会话操作暂不可用")?;
-                                    state.workspace.save_draft(key, value)
-                                })
-                                .await
-                            }
-                            Err(message) => error(StatusCode::BAD_REQUEST, message),
-                        },
-                        Err(_) => error(StatusCode::BAD_REQUEST, "会话草稿或选择无效"),
-                    },
-                    Err(_) => error(StatusCode::PAYLOAD_TOO_LARGE, "会话草稿请求过大"),
-                }
-            }
-            (&Method::PUT, "/api/conversations/preferences") => {
-                match Limited::new(request.into_body(), 2 * 1024 * 1024)
-                    .collect()
-                    .await
-                {
-                    Ok(body) => match serde_json::from_slice::<Value>(&body.to_bytes()) {
-                        Ok(value) => match crate::workspace::normalize_preferences(&value) {
-                            Ok(preferences) => {
-                                state_json(backend.clone(), move |state| {
-                                    state.workspace.save_preferences(preferences)
-                                })
-                                .await
-                            }
-                            Err(message) => error(StatusCode::BAD_REQUEST, &message),
-                        },
-                        Err(_) => error(StatusCode::BAD_REQUEST, "会话偏好必须是有效 JSON"),
-                    },
-                    Err(_) => error(StatusCode::PAYLOAD_TOO_LARGE, "会话偏好请求过大"),
-                }
-            }
-            (&Method::GET, "/api/conversations") => {
-                let query = request
-                    .uri()
-                    .query()
-                    .and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
-                    .map(|url| url.query_pairs().into_owned().collect::<HashMap<_, _>>())
-                    .unwrap_or_default();
-                state_json(backend.clone(), move |backend| {
-                    if let Some(project) = query.get("projectId") {
-                        let cwd = query.get("cwd").ok_or("请选择业务工作区目录")?;
-                        let cwd = dunce::canonicalize(cwd).map_err(|_| "业务工作区目录不可用")?;
-                        if backend
-                            .workspace
-                            .conversation_business(&cwd, Some(project))?
-                            .is_none()
-                        {
-                            return Err("业务工作区归属无法核对".into());
-                        }
-                    }
-                    if query.get("includePinned").is_some_and(|flag| flag == "1")
-                        && query.contains_key("cwd")
-                        && !query.contains_key("cursor")
-                        && !query.contains_key("search")
-                        && query.get("archived").is_some_and(|flag| flag == "0")
-                    {
-                        return crate::conversations::list_with_pins(
-                            &backend.engine,
-                            &query,
-                            &backend.workspace.preferences()?,
-                        )
-                        .map_err(Into::into);
-                    }
-                    crate::conversations::list(&backend.engine, &query).map_err(Into::into)
-                })
-                .await
-            }
-            (&Method::GET, path)
-                if path
-                    .strip_prefix("/api/conversations/")
-                    .and_then(|path| path.strip_suffix("/queue"))
-                    .is_some_and(crate::conversations::is_thread_id) =>
-            {
-                json_response(StatusCode::OK, json!({ "items": [] }))
-            }
-            (&Method::GET, path)
-                if path
-                    .strip_prefix("/api/conversations/")
-                    .and_then(|path| path.strip_suffix("/message-text"))
-                    .is_some_and(crate::conversations::is_thread_id) =>
-            {
-                let thread = path
-                    .trim_start_matches("/api/conversations/")
-                    .trim_end_matches("/message-text")
-                    .to_owned();
-                match message_text_query(request.uri()) {
-                    Some((turn, item, before)) => {
-                        state_json(backend.clone(), move |backend| {
-                            crate::conversations::message_text(
-                                &backend.engine,
-                                &thread,
-                                &turn,
-                                &item,
-                                before.as_deref(),
-                            )
-                            .map_err(Into::into)
-                        })
-                        .await
-                    }
-                    None => error(StatusCode::BAD_REQUEST, "会话正文参数无效"),
-                }
-            }
-            (&Method::GET | &Method::DELETE, "/api/conversations/draft/file-preview") => {
-                let query = request
-                    .uri()
-                    .query()
-                    .and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok());
-                let params = query
-                    .as_ref()
-                    .map(|url| url.query_pairs().into_owned().collect::<Vec<_>>())
-                    .unwrap_or_default();
-                match params.as_slice() {
-                    [(key, owner), (name, token)] if key == "owner" && name == "selected" => {
-                        let (owner, token) = (owner.clone(), token.clone());
-                        let images = backend.selected_images.clone();
-                        if method == Method::DELETE {
-                            match tokio::task::spawn_blocking(move || {
-                                images
-                                    .discard_draft(&owner, &token)
-                                    .map_err(|error| error.to_string())
-                            })
-                            .await
-                            {
-                                Ok(Ok(())) => json_response(StatusCode::OK, json!({"ok":true})),
-                                _ => error(StatusCode::BAD_REQUEST, "草稿照片选择未能撤销"),
-                            }
-                        } else {
-                            match tokio::task::spawn_blocking(move || {
-                                images
-                                    .read_draft(&owner, &token)
-                                    .map_err(|error| error.to_string())
-                            })
-                            .await
-                            {
-                                Ok(Ok(crate::conversations::preview::Preview::Image {
-                                    mime,
-                                    bytes,
-                                })) => {
-                                    let mut result = response(StatusCode::OK, mime, bytes);
-                                    result.headers_mut().insert(
-                                        header::CONTENT_SECURITY_POLICY,
-                                        HeaderValue::from_static("default-src 'none'; sandbox"),
-                                    );
-                                    result
-                                }
-                                _ => error(StatusCode::NOT_FOUND, "草稿图片暂不可预览"),
-                            }
-                        }
-                    }
-                    _ => error(StatusCode::BAD_REQUEST, "草稿图片选择无效"),
-                }
-            }
-            (&Method::GET, "/api/conversations/clipboard-preview") => {
-                let name = request
-                    .uri()
-                    .query()
-                    .and_then(|query| query.strip_prefix("name="))
-                    .filter(|name| name.len() <= 41)
-                    .unwrap_or_default()
-                    .to_owned();
-                let backend = backend.clone();
-                match tokio::task::spawn_blocking(move || {
-                    let root = backend.clipboard_root.as_ref().map_err(Clone::clone)?;
-                    root.preview(&name).map_err(|error| error.to_string())
-                })
-                .await
-                {
-                    Ok(Ok(crate::conversations::preview::Preview::Image { mime, bytes })) => {
-                        let mut result = response(StatusCode::OK, mime, bytes);
-                        result.headers_mut().insert(
-                            header::CONTENT_SECURITY_POLICY,
-                            HeaderValue::from_static("default-src 'none'; sandbox"),
-                        );
-                        result
-                    }
-                    _ => error(StatusCode::NOT_FOUND, "剪贴板图片暂不可预览"),
-                }
-            }
-            (&Method::GET, _)
-                if path
-                    .strip_prefix("/api/conversations/")
-                    .and_then(|path| path.strip_suffix("/file-preview"))
-                    .is_some_and(crate::conversations::is_thread_id) =>
-            {
-                let id = path
-                    .trim_start_matches("/api/conversations/")
-                    .trim_end_matches("/file-preview")
-                    .to_owned();
-                let input = request
-                    .uri()
-                    .query()
-                    .and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
-                    .and_then(|url| {
-                        url.query_pairs()
-                            .find(|(name, _)| name == "path")
-                            .map(|(_, value)| value.into_owned())
-                    })
-                    .unwrap_or_default();
-                let token = request
-                    .uri()
-                    .query()
-                    .and_then(|query| tauri::Url::parse(&format!("http://127.0.0.1/?{query}")).ok())
-                    .and_then(|url| {
-                        url.query_pairs()
-                            .find(|(name, _)| name == "selected")
-                            .map(|(_, value)| value.into_owned())
-                    });
-                let backend = backend.clone();
-                match tokio::task::spawn_blocking(move || {
-                    let preview = match token {
-                        Some(token) => crate::conversations::preview::get_selected(
-                            &backend.engine,
-                            &backend.selected_images,
-                            &id,
-                            &token,
-                        ),
-                        None => crate::conversations::preview::get_with_selection(
-                            &backend.engine,
-                            &backend.selected_images,
-                            &id,
-                            &input,
-                        ),
-                    };
-                    preview.map_err(|error| error.to_string())
-                })
-                .await
-                {
-                    Ok(Ok(
-                        crate::conversations::preview::Preview::Text(value)
-                        | crate::conversations::preview::Preview::Gallery(value),
-                    )) => json_response(StatusCode::OK, value),
-                    Ok(Ok(crate::conversations::preview::Preview::Image { mime, bytes })) => {
-                        let mut result = response(StatusCode::OK, mime, bytes);
-                        result.headers_mut().insert(
-                            header::CONTENT_SECURITY_POLICY,
-                            HeaderValue::from_static("default-src 'none'; sandbox"),
-                        );
-                        result
-                    }
-                    Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
-                    Err(_) => error(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "文件无法预览，请稍后重试。",
-                    ),
-                }
-            }
-            (&Method::GET, _)
-                if path
-                    .strip_prefix("/api/conversations/")
-                    .is_some_and(crate::conversations::is_thread_id) =>
-            {
-                let id = path.trim_start_matches("/api/conversations/").to_owned();
-                if let Ok(query) = conversation_history_query(request.uri()) {
-                    let backend = backend.clone();
-                    match tokio::task::spawn_blocking(move || {
-                        crate::conversations::read(&backend.engine, &backend.workspace, &id, query)
-                    })
-                    .await
-                    {
-                        Ok(Ok(history)) => json_response(StatusCode::OK, history),
-                        Ok(Err(message)) => error(StatusCode::NOT_FOUND, &message),
-                        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "会话记录不可读取"),
-                    }
-                } else {
-                    error(StatusCode::BAD_REQUEST, "会话分页参数无效")
-                }
             }
             (&Method::GET, "/") => asset(&backend, "index.html", "text/html; charset=utf-8"),
             (&Method::GET, "/loader.js") => {
@@ -1443,15 +788,7 @@ async fn route(
             _ => error(StatusCode::NOT_FOUND, "请求的功能不可用"),
         }
     };
-    let is_image = result
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|mime| mime.starts_with("image/"));
-    if result.status().is_success()
-        && confirmed_request != 0
-        && (confirmed_request != CHECK_ATTACHMENT || is_image)
-    {
+    if result.status().is_success() && confirmed_request != 0 {
         backend
             .confirmed_requests
             .fetch_or(confirmed_request, Ordering::Release);
@@ -1474,561 +811,6 @@ async fn route(
         HeaderValue::from_static("no-referrer"),
     );
     Ok(result)
-}
-
-async fn local_cli_select_request(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
-    let bytes = match Limited::new(body, 16 * 1024).collect().await {
-        Ok(b) => b.to_bytes(),
-        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "请求内容过大"),
-    };
-    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
-        return error(StatusCode::BAD_REQUEST, "请求参数必须是有效 JSON");
-    };
-    let cli = match input.get("cli") {
-        None | Some(Value::Null) => None,
-        Some(v) => match v.as_str().and_then(CliId::from_str) {
-            Some(id) => Some(id),
-            None => return error(StatusCode::BAD_REQUEST, "CLI 客户端仅支持 codex、agy 或 grok"),
-        },
-    };
-    if cli.is_none() && input.get("executionMode").is_none() {
-        return error(StatusCode::BAD_REQUEST, "请提供 cli 参数");
-    }
-    match tokio::task::spawn_blocking(move || {
-        let home = local_cli::user_home_for_cli(&backend.engine.home);
-        backend
-            .engine
-            .local_cli
-            .select(&backend.engine.app_data, &home, cli)
-    })
-    .await
-    {
-        Ok(Ok(status)) => json_response(StatusCode::OK, status),
-        Ok(Err(msg)) => error(StatusCode::BAD_REQUEST, &msg),
-        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "保存 CLI 偏好失败"),
-    }
-}
-
-async fn local_cli_open_login_request(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
-    let bytes = match Limited::new(body, 8 * 1024).collect().await {
-        Ok(b) => b.to_bytes(),
-        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "请求内容过大"),
-    };
-    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
-        return error(StatusCode::BAD_REQUEST, "请求参数必须是有效 JSON");
-    };
-    let Some(cli) = input["cli"].as_str().and_then(CliId::from_str) else {
-        return error(StatusCode::BAD_REQUEST, "CLI 客户端仅支持 codex、agy 或 grok");
-    };
-    match tokio::task::spawn_blocking(move || {
-        let home = local_cli::user_home_for_cli(&backend.engine.home);
-        local_cli::open_login_terminal(cli, &backend.engine.app_data, &home)
-    })
-    .await
-    {
-        Ok(Ok(result)) => json_response(StatusCode::OK, result),
-        Ok(Err(msg)) => error(StatusCode::BAD_REQUEST, &msg),
-        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "唤起登录终端失败"),
-    }
-}
-
-fn conversation_history_query(
-    uri: &hyper::Uri,
-) -> Result<crate::conversations::HistoryQuery, &'static str> {
-    use crate::conversations::{valid_history_cursor, HistoryQuery};
-    let Some(query) = uri.query() else {
-        return Ok(HistoryQuery::Full);
-    };
-    let url = tauri::Url::parse(&format!("http://127.0.0.1/?{query}"))
-        .map_err(|_| "会话分页参数无效")?;
-    let mut fields = url
-        .query_pairs()
-        .filter(|(key, _)| matches!(key.as_ref(), "recent" | "before"));
-    let first = fields.next();
-    if fields.next().is_some() {
-        return Err("会话分页参数无效");
-    }
-    match first {
-        None => Ok(HistoryQuery::Full),
-        Some((name, value)) if name == "recent" && value == "1" => Ok(HistoryQuery::Recent),
-        Some((name, value)) if name == "before" && valid_history_cursor(&value) => {
-            Ok(HistoryQuery::Older(value.into_owned()))
-        }
-        _ => Err("会话分页参数无效"),
-    }
-}
-
-fn message_text_query(uri: &hyper::Uri) -> Option<(String, String, Option<String>)> {
-    let url = tauri::Url::parse(&format!("http://127.0.0.1/?{}", uri.query()?)).ok()?;
-    let (mut turn, mut item, mut before) = (None, None, None);
-    for (key, value) in url.query_pairs() {
-        match key.as_ref() {
-            "turnId" if turn.is_none() && crate::conversations::valid_turn_id(&value) => {
-                turn = Some(value.into_owned())
-            }
-            "itemId" if item.is_none() && crate::conversations::valid_turn_id(&value) => {
-                item = Some(value.into_owned())
-            }
-            "before" if before.is_none() && crate::conversations::valid_history_cursor(&value) => {
-                before = Some(value.into_owned())
-            }
-            _ => return None,
-        }
-    }
-    Some((turn?, item?, before))
-}
-
-async fn patch_draft_request(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
-    let body = match Limited::new(body, 4 * 1024 * 1024).collect().await {
-        Ok(body) => body.to_bytes(),
-        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "草稿请求过大"),
-    };
-    let Ok(input) = serde_json::from_slice::<Value>(&body) else {
-        return error(StatusCode::BAD_REQUEST, "草稿请求格式无效");
-    };
-    let text = |key: &str| {
-        input[key]
-            .as_str()
-            .filter(|text| text.encode_utf16().count() <= 250_000)
-    };
-    let (Some(key), Some(previous), Some(draft)) = (
-        input["key"]
-            .as_str()
-            .filter(|key| crate::conversations::is_thread_id(key)),
-        text("previous"),
-        text("draft"),
-    ) else {
-        return error(StatusCode::BAD_REQUEST, "草稿请求格式无效");
-    };
-    let attachment_update = match input.get("attachmentChange") {
-        None => None,
-        Some(change) => {
-            let (Some(previous), Some(next)) =
-                (change["previous"].as_array(), change["next"].as_array())
-            else {
-                return error(StatusCode::BAD_REQUEST, "草稿附件格式无效");
-            };
-            if next.len() > crate::conversations::attachments::LIMIT
-                || !next.iter().all(|item| {
-                    item["path"].as_str().is_some_and(|path| {
-                        Path::new(path).is_absolute() && !path.contains('\0')
-                    }) && item["name"]
-                        .as_str()
-                        .is_some_and(|name| !name.trim().is_empty())
-                        && matches!(
-                            item["type"].as_str(),
-                            Some("localImage" | "mention" | "skill")
-                        )
-                })
-            {
-                return error(StatusCode::BAD_REQUEST, "草稿附件格式无效");
-            }
-            Some((previous.clone(), next.clone()))
-        }
-    };
-    let (key, previous, draft) = (key.to_owned(), previous.to_owned(), draft.to_owned());
-    let execution = match input.get("executionChange") {
-        None => None,
-        Some(change) => {
-            let Some(next) = crate::model_choice::pair(&change["next"]) else {
-                return error(StatusCode::BAD_REQUEST, "会话模型选择无效");
-            };
-            Some((change["previous"].clone(), next))
-        }
-    };
-    match tokio::task::spawn_blocking(move || {
-        backend
-            .workspace
-            .patch_draft_text(
-                &key,
-                &previous,
-                &draft,
-                attachment_update
-                    .as_ref()
-                    .map(|(before, after)| (before.as_slice(), after.as_slice())),
-                execution.as_ref().map(|(before, after)| (before, after)),
-            )
-            .map_err(|error| error.to_string())
-    })
-    .await
-    {
-        Ok(Ok(value)) if value["saved"] == true => json_response(StatusCode::OK, value),
-        Ok(Ok(value)) => json_response(StatusCode::CONFLICT, value),
-        _ => error(StatusCode::INTERNAL_SERVER_ERROR, "会话草稿暂不可保存"),
-    }
-}
-
-enum SendingAction {
-    Create,
-    Start(String),
-    Interrupt(String),
-}
-
-fn sending_path(method: &Method, path: &str) -> Option<SendingAction> {
-    if method != Method::POST {
-        return None;
-    }
-    if path == "/api/conversations" {
-        return Some(SendingAction::Create);
-    }
-    let (thread, action) = path.strip_prefix("/api/conversations/")?.split_once('/')?;
-    if !crate::conversations::is_thread_id(thread) {
-        return None;
-    }
-    match action {
-        "turns" => Some(SendingAction::Start(thread.into())),
-        "interrupt" => Some(SendingAction::Interrupt(thread.into())),
-        _ => None,
-    }
-}
-
-async fn sending_request(
-    backend: Arc<Backend>,
-    action: SendingAction,
-    body: Incoming,
-) -> Response<Body> {
-    let body = match Limited::new(body, 2 * 1024 * 1024).collect().await {
-        Ok(body) => body.to_bytes(),
-        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "会话请求过大"),
-    };
-    let input = match serde_json::from_slice(&body) {
-        Ok(input) => input,
-        Err(_) if body.is_empty() && matches!(action, SendingAction::Interrupt(_)) => json!({}),
-        Err(_) => return error(StatusCode::BAD_REQUEST, "会话请求格式无效"),
-    };
-    let status = match action {
-        SendingAction::Create | SendingAction::Start(_) => StatusCode::CREATED,
-        _ => StatusCode::OK,
-    };
-    match action {
-        SendingAction::Start(thread) => {
-            match tokio::task::spawn_blocking(move || {
-                let _guard = backend
-                    .native_mutation
-                    .lock()
-                    .map_err(|_| crate::conversations::sending::TurnError::bad_request("会话操作暂不可用"))?;
-                let mut response = crate::conversations::sending::start_turn(
-                    Arc::clone(&backend.engine),
-                    &thread,
-                    &input,
-                    Arc::clone(&backend.closing),
-                )?;
-                for attachment in input["attachments"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|attachment| attachment["type"] == "localImage")
-                {
-                    if let (Some(path), Some(owner), Some(token)) = (
-                        attachment["path"].as_str(),
-                        attachment["previewGrant"]["owner"].as_str(),
-                        attachment["previewGrant"]["token"].as_str(),
-                    ) {
-                        if backend
-                            .selected_images
-                            .adopt_sent_draft_image(&thread, owner, token, Path::new(path))
-                            .is_err()
-                        {
-                            response["warning"] = "消息已发送，所选图片的预览未能保留".into();
-                        }
-                    }
-                }
-                Ok::<Value, crate::conversations::sending::TurnError>(response)
-            })
-            .await
-            {
-                Ok(Ok(value)) => json_response(status, value),
-                Ok(Err(err)) => {
-                    let code = StatusCode::from_u16(err.status).unwrap_or(StatusCode::BAD_REQUEST);
-                    let mut body = json!({"error": err.message});
-                    if let Some(c) = err.code {
-                        body["code"] = json!(c);
-                    }
-                    if let Some(cli) = err.cli {
-                        body["cli"] = json!(cli);
-                    }
-                    json_response(code, body)
-                }
-                Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "会话提交失败"),
-            }
-        }
-        SendingAction::Interrupt(thread) => {
-            match tokio::task::spawn_blocking(move || {
-                crate::conversations::sending::interrupt(&backend.engine, &thread, &input)
-            })
-            .await
-            {
-                Ok(Ok(value)) => json_response(StatusCode::OK, value),
-                Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
-                Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "中断请求失败"),
-            }
-        }
-        SendingAction::Create => {
-            match tokio::task::spawn_blocking(move || {
-                let _guard = backend
-                    .native_mutation
-                    .lock()
-                    .map_err(|_| "会话操作暂不可用")?;
-                if input.get("worktreeOf").is_some() {
-                    create_worktree_conversation(&backend, &input)
-                } else {
-                    crate::conversations::sending::create(
-                        &backend.engine,
-                        &backend.workspace,
-                        &input,
-                        None,
-                    )
-                }
-            })
-            .await
-            {
-                Ok(Ok(value)) => json_response(status, value),
-                Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
-                Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "创建会话失败"),
-            }
-        }
-    }
-}
-
-fn create_worktree_conversation(backend: &Backend, input: &Value) -> Result<Value, String> {
-    if !input.as_object().is_some_and(|fields| {
-        fields
-            .keys()
-            .all(|key| matches!(key.as_str(), "cwd" | "worktreeOf" | "access" | "approvalMode"))
-    }) {
-        return Err("工作树会话参数无效".into());
-    }
-    let access = crate::conversations::sending::requested_access(input)?;
-    let from = input["worktreeOf"].as_str().ok_or("来源工作目录无效")?;
-    let selected = input["cwd"].as_str().ok_or("目标工作树路径无效")?;
-    let _guard = backend
-        .workspace_git_mutation
-        .try_lock()
-        .map_err(|_| "正在处理 Git 操作")?;
-    let worktree = workspace_environment::conversation_worktree(&backend.workspace, from, selected)?;
-    let mut request = json!({"cwd":worktree.cwd()});
-    let directory = DirectoryInput::parse(&request, false)?;
-    backend
-        .workspace
-        .register_worktree_directory(directory, &|| worktree.verify())
-        .map_err(|error| match error {
-            DirectoryUpdateError::Invalid(message) => message,
-            DirectoryUpdateError::Unavailable(error) => error.to_string(),
-        })?;
-    if access != crate::conversations::sending::Access::ReadOnly {
-        request["access"] = "workspace".into();
-    }
-    if access == crate::conversations::sending::Access::Auto {
-        request["approvalMode"] = "auto".into();
-    }
-    crate::conversations::sending::create(
-        &backend.engine,
-        &backend.workspace,
-        &request,
-        Some(worktree.identity()),
-    )
-}
-
-fn events_thread<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
-    if method != Method::GET {
-        return None;
-    }
-    path.strip_prefix("/api/conversations/")?
-        .strip_suffix("/events")
-        .filter(|id| crate::conversations::is_thread_id(id))
-}
-
-async fn conversation_event_stream(
-    backend: Arc<Backend>,
-    thread: String,
-    cursor: Option<String>,
-    paged_history: bool,
-) -> Response<Body> {
-    let subscription = backend.engine.events.subscribe(
-        &thread,
-        cursor.as_deref(),
-        paged_history,
-        backend.engine.app_data.clone(),
-    );
-    let subscription = match subscription {
-        Ok(subscription) => subscription,
-        Err(message) => return error(StatusCode::SERVICE_UNAVAILABLE, &message),
-    };
-    let events = futures_util::stream::unfold(subscription, |mut subscription| async move {
-        let text = subscription.next().await?;
-        Some((Ok(Frame::data(Bytes::from(text))), subscription))
-    });
-    let mut response = Response::new(StreamBody::new(events).boxed_unsync());
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/event-stream; charset=utf-8"),
-    );
-    response
-}
-
-fn native_action_path<'a>(method: &Method, path: &'a str) -> Option<(&'a str, &'a str)> {
-    if method != Method::POST {
-        return None;
-    }
-    let (id, action) = path
-        .strip_prefix("/api/conversations/")?
-        .split_once("/native/")?;
-    (crate::conversations::is_thread_id(id)
-        && matches!(action, "rename" | "archive" | "restore" | "delete"))
-    .then_some((id, action))
-}
-
-async fn update_recovery(
-    backend: Arc<Backend>,
-    id: Option<String>,
-    body: Incoming,
-) -> Response<Body> {
-    let Ok(body) = Limited::new(body, 2 * 1024 * 1024).collect().await else {
-        return error(StatusCode::PAYLOAD_TOO_LARGE, "恢复提醒请求过大");
-    };
-    let input = match serde_json::from_slice::<Value>(&body.to_bytes()) {
-        Ok(input) if input["confirmed"] == true => input,
-        _ => return error(StatusCode::BAD_REQUEST, "请先确认要处理的会话恢复提醒"),
-    };
-    let status = if id.is_some() {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
-    let closing = Arc::clone(&backend.closing);
-    recovery_state(backend, status, StatusCode::CONFLICT, move |engine| match id {
-        Some(id) => crate::conversations::recovery::resume(engine, &id, &input["mode"], &closing),
-        None => crate::conversations::recovery::dismiss(engine, &input["ids"]),
-    })
-    .await
-}
-
-async fn recovery_state(
-    backend: Arc<Backend>,
-    success: StatusCode,
-    failure: StatusCode,
-    operation: impl FnOnce(&Engine) -> Result<Value, String> + Send + 'static,
-) -> Response<Body> {
-    match tokio::task::spawn_blocking(move || {
-        let _guard = backend
-            .native_mutation
-            .lock()
-            .map_err(|_| "会话操作暂不可用")?;
-        operation(&backend.engine)
-    })
-    .await
-    {
-        Ok(Ok(value)) => json_response(success, value),
-        Ok(Err(message)) => error(failure, &message),
-        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "会话恢复记录不可用"),
-    }
-}
-
-async fn native_state(
-    backend: Arc<Backend>,
-    read: impl FnOnce(&Engine) -> Result<Value, String> + Send + 'static,
-) -> Response<Body> {
-    match tokio::task::spawn_blocking(move || read(&backend.engine)).await {
-        Ok(Ok(value)) => json_response(StatusCode::OK, value),
-        Ok(Err(message)) => error(StatusCode::SERVICE_UNAVAILABLE, &message),
-        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE, "会话状态不可读取"),
-    }
-}
-
-async fn skill_config_request(backend: Arc<Backend>, body: Incoming) -> Response<Body> {
-    let bytes = match Limited::new(body, 64 * 1024).collect().await {
-        Ok(body) => body.to_bytes(),
-        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "技能启停请求过大"),
-    };
-    let input = match serde_json::from_slice(&bytes) {
-        Ok(input) => input,
-        Err(_) => return error(StatusCode::BAD_REQUEST, "技能启停请求必须是有效 JSON"),
-    };
-    match tokio::task::spawn_blocking(move || {
-        let _guard = backend
-            .native_mutation
-            .lock()
-            .map_err(|_| "工作台设置操作暂不可用")?;
-        crate::conversations::skills::configure(&backend.engine, &backend.workspace, &input)
-    })
-    .await
-    {
-        Ok(Ok(value)) => json_response(StatusCode::OK, value),
-        Ok(Err(message)) => error(StatusCode::CONFLICT, &message),
-        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "技能启停操作失败"),
-    }
-}
-
-async fn skill_registration_request(
-    backend: Arc<Backend>,
-    body: Incoming,
-    save: bool,
-) -> Response<Body> {
-    let bytes = match Limited::new(body, 64 * 1024).collect().await {
-        Ok(body) => body.to_bytes(),
-        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "技能登记请求过大"),
-    };
-    let input = match serde_json::from_slice(&bytes) {
-        Ok(value) => value,
-        Err(_) => return error(StatusCode::BAD_REQUEST, "技能登记必须是有效 JSON"),
-    };
-    let change = match RegistrationChange::parse(&input, save) {
-        Ok(change) => change,
-        Err(message) => return error(StatusCode::BAD_REQUEST, message),
-    };
-    let result = tokio::task::spawn_blocking(move || {
-        backend
-            .workspace
-            .update_skill_registrations(change)
-            .map_err(|error| match error {
-                RegistrationError::Full => (StatusCode::BAD_REQUEST, "技能登记列表超过上限".into()),
-                RegistrationError::Storage(error) => {
-                    (StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-                }
-            })
-    })
-    .await;
-    match result {
-        Ok(Ok(value)) => json_response(
-            if save {
-                StatusCode::CREATED
-            } else {
-                StatusCode::OK
-            },
-            value,
-        ),
-        Ok(Err((status, message))) => error(status, &message),
-        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "技能登记保存失败"),
-    }
-}
-
-async fn native_action_request(
-    backend: Arc<Backend>,
-    id: String,
-    action: String,
-    body: Incoming,
-) -> Response<Body> {
-    let body = match Limited::new(body, 2 * 1024 * 1024).collect().await {
-        Ok(body) => body.to_bytes(),
-        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "会话操作请求过大"),
-    };
-    let input = match serde_json::from_slice(&body) {
-        Ok(input) => input,
-        Err(_) => return error(StatusCode::BAD_REQUEST, "会话操作参数无效"),
-    };
-    match tokio::task::spawn_blocking(move || {
-        let _guard = backend
-            .native_mutation
-            .lock()
-            .map_err(|_| "会话操作暂不可用")?;
-        crate::conversations::actions::manage(&backend.engine, &id, &action, input)
-    })
-    .await
-    {
-        Ok(Ok(value)) => json_response(StatusCode::OK, value),
-        Ok(Err(message)) => error(StatusCode::BAD_REQUEST, &message),
-        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "会话操作失败"),
-    }
 }
 
 enum ProjectAction {
@@ -2304,7 +1086,7 @@ mod tests {
     }
 
     #[test]
-    fn local_cli_and_conversation_routes_work_without_bundled_codex() {
+    fn bootstrap_directories_and_removed_ai_routes_behave_as_expected() {
         let fixture = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(fixture.path()).unwrap();
         let app_data = crate::profile::safe_subdir(&root, "appData").unwrap();
@@ -2353,30 +1135,16 @@ mod tests {
             .unwrap();
         let headers = format!("Cookie: {cookie}\r\n");
 
+        assert!(!server.window_check(false)());
         let boot = call("GET", "/api/bootstrap", &headers, "");
         assert!(boot.starts_with("HTTP/1.1 200"), "{boot}");
-        assert!(!server.window_check(false)());
-
-        let cli_status = call("GET", "/api/local-cli/status", &headers, "");
-        assert!(cli_status.starts_with("HTTP/1.1 200"), "{cli_status}");
-        let parsed: Value =
-            serde_json::from_str(cli_status.split_once("\r\n\r\n").unwrap().1).unwrap();
-        assert_eq!(parsed["ok"], true);
-        assert_eq!(parsed["clients"].as_array().unwrap().len(), 3);
         assert!(server.window_check(false)());
 
-        let selected = call(
-            "POST",
-            "/api/local-cli/select",
-            &headers,
-            r#"{"cli":"codex"}"#,
-        );
-        assert!(selected.starts_with("HTTP/1.1 200"), "{selected}");
-        let selected_json: Value =
-            serde_json::from_str(selected.split_once("\r\n\r\n").unwrap().1).unwrap();
-        assert_eq!(selected_json["ok"], true);
+        // 已切除的 AI 对话与三端 CLI 探测路由返回 404
+        assert!(call("GET", "/api/local-cli/status", &headers, "").starts_with("HTTP/1.1 404"));
+        assert!(call("GET", "/api/conversations", &headers, "").starts_with("HTTP/1.1 404"));
 
-        // 测试新建与读取本地会话
+        // 保留工作区目录路由与项目创建路由
         let created_project = call(
             "POST",
             "/api/projects",
@@ -2387,53 +1155,15 @@ mod tests {
         let proj: Value =
             serde_json::from_str(created_project.split_once("\r\n\r\n").unwrap().1).unwrap();
         let proj_path = proj["project"]["path"].as_str().unwrap();
-        let proj_id = proj["project"]["id"].as_str().unwrap();
 
-        let created_conv = call(
+        let added = call(
             "POST",
-            "/api/conversations",
+            "/api/conversations/directories",
             &headers,
-            &json!({"cwd": proj_path, "projectId": proj_id}).to_string(),
+            &json!({"cwd": proj_path, "name": "验证目录"}).to_string(),
         );
-        assert!(created_conv.starts_with("HTTP/1.1 201"), "{created_conv}");
-        let conv: Value =
-            serde_json::from_str(created_conv.split_once("\r\n\r\n").unwrap().1).unwrap();
-        let tid = conv["thread"]["id"].as_str().unwrap();
-
-        let listed = call("GET", "/api/conversations", &headers, "");
-        assert!(listed.starts_with("HTTP/1.1 200") && listed.contains(tid));
-        let detail = call("GET", &format!("/api/conversations/{tid}"), &headers, "");
-        assert!(detail.starts_with("HTTP/1.1 200") && detail.contains(tid));
-        let queue = call("GET", &format!("/api/conversations/{tid}/queue"), &headers, "");
-        assert!(queue.starts_with("HTTP/1.1 200") && queue.contains("\"items\":[]"), "{queue}");
-
-        let caps = call("GET", "/api/conversations/native-capabilities", &headers, "");
-        assert!(caps.starts_with("HTTP/1.1 200") && caps.contains("\"actions\""), "{caps}");
-
-        let renamed = call(
-            "POST",
-            &format!("/api/conversations/{tid}/native/rename"),
-            &headers,
-            r#"{"name":"新会话标题"}"#,
-        );
-        assert!(renamed.starts_with("HTTP/1.1 200") && renamed.contains("新会话标题"), "{renamed}");
-
-        let archived = call(
-            "POST",
-            &format!("/api/conversations/{tid}/native/archive"),
-            &headers,
-            "{}",
-        );
-        assert!(archived.starts_with("HTTP/1.1 200"), "{archived}");
-
-        let deleted = call(
-            "POST",
-            &format!("/api/conversations/{tid}/native/delete"),
-            &headers,
-            "{}",
-        );
-        assert!(deleted.starts_with("HTTP/1.1 200"), "{deleted}");
-        let listed_after = call("GET", "/api/conversations?archived=1", &headers, "");
-        assert!(!listed_after.contains(tid), "{listed_after}");
+        assert!(added.starts_with("HTTP/1.1 201"), "{added}");
+        let dirs = call("GET", "/api/conversations/directories", &headers, "");
+        assert!(dirs.starts_with("HTTP/1.1 200") && dirs.contains(proj_path), "{dirs}");
     }
 }

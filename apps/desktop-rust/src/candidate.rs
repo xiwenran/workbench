@@ -8,7 +8,19 @@ pub(crate) fn launch(check_profile: Option<PathBuf>) -> Result<(), Box<dyn Error
     launch_bundle(check_profile, false)
 }
 
-fn launch_bundle(check_profile: Option<PathBuf>, share_background: bool) -> Result<(), Box<dyn Error>> {
+pub(crate) fn launch_headless_bridge() -> Result<(), Box<dyn Error>> {
+    let (resources, renderer) = bundled_renderer_context()?;
+    if production_bundle(&resources)? {
+        return crate::native_window::run_production_headless(resources, renderer);
+    }
+    let profile = profile_parent()?.join(CANDIDATE_PROFILE);
+    let args = [resources, renderer, profile]
+        .map(OsString::from)
+        .into_iter();
+    crate::native_window::run_headless_bridge(args, Some("candidate"))
+}
+
+fn bundled_renderer_context() -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
     let exe = std::env::current_exe()?;
     let resources = bundled_resources(&exe, cfg!(target_os = "macos"))?;
     let renderer = resources.join("renderer");
@@ -19,6 +31,11 @@ fn launch_bundle(check_profile: Option<PathBuf>, share_background: bool) -> Resu
     if !is_react && !is_wasm {
         return Err("候选应用的界面文件不完整".into());
     }
+    Ok((resources, renderer))
+}
+
+fn launch_bundle(check_profile: Option<PathBuf>, share_background: bool) -> Result<(), Box<dyn Error>> {
+    let (resources, renderer) = bundled_renderer_context()?;
     if launch_production(
         &resources,
         check_profile.is_some(),

@@ -7,7 +7,7 @@ export const SIDEBAR_MODULES = {
 
 export type SidebarModule = keyof typeof SIDEBAR_MODULES;
 
-/** 对外开放且可在侧栏显示/隐藏的业务模块清单（AI 对话与设置常驻）。 */
+/** 对外开放且可在侧栏显示/隐藏的业务模块清单（设置常驻）。 */
 export const VISIBLE_SIDEBAR_MODULES: readonly SidebarModule[] = [
   "rongjing",
   "zhifa",

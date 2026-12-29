@@ -5,9 +5,11 @@ description: "小红书千帆商品上传 Skill：支持商品图制作、新建
 
 # 小红书商品上传（xiaohongshu-product-upload）
 
-## 工作台会话入口
+## 单包独立复现与工作台会话入口
 
-优先使用本包 `scripts/upload.py`、本机飞书 `lark-cli` 与工作台已接入的百度官方网盘 MCP（`workbench_baidu_netdisk`：`user_info`、`get_quota`、`file_list`、`file_meta`、`file_keyword_search`、`file_sharelink_set`）。
+本包支持单文件夹零工作台依赖独立复现（需本机比特浏览器与飞书 `lark-cli`）：拷贝本技能目录后，可通过 `uv run python scripts/upload.py doctor`（由同目录 `pyproject.toml` 锁定 `playwright` 与 `Pillow` 版本）或在 Python 3.10+ 虚拟环境安装 `requirements.txt` 后直接运行。
+
+优先使用本包 `scripts/upload.py`、本机飞书 `lark-cli` 与已接入的百度官方网盘 MCP（`workbench_baidu_netdisk`：`user_info`、`get_quota`、`file_list`、`file_meta`、`file_keyword_search`、`file_sharelink_set`）。
 
 - 制作商品图片时查看已选参考与真实资料；缺少出图能力时明确报告缺项，不使用占位图冒充商品设计。规格图由包内脚本合成，保存并核对后再交付。
 - 商品上传通过 `scripts/upload.py` 与下述批准流程执行。先运行 `python3 scripts/upload.py doctor` 检查本机 Python、Playwright、Pillow 与运行模块完整性；涉及飞书多维表读写的命令另需核验 `lark-cli` 授权。

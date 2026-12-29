@@ -392,6 +392,7 @@ impl Job {
                 candidate
                     .persist_noclobber(&file)
                     .map_err(|_| "视频成品保存失败")?;
+                let proof = super::prove_video_file(&file)?;
                 let relative = file
                     .strip_prefix(project)
                     .map_err(|_| "视频成品不属于当前项目")?
@@ -401,7 +402,7 @@ impl Job {
                 let results = row["results"].as_array_mut().ok_or("视频任务状态不可用")?;
                 let index = results.len();
                 results.push(json!({"id":Uuid::new_v4(),"groupId":asset.id,"templateKey":key,"artifactId":format!("rongjing::{id}:{index}"),
-                    "imagePath":relative,"kind":"video","sourceKey":asset.id,"sourceName":asset.name,"publishRel":format!("{label}/{filename}"),
+                    "imagePath":relative,"kind":"video","sourceKey":asset.id,"sourceName":asset.name,"sourceProof":proof,"publishRel":format!("{label}/{filename}"),
                     "previewUrl":format!("/api/projects/{}/rongjing/jobs/{id}/results/{index}",job.project)}));
                 row["completed"] = json!(index + 1);
             }

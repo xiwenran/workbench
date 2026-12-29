@@ -101,7 +101,7 @@ test("发布与店铺分区直接展示发布账号，切换页签保留已填�
   } finally { await act(async () => root.unmount()); workbenchApi.getZhifaSettings = original.get; workbenchApi.listZhifaAccounts = original.accounts; hook.deregister(); }
 });
 
-test("常规桌面模式精确展示 7 大设置分区，无头发布模式仅展示 3 个发布分区", async () => {
+test("常规桌面模式精确展示 5 大纯业务设置分区，无头发布模式仅展示 3 个发布分区", async () => {
   const hook = registerHooks({ load(url, context, next) { return url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : next(url, context); } });
   const { window } = parseHTML('<html><body><div id="root"></div></body></html>');
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:", hostname: "localhost", port: "3722" } });
@@ -124,7 +124,8 @@ test("常规桌面模式精确展示 7 大设置分区，无头发布模式仅�
       onSettingsChange={() => {}} onPickProjectDirectory={async () => {}} onSaveSettings={() => {}}
     />));
     assert.deepEqual([...document.querySelectorAll('.studio-settings-nav__name')].map(item => item.textContent),
-      ['AI 引擎', '项目管理', '发布与店铺', '外部连接', '制作与排期', 'Agent 接入', '关于与更新']);
+      ['项目管理', '发布与店铺', '外部连接', '制作与排期', '关于与更新']);
+    assert.equal(document.querySelector('.studio-settings-nav__item[aria-current="page"] .studio-settings-nav__name')?.textContent, '项目管理');
 
     await act(async () => root.render(<SettingsModule
       selectedProjectId="" workspaceDirectories={[]} settingsDraft={EMPTY_SETTINGS}

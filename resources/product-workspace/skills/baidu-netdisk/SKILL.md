@@ -13,7 +13,21 @@ description: "百度网盘文件上传、批次续传、到账核对、目录搜
   - Windows 分片上传单文件：`%LOCALAPPDATA%\Programs\ContentWorkbench\workbench-desktop.exe --netdisk-upload %APPDATA%\content-workbench <本地文件> <网盘目标目录> [预期账号 ID]`
   - Windows 官方网盘 MCP 桥接：`%LOCALAPPDATA%\Programs\ContentWorkbench\workbench-desktop.exe --mcp-baidu-netdisk %APPDATA%\content-workbench`
 
+- **无头 Rust 引擎直连入口（零 Tauri 与 WebView 依赖）**：无需启动桌面窗口，也可直接调用无头二进制 `workbench-publish-server` 执行相同受控命令（跨平台二进制相对路径：macOS / Linux 为 `Contents/MacOS/workbench-publish-server` 或构建产物 `apps/desktop-rust/target/release/workbench-publish-server`；Windows 为安装目录 `workbench-publish-server.exe` 或构建产物 `apps\desktop-rust\target\release\workbench-publish-server.exe`）：
+  - 环境诊断：`workbench-publish-server --doctor --data-dir <数据目录>`
+  - 无头分片上传：`workbench-publish-server --netdisk-upload <app_data 目录> <本地文件> <网盘目标目录> [预期账号 ID]`
+  - 无头官方网盘 MCP 桥接：`workbench-publish-server --mcp-baidu-netdisk <app_data 目录>`
+
 未连接工作台工具时，按独立包流程连接百度官方 MCP。任何环境都不读取其他客户端的私有配置或凭据文件。
+
+## 稳定调用硬规范
+
+1. **前置诊断与身份核验**：批量任务前先调用 `workbench-publish-server --doctor --data-dir <数据目录>`（独立包环境使用 `python3 scripts/netdisk.py doctor`）或 `user_info` 确认环境与目标账号 ID，不跨账号误写。
+2. **参数白名单与路径约束**：网盘目录须为以 `/` 开头的完整规范路径，禁止传入凭据文件或隐藏系统目录。
+3. **预览计划确认闭环**：分享与飞书登记前先通过 `batch_plan` 生成冻结清单并人工核对，再凭同一 `run` 与摘要执行 `batch_execute`。
+4. **超时先回读防重发**：上传、分享或飞书 `+record-upsert` 遇到异常或超时时，统一记录错误到日志并由回读接口（`file_list` / `records`）判定最终状态，不盲目重发。
+5. **单机串行边界**：同账号仅由指定一台执行机的单一进程执行分享创建与飞书登记，目录读取与分享共用默认总并发 4。
+6. **最小凭据暴露**：不读取、不打印、不向审计日志写入任何明文 Token、Cookie 或完整提取码链接。
 
 ## 适用范围
 

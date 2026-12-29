@@ -5,7 +5,7 @@ use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
 };
-use tauri::Url;
+use url::Url;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 pub(super) fn selected_records(source: &Value) -> Result<Vec<String>, String> {

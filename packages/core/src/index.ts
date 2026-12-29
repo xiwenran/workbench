@@ -12,5 +12,4 @@ export * from "./operations-feedback-platform-trend.js";
 export * from "./operations-feedback-sources.js";
 export * from "./operations-feedback-topics.js";
 export * from "./rongjing-workspace.js";
-export * from "./publishing-workspace.js";
 export * from "./artifact-store.js";

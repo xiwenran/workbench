@@ -1,7 +1,7 @@
 use super::{
     current_directory, identify, is_thread_id, record_write, Anchor, Dir, ErrorKind, Workspace,
 };
-use crate::workspace::history::open_file;
+use crate::workspace::scoped_fs::open_file;
 use serde_json::{json, Map, Value};
 use std::{
     collections::{HashMap, HashSet},

@@ -27,82 +27,6 @@ const DIRECTORY_OPEN_PLATFORM: Option<&str> = if cfg!(windows) {
 } else {
     None
 };
-#[path = "workspace_git_write.rs"]
-mod write;
-pub(crate) use write::{apply, prepare, MutationPlan};
-
-pub(super) struct ConversationWorktree {
-    source: Directory,
-    source_scope: RepoScope,
-    target: Directory,
-    target_scope: RepoScope,
-    target_identity: crate::file_identity::Identity,
-}
-
-impl ConversationWorktree {
-    pub(super) fn cwd(&self) -> &Path {
-        &self.target.cwd
-    }
-
-    pub(super) fn identity(&self) -> &crate::file_identity::Identity {
-        &self.target_identity
-    }
-
-    pub(super) fn verify(&self) -> Result<(), String> {
-        if !crate::file_identity::matches_directory(self.cwd(), &self.target_identity)
-            || repository_scope(&self.source).ok().flatten().as_ref() != Some(&self.source_scope)
-            || repository_scope(&self.target).ok().flatten().as_ref() != Some(&self.target_scope)
-        {
-            return Err("工作树已变化，请重新选择".into());
-        }
-        Ok(())
-    }
-}
-
-pub(super) fn conversation_worktree(
-    workspace: &Workspace,
-    from: &str,
-    target: &str,
-) -> Result<ConversationWorktree, String> {
-    let invalid = "只能从已登记的 Git 目录选择同仓库的其他工作树";
-    let resolve = |path: &str| {
-        if path.len() > 4096 || path.chars().any(char::is_control) {
-            return Err(invalid);
-        }
-        authorized_directory(workspace, Path::new(path))
-            .map_err(|_| invalid)?
-            .ok_or(invalid)
-    };
-    let source = resolve(from)?;
-    let target = resolve(target)?;
-    let primary = |directory: &Directory| {
-        directory
-            .link
-            .as_ref()
-            .map(|link| link.primary.clone())
-            .unwrap_or_else(|| directory.cwd.clone())
-    };
-    if source.cwd == target.cwd || primary(&source) != primary(&target) {
-        return Err(invalid.into());
-    }
-    let scope = |directory: &Directory| {
-        repository_scope(directory)
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| invalid.to_owned())
-    };
-    let source_scope = scope(&source)?;
-    let target_scope = scope(&target)?;
-    let target_identity = crate::file_identity::open_read_only(&target.cwd)
-        .and_then(|file| identify(&file))
-        .map_err(|_| "目标工作树暂不可用")?;
-    Ok(ConversationWorktree {
-        source,
-        source_scope,
-        target,
-        target_scope,
-        target_identity,
-    })
-}
 
 pub(super) fn open_directory(workspace: &Workspace, cwd: &str, target: &str) -> Result<(), String> {
     #[cfg(windows)]
@@ -275,11 +199,11 @@ pub(super) async fn handle(
     backend: std::sync::Arc<super::Backend>,
     uri: &Uri,
 ) -> Response<super::Body> {
-    let parsed = tauri::Url::parse(&format!("http://localhost{uri}")).ok();
+    let parsed = url::Url::parse(&format!("http://localhost{uri}")).ok();
     let mut query = parsed
         .as_ref()
         .into_iter()
-        .flat_map(tauri::Url::query_pairs);
+        .flat_map(url::Url::query_pairs);
     let cwd = query
         .next()
         .filter(|(key, value)| key == "cwd" && value.len() <= 4096 && !value.contains('\0'));
@@ -832,7 +756,7 @@ fn worktrees(output: &str, cwd: &Path) -> Vec<Value> {
 
 struct GitOutput {
     stdout: String,
-    stdout_digest: [u8; 32],
+    _stdout_digest: [u8; 32],
     stderr: String,
     success: bool,
     code: Option<i32>,
@@ -868,7 +792,7 @@ fn run_command_with_timeout(
             Ok(Some(status)) => {
                 let raw = limited(&mut stdout)?;
                 return Ok(GitOutput {
-                    stdout_digest: Sha256::digest(&raw).into(),
+                    _stdout_digest: Sha256::digest(&raw).into(),
                     stdout: String::from_utf8_lossy(&raw).into_owned(),
                     stderr: String::from_utf8_lossy(&limited(&mut stderr)?).into_owned(),
                     success: status.success(),
@@ -1036,40 +960,6 @@ fn workspace_environment_reads_registered_git_status_with_exact_file_names_and_w
     let linked = authorized_directory(&workspace, &worktree)
         .unwrap()
         .unwrap();
-    let main_path = repo.to_str().unwrap();
-    let linked_path = worktree.to_str().unwrap();
-    let selection = conversation_worktree(&workspace, main_path, linked_path).unwrap();
-    assert_eq!(selection.cwd(), worktree);
-    assert_eq!(
-        conversation_worktree(&workspace, linked_path, main_path)
-            .unwrap()
-            .cwd(),
-        repo
-    );
-    assert!(conversation_worktree(&workspace, main_path, main_path).is_err());
-    assert!(conversation_worktree(&workspace, main_path, app.to_str().unwrap()).is_err());
-    let displaced = root.join("replaced-fixture");
-    let checks = std::cell::Cell::new(0);
-    let worktree_input =
-        crate::workspace::DirectoryInput::parse(&json!({"cwd":worktree}), false).unwrap();
-    let result = workspace.register_worktree_directory(worktree_input, &|| {
-        checks.set(checks.get() + 1);
-        if checks.get() == 2 {
-            fs::rename(&worktree, &displaced).unwrap();
-            fs::create_dir(&worktree).unwrap();
-        }
-        selection.verify()
-    });
-    assert!(result.is_err());
-    assert_eq!(checks.get(), 2);
-    let directories = workspace.directories().unwrap();
-    assert!(!directories["directories"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|row| row["cwd"] == json!(worktree)));
-    fs::remove_dir(&worktree).unwrap();
-    fs::rename(&displaced, &worktree).unwrap();
     open_directory_with(
         &workspace,
         worktree.to_str().unwrap(),
@@ -1095,7 +985,6 @@ fn workspace_environment_reads_registered_git_status_with_exact_file_names_and_w
     );
     let recorded = repo.join(".git/worktrees/second/gitdir");
     fs::rename(&recorded, root.join("backlink.fixture")).unwrap();
-    assert!(conversation_worktree(&workspace, main_path, linked_path).is_err());
     assert!(snapshot(&linked).is_err());
     assert!(authorized_directory(&workspace, &worktree)
         .unwrap()

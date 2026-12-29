@@ -54,6 +54,17 @@ pub(super) fn allowed_fields(
         "notes:preview-status" | "notes:preview-release" => &["previewId"],
         "notes:preview-file" => &["previewId", "variant"],
         "notes:asset" => &["file", "kind"],
+        "notes:music-import" => &["file", "assetId", "assetIds"],
+        "notes:bg-prompt" => &[
+            "scene",
+            "device",
+            "style",
+            "lighting",
+            "angle",
+            "aspectRatio",
+            "surface",
+            "notes",
+        ],
         "notes:batch" => &[
             "groups",
             "format",
@@ -88,6 +99,7 @@ pub(super) fn allowed_fields(
                 "kind",
                 "assetIds",
                 "templateKeys",
+                "assignments",
                 "maxWidth",
                 "realismEnabled",
                 "realismStrength",
@@ -128,21 +140,52 @@ pub(super) async fn run(
     }
     if command == "notes:asset" {
         let kind = input.get("kind").and_then(Value::as_str);
-        if !matches!(kind, Some("office" | "video")) {
-            return Err("当前制作命令接受 office 或 video 资料".into());
+        if !matches!(kind, Some("office" | "video" | "audio")) {
+            return Err("当前制作命令接受 office、video 或 audio 资料".into());
         }
         let target = selected_path(&input, "file")?.to_owned();
         let project = project.to_owned();
-        let is_video = kind == Some("video");
-        return tokio::task::spawn_blocking(move || {
-            if is_video {
-                rongjing::register_video_asset(&backend, &project, &target)
-            } else {
-                rongjing::register_office_asset(&backend, &project, &target)
-            }
+        let asset_kind = kind.unwrap_or_default().to_owned();
+        return tokio::task::spawn_blocking(move || match asset_kind.as_str() {
+            "video" => rongjing::register_video_asset(&backend, &project, &target),
+            "audio" => rongjing::register_audio_asset(&backend, &project, &target),
+            _ => rongjing::register_office_asset(&backend, &project, &target),
         })
         .await
         .map_err(|_| "资料登记结果未确认，请核对当前工作区")?;
+    }
+    if command == "notes:music-import" {
+        if input.get("file").is_some() {
+            let target = selected_path(&input, "file")?.to_owned();
+            let project = project.to_owned();
+            return tokio::task::spawn_blocking(move || {
+                rongjing::register_audio_asset(&backend, &project, &target)
+            })
+            .await
+            .map_err(|_| "配乐入库结果未确认，请查询 music 确认音乐库状态")?;
+        }
+        let mut ids = Vec::new();
+        if let Some(single) = input.get("assetId").and_then(Value::as_str) {
+            ids.push(single.to_owned());
+        }
+        if let Some(list) = input.get("assetIds").and_then(Value::as_array) {
+            for item in list {
+                let id = item
+                    .as_str()
+                    .ok_or_else(|| "assetIds 须为字符串数组".to_owned())?;
+                ids.push(id.to_owned());
+            }
+        }
+        if ids.is_empty() {
+            return Err("配乐入库须提供 file 绝对路径或已导入的 assetId / assetIds".into());
+        }
+        let music_root = backend.engine.app_data.join("rongjing");
+        return tokio::task::spawn_blocking(move || rongjing::verify_music_tracks(&music_root, &ids))
+            .await
+            .map_err(|_| "配乐入库核对未确认，请查询 music 确认音乐库状态")?;
+    }
+    if command == "notes:bg-prompt" {
+        return Ok(build_background_prompt(&input));
     }
     let job_id = || {
         input
@@ -426,21 +469,115 @@ fn selected_image(path: &Path) -> Result<Bytes, String> {
     Ok(Bytes::from(bytes))
 }
 
-#[cfg(test)]
-#[test]
-fn notes_cli_allows_video_and_page_video_operations() {
-    let video = json!({"kind": "video"}).as_object().unwrap().clone();
-    let video_fields = allowed_fields("notes:operation", &video).unwrap();
-    assert!(video_fields.contains(&"assetIds"));
-    assert!(video_fields.contains(&"templateKeys"));
-    assert!(video_fields.contains(&"maxWidth"));
-    assert!(video_fields.contains(&"realismEnabled"));
-    assert!(video_fields.contains(&"realismStrength"));
+fn build_background_prompt(input: &Map<String, Value>) -> Value {
+    let pick = |key: &str, default: &str| -> String {
+        input
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.encode_utf16().count() <= 300)
+            .unwrap_or(default)
+            .to_owned()
+    };
+    let scene = pick("scene", "书桌学习或办公桌面");
+    let device = pick("device", "平板电脑或笔记本电脑");
+    let style = pick("style", "自然写实实拍");
+    let lighting = pick("lighting", "柔和自然窗光，轻微环境反射");
+    let angle = pick("angle", "轻微俯拍正面近景");
+    let aspect_ratio = pick("aspectRatio", "3:4");
+    let surface = pick("surface", "浅色原木桌面");
+    let notes = pick("notes", "");
 
-    let page_video = json!({"kind": "page-video"}).as_object().unwrap().clone();
-    let pv_fields = allowed_fields("notes:operation", &page_video).unwrap();
-    assert!(pv_fields.contains(&"groups"));
-    assert!(pv_fields.contains(&"musicMode"));
-    assert!(pv_fields.contains(&"musicIds"));
-    assert!(pv_fields.contains(&"musicVolume"));
+    let mut segments = vec![
+        format!("真实手机近拍摄影，{style}风格，{aspect_ratio} 竖构图"),
+        format!("场景：{scene}，放置在{surface}上"),
+        format!("主体：{device}占据画面约 70%–85%，屏幕区域完整清晰、无遮挡，显示纯白或浅灰留白屏幕以便后续贴合内容"),
+        format!("机位与光线：{angle}，{lighting}，自然景深与真实屏幕玻璃质感，无文字水印"),
+    ];
+    if !notes.is_empty() {
+        segments.push(format!("补充要求：{notes}"));
+    }
+    json!({
+        "prompt": segments.join("；"),
+        "negativePrompt": "文字, 水印, 商标, 畸变屏幕边框, 过度磨皮, 3D 塑料渲染感, 手指遮挡屏幕区域",
+        "params": {
+            "scene": scene,
+            "device": device,
+            "style": style,
+            "lighting": lighting,
+            "angle": angle,
+            "aspectRatio": aspect_ratio,
+            "surface": surface,
+            "notes": notes,
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_cli_allows_video_and_page_video_operations() {
+        let video = json!({"kind": "video"}).as_object().unwrap().clone();
+        let video_fields = allowed_fields("notes:operation", &video).unwrap();
+        assert!(video_fields.contains(&"assetIds"));
+        assert!(video_fields.contains(&"templateKeys"));
+        assert!(video_fields.contains(&"assignments"));
+        assert!(video_fields.contains(&"maxWidth"));
+        assert!(video_fields.contains(&"realismEnabled"));
+        assert!(video_fields.contains(&"realismStrength"));
+
+        let page_video = json!({"kind": "page-video"}).as_object().unwrap().clone();
+        let pv_fields = allowed_fields("notes:operation", &page_video).unwrap();
+        assert!(pv_fields.contains(&"groups"));
+        assert!(pv_fields.contains(&"musicMode"));
+        assert!(pv_fields.contains(&"musicIds"));
+        assert!(pv_fields.contains(&"musicVolume"));
+    }
+
+    #[test]
+    fn notes_cli_registers_audio_asset_music_import_and_bg_prompt_contracts() {
+        let empty = Map::new();
+        let asset_fields = allowed_fields("notes:asset", &empty).unwrap();
+        assert!(asset_fields.contains(&"file"));
+        assert!(asset_fields.contains(&"kind"));
+
+        let music_import_fields = allowed_fields("notes:music-import", &empty).unwrap();
+        assert!(music_import_fields.contains(&"file"));
+        assert!(music_import_fields.contains(&"assetId"));
+        assert!(music_import_fields.contains(&"assetIds"));
+
+        let bg_fields = allowed_fields("notes:bg-prompt", &empty).unwrap();
+        assert!(bg_fields.contains(&"scene"));
+        assert!(bg_fields.contains(&"device"));
+        assert!(bg_fields.contains(&"aspectRatio"));
+
+        let input = json!({"scene": "咖啡馆木桌", "device": "iPad Pro", "aspectRatio": "3:4"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let generated = build_background_prompt(&input);
+        let prompt = generated["prompt"].as_str().unwrap();
+        assert!(prompt.contains("咖啡馆木桌"));
+        assert!(prompt.contains("iPad Pro"));
+        assert!(generated["negativePrompt"].as_str().unwrap().contains("水印"));
+    }
+
+    #[test]
+    fn prove_video_file_produces_valid_source_proof_for_mp4() {
+        let dir = tempfile::tempdir().unwrap();
+        let mp4 = dir.path().join("sample.mp4");
+        std::fs::write(&mp4, b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom").unwrap();
+        let proof = crate::backend::rongjing::prove_video_file(&mp4).unwrap();
+        assert_eq!(proof.stamp.1, 24);
+        let serialized = serde_json::to_value(&proof).unwrap();
+        let restored: crate::backend::rongjing::ExportImageProof =
+            serde_json::from_value(serialized).unwrap();
+        assert_eq!(restored, proof);
+
+        let bad = dir.path().join("not-mp4.mp4");
+        std::fs::write(&bad, b"not-a-valid-mp4-header").unwrap();
+        assert!(crate::backend::rongjing::prove_video_file(&bad).is_err());
+    }
 }

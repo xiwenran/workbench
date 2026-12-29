@@ -53,7 +53,6 @@ export const larkApi = {
     const value=await request("GET",`documents/${encodeURIComponent(threadId)}`);
     if (!Array.isArray(value)) throw invalidResponse(); return value.map(documentMessage);
   },
-  respondDocument: async (threadId:string,requestId:string,action:"confirm"|"readback") => documentMessage(await request("POST",`documents/${encodeURIComponent(threadId)}/${encodeURIComponent(requestId)}/${action}`,{})),
   status: async (): Promise<LarkStatus> => {
     const value = await request("GET", "status");
     if (typeof value !== "object" || value === null || !("toolAvailable" in value) || typeof value.toolAvailable !== "boolean" ||

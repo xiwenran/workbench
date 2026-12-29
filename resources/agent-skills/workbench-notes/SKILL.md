@@ -10,7 +10,11 @@ description: "业务工作台笔记制作 CLI Skill：通过本机 127.0.0.1 受
 ## 适用环境与前置条件
 
 - **平台**：支持 macOS 与 Windows 桌面端正式版工作台（通过 `127.0.0.1` 回环接口与握手文件 `{app_data}/bridge/{channel}.json` 连接运行中的工作台）。
-- **前置**：先启动工作台并完成「项目管理」初始化；无需在系统外部额外安装 Node.js。
+- **零窗口后台桥（无 GUI 推荐）**：除打开桌面窗口外，也可直接以后台进程启动无窗口完整后台桥：
+  - macOS：`"$WORKBENCH_APP/Contents/MacOS/workbench-desktop" --headless-bridge`
+  - Windows：`"$WORKBENCH_DIR\workbench-desktop.exe" --headless-bridge`
+  启动后无需打开 GUI 窗口或 WebView，即可完整执行导图、合成、拼图与视频导出。
+- **前置**：先启动桌面工作台或 `--headless-bridge` 无窗口后台桥，并完成「项目管理」初始化；无需在系统外部额外安装 Node.js。
 
 ## 运行入口（优先使用随包 Node.js）
 
@@ -30,14 +34,23 @@ $NODE_BIN = "$WORKBENCH_DIR\resources\bundled-node\bin\node.exe"
 $NOTES_CLI = "$WORKBENCH_DIR\resources\agent-skills\workbench-notes\scripts\workbench-notes.mjs"
 ```
 
-## 只读连通检查
+## 只读连通检查（前置 `doctor` 验 PID 与环境）
+
+若当前未打开桌面工作台，可先以后台进程启动零窗口后台桥（无 GUI 与 WebView）：
 
 ```bash
+"$WORKBENCH_APP/Contents/MacOS/workbench-desktop" --headless-bridge
+```
+
+再执行只读连通检查：
+
+```bash
+"$NODE_BIN" "$NOTES_CLI" doctor
 "$NODE_BIN" "$NOTES_CLI" context
 "$NODE_BIN" "$NOTES_CLI" backends
 ```
 
-返回结果包含当前项目与导出后端列表，即表示本机通道正常。
+`doctor` 会读取握手文件 `{app_data}/bridge/{channel}.json` 并校验服务端 `pid` 存活与回环连通；若提示残留握手文件（PID 已不存在），先重启桌面工作台或 `--headless-bridge` 无窗口后台桥再重试。返回当前项目与导出后端列表即表示通道正常。
 
 ## 常用能力与命令
 
@@ -57,8 +70,11 @@ $NOTES_CLI = "$WORKBENCH_DIR\resources\agent-skills\workbench-notes\scripts\work
 4. **查看完整命令与参数说明**：
    - `"$NODE_BIN" "$NOTES_CLI" --help`
 
-## 安全边界与执行约束
+## 安全边界与稳定调用规范
 
-- 默认连接正式通道（`--channel production`），不读取界面临时选区，不删除模板或清理缓存。
-- 修改共享模板或常用文字须显式传入 `--confirm`，并在执行前完成人工核对。
-- 任务创建后如响应超时，先用 `history` 或 `job --id <jobId>` 回查，不重复提交；成品导出后交由 `workbench-publish` 建档排期，本技能不直接执行平台发布。
+1. **前置 `doctor` 验 PID 与环境**：批处理前先执行 `doctor` 与 `backends` 确认回环桥进程存活与原生导出后端就绪。
+2. **参数白名单与最小桥客户端**：脚本通过独立的 `workbench-bridge-client.mjs` 连接 `127.0.0.1`，后端严格按子命令字段白名单校验（含 `operation` 的 `video` `assignments`、`asset --kind audio`、`music-import` 与 `bg-prompt`）。
+3. **默认正式通道与只读隔离**：默认连接 `--channel production`，不读取界面临时选区，不删除模板或清理缓存。
+4. **预览摘要与显式确认闭环**：修改共享模板或常用文字前先核对预览摘要，并显式传入 `--confirm`。
+5. **超时先回读原任务防重发**：提交合成或导出若响应超时，先执行 `history` 或 `job --id <jobId>` 回查原任务状态，禁止盲目重复提交。
+6. **职责边界清晰**：成品导出后由 `workbench-publish` 建档排期，本技能不直接执行平台发布。

@@ -8,7 +8,7 @@ use std::{
     ffi::OsString,
     path::{Path, PathBuf},
 };
-use tauri::Url;
+use url::Url;
 
 fn valid_full_remote(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();

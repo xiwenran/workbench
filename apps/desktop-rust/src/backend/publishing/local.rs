@@ -1,7 +1,7 @@
 use crate::file_identity::export_directory_is_current;
 use super::{child, optional_json};
 #[cfg(feature = "desktop")]
-use crate::workspace::history;
+use crate::workspace::scoped_fs;
 use crate::{
     backend::{error, json_response, Backend, Body},
     conversations::is_thread_id,
@@ -323,7 +323,7 @@ impl Store {
         hash_contents: bool,
     ) -> Result<Vec<DraftImage>, String> {
         self.check_root()?;
-        let paths = history::publishing_images(&self.dir, artifact)
+        let paths = scoped_fs::publishing_images(&self.dir, artifact)
             .map_err(|_| "请选择当前项目的图片作品")?;
         let default: Vec<_> = (0..paths.len()).collect();
         let indexes = selected.unwrap_or(&default);
@@ -343,7 +343,7 @@ impl Store {
                     .and_then(|name| name.to_str())
                     .ok_or("作品图片名称无效")?;
                 let sha256 = if hash_contents {
-                    let mut file = history::open_file(&self.dir, relative)
+                    let mut file = scoped_fs::open_file(&self.dir, relative)
                         .map_err(|_| "无法读取草稿图片")?;
                     let mut digest = Sha256::new();
                     std::io::copy(&mut file, &mut digest).map_err(|_| "无法核对草稿图片内容")?;

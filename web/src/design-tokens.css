@@ -387,9 +387,7 @@ pre::-webkit-scrollbar-track {
 }
 
 .workbench-context-menu,
-.workbench-choice,
-.conversation__cwd-menu,
-.conversation__skill-menu {
+.workbench-choice {
   animation: t-scale-in var(--t-dur-2) var(--t-ease-out) both;
   transform-origin: top center;
 }

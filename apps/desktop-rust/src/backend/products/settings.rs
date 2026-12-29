@@ -1,11 +1,18 @@
+#[cfg(feature = "desktop")]
 use super::{netdisk, product_scope, project_directory, Backend};
-use crate::backend::publishing::{account_slot, persist_account_slot, read_settings_root};
+#[cfg(not(feature = "desktop"))]
+use super::netdisk;
+#[cfg(any(feature = "desktop", test))]
+use crate::backend::publishing::persist_account_slot;
+use crate::backend::publishing::{account_slot, read_settings_root};
 use cap_std::fs::Dir;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{path::Path, sync::atomic::Ordering};
-use tauri::Url;
+#[cfg(feature = "desktop")]
+use std::sync::atomic::Ordering;
+use std::path::Path;
+use url::Url;
 
 const MCP: &str = "https://mcp-pan.baidu.com/sse";
 
@@ -69,6 +76,7 @@ pub(crate) enum Action {
     CheckDrive { revision: String },
 }
 
+#[cfg(feature = "desktop")]
 pub(in crate::backend) fn apply(
     backend: &Backend,
     project: &str,

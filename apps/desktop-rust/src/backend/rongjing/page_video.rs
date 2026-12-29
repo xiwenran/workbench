@@ -235,6 +235,7 @@ impl Job {
                 pending
                     .persist_noclobber(&file)
                     .map_err(|_| "翻页视频成品保存失败")?;
+                let proof = super::prove_video_file(&file)?;
                 let relative = file
                     .strip_prefix(project)
                     .map_err(|_| "成品不属于当前项目")?
@@ -244,7 +245,7 @@ impl Job {
                 let results = row["results"].as_array_mut().ok_or("翻页任务状态不可用")?;
                 let index = results.len();
                 results.push(json!({"id":Uuid::new_v4(),"groupId":group.id,"templateKey":key,"artifactId":format!("rongjing::{id}:{index}"),
-                    "imagePath":relative,"kind":"video","sourceKey":group.id,"sourceName":group.name,"publishRel":filename,"pageTurnBackend":effect,
+                    "imagePath":relative,"kind":"video","sourceKey":group.id,"sourceName":group.name,"sourceProof":proof,"publishRel":filename,"pageTurnBackend":effect,
                     "previewUrl":format!("/api/projects/{}/rongjing/jobs/{id}/results/{index}",job.project)}));
                 if let Some(track) = selected {
                     results[index]["music"] =

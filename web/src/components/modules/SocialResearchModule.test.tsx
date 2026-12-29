@@ -6,12 +6,9 @@ import type { BootstrapState } from "../../shared/contracts.js";
 import { socialResearchApi } from "../../lib/social-research-api.js";
 import { xiaohongshuProductApi } from "../../lib/xiaohongshu-product-api.js";
 import { operationsFeedbackApi } from "../../lib/operations-feedback-api.js";
-import { conversationApi } from "../../lib/conversation-api.js";
-import { codexAccountApi } from "../../lib/codex-account-api.js";
 import { SocialResearchModule } from "./SocialResearchModule.js";
 
-test("运营数据按账号数据、店铺数据与选题监控三页签展示，只读看板并由底部 AI 对话触发更新", async context => {
-  const project = { id: "p", path: "/project", name: "运营数据项目", status: "available" } as unknown as BootstrapState["projects"][number];
+test("运营数据按账号数据、店铺数据与选题参考三页签展示纯业务只读看板", async context => {
   const productProject = { id: "prod", path: "/product", name: "商品项目", status: "available" } as unknown as BootstrapState["projects"][number];
   const radarRead = context.mock.method(socialResearchApi, "radarDashboard", async () => ({
     available: true,
@@ -61,12 +58,6 @@ test("运营数据按账号数据、店铺数据与选题监控三页签展示�
   context.mock.method(operationsFeedbackApi, "view", async () => ({
     accounts: [], publications: [], imports: [], collectionPlans: []
   }));
-  context.mock.method(xiaohongshuProductApi, "workspace", async () => ({
-    templates: [],
-    bindings: { ops: { name: "xiaohongshu-shop-ops", path: "/runtime/skills/shop-ops/SKILL.md" } },
-    outputDirectory: "/product/商品",
-    nativeConversations: false
-  }));
   context.mock.method(xiaohongshuProductApi, "shopDigest", async () => ({
     dataDir: "/product/店铺数据",
     defaultDataDir: "/product/店铺数据",
@@ -94,18 +85,6 @@ test("运营数据按账号数据、店铺数据与选题监控三页签展示�
     },
     digestError: null
   }));
-  context.mock.method(codexAccountApi, "subscribe", () => () => {});
-  context.mock.method(conversationApi, "preferences", async () => ({ pinnedThreads: [], collapsedCwds: [] }));
-  context.mock.method(conversationApi, "savePreferences", async (value: Parameters<typeof conversationApi.savePreferences>[0]) => value);
-  context.mock.method(conversationApi, "clientState", async () => ({}));
-  context.mock.method(conversationApi, "saveClientState", async () => ({}));
-  context.mock.method(conversationApi, "list", async () => ({ threads: [], nextCursor: null }));
-  context.mock.method(conversationApi, "skills", async (cwd: string) => ({
-    cwd,
-    skills: [{ name: "xiaohongshu-shop-ops", path: "/runtime/skills/shop-ops/SKILL.md", description: "千帆店铺数据", enabled: true }],
-    errors: []
-  }));
-  context.mock.method(conversationApi, "events", () => () => {});
   const { window } = parseHTML("<html><body></body></html>"); window.document.oninput = null;
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:", hostname: "localhost", port: "5274" } });
   Object.assign(globalThis, { React, window, document: window.document, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement, Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
@@ -115,43 +94,22 @@ test("运营数据按账号数据、店铺数据与选题监控三页签展示�
   const root = createRoot(host);
   try {
     await act(async () => root.render(<SocialResearchModule
-      active projects={[project]} projectId="p" feedbackProjectId="fb"
-      productWorkspace={{ bootstrap: { projects: [productProject], settings: { projectRoot: "/product" } } as BootstrapState, workspaceDirectories: [], projectId: "prod" }}
-      bootstrap={{ projects: [project], settings: { projectRoot: "/project" } } as BootstrapState}
-      workspaceDirectories={[]} skillConfigurationRevision={0} onSelectProject={() => {}}
+      active feedbackProjectId="fb"
+      productWorkspace={{ bootstrap: { projects: [productProject], settings: { projectRoot: "/product" } } as BootstrapState, projectId: "prod" }}
     />));
     const tabs = [...host.querySelectorAll<HTMLButtonElement>(".research-nav__items button")];
     assert.deepEqual(tabs.map(b => b.textContent), ["账号数据", "店铺数据", "选题参考"]);
     assert.doesNotMatch(host.textContent ?? "", /热点与选题|作品采集|动态监控/);
 
-    // 默认进入账号数据：主区完整呈现看板，右侧 AI 助手分栏默认收起
     assert.ok(host.querySelector(".ops-feedback"));
-    const drawer = host.querySelector<HTMLElement>(".ai-drawer");
-    assert.ok(drawer);
-    assert.equal(drawer.getAttribute("data-open"), "false");
-    const trigger = host.querySelector<HTMLButtonElement>(".ai-drawer-trigger");
-    assert.ok(trigger);
-    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    assert.equal(host.querySelector(".ai-drawer"), null);
+    assert.equal(host.querySelector(".ai-drawer-trigger"), null);
 
-    // 点击顶栏「AI 助手」展开右侧独立分栏，再点关闭收起
-    await act(async () => trigger.click());
-    assert.equal(drawer.getAttribute("data-open"), "true");
-    assert.equal(trigger.getAttribute("aria-expanded"), "true");
-    assert.equal(host.querySelectorAll(".research-conversation .conversation__composer").length, 1);
-    await act(async () => host.querySelector<HTMLButtonElement>(".ai-drawer__close")!.click());
-    assert.equal(drawer.getAttribute("data-open"), "false");
-
-    // 店铺数据：上方只读看板 + 展开右侧 AI 助手挂载 xiaohongshu-shop-ops
     await act(async () => tabs[1]!.click());
     assert.ok(host.querySelector(".shop-ops-panel"));
     assert.match(host.querySelector(".shop-ops-panel")?.textContent ?? "", /测试店铺A/);
     assert.match(host.querySelector(".shop-ops-panel")?.textContent ?? "", /英语语法课件/);
-    await act(async () => host.querySelector<HTMLButtonElement>(".ai-drawer-trigger")!.click());
-    assert.equal(host.querySelector<HTMLElement>(".ai-drawer")?.getAttribute("data-open"), "true");
-    assert.ok(host.querySelector(".research-conversation .conversation__composer"));
-    assert.match((host.querySelector(".research-conversation textarea") as HTMLTextAreaElement).placeholder, /千帆数据/);
 
-    // 选题监控（取代原动态监控）：独立只读看板 + 立即刷新 + 右侧 AI 助手分栏
     await act(async () => tabs[2]!.click());
     assert.equal(radarRead.mock.calls.length, 1);
     assert.ok(host.querySelector(".topic-radar"));
@@ -164,6 +122,5 @@ test("运营数据按账号数据、店铺数据与选题监控三页签展示�
     assert.ok(refreshBtn);
     await act(async () => refreshBtn.click());
     assert.equal(radarRefresh.mock.calls.length, 1);
-    assert.equal(host.querySelectorAll(".research-conversation .conversation__composer").length, 1);
   } finally { await act(async () => root.unmount()); }
 });

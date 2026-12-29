@@ -77,10 +77,11 @@ pub(super) mod settings_routes;
 pub(super) use feishu::product_records;
 #[cfg(feature = "desktop")]
 pub(super) use feishu::ProductRecords;
-#[cfg(feature = "desktop")]
-pub(super) use feishu::{account_slot, persist_account_slot, private_new_file, read_settings_root, system_command};
+#[cfg(any(feature = "desktop", test))]
+pub(super) use feishu::persist_account_slot;
+pub(super) use feishu::{account_slot, private_new_file, read_settings_root, system_command};
 #[cfg(not(feature = "desktop"))]
-pub(super) use feishu::{private_new_file, verify_system_curl};
+pub(super) use feishu::verify_system_curl;
 pub(super) use feishu::handle as feishu_records;
 pub(super) use yixiaoer::{apply_settings as update_yixiaoer_settings, handle as yixiaoer_accounts};
 pub(super) use yixiaoer::product_cards as yixiaoer_product_cards;

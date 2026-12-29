@@ -1,94 +1,43 @@
 # 业务工作台 — 项目开发说明
 
-本文件提供业务工作台（`workbench`）项目的现行协作入口；通用协作规范以全局规则为准。
+> 类型：`code` ｜ 路径：`~/workbench` ｜ Updated: 2026-12-29 ｜ 全局规范以当前端自动加载的 Echo 共享规则为准。
 
-Updated: 2026-12-23
+## 项目定位与模块架构
 
-## 项目定位
+业务工作台按固定项目目录组织内容制作、发布排期、商品上架与运营数据；正式桌面端由 Tauri 2 / Rust 加载 React 界面，同时提供零窗口本机回环守护 `workbench-desktop --headless-bridge` 与零 Tauri 编译依赖的云端发布服务 `workbench-publish-server`。
 
-业务工作台以可见项目目录和持久化产物组织内容制作、发布排期、商品上架、运营数据与 AI 对话。本地源码根目录为 `~/workbench/`，正式桌面端由 Tauri 2 / Rust 宿主加载 React 界面。
-
-## 产品边界与模块架构
-
-- 主界面固定收口为 5 个一级业务模块 + 1 个设置入口：
-  - `AI 对话`：调用本机已安装的官方 CLI（`codex`、`agy`、`grok`），提供未登录强提醒引导、一键打开终端登录与切回窗口自动复检；支持 `plan`（只读规划）与 `auto`（工作区自动执行）两种执行模式。
-  - `笔记制作`：模板配置、图片与视频合成、批量导出、拼图、资料导出与去水印。
-  - `发布管理`：飞书排期同步、素材扫描、任务预演、蚁小二自动发布与单条核验补发。
+- 主界面固定收口为 4 个一级业务模块 + 1 个设置入口：
+  - `笔记制作`（默认首页）：模板配置、图片与视频合成、批量导出、拼图、资料导出与去水印。
+  - `发布管理`：飞书排期同步、素材扫描、任务预演、蚁小二自动发布（个人蚁小二已停续费过渡，日常多号矩阵发布主力迁至 `~/IP内容实操/tools/fp-browser/`）与单条核验补发。
   - `商品与网盘`：千帆商品上传、模板管理、百度网盘批量上传与分享链接管理。
   - `运营数据`：包含「账号数据」「店铺数据」「选题参考」3 个页签；「选题参考」支持本地 JSON / CSV 快照导入，未配置外部采集器时自动降级为只读展示。
-  - `设置`：收口为 7 个分区——「AI 引擎」「项目管理」「发布与店铺」「外部连接」「制作与排期」「Agent 接入」「关于与更新」。
-- 业务模块按固定业务目录读写数据，切换对话工作目录不影响其他业务模块的数据归属。
-- 桌面开发使用独立的开发或候选配置目录，不直接覆盖正式安装配置。
+  - `设置`：收口为 5 个纯业务分区——「项目管理」「发布与店铺」「外部连接」「制作与排期」「关于与更新」。
+- 桌面开发使用独立候选配置目录，不直接覆盖正式安装配置；涉及文件写入、建档与发布时须回读原任务编号验真。
 
-## 现行 UI 与交互规范
+## 现行 UI 与文案规范
 
-界面架构参考 `docs/ui-conversation-design.md` 与最新确认决策执行：
-
-- 样式架构采用 3 层：`web/src/design-tokens.css`（唯一令牌源）→ `web/src/ui-primitives.css` 与 `web/src/motion.css`（公共骨架与基础控件）→ 各模块专属 CSS（仅负责本模块布局）。
-- 新增样式优先复用 `--t-*` 令牌与公共组件（`WorkbenchSelect`、`WorkbenchModal`、`WorkbenchContextMenu`、`ModuleAiDrawer`），并保持 `node scripts/check-ui-spec.mjs` 检查通过（`!important <= 80`，原生 `<select> == 0`）。
-- 界面可见文案、CLI 帮助信息、6 份业务 `SKILL.md` 及安装脚本说明统一遵循 `tech-doc-style-chinese` 规范（使用直角引号「」，不使用第二人称与感叹号，保持中英文与数字间空格）。
+- 样式采用 3 层结构：`web/src/design-tokens.css`（唯一令牌源）→ `web/src/ui-primitives.css` 与 `web/src/motion.css` → 各模块专属 CSS；优先复用 `--t-*` 令牌与公共控件（`WorkbenchSelect`、`WorkbenchModal`、`WorkbenchContextMenu`），保持 `node scripts/check-ui-spec.mjs` 通过（`!important <= 80`，原生 `<select> == 0`）。
+- 界面文案、CLI 帮助信息、6 份业务 `SKILL.md` 及安装脚本说明遵循 `tech-doc-style-chinese` 规范（使用直角引号「」，避免第二人称与感叹号，保持中英文与数字间空格）。
 
 ## 项目坐标
-
-Obsidian 知识库中本项目名为 **workbench**（中文显示名「业务工作台」），常用常青入口如下：
 
 | 类别 | 路径 |
 |---|---|
 | 项目主线路线图（本地） | `~/workbench/docs/roadmap.md` |
 | 功能与自验地图（本地） | `~/workbench/docs/feature-map.md` |
 | Obsidian 项目主页 | `~/Obsidian/PersonalWiki/项目/workbench/README.md` |
-| Obsidian 进度记录 | `~/Obsidian/PersonalWiki/项目/workbench/changelog/`（按日期命名，取最新文件） |
+| Obsidian 进度记录 | `~/Obsidian/PersonalWiki/项目/workbench/changelog/` |
 | Obsidian 踩坑记录 | `~/Obsidian/PersonalWiki/项目/workbench/踩坑记录.md` |
 
-## 当前架构与开发入口
+## 开发入口与「3+3」跨平台业务 Skill
 
-| 位置 | 职责 |
-|---|---|
-| `apps/desktop-rust/src/main.rs`、`native_window.rs` | 桌面入口、原生窗口及独立配置目录启动。 |
-| `apps/desktop-rust/src/backend/` | Rust 业务服务，包含三端官方 CLI 调度、本地 HTTP 桥、笔记制作、发布排期、商品与运营数据。 |
-| `web/src/main.tsx`、`web/src/App.tsx` | React / TypeScript 页面入口、Tauri 桥接和 5 模块主路由。 |
-| `packages/core/src/` | 纯前端计算模块与共享类型定义（零 Node 后端依赖）。 |
-| `apps/desktop-rust/stage-candidate.mjs` | 将 Rust 宿主、React 构建产物、`bundled-node` 与 6 项业务 Skill 组装为独立候选目录。 |
-
-在仓库根目录执行以下命令进行前端开发、类型检查、测试与构建：
-
-```bash
-npm run dev:web
-```
-
-```bash
-npm run check
-node scripts/check-ui-spec.mjs
-npm test
-npm run build:web
-cargo check --locked --manifest-path apps/desktop-rust/Cargo.toml
-```
-
-开发调试原生窗口：
-
-```bash
-cargo run --locked --manifest-path apps/desktop-rust/Cargo.toml -- \
-  --native "$resources_dir" "$PWD/web/dist" "$dev_profile"
-```
-
-`resources_dir` 指向由 `stage-candidate.mjs` 生成、包含 `bundled-node` 与 `agent-skills` / `product-workspace/skills` 的资源目录；`dev_profile` 为开发专用配置目录（父目录须提前存在）。正式 macOS 应用随包界面入口位于 `Contents/Resources/renderer/index.html`。
-
-## 6 项跨平台业务 Skill 与本地桥 CLI
-
-所有内置 Skill 同时兼容 macOS 与 Windows，通过本地 `127.0.0.1` HTTP 桥（凭证文件 `{app_data}/bridge/{channel}.json`，`Authorization: Bearer <token>`）与工作台宿主通信：
-
-- `workbench-notes`（`resources/agent-skills/workbench-notes/SKILL.md`，CLI：`scripts/workbench-notes.mjs`）
-- `workbench-publish`（`resources/agent-skills/workbench-publish/SKILL.md`，CLI：`scripts/workbench-publish.mjs`）
-- `topic-radar`（`resources/agent-skills/topic-radar/SKILL.md`，脚本：`resources/agent-skills/topic-radar/scripts/yizhuan_radar_sync.py`，支持本地 JSON / CSV 快照导入）
-- `baidu-netdisk`（`resources/product-workspace/skills/baidu-netdisk/SKILL.md`，受控入口：`workbench-desktop --netdisk-upload` / `--mcp-baidu-netdisk`）
-- `xiaohongshu-product-upload`（`resources/product-workspace/skills/xiaohongshu-product-upload/SKILL.md`，脚本：`upload.py`，支持无图 `--no-spec-images`、多店 `batch` 与 Windows 文件锁）
-- `xiaohongshu-shop-ops`（`resources/product-workspace/skills/xiaohongshu-shop-ops/SKILL.md`，脚本：`shop_ops.py`，默认比特端口 `54345`）
-
-运行 `node --test scripts/check-agent-skills.test.mjs` 可一次性核验全部 6 份 `SKILL.md` 的文档命令、脚本白名单与文案规范。
-
-## 约束清单
-
-- 保持 project-folder-first 目录模型与中文界面优先，同时保留英文字段名和文件系统命名。
-- React 通过既有桥接接口调用 Rust 服务，共用类型与纯计算模块统一维护在 `packages/core/src/`。
-- AI 对话统一调度本机官方 CLI（`codex` / `agy` / `grok`），不在安装包内随包分发非官方 AI 客户端或自定义 LLM API 配置。
-- 涉及文件写入、建档与发布时须回读原任务编号，以实际证据为准。
+- 核心目录：`apps/desktop-rust/src/`（`main.rs` / `native_window.rs` 桌面与 `--headless-bridge` 入口，`publish_server_main.rs` 无头服务入口，`backend/` 纯 `url::Url` 业务后端）、`web/src/`（React 4 模块主路由）、`packages/core/src/`（共享类型与纯计算）、`apps/desktop-rust/stage-candidate.mjs`（组装宿主与技能资源）。
+- 常规校验命令：`npm run check && node scripts/check-ui-spec.mjs && npm test && npm run build:web && node --test scripts/check-agent-skills.test.mjs && cargo check --locked --manifest-path apps/desktop-rust/Cargo.toml`。
+- **3 个单包即复现 Python Skill（0 工作台二进制依赖）**：
+  - `topic-radar`（`resources/agent-skills/topic-radar/SKILL.md`，`scripts/yizhuan_radar_sync.py`）
+  - `xiaohongshu-product-upload`（`resources/product-workspace/skills/xiaohongshu-product-upload/SKILL.md`，`upload.py`）
+  - `xiaohongshu-shop-ops`（`resources/product-workspace/skills/xiaohongshu-shop-ops/SKILL.md`，`shop_ops.py`，默认比特端口 `54345`）
+- **3 个无头 Rust 引擎绑定 Skill（`127.0.0.1` 回环桥 `{app_data}/bridge/{channel}.json` + `Bearer` 鉴权）**：
+  - `workbench-notes`（`resources/agent-skills/workbench-notes/SKILL.md`，`scripts/workbench-notes.mjs`，由桌面端或 `workbench-desktop --headless-bridge` 承载）
+  - `workbench-publish`（`resources/agent-skills/workbench-publish/SKILL.md`，`scripts/workbench-publish.mjs`，支持 `--headless-bridge` 或 `workbench-publish-server --bridge-only --app-data <dir>/app-data`）
+  - `baidu-netdisk`（`resources/product-workspace/skills/baidu-netdisk/SKILL.md`，支持 `workbench-desktop` 或 `workbench-publish-server` 的 `--netdisk-upload` / `--mcp-baidu-netdisk` / `--doctor --data-dir`）

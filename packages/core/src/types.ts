@@ -1,5 +1,13 @@
 export type ProjectStatus = "draft" | "active" | "missing";
 
+/** 普通工程目录只保存登记信息，不创建内容项目或写入工程目录。 */
+export interface WorkspaceDirectory {
+  cwd: string;
+  name: string;
+  status: "available" | "missing" | "unavailable";
+  error?: string;
+}
+
 export interface ProjectGroup {
   id: string;
   name: string;

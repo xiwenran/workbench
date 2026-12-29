@@ -35,8 +35,8 @@ export interface PickedDirectory {
   path: string;
 }
 
-import type { WorkspaceDirectory } from "@core/conversation-types.js";
-export type { WorkspaceDirectory } from "@core/conversation-types.js";
+import type { WorkspaceDirectory } from "@core/types.js";
+export type { WorkspaceDirectory } from "@core/types.js";
 
 export interface WorkbenchApi {
   runtimeComponents(): Promise<import("@core/runtime-component-types.js").RuntimeComponentsSnapshot>;

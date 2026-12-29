@@ -29,10 +29,10 @@
 @keyframes wb-zoom-in { from { opacity: 0; transform: scale(.98); } to { opacity: 1; transform: none; } }
 
 /* 按钮：只保留 110ms 色阶过渡与轻微按压缩放 */
-:root :is(.primary-button, .ghost-button, .rj-primary, .zf-primary, .skills-page__plugins) {
+:root :is(.primary-button, .ghost-button, .rj-primary, .zf-primary) {
   transition: transform 110ms var(--m-out), background-color 110ms var(--m-out), border-color 110ms var(--m-out), color 110ms var(--m-out), box-shadow 110ms var(--m-out);
 }
-:root :is(.primary-button, .ghost-button, .rj-primary, .zf-primary, .skills-page__plugins, [role="tab"], .studio-settings-tabs button):active:not(:disabled) {
+:root :is(.primary-button, .ghost-button, .rj-primary, .zf-primary, [role="tab"], .studio-settings-tabs button):active:not(:disabled) {
   transform: scale(.98);
 }
 

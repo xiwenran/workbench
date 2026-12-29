@@ -1,11 +1,15 @@
+#[cfg(feature = "desktop")]
 use super::{settings, Backend};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
 pub(crate) mod mcp_bridge;
+#[cfg(feature = "desktop")]
 mod read;
 mod wire;
+#[cfg(feature = "desktop")]
 use read::Query;
+#[cfg(feature = "desktop")]
 #[allow(unused_imports)]
 pub(super) use read::TOOLS;
 
@@ -57,6 +61,7 @@ impl Profile {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub(super) fn query(
     backend: &Backend,
     profile: Profile,
@@ -80,6 +85,7 @@ pub(super) fn query(
     Ok(result)
 }
 
+#[cfg(feature = "desktop")]
 fn query_with(
     query: &Query,
     mut rpc: impl FnMut(&str, Value) -> Result<Value, String>,
@@ -122,6 +128,7 @@ fn current_account(
     account(&user)
 }
 
+#[cfg(feature = "desktop")]
 pub(super) fn issue_share(
     backend: &Backend,
     profile: &Profile,
@@ -396,7 +403,7 @@ fn numeric_id(value: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 #[test]
 fn netdisk_directory_uses_discovered_tools_and_the_same_account() {
     assert!(Query::parse(FILES, &json!({"dir":"/原目录","page":2})).is_err());

@@ -185,7 +185,7 @@ fn owns_product(row: &Value, record: &str, platform: &str) -> Result<String, Str
         } else {
             link
         };
-        let parsed = tauri::Url::parse(address).map_err(|_| "飞书千帆后台链接无效")?;
+        let parsed = url::Url::parse(address).map_err(|_| "飞书千帆后台链接无效")?;
         if parsed.origin().ascii_serialization() != "https://ark.xiaohongshu.com"
             || !parsed.username().is_empty()
             || parsed.password().is_some()

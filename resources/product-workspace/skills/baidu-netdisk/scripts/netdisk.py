@@ -8,11 +8,13 @@ import logging
 import os
 import re
 from pathlib import Path
+import shutil
 import sys
 from urllib.parse import urlencode, urlsplit, parse_qs
 
 READ_TOOLS = {'user_info', 'get_quota', 'file_list', 'file_meta', 'file_keyword_search', 'file_semantics_search'}
 ENDPOINT = 'https://mcp-pan.baidu.com/sse'
+MIN_TOKEN_LENGTH = 16
 
 
 class RemoteFailure(RuntimeError):
@@ -117,11 +119,58 @@ def access_token(value=None):
     return value
 
 
+def _lark_cli_available():
+    env_path = os.environ.get('PATH', '')
+    if os.name != 'nt':
+        extras = [str(Path.home() / '.local' / 'bin'), '/opt/homebrew/bin', '/usr/local/bin']
+        parts = [p for p in env_path.split(os.pathsep) if p]
+        for item in reversed(extras):
+            if item not in parts:
+                parts.insert(0, item)
+        search_path = os.pathsep.join(parts)
+    else:
+        search_path = env_path or None
+    return shutil.which('lark-cli', path=search_path) is not None
+
+
 async def run(args):
     if args.command == 'doctor':
         from share_flow import machine_id
-        return {'status': 'credential-present-not-yet-verified' if os.environ.get('BAIDU_NETDISK_ACCESS_TOKEN') else 'authorization-required',
-                'endpoint': ENDPOINT, 'credential_in_output': False, 'executor_id': machine_id()}
+        raw_token = os.environ.get('BAIDU_NETDISK_ACCESS_TOKEN', '')
+        token_format_ok = False
+        token_issue = None
+        if not isinstance(raw_token, str) or not raw_token.strip():
+            status = 'authorization-required'
+            token_issue = '未配置环境变量 BAIDU_NETDISK_ACCESS_TOKEN'
+        else:
+            try:
+                parsed_token = access_token(raw_token)
+                if len(parsed_token) < MIN_TOKEN_LENGTH:
+                    status = 'invalid-credential-format'
+                    token_issue = f'BAIDU_NETDISK_ACCESS_TOKEN 长度不足（至少 {MIN_TOKEN_LENGTH} 位，请填入完整官方 Token 或回调网址）'
+                else:
+                    status = 'credential-present-not-yet-verified'
+                    token_format_ok = True
+            except (PermissionError, ValueError) as error:
+                status = 'invalid-credential-format'
+                token_issue = str(error)
+        lark_ok = _lark_cli_available()
+        report = {
+            'status': status,
+            'token_format_ok': token_format_ok,
+            'endpoint': ENDPOINT,
+            'credential_in_output': False,
+            'executor_id': machine_id(),
+            'lark_cli_installed': lark_ok,
+            'lark_cli_note': (
+                '已检测到本机 lark-cli，可用于飞书分享登记'
+                if lark_ok
+                else '未检测到本机 lark-cli（可选：仅启用飞书分享登记或商品关联时需要）'
+            ),
+        }
+        if token_issue:
+            report['token_issue'] = token_issue
+        return report
     if args.command == 'register':
         from share_flow import register_response, FeishuStore
         config = json.loads(Path(args.config).read_text(encoding='utf-8'))
@@ -159,7 +208,7 @@ def main():
         if token:
             output = output.replace(token, '[REDACTED]')
         print(output)
-        return 2 if result.get('status') == 'authorization-required' else 0
+        return 2 if result.get('status') in ('authorization-required', 'invalid-credential-format') else 0
     except PermissionError:
         print(json.dumps({'status': 'authorization-required', 'message': '请在本机配置百度官方授权，凭据不发到聊天'}, ensure_ascii=False))
     except (ValueError, RuntimeError) as error:

@@ -16,8 +16,6 @@ use std::{
 };
 use time::{macros::format_description, OffsetDateTime};
 use uuid::Uuid;
-mod conversation;
-pub(crate) use conversation::copy_skill_tree;
 mod netdisk;
 pub(crate) use netdisk::mcp_bridge as netdisk_mcp_bridge;
 mod qianfan;
@@ -52,8 +50,6 @@ pub(super) enum Action {
     Add,
     Trash(String),
     Batch,
-    ListConversations(String, Option<String>),
-    StartConversation,
     UploadAccount(String),
     DirectoryAccount(String),
     UploadFile,
@@ -79,7 +75,7 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
     let path = uri.path().strip_prefix(PREFIX)?;
     match (method, path) {
         (&Method::GET, "workspace") => {
-            let project = tauri::Url::parse(&format!("http://localhost{uri}"))
+            let project = url::Url::parse(&format!("http://localhost{uri}"))
                 .ok()?
                 .query_pairs()
                 .find(|(key, _)| key == "projectId")
@@ -104,7 +100,7 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
         (&Method::POST, "qianfan/price") => Some(Action::ProductPrice),
         (&Method::POST, "qianfan/promotion") => Some(Action::ProductPromotion),
         (&Method::GET, "shop-ops/digest") => {
-            let url = tauri::Url::parse(&format!("http://localhost{uri}")).ok()?;
+            let url = url::Url::parse(&format!("http://localhost{uri}")).ok()?;
             let (_, project) = url.query_pairs().find(|(key, _)| key == "projectId")?;
             Some(Action::ShopDigest(project.into_owned()))
         }
@@ -113,7 +109,7 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
             &Method::GET,
             "drive/upload/account" | "drive/upload/drafts" | "drive/upload/directory-account",
         ) => {
-            let url = tauri::Url::parse(&format!("http://localhost{uri}")).ok()?;
+            let url = url::Url::parse(&format!("http://localhost{uri}")).ok()?;
             let (_, project) = url.query_pairs().find(|(key, _)| key == "projectId")?;
             Some(if path.ends_with("/directory-account") {
                 Action::DirectoryAccount(project.into_owned())
@@ -122,15 +118,6 @@ pub(super) fn route(method: &Method, uri: &Uri) -> Option<Action> {
             } else {
                 Action::UploadDrafts(project.into_owned())
             })
-        }
-        (&Method::POST, "conversations") => Some(Action::StartConversation),
-        (&Method::GET, "conversations") => {
-            let url = tauri::Url::parse(&format!("http://localhost{uri}")).ok()?;
-            let values: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
-            Some(Action::ListConversations(
-                values.get("projectId")?.clone(),
-                values.get("cursor").cloned(),
-            ))
         }
         (&Method::GET, _) => {
             let id = path.strip_prefix("templates/")?.strip_suffix("/preview")?;
@@ -211,7 +198,6 @@ pub(super) async fn handle(
         action,
         Action::Add
             | Action::Batch
-            | Action::StartConversation
             | Action::UploadFile
             | Action::ConfirmUpload
             | Action::Share
@@ -361,17 +347,6 @@ pub(super) async fn handle(
                 };
                 Ok(json_response(StatusCode::OK, result))
             }
-            Action::StartConversation => {
-                let input = serde_json::from_slice(&body).map_err(|_| "商品会话请求格式无效")?;
-                Ok(json_response(
-                    StatusCode::CREATED,
-                    conversation::start(&backend, input)?,
-                ))
-            }
-            Action::ListConversations(project, cursor) => Ok(json_response(
-                StatusCode::OK,
-                conversation::list(&backend, &project, cursor)?,
-            )),
             Action::Workspace(project) => {
                 let (path, root) = project_directory(&backend, &project)?;
                 let groups = catalog(resources, app)?;
@@ -600,7 +575,7 @@ pub(super) fn metadata(dir: &Dir, name: &str, limit: u64) -> Result<std::fs::Fil
     metadata_between(dir, name, 1, limit)
 }
 
-fn metadata_between(
+pub(super) fn metadata_between(
     dir: &Dir,
     name: &str,
     minimum: u64,

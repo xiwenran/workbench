@@ -2,12 +2,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { bridgeFilePathForChannel, sendPublishingRequest } from './workbench-publish.mjs';
+import { bridgeFilePathForChannel, inspectBridgeDoctor, sendPublishingRequest } from './workbench-bridge-client.mjs';
 
 const help = `工作台笔记制作命令（复用正在运行的工作台「笔记制作」引擎）
 用法：node scripts/workbench-notes.mjs <命令> [选项]
 
-查询：context、templates、collage-templates、backends、music、common-texts、history
+查询：doctor、context、templates、collage-templates、backends、music、common-texts、history
 导入：source --file 图片；asset --file 文件 --kind office|video|audio；background --file 图片
 批量导入：import-dir --directory 目录 --kind image|office|video|audio [--type ppt|word]
 制作：batch --input 分组参数.json --output 成品目录；operation --input 任务参数.json --output 成品目录
@@ -34,7 +34,7 @@ export 返回本次真实文件列表；后续交由 workbench-publish.mjs 导�
 本命令不删除模板、不恢复备份、不清理缓存，也不读取或输出认证信息。
 通过 127.0.0.1 本机回环接口支持 macOS / Windows / Linux 桌面工作台。`;
 
-const actions = new Set(['context', 'templates', 'collage-templates', 'backends', 'music', 'common-texts', 'source', 'asset', 'background', 'bg-prompt', 'cover', 'template-save', 'template-detect', 'template-preview', 'collage-save', 'common-text-save', 'batch', 'operation', 'job', 'history', 'export', 'cancel', 'preview', 'preview-status', 'preview-file', 'preview-release', 'music-import', 'import-dir', 'wait', 'page-video', 'video-embed']);
+const actions = new Set(['doctor', 'context', 'templates', 'collage-templates', 'backends', 'music', 'common-texts', 'source', 'asset', 'background', 'bg-prompt', 'cover', 'template-save', 'template-detect', 'template-preview', 'collage-save', 'common-text-save', 'batch', 'operation', 'job', 'history', 'export', 'cancel', 'preview', 'preview-status', 'preview-file', 'preview-release', 'music-import', 'import-dir', 'wait', 'page-video', 'video-embed']);
 const extensions = { image: ['.png', '.jpg', '.jpeg'], office: ['.ppt', '.pptx', '.doc', '.docx'], video: ['.mp4', '.mov', '.avi', '.mkv', '.m4v', '.webm'], audio: ['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg', '.opus', '.wma'] };
 
 export async function runNotesCli(args, options = {}) {
@@ -92,6 +92,11 @@ export async function runNotesCli(args, options = {}) {
   if (flags.output && action === 'export') assign('directory', path.resolve(flags.output));
   if (flags.output && ['batch', 'operation'].includes(action)) assign('outputDirectory', path.resolve(flags.output));
   const bridgeTarget = options.bridge ?? options.socketPath ?? await bridgeFilePathForChannel(flags.channel, flags['app-data']);
+  if (action === 'doctor') {
+    const report = await inspectBridgeDoctor(bridgeTarget, 'notes:context');
+    if (!report.ok) throw new Error(report.error || '工作台制作入口诊断未通过');
+    return { backend: 'workbench', command: action, result: report };
+  }
   const send = async (command, value) => {
     let response;
     try {

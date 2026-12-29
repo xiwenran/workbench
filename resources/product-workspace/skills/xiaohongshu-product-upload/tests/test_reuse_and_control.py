@@ -181,6 +181,32 @@ class ControlTests(unittest.TestCase):
         events = [json.loads(line) for file in (self.root / 'runs' / 'audit').glob('*/events.jsonl') for line in file.read_text().splitlines()]
         self.assertTrue(any(row['event'] == 'operation_intent' and row['kind'] == 'upload' for row in events))
 
+    def test_doctor_probes_bit_api_and_fails_when_unreachable(self):
+        import importlib.util
+        entry = RUNTIME.parent / 'scripts' / 'upload.py'
+        spec = importlib.util.spec_from_file_location('product_cli_doctor_fixture', entry)
+        cli = importlib.util.module_from_spec(spec); spec.loader.exec_module(cli)
+        ok_probe = {'url': 'http://127.0.0.1:54345', 'host': '127.0.0.1', 'port': 54345, 'reachable': True, 'detail': 'ok'}
+        bad_probe = {'url': 'http://127.0.0.1:54345', 'host': '127.0.0.1', 'port': 54345, 'reachable': False, 'detail': 'refused'}
+        buf_ok = io.StringIO()
+        with patch.object(cli, '_probe_bit_browser_port', return_value=ok_probe), \
+                patch.object(cli.importlib.util, 'find_spec', return_value=object()), \
+                contextlib.redirect_stdout(buf_ok):
+            code_ok = cli.main(['doctor'])
+        data_ok = json.loads(buf_ok.getvalue())
+        self.assertEqual(code_ok, 0)
+        self.assertTrue(data_ok['ok'])
+        self.assertTrue(data_ok['bit_browser_probe']['reachable'])
+        buf_bad = io.StringIO()
+        with patch.object(cli, '_probe_bit_browser_port', return_value=bad_probe), \
+                patch.object(cli.importlib.util, 'find_spec', return_value=object()), \
+                contextlib.redirect_stdout(buf_bad):
+            code_bad = cli.main(['doctor'])
+        data_bad = json.loads(buf_bad.getvalue())
+        self.assertEqual(code_bad, 1)
+        self.assertFalse(data_bad['ok'])
+        self.assertFalse(data_bad['bit_browser_probe']['reachable'])
+
 
 class AuditTests(unittest.TestCase):
     def test_unknown_fields_dropped_and_sensitive_values_rejected(self):

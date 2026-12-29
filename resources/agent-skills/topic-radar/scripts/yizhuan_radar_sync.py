@@ -25,9 +25,18 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-DEFAULT_DATA_DIR = Path(
-    os.environ.get("WORKBENCH_RADAR_DATA_DIR") or "~/Documents/内容工作台/业务资料/选题监控"
-).expanduser()
+def _resolve_default_data_dir() -> Path:
+    for env_key in ("TOPIC_RADAR_DATA_DIR", "WORKBENCH_RADAR_DATA_DIR"):
+        value = os.environ.get(env_key, "").strip()
+        if value:
+            return Path(value).expanduser()
+    legacy = Path("~/Documents/内容工作台/业务资料/选题监控").expanduser()
+    if legacy.exists():
+        return legacy
+    return Path("~/.topic-radar/data").expanduser()
+
+
+DEFAULT_DATA_DIR = _resolve_default_data_dir()
 
 DEFAULT_THEMES_CONFIG: dict[str, Any] = {
     "version": 1,
@@ -153,7 +162,19 @@ def check_doctor(require_collector: bool = False) -> dict[str, Any]:
             "localModeAvailable": True,
             "detail": "未安装可选采集器 yizhuan，当前支持本地快照导入与检索",
         }
-    proc = subprocess.run([yizhuan_bin, "doctor"], capture_output=True, text=True, timeout=30, check=False)
+    try:
+        proc = subprocess.run([yizhuan_bin, "doctor"], capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        err_msg = f"可选采集器 yizhuan doctor 执行异常（{exc.__class__.__name__}）：{exc}"
+        if require_collector:
+            raise RuntimeError(err_msg) from exc
+        return {
+            "ok": True,
+            "collectorAvailable": False,
+            "localModeAvailable": True,
+            "collectorError": exc.__class__.__name__,
+            "detail": f"{err_msg}；本地快照导入与检索仍可使用",
+        }
     out = (proc.stdout or "") + "\n" + (proc.stderr or "")
     if proc.returncode != 0 or "[FAIL]" in out or "api_auth" not in out:
         if require_collector:
@@ -164,7 +185,19 @@ def check_doctor(require_collector: bool = False) -> dict[str, Any]:
             "localModeAvailable": True,
             "detail": "已检测到 yizhuan，但尚未完成登录或配置；本地快照导入与检索仍可使用",
         }
-    mem = run_yizhuan(["execute", "--ability", "membership"], trigger="user_initiated")
+    try:
+        mem = run_yizhuan(["execute", "--ability", "membership"], trigger="user_initiated")
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as exc:
+        err_msg = f"可选采集器 yizhuan 在线探测异常（{exc.__class__.__name__}）：{exc}"
+        if require_collector:
+            raise RuntimeError(err_msg) from exc
+        return {
+            "ok": True,
+            "collectorAvailable": False,
+            "localModeAvailable": True,
+            "collectorError": exc.__class__.__name__,
+            "detail": f"{err_msg}；本地快照导入与检索仍可使用",
+        }
     usage = {u["key"]: u for u in (mem.get("data", {}).get("usage") or []) if isinstance(u, dict) and u.get("key")}
     return {
         "ok": True,
@@ -869,6 +902,31 @@ def cmd_query(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_doctor(args: argparse.Namespace) -> int:
+    data_dir = Path(args.data_dir).expanduser()
+    has_cfg = resolve_config_path(data_dir).is_file()
+    try:
+        report = check_doctor(require_collector=bool(args.require_collector))
+    except RuntimeError as exc:
+        err_type = type(exc.__cause__).__name__ if exc.__cause__ else type(exc).__name__
+        print(json.dumps({
+            "ok": False,
+            "collectorAvailable": False,
+            "localModeAvailable": True,
+            "collectorError": err_type,
+            "detail": str(exc),
+            "dataDir": str(data_dir),
+            "hasTracksConfig": has_cfg,
+        }, ensure_ascii=False, indent=2))
+        return 1
+    print(json.dumps({
+        **report,
+        "dataDir": str(data_dir),
+        "hasTracksConfig": has_cfg,
+    }, ensure_ascii=False, indent=2))
+    return 0 if report.get("ok") else 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="业务工作台选题参考：本地快照导入、可选采集适配器与聚合看板工具")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -876,11 +934,7 @@ def main() -> int:
     p_doc = sub.add_parser("doctor", help="检查数据目录、主题分组配置与可选采集器状态")
     p_doc.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR), help="本地数据目录")
     p_doc.add_argument("--require-collector", action="store_true", help="要求外部采集器处于就绪状态")
-    p_doc.set_defaults(func=lambda a: (print(json.dumps({
-        **check_doctor(require_collector=bool(a.require_collector)),
-        "dataDir": str(Path(a.data_dir).expanduser()),
-        "hasTracksConfig": resolve_config_path(Path(a.data_dir).expanduser()).is_file(),
-    }, ensure_ascii=False, indent=2)), 0)[1])
+    p_doc.set_defaults(func=cmd_doctor)
 
     p_init = sub.add_parser("init", help="初始化默认主题分组词表配置（不覆盖已有配置）")
     p_init.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR), help="本地数据目录")
