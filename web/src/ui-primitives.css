@@ -27,8 +27,6 @@
   background: var(--t-bg-raised);
 }
 /* 卡片型数据页与设置页使用极浅中性画布底，无边框白卡靠色差＋柔影自然浮起 */
-:root .research-module,
-:root .research-main,
 :root .studio-settings-main,
 :root .studio-settings-main__body {
   background: var(--t-bg-canvas);
@@ -112,7 +110,7 @@
   box-shadow: none;
 }
 /* ── 3. 全站统一 52px 顶栏（去硬底线，采用柔和微影分隔，统一 24px 左右边距）─ */
-:root .studio-settings-main__header, :root .research-topbar, :root .zhifa-module--unified .zf-topbar {
+:root .studio-settings-main__header, :root .zhifa-module--unified .zf-topbar {
   position: relative;
   z-index: 4;
   height: var(--t-topbar-height);
@@ -163,13 +161,31 @@
   letter-spacing: -0.01em;
 }
 :root .studio-settings-main__body {
-  padding: 12px var(--t-page-gutter) 24px;
+  padding: 16px var(--t-page-gutter) 28px;
   background: var(--t-bg-canvas);
 }
+:root .studio-settings-main__body > * {
+  max-width: 860px;
+  min-width: 0;
+}
 :root .studio-settings-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   background: var(--t-bg-canvas);
-  border-top: 0;
-  padding: 12px var(--t-page-gutter) 16px;
+  border-top: 1px solid var(--t-line-hairline);
+  padding: 12px var(--t-page-gutter);
+}
+:root .studio-settings-version {
+  font-family: var(--t-font-mono);
+  font-size: var(--t-font-12);
+  color: var(--t-text-tertiary);
+}
+:root .studio-settings-save.primary-button {
+  float: none;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 18px;
 }
 /* 设置中栏：清爽单行条目（与左侧主导航统一 36px 高度与极简墨灰选中态） */
 :root .app-shell-v2 .studio-settings-nav,
@@ -359,14 +375,15 @@
   background: var(--t-danger-tint);
   color: var(--t-danger);
 }
-/* 二级胶囊切换（设置页 / 知识库设置 / 发布排期）：浅灰槽 + 墨黑实心白字 */
+/* 二级胶囊切换（设置页 / 发布排期）：浅灰槽 + 墨黑实心白字，紧凑自适应宽度 */
 :root :is(.studio-settings-tabs, .zf-topic-tabs, .zhifa-settings .zf-settings-tabs) {
   display: inline-flex;
   align-items: center;
+  width: fit-content;
   gap: 2px;
   padding: 3px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--t-radius-sm);
   background: var(--t-bg-sunken);
   box-shadow: none;
   min-width: 0;
@@ -570,8 +587,11 @@
   background: var(--t-bg-canvas);
 }
 /* ── 4. 基础控件：无边框柔影白片，32px 高度、8px 圆角 ──────── */
-:root :is(.workbench-select, .ops-feedback input:not([type="checkbox"]):not([type="radio"]), .studio-settings-main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), .studio-settings-main textarea) {
+:root .workbench-select {
   min-height: var(--t-control-height);
+  height: var(--t-control-height);
+  padding: 0 10px 0 12px;
+  gap: var(--t-space-2);
   border: 0;
   border-radius: var(--t-radius-sm);
   background: var(--t-bg-raised);
@@ -580,10 +600,206 @@
   box-shadow: var(--t-shadow-control);
   box-sizing: border-box;
 }
-:root .workbench-select {
-  height: var(--t-control-height);
-  padding: 0 10px 0 12px;
-  gap: var(--t-space-2);
+/* 设置白卡片内表单：浅中性凹底 + 极轻轮廓，确保在白卡片上清晰可辨且左右垂线对齐 */
+:root .studio-settings-main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+:root .studio-settings-main textarea {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--t-radius-sm);
+  background: var(--t-bg-canvas);
+  color: var(--t-text-primary);
+  font-size: var(--t-font-13);
+  font-weight: var(--t-weight-regular);
+  line-height: 20px;
+  text-align: left;
+  box-shadow: inset 0 0 0 1px var(--t-line-hairline);
+  box-sizing: border-box;
+  transition: background-color var(--t-dur-1) var(--t-ease), box-shadow var(--t-dur-1) var(--t-ease);
+}
+:root .studio-settings-main textarea {
+  height: auto;
+  min-height: 76px;
+  padding: 8px 11px;
+}
+:root .studio-settings-main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):hover:not(:disabled),
+:root .studio-settings-main textarea:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--t-line-subtle);
+}
+:root .studio-settings-main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus,
+:root .studio-settings-main textarea:focus {
+  outline: none;
+  background: var(--t-bg-raised);
+  box-shadow: var(--t-shadow-ring), inset 0 0 0 1px var(--t-accent-line);
+}
+:root .studio-settings-main .workbench-select {
+  height: 34px;
+  min-height: 34px;
+  background: var(--t-bg-canvas);
+  box-shadow: inset 0 0 0 1px var(--t-line-hairline);
+}
+:root .studio-settings-main .workbench-select:hover:not(:disabled) {
+  background: var(--t-bg-canvas);
+  box-shadow: inset 0 0 0 1px var(--t-line-subtle);
+}
+/* 设置卡片行布局与对齐：白卡片内统一行分隔、标签层级与右列垂线 */
+:root .studio-settings-main .sc,
+:root .studio-settings-main .zf-settings-card,
+:root .studio-settings-main .rj-settings .settings-card {
+  padding: 20px 24px;
+}
+:root .studio-settings-main .sc__head {
+  padding-bottom: 12px;
+}
+:root .studio-settings-main .sc__head h4,
+:root .studio-settings-main .zf-settings-card h3,
+:root .studio-settings-main .rj-settings .settings-card h3 {
+  font-size: var(--t-font-14);
+  font-weight: var(--t-weight-semibold);
+  line-height: 22px;
+  color: var(--t-text-primary);
+}
+:root .studio-settings-main .sc-row {
+  grid-template-columns: minmax(140px, 1fr) minmax(0, 440px);
+  padding: 13px 0;
+  gap: 16px;
+}
+:root .studio-settings-main .sc-row + .sc-row {
+  border-top: 1px solid var(--t-line-hairline);
+}
+:root .studio-settings-main .sc-row--switch {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+:root .studio-settings-main .sc-row__label,
+:root .studio-settings-main .zf-row__label {
+  font-size: var(--t-font-13);
+  font-weight: var(--t-weight-medium);
+  line-height: 20px;
+  color: var(--t-text-primary);
+}
+:root .studio-settings-main .sc-row__value {
+  font-size: var(--t-font-13);
+  color: var(--t-text-body);
+}
+:root .studio-settings-main .sc-row__inline-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+:root .studio-settings-main .sc-row__inline-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+:root .studio-settings-main .sc-row__inline-field button {
+  flex: none;
+  white-space: nowrap;
+}
+:root .studio-settings-main .zhifa-settings .zf-row {
+  grid-template-columns: minmax(96px, 1fr) minmax(0, auto);
+  padding: 12px 0;
+  gap: 16px;
+}
+:root .studio-settings-main .zhifa-settings .zf-row + .zf-row {
+  border-top: 1px solid var(--t-line-hairline);
+}
+:root .studio-settings-main .zhifa-settings .zf-row__control {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+:root .studio-settings-main .zhifa-settings .zf-row:has(input.zf-wide) {
+  grid-template-columns: minmax(96px, 1fr) minmax(0, 440px);
+}
+:root .studio-settings-main .zhifa-settings .zf-row__control:has(> input.zf-wide) {
+  width: 100%;
+  max-width: 100%;
+  justify-content: flex-start;
+}
+:root .studio-settings-main .zhifa-settings .zf-row__control input.zf-wide {
+  flex: 1 1 170px;
+  min-width: 0;
+  max-width: 248px;
+}
+:root .studio-settings-main .zhifa-settings .zf-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--t-line-hairline);
+}
+:root .studio-settings-main .zhifa-settings .zf-foot button {
+  min-width: 112px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 18px;
+  border-radius: var(--t-radius-sm);
+  font-size: var(--t-font-13);
+  font-weight: var(--t-weight-medium);
+}
+:root .studio-settings-main .ghost-button:not(:disabled),
+:root .studio-settings-main .wb-file__button:not(:disabled) {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--t-radius-sm);
+  background: var(--t-bg-raised);
+  color: var(--t-text-primary);
+  font-size: var(--t-font-13);
+  font-weight: var(--t-weight-medium);
+  box-shadow: inset 0 0 0 1px var(--t-line-subtle), var(--t-shadow-1);
+}
+:root .studio-settings-main .ghost-button:not(:disabled):hover,
+:root .studio-settings-main .wb-file__button:not(:disabled):hover {
+  background: var(--t-bg-canvas);
+  box-shadow: inset 0 0 0 1px var(--t-line-strong), var(--t-shadow-1);
+}
+:root .studio-settings-main .zf-row__control button:not(.zf-primary):not(.zf-row__remove) {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--t-radius-sm);
+  font-size: var(--t-font-12);
+  font-weight: var(--t-weight-medium);
+}
+:root .studio-settings-main .zf-row__control button:not(.zf-primary):not(.zf-row__remove):not(:disabled) {
+  background: var(--t-bg-raised);
+  color: var(--t-text-primary);
+  box-shadow: inset 0 0 0 1px var(--t-line-subtle), var(--t-shadow-1);
+}
+:root .studio-settings-main .zf-row__control button:not(.zf-primary):not(.zf-row__remove):not(:disabled):hover {
+  background: var(--t-bg-canvas);
+  box-shadow: inset 0 0 0 1px var(--t-line-strong), var(--t-shadow-1);
+}
+:root .studio-settings-main .zf-foot button:not(.zf-primary):not(:disabled) {
+  background: var(--t-bg-raised);
+  color: var(--t-text-primary);
+  box-shadow: inset 0 0 0 1px var(--t-line-subtle), var(--t-shadow-1);
+}
+:root .studio-settings-main .zf-foot button:not(.zf-primary):not(:disabled):hover {
+  background: var(--t-bg-canvas);
+  box-shadow: inset 0 0 0 1px var(--t-line-strong), var(--t-shadow-1);
+}
+:root .studio-settings-main :is(button:not(.zf-row__remove), input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), textarea, .workbench-select):disabled {
+  background: var(--t-bg-sunken);
+  color: var(--t-text-secondary);
+  box-shadow: inset 0 0 0 1px var(--t-line-hairline);
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+@media (max-width: 1080px) {
+  :root .studio-settings-main .sc-row:not(.sc-row--switch),
+  :root .studio-settings-main .zhifa-settings .zf-row:not(.zf-row--switch) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  :root .studio-settings-main .zhifa-settings .zf-row__control:has(> input.zf-wide) {
+    width: 100%;
+  }
 }
 :root :is(.workbench-select):hover:not(:disabled) {
   background: var(--t-bg-raised);

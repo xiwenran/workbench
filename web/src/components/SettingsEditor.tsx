@@ -29,25 +29,23 @@ export function SettingsEditor(props: {
                 placeholder="业务工作台"
               />
             </SettingsRow>
-            <SettingsRow label="项目保存位置">
-              <div className="sc-row__stack">
+            <SettingsRow label="数据与默认导出目录">
+              <div className="sc-row__inline-field">
                 <input
-                  aria-label="项目保存位置"
+                  aria-label="数据与默认导出目录"
                   value={props.settingsDraft.projectRoot}
                   onChange={event =>
                     props.onSettingsChange(current => ({ ...current, projectRoot: event.target.value }))
                   }
                   placeholder="~/Documents/内容工作台"
                 />
-                <div className="sc-inline">
-                  <button
-                    type="button"
-                    className="ghost-button"
-                    onClick={() => void props.onPickProjectDirectory()}
-                  >
-                    选择文件夹
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="ghost-button"
+                  onClick={() => void props.onPickProjectDirectory()}
+                >
+                  选择文件夹
+                </button>
               </div>
             </SettingsRow>
           </SettingsCard>

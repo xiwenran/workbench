@@ -15,19 +15,16 @@ import type { SettingsNavSection } from "./components/modules/SettingsModule.js"
 const SettingsModule = lazy(() => import("./components/modules/SettingsModule.js").then(m => ({ default: m.SettingsModule })));
 const RongjingModule = lazy(() => import("./components/modules/RongjingModule.js").then(m => ({ default: m.RongjingModule })));
 const ZhifaModule = lazy(() => import("./components/modules/ZhifaModule.js").then(m => ({ default: m.ZhifaModule })));
-const SocialResearchModule = lazy(() => import("./components/modules/SocialResearchModule.js").then(m => ({ default: m.SocialResearchModule })));
-import "./components/social-research.css";
 import "./settings.css";
 import "./components/rongjing.css";
 import "./components/zhifa.css";
 
 const SIDEBAR_GROUPS = [
   [["rongjing", "collage"], ["zhifa", "clock"]],
-  [["research", "research"]],
 ] as const satisfies ReadonlyArray<ReadonlyArray<readonly [SidebarModule, Parameters<typeof ModuleIcon>[0]["kind"]]>>;
 const MODULE_ORDER: string[] = [...SIDEBAR_GROUPS.flatMap(group => group.map(([id]) => id)), "settings"];
 
-type AppModule = "rongjing" | "zhifa" | "research" | "settings";
+type AppModule = "rongjing" | "zhifa" | "settings";
 
 export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapState | null>(null);
@@ -37,7 +34,6 @@ export function App() {
   const business = useMemo(() => ({
     rongjing: businessWorkspaceContext(bootstrap, "rongjing"),
     publishing: businessWorkspaceContext(bootstrap, "publishing"),
-    products: businessWorkspaceContext(bootstrap, "products"),
   }), [bootstrap]);
 
   const [activeModule, setActiveModuleState] = useState<AppModule>("rongjing");
@@ -52,7 +48,6 @@ export function App() {
     );
   }, []);
 
-  const [researchVisited, setResearchVisited] = useState(false);
   const [settingsSectionRequested, setSettingsSectionRequested] = useState<SettingsNavSection | undefined>();
   const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | "publishing" | undefined>();
   const [visitedIntegrations, setVisitedIntegrations] = useState<{ rongjing?: boolean; zhifa?: boolean }>({ rongjing: true });
@@ -89,10 +84,6 @@ export function App() {
   const sidebarActions: Record<SidebarModule, () => void> = {
     rongjing: () => openIntegration("rongjing"),
     zhifa: () => openIntegration("zhifa"),
-    research: () => {
-      setResearchVisited(true);
-      setActiveModule("research");
-    },
   };
 
   const [loading, setLoading] = useState(true);
@@ -339,9 +330,9 @@ export function App() {
 
         <main className="main-stage">
           {bootstrap.businessWorkspaceError && (
-            <p className="research-notice" role="alert">
-              业务资料暂不可用：{bootstrap.businessWorkspaceError}。其余功能仍可使用。
-            </p>
+            <div className="error-banner" role="alert">
+              <span>业务资料暂不可用：{bootstrap.businessWorkspaceError}。其余功能仍可使用。</span>
+            </div>
           )}
           {toast && <div className="toast-message">{toast}</div>}
           {busyLabel && <div className="busy-banner">{busyLabel}</div>}
@@ -371,18 +362,6 @@ export function App() {
                   active={activeModule === "zhifa"}
                   onOpenLegacySettings={() => { setIntegrationSettingsRequested("zhifa"); setActiveModule("settings"); }}
                   onOpenSettings={() => { setIntegrationSettingsRequested("publishing"); setActiveModule("settings"); }}
-                />
-              </div>
-            )}
-
-            {researchVisited && (
-              <div className="main-stage__content" hidden={activeModule !== "research"} style={{ display: activeModule === "research" ? undefined : "none" }}>
-                <SocialResearchModule
-                  active={activeModule === "research"}
-                  productWorkspace={{
-                    bootstrap: business.products.bootstrap,
-                    projectId: business.products.projectId,
-                  }}
                 />
               </div>
             )}

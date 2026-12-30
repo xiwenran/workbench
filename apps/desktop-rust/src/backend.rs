@@ -20,14 +20,12 @@ use subtle::ConstantTimeEq;
 use tokio::sync::oneshot;
 
 pub(crate) mod document_export;
-mod lark_status;
 mod media_stream;
 mod products;
 mod project_initialization;
 mod publishing;
 mod publishing_cli;
 mod research_feedback;
-mod research_radar;
 mod rongjing;
 mod updates;
 mod workspace_environment;
@@ -145,7 +143,6 @@ struct Backend {
     feedback_fetching: Mutex<research_feedback::ActiveReads>,
     feedback_claim_gate: Mutex<()>,
     yixiaoer_connection_gate: Mutex<()>,
-    radar_refresh: Mutex<()>,
     project_initializations: Mutex<project_initialization::Previews>,
     publishing_feishu: Mutex<publishing::FeishuConnection>,
     publishing_scan: publishing::ScheduleScanState,
@@ -254,7 +251,6 @@ impl Server {
             feedback_fetching: Mutex::new(Default::default()),
             feedback_claim_gate: Mutex::new(()),
             yixiaoer_connection_gate: Mutex::new(()),
-            radar_refresh: Mutex::new(()),
             project_initializations: Default::default(),
             publishing_feishu: Mutex::new(Default::default()),
             publishing_scan: Default::default(),
@@ -487,22 +483,6 @@ async fn route(
             request.into_body(),
         )
         .await
-    } else if method == Method::GET && path == "/api/lark/status" {
-        lark_status::handle_status().await
-    } else if let (&Method::GET, Some(thread)) = (method, path.strip_prefix("/api/lark/documents/"))
-    {
-        let thread = thread.to_owned();
-        state_json(backend.clone(), move |backend| {
-            Ok(lark_status::document_messages(
-                &backend.engine.app_data,
-                &thread,
-            )?)
-        })
-        .await
-    } else if path == "/api/lark/targets"
-        && matches!(method, &Method::GET | &Method::PUT | &Method::DELETE)
-    {
-        lark_status::handle_targets(backend.clone(), method.clone(), request.into_body()).await
     } else if let Some(action) = updates::route(method, path) {
         updates::handle(backend.clone(), action, request.into_body()).await
     } else if let Some((project, action)) = project_initialization::route(method, path) {
@@ -517,8 +497,6 @@ async fn route(
         workspace_environment::handle(backend.clone(), request.uri()).await
     } else if let Some(action) = rongjing::route(method, path) {
         rongjing::handle(backend.clone(), action, request).await
-    } else if let Some(action) = research_radar::route(method, request.uri()) {
-        research_radar::handle(backend.clone(), action, request.into_body()).await
     } else if let (&Method::GET, Some(project)) =
         (method, crate::workspace::research::feedback::route(path))
     {

@@ -41,7 +41,7 @@ const tsxFiles = walk(WEB_SRC, [".tsx"]).filter(f => !f.includes(".test.")).sort
 const errors = [];
 
 // 1. 正向扫描计数断言，防止路径漂移导致假绿灯
-if (cssFiles.length < 10) errors.push(`CSS 扫描数量异常偏低（仅 ${cssFiles.length} 个），请检查目录结构`);
+if (cssFiles.length < 8) errors.push(`CSS 扫描数量异常偏低（仅 ${cssFiles.length} 个），请检查目录结构`);
 if (tsxFiles.length < 20) errors.push(`TSX 扫描数量异常偏低（仅 ${tsxFiles.length} 个），请检查目录结构`);
 
 // 2. 禁止已退场文件回潮

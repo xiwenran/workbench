@@ -79,4 +79,4 @@ export function isProjectMissing(bootstrap: BootstrapState | null, projectId: st
   return project?.status === "missing";
 }
 
-export const MISSING_PROJECT_HINT = "当前工作区目录已不存在，请到「设置 → 常规与导航」重新选择项目保存位置。";
+export const MISSING_PROJECT_HINT = "当前工作区目录已不存在，请到「设置 → 常规与导航」重新选择数据与默认导出目录。";

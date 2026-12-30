@@ -5,17 +5,15 @@ import { SIDEBAR_MODULES, VISIBLE_SIDEBAR_MODULES, type SidebarModule } from "@c
 import type { BootstrapState } from "../../shared/contracts.js";
 import { SettingsEditor } from "../SettingsEditor.js";
 import { APP_VERSION } from "../../lib/app-version.js";
-import { LarkConnectionPanel } from "../LarkConnectionPanel.js";
 import { RongjingSettings } from "../RongjingSettings.js";
 import { ZhifaSettings } from "../ZhifaSettings.js";
 import { SettingsNavIcon, type SettingsNavIconKind } from "../SettingsNavIcon.js";
-import { SettingsCard, SettingsRow, SettingsSwitch } from "../SettingsKit.js";
+import { SettingsCard, SettingsSwitch } from "../SettingsKit.js";
 import { ZhifaBackupPanel } from "../ZhifaBackupPanel.js";
 
 export type SettingsNavSection =
   | "general"
   | "publishing"
-  | "connections"
   | "rongjing"
   | "about"
   | "publish-feishu"
@@ -27,11 +25,10 @@ const PUBLISH_SERVER_NAV_ITEMS: { id: SettingsNavSection; name: string; desc: st
   { id: "zhifa", name: "排期与主机", desc: "发布主机开关与扫描间隔" },
 ];
 
-/** 精简收口后的 5 大纯业务设置分区 */
+/** 精简收口后的 4 大纯业务设置分区 */
 const NAV_ITEMS: { id: SettingsNavSection; name: string; desc: string }[] = [
-  { id: "general", name: "常规与导航", desc: "侧栏显示、工作台名称与保存位置" },
-  { id: "publishing", name: "发布配置", desc: "发布账号与渠道连接" },
-  { id: "connections", name: "外部连接", desc: "飞书授权与 Skill 数据来源说明" },
+  { id: "general", name: "常规与导航", desc: "侧栏显示、工作台名称与数据目录" },
+  { id: "publishing", name: "发布配置", desc: "发布账号、渠道连接与飞书表格" },
   { id: "rongjing", name: "制作与排期", desc: "制作缓存、备份与排期设置" },
   { id: "about", name: "关于与更新", desc: "版本更新与运行环境状态" },
 ];
@@ -74,8 +71,7 @@ export function SettingsModule(props: {
   }
 
   const [navSection, setNavSection] = useState<SettingsNavSection>(resolveInitialNav);
-  const [publishingTab, setPublishingTab] = useState<"accounts" | "connection">("accounts");
-  const [feishuTab, setFeishuTab] = useState<"account" | "publishing">("account");
+  const [publishingTab, setPublishingTab] = useState<"accounts" | "connection" | "feishu">("accounts");
   const [rongjingCacheRevision, setRongjingCacheRevision] = useState(0);
 
   useEffect(() => {
@@ -120,7 +116,10 @@ export function SettingsModule(props: {
       );
     }
     if (section === "publishing") {
-      const tabs = [["accounts", "发布账号"], ["connection", "渠道连接"]] as const;
+      const tabs = publishServerMode
+        ? ([["accounts", "发布账号"], ["connection", "渠道连接"]] as const)
+        : ([["accounts", "发布账号"], ["connection", "渠道连接"], ["feishu", "飞书表格"]] as const);
+      const activeTab = tabs.some(([value]) => value === publishingTab) ? publishingTab : "accounts";
       return (
         <div className="settings-page-stack">
           <div className="studio-settings-tabs" role="tablist" aria-label="发布配置">
@@ -129,20 +128,25 @@ export function SettingsModule(props: {
                 type="button"
                 role="tab"
                 key={value}
-                aria-selected={publishingTab === value}
-                className={publishingTab === value ? "is-active" : ""}
+                aria-selected={activeTab === value}
+                className={activeTab === value ? "is-active" : ""}
                 onClick={() => setPublishingTab(value)}
               >
                 {label}
               </button>
             ))}
           </div>
-          <div hidden={publishingTab !== "accounts"}>
+          <div hidden={activeTab !== "accounts"}>
             <ZhifaSettings projectId={integrationProjectId || null} part="accounts" />
           </div>
-          <div hidden={publishingTab !== "connection"}>
+          <div hidden={activeTab !== "connection"}>
             <ZhifaSettings projectId={integrationProjectId || null} part="yixiaoer" />
           </div>
+          {!publishServerMode && (
+            <div hidden={activeTab !== "feishu"}>
+              <ZhifaSettings projectId={integrationProjectId || null} part="feishu" />
+            </div>
+          )}
         </div>
       );
     }
@@ -151,44 +155,6 @@ export function SettingsModule(props: {
     }
     if (section === "zhifa") {
       return <ZhifaSettings projectId={integrationProjectId || null} part="schedule" />;
-    }
-    if (section === "connections") {
-      return (
-        <div className="settings-page-stack">
-          <div className="zf-seg" role="tablist" aria-label="飞书用途">
-            {([["account", "账号授权"], ["publishing", "发布表格"]] as const).map(([value, label]) => (
-              <button
-                type="button"
-                role="tab"
-                key={value}
-                aria-selected={feishuTab === value}
-                aria-pressed={feishuTab === value}
-                onClick={() => setFeishuTab(value)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div hidden={feishuTab !== "account"}><LarkConnectionPanel /></div>
-          <div hidden={feishuTab !== "publishing"}>
-            <ZhifaSettings projectId={integrationProjectId || null} part="feishu" />
-          </div>
-          <SettingsCard
-            title="外部 Skill 协作说明"
-            description="下列业务能力由随包或独立 Skill 维护，工作台仅承担只读看板展示或无头命令调用，无需在界面重复配置。"
-          >
-            <SettingsRow label="店铺数据看板">
-              <span className="sc-row__value">由 xiaohongshu-shop-ops Skill 拉取千帆订单与数据中心并聚合 digest/latest.json，工作台只读展示并支持切换目录。</span>
-            </SettingsRow>
-            <SettingsRow label="选题参考看板">
-              <span className="sc-row__value">由 topic-radar Skill 同步，或在「运营数据 → 选题参考」直接导入本地 JSON / CSV 快照。</span>
-            </SettingsRow>
-            <SettingsRow label="商品上传与百度网盘">
-              <span className="sc-row__value">由 xiaohongshu-product-upload 与 baidu-netdisk Skill 独立维护；网盘无头命令优先读取环境变量 BAIDU_NETDISK_ACCESS_TOKEN，并自动兼容本机历史凭据。</span>
-            </SettingsRow>
-          </SettingsCard>
-        </div>
-      );
     }
     if (section === "rongjing") {
       return (

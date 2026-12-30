@@ -28,7 +28,7 @@ function defaultZhifaSettings(): ZhifaSettings {
   };
 }
 
-test("外部连接中的飞书发布表格使用固定业务空间，并展示外部 Skill 协作说明且不再展示百度网盘", async () => {
+test("发布配置中的飞书表格使用固定业务空间，且不再展示外部连接与外部 Skill 说明", async () => {
   const hook = registerHooks({ load(url, context, next) {
     return url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : next(url, context);
   } });
@@ -38,9 +38,10 @@ test("外部连接中的飞书发布表格使用固定业务空间，并展示�
     HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement,
     Event: window.Event, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
-  const original = { settings: workbenchApi.getZhifaSettings, check: workbenchApi.testZhifaConnection };
+  const original = { settings: workbenchApi.getZhifaSettings, check: workbenchApi.testZhifaConnection, accounts: workbenchApi.listZhifaAccounts };
   const settings = defaultZhifaSettings();
   workbenchApi.getZhifaSettings = async () => settings;
+  workbenchApi.listZhifaAccounts = async () => ({ accounts: [], authorization: { xiaohongshu: [], douyin: [] } });
   const checked: string[] = [];
   workbenchApi.testZhifaConnection = async (project) => { checked.push(project); return { connected: true }; };
   const { SettingsModule } = await import("./SettingsModule.js");
@@ -49,7 +50,7 @@ test("外部连接中的飞书发布表格使用固定业务空间，并展示�
   const projects = [{ id: "other", name: "其他项目", path: "/other", status: "active" }, { id: "current", name: "当前工作区", path: "/current", status: "active" }];
   const render = async (available = projects) => {
     const props = {
-      initialIntegration: "zhifa" as const,
+      initialIntegration: "publishing" as const,
       settingsDraft: EMPTY_SETTINGS,
       bootstrap: { settings: { ...EMPTY_SETTINGS, projectRoot: "/current" }, projects: available, tasks: [], groups: [], businessWorkspaces: { publishing: projects[1] } },
       onSettingsChange: () => {},
@@ -61,20 +62,16 @@ test("外部连接中的飞书发布表格使用固定业务空间，并展示�
   const check = () => { const button = [...host.querySelectorAll("button")].find(button => button.textContent === "检查飞书连接"); assert.ok(button); return button; };
   try {
     await render();
-    await act(async () => [...host.querySelectorAll<HTMLElement>(".studio-settings-nav__item")].find(item => item.textContent?.includes("外部连接"))!.click());
-    assert.match(host.textContent!, /外部 Skill 协作说明/);
-    assert.match(host.textContent!, /BAIDU_NETDISK_ACCESS_TOKEN/);
-    assert.match(host.textContent!, /xiaohongshu-shop-ops/);
-    assert.equal(host.querySelector('[aria-label="外部连接设置"]'), null);
-    await act(async () => host.querySelector<HTMLElement>('[role="tablist"][aria-label="飞书用途"] [role="tab"]:nth-child(2)')!.click());
+    assert.doesNotMatch(host.textContent!, /外部连接|外部 Skill 协作说明/);
+    await act(async () => host.querySelector<HTMLElement>('[role="tablist"][aria-label="发布配置"] [role="tab"]:nth-child(3)')!.click());
     assert.equal(check().disabled, false);
     assert.doesNotMatch(host.textContent!, /先在工作台选择项目/);
     await act(async () => check().click()); assert.deepEqual(checked, ["current"]);
     await render([]); assert.equal(check().disabled, false);
-  } finally { await act(async () => root.unmount()); workbenchApi.getZhifaSettings = original.settings; workbenchApi.testZhifaConnection = original.check; hook.deregister(); }
+  } finally { await act(async () => root.unmount()); workbenchApi.getZhifaSettings = original.settings; workbenchApi.testZhifaConnection = original.check; workbenchApi.listZhifaAccounts = original.accounts; hook.deregister(); }
 });
 
-test("发布配置分区收口为发布账号与渠道连接（移除千帆店铺与商品资料），切换保留已填内容", async () => {
+test("发布配置分区包含发布账号、渠道连接与飞书表格三个页签，切换保留已填内容", async () => {
   const hook = registerHooks({ load(url, context, next) { return url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context); } });
   const { window } = parseHTML('<html><body><div id="root"></div></body></html>');
   Object.assign(globalThis, { window, document: window.document, React, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true });
@@ -102,7 +99,7 @@ test("发布配置分区收口为发布账号与渠道连接（移除千帆店�
     await act(async () => root.render(<SettingsModule {...props} />));
     assert.equal(document.querySelector('.studio-settings-nav__item[aria-current="page"] .studio-settings-nav__name')?.textContent, '发布配置');
     const tabLabels = [...document.querySelectorAll('[role="tablist"][aria-label="发布配置"] [role="tab"]')].map(node => node.textContent);
-    assert.deepEqual(tabLabels, ['发布账号', '渠道连接']);
+    assert.deepEqual(tabLabels, ['发布账号', '渠道连接', '飞书表格']);
     assert.deepEqual(calls, ['p1']);
     assert.match(document.body.textContent!, /语文账号/);
     await act(async () => button('渠道连接').click());
@@ -119,7 +116,7 @@ test("发布配置分区收口为发布账号与渠道连接（移除千帆店�
   } finally { await act(async () => root.unmount()); workbenchApi.getZhifaSettings = original.get; workbenchApi.listZhifaAccounts = original.accounts; hook.deregister(); }
 });
 
-test("常规桌面模式精确展示 5 大纯业务设置分区且首屏展示侧栏导航与工作台设置，无头发布模式仅展示 3 个发布分区", async () => {
+test("常规桌面模式精确展示 4 大纯业务设置分区且首屏展示侧栏导航与数据目录，无头发布模式仅展示 3 个发布分区", async () => {
   const hook = registerHooks({ load(url, context, next) { return url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : next(url, context); } });
   const { window } = parseHTML('<html><body><div id="root"></div></body></html>');
   Object.defineProperty(window, "location", { configurable: true, value: { protocol: "http:", hostname: "localhost", port: "3722" } });
@@ -140,10 +137,11 @@ test("常规桌面模式精确展示 5 大纯业务设置分区且首屏展示�
       onSettingsChange={() => {}} onPickProjectDirectory={async () => {}} onSaveSettings={() => {}}
     />));
     assert.deepEqual([...document.querySelectorAll('.studio-settings-nav__name')].map(item => item.textContent),
-      ['常规与导航', '发布配置', '外部连接', '制作与排期', '关于与更新']);
+      ['常规与导航', '发布配置', '制作与排期', '关于与更新']);
     assert.equal(document.querySelector('.studio-settings-nav__item[aria-current="page"] .studio-settings-nav__name')?.textContent, '常规与导航');
     assert.match(document.body.textContent!, /侧栏导航显示/);
-    assert.doesNotMatch(document.body.textContent!, /项目文件夹|新建项目|登记已有文件夹/);
+    assert.match(document.body.textContent!, /数据与默认导出目录/);
+    assert.doesNotMatch(document.body.textContent!, /项目文件夹|新建项目|登记已有文件夹|外部连接/);
     assert.ok(document.querySelector('.studio-settings-save'));
 
     await act(async () => root.render(<SettingsModule

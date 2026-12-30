@@ -421,19 +421,8 @@
 :root .zhifa-module .zf-toolbar-status span { background: transparent; box-shadow: none; padding: 0; text-align: left; }
 :root .zhifa-module .zf-toolbar-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 :root .zhifa-module .zf-toolbar-actions button { min-height: 30px; height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--t-bg-raised); box-shadow: var(--sh1); font-size: 12px; }
-:root .research-module { grid-template-rows: auto minmax(0, 1fr); }
-@media (max-width: 760px) {
-:root .research-nav__items { max-width: 100%; overflow-x: auto; }
-
-}
 /* 发布排期：页内一级导航（总览／发布／发布设置）改为一行分段小标签，不再占 136 宽的竖列，主区得到完整宽度 */
 :root .zhifa-module { flex-direction: column; }
-/* 雷达、运营反馈里的表格：字号层级统一（表头 12/600 三级色，正文 13，副标题 12 二级色），不继承页面大标题的字号 */
-:root .research-table-scroll table, :root .ops-feedback table { font-size: 13px; line-height: 1.55; }
-:root .research-table-scroll th, :root .ops-feedback th { font-size: 12px; font-weight: 600; color: var(--l3); }
-:root .research-table-scroll td, :root .ops-feedback td { font-size: 13px; font-weight: 400; color: var(--l1); }
-:root .research-table-scroll td small, :root .ops-feedback td small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--l2); }
-:root .ops-feedback__pagination { font-size: 12px; color: var(--l2); }
 :root .module-icon--phone { --module-color: var(--ac); }
 :root .zhifa-module .zf-primary:not(:disabled):hover, :root .zhifa-settings .zf-primary:not(:disabled):hover { background: var(--grad); filter: brightness(1.06); }
 :root .studio-settings-tabs button.is-active { background: var(--t-bg-raised); color: var(--l1); }
@@ -987,10 +976,6 @@
 .image-thumbnails__unavailable { display: grid; place-items: center; color: var(--l3); font-size: 12px; }
 /* 导出栏格式改为两段切换；AI 背景两列选项单数时最后一项占满整行，文字居中 */
 :root .rj-workspace .rj-export-bar .rj-seg--format { width: 128px; flex-shrink: 0; }
-/* 作品详情紧跟作品明细，标题行右侧「收起」 */
-:root .ops-feedback__detail-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-:root .ops-feedback__detail-head h4 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:root .ops-feedback__detail-head .ghost-button { flex-shrink: 0; height: 30px; padding: 0 14px; }
 /* 发布排期左栏：未连接提示一行，文字左、「去设置」右 */
 :root .zhifa-module .zf-setup-hint { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-inline: 12px; font-size: 12px; color: var(--l2); white-space: nowrap; }
 :root .zhifa-module .zf-setup-hint span { overflow: hidden; text-overflow: ellipsis; }
@@ -1000,15 +985,6 @@
 :root .workbench-choice--anchored .workbench-choice__option { min-height: 36px; margin: 0; background: transparent; box-shadow: none; }
 :root .workbench-choice--anchored .workbench-choice__option[aria-selected="true"], :root .workbench-choice--anchored .workbench-choice__option[aria-selected="true"]:hover { background: var(--ac-t); color: var(--ac-tx); box-shadow: none; }
 :root .workbench-choice--anchored .workbench-choice__option:hover:not(:disabled):not([aria-selected="true"]) { background: rgba(60,60,67,.06); }
-/* 后台分析与店铺数据：顶部只留一行筛选框，5 列铺满，店铺数据 2 列下拉 + 右侧按钮齐平 */
-:root .ops-feedback__filters { grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center; }
-:root .ops-feedback__filters.shop-ops__filters { grid-template-columns: minmax(180px, 1fr) minmax(200px, 1fr) auto; align-items: center; }
-:root .ops-feedback__filters label { align-items: stretch; text-align: center; font-size: 13px; color: var(--l2); }
-@media (max-width: 1100px) {
-:root .ops-feedback__filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  :root .ops-feedback__filters.shop-ops__filters { grid-template-columns: minmax(160px, 1fr) minmax(180px, 1fr) auto; }
-
-}
 /* 格式两段切换：内部按钮不继承底栏按钮的最小宽度，选中 PNG 时不再压到右侧按钮 */
 :root .rj-workspace .rj-export-bar .rj-seg--format { width: auto; min-width: 196px; flex: none; overflow: visible; }
 :root .rj-workspace .rj-export-bar .rj-seg--format button { min-width: 0 !important; width: auto; padding: 0 10px !important; white-space: nowrap; }

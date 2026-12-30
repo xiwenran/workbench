@@ -3,7 +3,6 @@ import test from "node:test";
 import React, { act } from "react";
 import { parseHTML } from "linkedom";
 import { WorkbenchSelect } from "./WorkbenchSelect.js";
-import { ConnectionGuide } from "./ConnectionGuide.js";
 
 async function render(element: React.ReactNode) {
   const { window } = parseHTML("<html><body></body></html>");
@@ -39,20 +38,5 @@ test("短选项靠近触发器上方，小窗口不越界，选择、Esc、空�
     await act(async () => dialog.dispatchEvent(escape)); assert.equal(document.querySelector('[role="dialog"]'), null); assert.equal(document.activeElement, trigger);
     await open(); await act(async () => document.querySelector(".workbench-choice-backdrop")!.dispatchEvent(new view.window.Event("mousedown", { bubbles: true }))); assert.equal(document.querySelector('[role="dialog"]'), null);
     await open(); await act(async () => view.window.dispatchEvent(new view.window.Event("resize"))); assert.equal(document.querySelector('[role="dialog"]'), null);
-  } finally { await view.close(); }
-});
-
-test("连接向导保留失败提示，检查成功才显示通过，不执行实际登录", async () => {
-  let ready = false, calls = 0;
-  const view = await render(<ConnectionGuide service="飞书" available={false} onCheck={async () => { calls++; return ready; }} />);
-  try {
-    await view.click("开始连接"); assert.ok(document.querySelector('a[href="https://github.com/larksuite/cli"]'));
-    assert.match(document.body.textContent!, /lark-cli config init(?! --new)/);
-    assert.match(document.body.textContent!, /config init --new/);
-    assert.match(document.body.textContent!, /不含个人姓名|避免默认带上账号名/);
-    assert.match(document.body.textContent!, /已有应用配置请跳过|直接进入下一步登录/);
-    await view.click("开始登录授权"); assert.match(document.body.textContent!, /auth login --scope/);
-    await view.click("我已完成授权"); await view.click("检查连接结果"); assert.match(document.body.textContent!, /连接未通过检查/); assert.ok(document.querySelector('[role="dialog"]'));
-    ready = true; await view.click("检查连接结果"); assert.match(document.body.textContent!, /连接检查通过/); assert.equal(calls, 2);
   } finally { await view.close(); }
 });

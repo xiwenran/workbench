@@ -7,8 +7,6 @@ import { SIDEBAR_MODULES } from "@core/sidebar-navigation.js";
 import type { BootstrapState } from "./shared/contracts.js";
 import { workbenchApi } from "./lib/workbench-api.js";
 import { EMPTY_SETTINGS } from "./lib/presets.js";
-import { socialResearchApi } from "./lib/social-research-api.js";
-import { xiaohongshuProductApi } from "./lib/xiaohongshu-product-api.js";
 
 function setupBrowserEnv() {
   const { window } = parseHTML("<html><body></body></html>");
@@ -50,7 +48,7 @@ function mockRongjingWorkspace(context: test.TestContext) {
   }));
 }
 
-test("业务空间集成：默认首页为笔记制作，侧栏仅展示 3 个纯业务主模块且运营数据直进店铺数据", async context => {
+test("业务空间集成：默认首页为笔记制作，侧栏仅展示 2 个纯业务主模块且设置收口为 4 个分区", async context => {
   const cssHook = registerHooks({
     load(url, hookContext, nextLoad) {
       return url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : nextLoad(url, hookContext);
@@ -77,22 +75,6 @@ test("业务空间集成：默认首页为笔记制作，侧栏仅展示 3 个�
 
   mockRongjingWorkspace(context);
   context.mock.method(workbenchApi, "bootstrap", async () => state);
-  const shopReads: string[] = [];
-  context.mock.method(xiaohongshuProductApi, "shopDigest", async (id: string) => {
-    shopReads.push(id);
-    return {
-      dataDir: "/fixture/business/products/店铺数据",
-      defaultDataDir: "/fixture/business/products/店铺数据",
-      configuredDataDir: null,
-      digestPath: "/fixture/business/products/店铺数据/digest/latest.json",
-      digest: null,
-      digestError: null,
-    };
-  });
-  context.mock.method(socialResearchApi, "radarDashboard", async () => ({
-    available: false, refreshing: false, scriptAvailable: false,
-    schedule: { configured: false, label: "由 topic-radar Skill 或本地导入更新" }, dashboard: null, runState: null, hotTopics: null,
-  }));
 
   const { App } = await import("./App.js");
   const { createRoot } = await import("react-dom/client");
@@ -107,17 +89,13 @@ test("业务空间集成：默认首页为笔记制作，侧栏仅展示 3 个�
   try {
     await act(async () => root.render(<App />));
     const navLabels = [...host.querySelectorAll(".nav-rail__group-btn:not(.nav-rail__settings-btn)")].map(node => node.textContent?.trim());
-    assert.deepEqual(navLabels, [SIDEBAR_MODULES.rongjing, SIDEBAR_MODULES.zhifa, SIDEBAR_MODULES.research]);
+    assert.deepEqual(navLabels, [SIDEBAR_MODULES.rongjing, SIDEBAR_MODULES.zhifa]);
     assert.equal(host.querySelector(".nav-rail__connection-dots"), null);
     assert.ok(host.querySelector('[aria-label="笔记制作"]'));
 
-    await click(".nav-rail__group-btn", SIDEBAR_MODULES.research);
-    assert.ok(host.querySelector(".shop-ops-panel"));
-    assert.deepEqual(shopReads, ["business-products"]);
-
     await click(".nav-rail__settings-btn", "设置");
     const settingNavLabels = [...host.querySelectorAll(".studio-settings-nav button")].map(node => node.textContent?.trim());
-    assert.deepEqual(settingNavLabels, ["常规与导航", "发布配置", "外部连接", "制作与排期", "关于与更新"]);
+    assert.deepEqual(settingNavLabels, ["常规与导航", "发布配置", "制作与排期", "关于与更新"]);
   } finally {
     await act(async () => root.unmount());
     cssHook.deregister();
