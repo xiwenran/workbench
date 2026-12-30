@@ -185,10 +185,11 @@ test('最小公共桥客户端单源同步、无冗余跨技能副本且检测�
     fs.readFile(path.join(repoRoot, 'scripts/workbench-publish.mjs'), 'utf8'),
     fs.readFile(path.join(repoRoot, 'resources/agent-skills/workbench-publish/scripts/workbench-publish.mjs'), 'utf8'),
   ]);
-  assert.equal(notesBridge, srcBridge, 'workbench-notes 的 workbench-bridge-client.mjs 须与真源一致');
-  assert.equal(pubBridge, srcBridge, 'workbench-publish 的 workbench-bridge-client.mjs 须与真源一致');
-  assert.equal(skillNotes, srcNotes, 'workbench-notes.mjs 副本须与真源一致');
-  assert.equal(skillPub, srcPub, 'workbench-publish.mjs 副本须与真源一致');
+  const normalizeLf = text => text.replace(/\r\n/g, '\n');
+  assert.equal(normalizeLf(notesBridge), normalizeLf(srcBridge), 'workbench-notes 的 workbench-bridge-client.mjs 须与真源一致');
+  assert.equal(normalizeLf(pubBridge), normalizeLf(srcBridge), 'workbench-publish 的 workbench-bridge-client.mjs 须与真源一致');
+  assert.equal(normalizeLf(skillNotes), normalizeLf(srcNotes), 'workbench-notes.mjs 副本须与真源一致');
+  assert.equal(normalizeLf(skillPub), normalizeLf(srcPub), 'workbench-publish.mjs 副本须与真源一致');
 
   // 3. PID 存活检测对不存在的 PID 必须报僵尸握手文件提示
   const { assertBridgePidAlive } = await import('./workbench-bridge-client.mjs');

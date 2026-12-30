@@ -1,8 +1,11 @@
 # Frozen resource digests must be identical on macOS and Windows.
 resources/** -text
 vendor/** -text
-# These build adapters are also validated against fixed Git-blob digests.
+# These build adapters and bridge CLI sources are validated against exact digests.
 scripts/prepare-zhifa-integration.mjs -text
 scripts/zhifa-integration-entry.cjs -text
 scripts/zhifa-integration-config.cjs -text
 scripts/zhifa-integration-writing.cjs -text
+scripts/workbench-bridge-client.mjs -text
+scripts/workbench-notes.mjs -text
+scripts/workbench-publish.mjs -text
