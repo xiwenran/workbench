@@ -41,6 +41,8 @@ function iconKindForSection(id: SettingsNavSection): SettingsNavIconKind {
 }
 
 export function SettingsModule(props: {
+  modal?: boolean;
+  onClose?: () => void;
   initialSection?: SettingsNavSection;
   initialIntegration?: "rongjing" | "zhifa" | "publishing";
   preparationRequest?: string;
@@ -205,52 +207,80 @@ export function SettingsModule(props: {
     );
   }
 
+  const isModal = props.modal === true && !publishServerMode;
+  const showFooter = !isModal || shownSection === "general";
+
   return (
-    <div className="studio-settings-shell">
+    <div className={`studio-settings-shell${isModal ? " studio-settings-shell--modal" : ""}`}>
       <nav className="studio-settings-nav" aria-label="设置分区">
-        {visibleNavItems.map(item => {
-          const active = shownSection === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className={`studio-settings-nav__item${active ? " is-active" : ""}`}
-              aria-current={active ? "page" : undefined}
-              title={item.desc}
-              onClick={() => setNavSection(item.id)}
-            >
-              <SettingsNavIcon kind={iconKindForSection(item.id)} />
-              <span className="studio-settings-nav__text">
-                <span className="studio-settings-nav__name">{item.name}</span>
-              </span>
-            </button>
-          );
-        })}
+        {isModal && <div className="studio-settings-nav__title">设置</div>}
+        <div className="studio-settings-nav__list">
+          {visibleNavItems.map(item => {
+            const active = shownSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`studio-settings-nav__item${active ? " is-active" : ""}`}
+                aria-current={active ? "page" : undefined}
+                title={item.desc}
+                onClick={() => setNavSection(item.id)}
+              >
+                <SettingsNavIcon kind={iconKindForSection(item.id)} />
+                <span className="studio-settings-nav__text">
+                  <span className="studio-settings-nav__name">{item.name}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {isModal && (
+          <div className="studio-settings-nav__footer">
+            <span className="studio-settings-version" title="应用版本与构建提交">
+              {liveVersion}
+            </span>
+          </div>
+        )}
       </nav>
 
       <main className="studio-settings-main">
         <div className="studio-settings-main__header">
           <h3>{activeItem.name}</h3>
+          {isModal && props.onClose && (
+            <button
+              type="button"
+              className="studio-settings-close"
+              aria-label="关闭设置"
+              title="关闭（Esc）"
+              onClick={props.onClose}
+            >
+              ×
+            </button>
+          )}
         </div>
 
         <div className="studio-settings-main__body">
           <div className="settings-section-part">{renderSection(shownSection)}</div>
         </div>
 
-        <div className="studio-settings-footer">
-          <span className="studio-settings-version" title="应用版本与构建提交">
-            {liveVersion}
-          </span>
-          {shownSection === "general" && !publishServerMode && (
-            <button
-              type="button"
-              className="studio-settings-save primary-button"
-              onClick={props.onSaveSettings}
-            >
-              保存更改
-            </button>
-          )}
-        </div>
+        {showFooter && (
+          <div className="studio-settings-footer">
+            {!isModal ? (
+              <span className="studio-settings-version" title="应用版本与构建提交">
+                {liveVersion}
+              </span>
+            ) : <span />}
+            {shownSection === "general" && !publishServerMode && (
+              <button
+                type="button"
+                className="studio-settings-save primary-button"
+                onClick={props.onSaveSettings}
+              >
+                保存更改
+              </button>
+            )}
+          </div>
+        )}
       </main>
     </div>
   );

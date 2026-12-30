@@ -48,8 +48,30 @@ export function App() {
     );
   }, []);
 
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSectionRequested, setSettingsSectionRequested] = useState<SettingsNavSection | undefined>();
   const [integrationSettingsRequested, setIntegrationSettingsRequested] = useState<"rongjing" | "zhifa" | "publishing" | undefined>();
+
+  const openDesktopSettings = useCallback((options?: {
+    section?: SettingsNavSection;
+    integration?: "rongjing" | "zhifa" | "publishing";
+  }) => {
+    setIntegrationSettingsRequested(options?.integration);
+    setSettingsSectionRequested(options?.section);
+    setSettingsOpen(true);
+  }, []);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      // 浮层内若已打开子弹窗或下拉选择，交由其优先处理 Esc
+      if (document.querySelector(".workbench-modal, .workbench-choice")) return;
+      setSettingsOpen(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [settingsOpen]);
   const [visitedIntegrations, setVisitedIntegrations] = useState<{ rongjing?: boolean; zhifa?: boolean }>({ rongjing: true });
   const [sidebarPending, setSidebarPending] = useState<{ module: SidebarModule; visible: boolean } | null>(null);
   const sidebarSaving = useRef(false);
@@ -125,8 +147,7 @@ export function App() {
           setVisitedIntegrations(current => ({ ...current, zhifa: true }));
           setActiveModule("zhifa");
         } else if (!next.settings.projectRoot) {
-          setSettingsSectionRequested("general");
-          setActiveModule("settings");
+          openDesktopSettings({ section: "general" });
         }
       } catch (cause) {
         const message = cause instanceof Error ? cause.message : String(cause);
@@ -280,8 +301,7 @@ export function App() {
     <RuntimeComponentsProvider
       onOpenSettings={() => {
         setPreparationRequest(crypto.randomUUID());
-        setSettingsSectionRequested("about");
-        setActiveModule("settings");
+        openDesktopSettings({ section: "about" });
       }}
     >
       <div className="app-shell-v2">
@@ -300,7 +320,10 @@ export function App() {
                       key={id}
                       type="button"
                       className={`nav-rail__group-btn${activeModule === id ? " is-active" : ""}`}
-                      onClick={sidebarActions[id]}
+                      onClick={() => {
+                        setSettingsOpen(false);
+                        sidebarActions[id]();
+                      }}
                     >
                       <ModuleIcon kind={icon} />
                       <span className="nav-rail__group-label">{SIDEBAR_MODULES[id]}</span>
@@ -314,11 +337,10 @@ export function App() {
           <div className="nav-rail__footer">
             <button
               type="button"
-              className={`nav-rail__group-btn nav-rail__settings-btn${activeModule === "settings" ? " is-active" : ""}`}
+              className={`nav-rail__group-btn nav-rail__settings-btn${settingsOpen ? " is-active" : ""}`}
               onClick={() => {
-                setIntegrationSettingsRequested(undefined);
-                setSettingsSectionRequested(undefined);
-                setActiveModule("settings");
+                if (settingsOpen) setSettingsOpen(false);
+                else openDesktopSettings();
               }}
               title="设置"
             >
@@ -350,7 +372,7 @@ export function App() {
                   active={activeModule === "rongjing"}
                   projectId={business.rongjing.projectId || null}
                   projectPath={business.rongjing.bootstrap?.projects.find(item => item.id === business.rongjing.projectId)?.path}
-                  onOpenSettings={() => { setIntegrationSettingsRequested("rongjing"); setActiveModule("settings"); }}
+                  onOpenSettings={() => openDesktopSettings({ integration: "rongjing" })}
                 />
               </div>
             )}
@@ -360,35 +382,51 @@ export function App() {
                 <ZhifaModule
                   projectId={business.publishing.projectId || null}
                   active={activeModule === "zhifa"}
-                  onOpenLegacySettings={() => { setIntegrationSettingsRequested("zhifa"); setActiveModule("settings"); }}
-                  onOpenSettings={() => { setIntegrationSettingsRequested("publishing"); setActiveModule("settings"); }}
-                />
-              </div>
-            )}
-
-            {activeModule === "settings" && (
-              <div className="main-stage__content" key="settings">
-                <SettingsModule
-                  preparationRequest={preparationRequest}
-                  initialSection={settingsSectionRequested}
-                  initialIntegration={integrationSettingsRequested}
-                  bootstrap={bootstrap}
-                  sidebarNavigation={{
-                    hiddenModules: hiddenSidebarModules,
-                    saving: Boolean(sidebarPending),
-                    error: sidebarError,
-                    onChange: handleSidebarVisibility,
-                  }}
-                  settingsDraft={settingsDraft}
-                  onSettingsChange={setSettingsDraft}
-                  onPickProjectDirectory={() => handlePickProjectDirectory()}
-                  onSaveSettings={() => void handleSaveSettings()}
+                  onOpenLegacySettings={() => openDesktopSettings({ integration: "zhifa" })}
+                  onOpenSettings={() => openDesktopSettings({ integration: "publishing" })}
                 />
               </div>
             )}
           </Suspense>
         </main>
       </div>
+
+      {settingsOpen && (
+        <div
+          className="settings-modal-backdrop"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget) setSettingsOpen(false);
+          }}
+        >
+          <div
+            className="settings-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="设置"
+          >
+            <Suspense fallback={null}>
+              <SettingsModule
+                modal
+                onClose={() => setSettingsOpen(false)}
+                preparationRequest={preparationRequest}
+                initialSection={settingsSectionRequested}
+                initialIntegration={integrationSettingsRequested}
+                bootstrap={bootstrap}
+                sidebarNavigation={{
+                  hiddenModules: hiddenSidebarModules,
+                  saving: Boolean(sidebarPending),
+                  error: sidebarError,
+                  onChange: handleSidebarVisibility,
+                }}
+                settingsDraft={settingsDraft}
+                onSettingsChange={setSettingsDraft}
+                onPickProjectDirectory={() => handlePickProjectDirectory()}
+                onSaveSettings={() => void handleSaveSettings()}
+              />
+            </Suspense>
+          </div>
+        </div>
+      )}
     </RuntimeComponentsProvider>
   );
 }

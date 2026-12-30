@@ -160,6 +160,129 @@
   color: var(--t-text-primary);
   letter-spacing: -0.01em;
 }
+/* 设置居中浮层弹窗（Echo / macOS 风格）：半透明遮罩 + 居中双栏圆角浮层 */
+:root .settings-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--t-bg-scrim);
+}
+:root .settings-modal {
+  width: min(860px, calc(100vw - 48px));
+  height: min(640px, calc(100vh - 56px));
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: var(--t-bg-canvas);
+  box-shadow: var(--t-shadow-popup), 0 0 0 1px var(--t-line-hairline);
+  overflow: hidden;
+}
+:root .studio-settings-shell--modal {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+:root .studio-settings-shell--modal .studio-settings-nav {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 16px 10px 14px;
+  background: var(--t-bg-sidebar);
+  border-right: 1px solid var(--t-line-hairline);
+  box-shadow: none;
+  box-sizing: border-box;
+}
+:root .studio-settings-nav__title {
+  padding: 0 10px 12px;
+  font-size: var(--t-font-14);
+  font-weight: var(--t-weight-semibold);
+  color: var(--t-text-primary);
+}
+:root .studio-settings-nav__list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+:root .studio-settings-nav__footer {
+  flex: none;
+  padding: 10px 10px 0;
+}
+:root .studio-settings-shell--modal .studio-settings-main {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--t-bg-canvas);
+}
+:root .studio-settings-shell--modal .studio-settings-main__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  height: 52px;
+  min-height: 52px;
+  padding: 0 20px 0 24px;
+  background: var(--t-bg-canvas);
+  border-bottom: 1px solid var(--t-line-hairline);
+}
+:root .studio-settings-shell--modal .studio-settings-main__header h3 {
+  font-size: var(--t-font-16);
+  font-weight: var(--t-weight-semibold);
+  color: var(--t-text-primary);
+}
+:root .studio-settings-close {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--t-radius-sm);
+  background: transparent;
+  color: var(--t-text-secondary);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: none;
+}
+:root .studio-settings-close:hover {
+  background: var(--t-bg-hover);
+  color: var(--t-text-primary);
+}
+:root .studio-settings-shell--modal .studio-settings-main__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 24px 24px;
+  background: var(--t-bg-canvas);
+}
+:root .studio-settings-shell--modal .studio-settings-main__body > * {
+  max-width: none;
+  width: 100%;
+  min-width: 0;
+}
+:root .studio-settings-shell--modal .studio-settings-footer {
+  flex: none;
+  padding: 12px 24px;
+  background: var(--t-bg-canvas);
+  border-top: 1px solid var(--t-line-hairline);
+}
 :root .studio-settings-main__body {
   padding: 16px var(--t-page-gutter) 28px;
   background: var(--t-bg-canvas);
@@ -763,18 +886,18 @@
 /* 卡片内定宽输入与下拉，全部贴齐最右基准线 */
 :root .studio-settings-main .sc-row__control > input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
 :root .studio-settings-main .sc-row__control > .workbench-select {
-  width: 260px;
+  width: 240px;
   max-width: 100%;
 }
-:root .studio-settings-main .sc-row__control > input[type="number"]:not([type="checkbox"]):not([type="radio"]) {
-  width: 112px;
+:root .studio-settings-main .sc-row__control > input[type="number"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
+  width: 108px;
 }
 :root .studio-settings-main .sc-row__inline-field {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  width: min(390px, 100%);
+  width: min(410px, 100%);
   min-width: 0;
 }
 :root .studio-settings-main .sc-row__inline-field input {
@@ -791,14 +914,14 @@
   justify-content: flex-end;
 }
 :root .studio-settings-main .zhifa-settings .zf-row__control input.zf-wide {
-  width: 340px;
+  width: 300px;
   max-width: 100%;
-  flex: 0 1 340px;
+  flex: 0 1 300px;
 }
 :root .studio-settings-main .zhifa-settings .zf-row__control:has(> .zf-remember) input.zf-wide {
-  width: 196px;
-  flex: 1 1 170px;
-  max-width: 220px;
+  width: 176px;
+  flex: 1 1 150px;
+  max-width: 196px;
 }
 :root .studio-settings-main .sc__card > .sc__actions {
   display: flex;
@@ -885,7 +1008,10 @@
   border-top: 1px solid var(--t-line-hairline);
   padding: 12px 0;
 }
-@media (max-width: 1020px) {
+@media (max-width: 780px) {
+  :root .studio-settings-shell--modal {
+    grid-template-columns: 152px minmax(0, 1fr);
+  }
   :root .studio-settings-main .sc-row:not(.sc-row--switch),
   :root .studio-settings-main .zhifa-settings .zf-row:not(.zf-row--switch) {
     flex-direction: column;

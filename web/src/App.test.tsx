@@ -94,8 +94,11 @@ test("业务空间集成：默认首页为笔记制作，侧栏仅展示 2 个�
     assert.ok(host.querySelector('[aria-label="笔记制作"]'));
 
     await click(".nav-rail__settings-btn", "设置");
+    assert.ok(host.querySelector('[role="dialog"][aria-label="设置"]'));
     const settingNavLabels = [...host.querySelectorAll(".studio-settings-nav button")].map(node => node.textContent?.trim());
     assert.deepEqual(settingNavLabels, ["常规与导航", "发布配置", "制作与排期", "关于与更新"]);
+    await click(".studio-settings-close", "×");
+    assert.equal(host.querySelector('[role="dialog"][aria-label="设置"]'), null);
   } finally {
     await act(async () => root.unmount());
     cssHook.deregister();
