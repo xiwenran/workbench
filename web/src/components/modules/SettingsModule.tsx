@@ -5,6 +5,7 @@ import { SIDEBAR_MODULES, VISIBLE_SIDEBAR_MODULES, type SidebarModule } from "@c
 import type { BootstrapState } from "../../shared/contracts.js";
 import { SettingsEditor } from "../SettingsEditor.js";
 import { APP_VERSION } from "../../lib/app-version.js";
+import { fetchUpdateStatus } from "../../lib/updates-api.js";
 import { RongjingSettings } from "../RongjingSettings.js";
 import { ZhifaSettings } from "../ZhifaSettings.js";
 import { SettingsNavIcon, type SettingsNavIconKind } from "../SettingsNavIcon.js";
@@ -73,6 +74,23 @@ export function SettingsModule(props: {
   const [navSection, setNavSection] = useState<SettingsNavSection>(resolveInitialNav);
   const [publishingTab, setPublishingTab] = useState<"accounts" | "connection" | "feishu">("accounts");
   const [rongjingCacheRevision, setRongjingCacheRevision] = useState(0);
+  const [liveVersion, setLiveVersion] = useState(APP_VERSION);
+
+  useEffect(() => {
+    let active = true;
+    fetchUpdateStatus()
+      .then(status => {
+        if (!active || !status?.hostVersion) return;
+        const text = status.activeOverlay
+          ? `v${status.hostVersion} · 增量 ${status.activeOverlay.commit}`
+          : status.bundledCommit
+            ? `v${status.hostVersion} (${status.bundledCommit})`
+            : `v${status.hostVersion}`;
+        setLiveVersion(text);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (props.preparationRequest) setNavSection("about");
@@ -221,7 +239,7 @@ export function SettingsModule(props: {
 
         <div className="studio-settings-footer">
           <span className="studio-settings-version" title="应用版本与构建提交">
-            {APP_VERSION}
+            {liveVersion}
           </span>
           {shownSection === "general" && !publishServerMode && (
             <button

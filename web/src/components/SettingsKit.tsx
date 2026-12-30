@@ -2,11 +2,11 @@ import type { ReactNode } from "react";
 
 export type SettingsTone = "ok" | "warn" | "off";
 
-/** 设置页统一卡片：标题与说明在上，状态行、表单行、操作行按固定顺序排列。 */
+/** 设置页统一分组卡片：外置浅灰小标题在上，纯白紧凑行列表卡片在下。 */
 export function SettingsCard({ title, label, children }: { title: string; description?: ReactNode; label?: string; children: ReactNode }) {
   return <section className="sc settings-service-card" aria-label={label ?? title}>
     <header className="sc__head"><h4>{title}</h4></header>
-    {children}
+    <div className="sc__card">{children}</div>
   </section>;
 }
 

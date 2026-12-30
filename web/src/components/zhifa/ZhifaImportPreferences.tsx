@@ -26,7 +26,7 @@ export function ZhifaImportPreferences({ projectId }: { projectId: string | null
     finally { if (owner === currentProject.current) setBusy(false); }
   }
   const { windows, intervalMin, startDate } = state;
-  return <section className="settings-card zf-settings-card"><h3>批量导入排期</h3>
+  return <section className="settings-card zf-settings-card"><h3>批量导入排期</h3><div className="zf-card__body">
     {!projectId && <p className="zf-empty">请先在「设置 → 常规与导航」配置数据与默认导出目录</p>}
     {error && <p className="zf-feedback zf-error" role="alert">{error}</p>}
     <fieldset className="zf-fieldset" disabled={!projectId || !ready || busy}>
@@ -39,5 +39,5 @@ export function ZhifaImportPreferences({ projectId }: { projectId: string | null
       </div></div>)}
       <div className="zf-foot"><button type="button" disabled={windows.length >= 24} onClick={() => update({ windows: [...windows, { start: '09:00', end: '10:00' }] })}>添加时间段</button><button type="button" className="zf-primary" disabled={busy} onClick={() => void save()}>保存更改</button></div>
     </fieldset>{notice && <p className="zf-feedback" role="status">{notice}</p>}
-  </section>;
+  </div></section>;
 }

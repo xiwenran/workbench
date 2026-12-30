@@ -165,7 +165,7 @@
   background: var(--t-bg-canvas);
 }
 :root .studio-settings-main__body > * {
-  max-width: 860px;
+  max-width: 720px;
   min-width: 0;
 }
 :root .studio-settings-footer {
@@ -643,33 +643,91 @@
   background: var(--t-bg-canvas);
   box-shadow: inset 0 0 0 1px var(--t-line-subtle);
 }
-/* 设置卡片行布局与对齐：白卡片内统一行分隔、标签层级与右列垂线 */
+/* 设置页 macOS 分组列表（Inset Grouped Settings）：外置浅灰分组标题 + 纯白紧凑行卡片 + 全控件严格贴右对齐 */
+:root .studio-settings-main .settings-page-stack,
+:root .studio-settings-main .zhifa-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
 :root .studio-settings-main .sc,
+:root .studio-settings-main .settings-service-card,
 :root .studio-settings-main .zf-settings-card,
 :root .studio-settings-main .rj-settings .settings-card {
-  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+:root .studio-settings-main .sc > * + *,
+:root .studio-settings-main .settings-service-card > * + * {
+  margin-top: 0;
 }
 :root .studio-settings-main .sc__head {
-  padding-bottom: 12px;
+  padding: 0 4px;
+  margin: 0;
 }
 :root .studio-settings-main .sc__head h4,
-:root .studio-settings-main .zf-settings-card h3,
-:root .studio-settings-main .rj-settings .settings-card h3 {
-  font-size: var(--t-font-14);
-  font-weight: var(--t-weight-semibold);
-  line-height: 22px;
-  color: var(--t-text-primary);
+:root .studio-settings-main .zf-settings-card > h3,
+:root .studio-settings-main .rj-settings .settings-card > h3 {
+  margin: 0;
+  padding: 0 4px;
+  font-size: var(--t-font-12);
+  font-weight: var(--t-weight-medium);
+  line-height: 18px;
+  color: var(--t-text-secondary);
 }
-:root .studio-settings-main .sc-row {
-  grid-template-columns: minmax(140px, 1fr) minmax(0, 440px);
-  padding: 13px 0;
+:root .studio-settings-main .sc__head h4 {
+  padding: 0;
+}
+:root .studio-settings-main .sc__card,
+:root .studio-settings-main .zf-card__body {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 18px;
+  background: var(--t-bg-raised);
+  border: 0;
+  border-radius: var(--t-radius-md);
+  box-shadow: var(--t-shadow-surface);
+}
+:root .studio-settings-main .sc__card > .sc__hint:first-child {
+  padding: 10px 0 8px;
+  font-size: var(--t-font-12);
+  color: var(--t-text-tertiary);
+}
+:root .studio-settings-main .sc__card > .sc__hint:not(:first-child) {
+  padding: 6px 0 10px;
+  font-size: var(--t-font-12);
+  color: var(--t-text-secondary);
+  text-align: right;
+}
+:root .studio-settings-main .sc-row,
+:root .studio-settings-main .zhifa-settings .zf-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 16px;
+  min-height: 46px;
+  padding: 8px 0;
+  margin: 0;
 }
-:root .studio-settings-main .sc-row + .sc-row {
+:root .studio-settings-main .sc-row + .sc-row,
+:root .studio-settings-main .sc__card > .sc__hint + .sc-row,
+:root .studio-settings-main .zhifa-settings .zf-row + .zf-row,
+:root .studio-settings-main .zf-card__body > .zf-row + .zf-row {
   border-top: 1px solid var(--t-line-hairline);
 }
-:root .studio-settings-main .sc-row--switch {
-  grid-template-columns: minmax(0, 1fr) auto;
+:root .studio-settings-main .sc-row__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 :root .studio-settings-main .sc-row__label,
 :root .studio-settings-main .zf-row__label {
@@ -677,15 +735,46 @@
   font-weight: var(--t-weight-medium);
   line-height: 20px;
   color: var(--t-text-primary);
+  flex: 0 1 auto;
 }
-:root .studio-settings-main .sc-row__value {
+:root .studio-settings-main .sc-row__control,
+:root .studio-settings-main .zhifa-settings .zf-row__control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+:root .studio-settings-main .sc-row__value,
+:root .studio-settings-main .sc-version {
   font-size: var(--t-font-13);
-  color: var(--t-text-body);
+  color: var(--t-text-secondary);
+  text-align: right;
+}
+:root .studio-settings-main .sc-version {
+  font-family: var(--t-font-mono);
+  color: var(--t-text-primary);
+}
+:root .studio-settings-main .sc-row__value--warn {
+  color: var(--t-danger);
+}
+/* 卡片内定宽输入与下拉，全部贴齐最右基准线 */
+:root .studio-settings-main .sc-row__control > input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+:root .studio-settings-main .sc-row__control > .workbench-select {
+  width: 260px;
+  max-width: 100%;
+}
+:root .studio-settings-main .sc-row__control > input[type="number"]:not([type="checkbox"]):not([type="radio"]) {
+  width: 112px;
 }
 :root .studio-settings-main .sc-row__inline-field {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+  width: min(390px, 100%);
   min-width: 0;
 }
 :root .studio-settings-main .sc-row__inline-field input {
@@ -696,59 +785,59 @@
   flex: none;
   white-space: nowrap;
 }
-:root .studio-settings-main .zhifa-settings .zf-row {
-  grid-template-columns: minmax(96px, 1fr) minmax(0, auto);
-  padding: 12px 0;
-  gap: 16px;
-}
-:root .studio-settings-main .zhifa-settings .zf-row + .zf-row {
-  border-top: 1px solid var(--t-line-hairline);
-}
-:root .studio-settings-main .zhifa-settings .zf-row__control {
-  min-width: 0;
-  flex-wrap: wrap;
-}
-:root .studio-settings-main .zhifa-settings .zf-row:has(input.zf-wide) {
-  grid-template-columns: minmax(96px, 1fr) minmax(0, 440px);
-}
 :root .studio-settings-main .zhifa-settings .zf-row__control:has(> input.zf-wide) {
-  width: 100%;
+  width: auto;
   max-width: 100%;
-  justify-content: flex-start;
+  justify-content: flex-end;
 }
 :root .studio-settings-main .zhifa-settings .zf-row__control input.zf-wide {
+  width: 340px;
+  max-width: 100%;
+  flex: 0 1 340px;
+}
+:root .studio-settings-main .zhifa-settings .zf-row__control:has(> .zf-remember) input.zf-wide {
+  width: 196px;
   flex: 1 1 170px;
-  min-width: 0;
-  max-width: 248px;
+  max-width: 220px;
+}
+:root .studio-settings-main .sc__card > .sc__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+  padding: 12px 0 10px;
+  border-top: 1px solid var(--t-line-hairline);
 }
 :root .studio-settings-main .zhifa-settings .zf-foot {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
-  margin-top: 8px;
-  padding-top: 14px;
+  gap: 8px;
+  margin-top: 2px;
+  padding: 12px 0 10px;
   border-top: 1px solid var(--t-line-hairline);
 }
 :root .studio-settings-main .zhifa-settings .zf-foot button {
-  min-width: 112px;
-  height: 36px;
-  min-height: 36px;
-  padding: 0 18px;
+  min-width: 96px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 16px;
   border-radius: var(--t-radius-sm);
   font-size: var(--t-font-13);
   font-weight: var(--t-weight-medium);
 }
 :root .studio-settings-main .ghost-button:not(:disabled),
 :root .studio-settings-main .wb-file__button:not(:disabled) {
-  height: 34px;
-  min-height: 34px;
-  padding: 0 14px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 13px;
   border: 0;
   border-radius: var(--t-radius-sm);
   background: var(--t-bg-raised);
   color: var(--t-text-primary);
-  font-size: var(--t-font-13);
+  font-size: var(--t-font-12);
   font-weight: var(--t-weight-medium);
   box-shadow: inset 0 0 0 1px var(--t-line-subtle), var(--t-shadow-1);
 }
@@ -791,14 +880,37 @@
   opacity: 0.65;
   cursor: not-allowed;
 }
-@media (max-width: 1080px) {
+:root .studio-settings-main .sc__card details.sc__fold,
+:root .studio-settings-main .zf-card__body details.sc__fold {
+  border-top: 1px solid var(--t-line-hairline);
+  padding: 12px 0;
+}
+@media (max-width: 1020px) {
   :root .studio-settings-main .sc-row:not(.sc-row--switch),
   :root .studio-settings-main .zhifa-settings .zf-row:not(.zf-row--switch) {
-    grid-template-columns: minmax(0, 1fr);
+    flex-direction: column;
+    align-items: stretch;
     gap: 8px;
+    padding: 10px 0;
   }
+  :root .studio-settings-main .sc-row__control,
+  :root .studio-settings-main .zhifa-settings .zf-row__control,
   :root .studio-settings-main .zhifa-settings .zf-row__control:has(> input.zf-wide) {
+    justify-content: flex-start;
     width: 100%;
+  }
+  :root .studio-settings-main .sc-row__control > input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  :root .studio-settings-main .sc-row__control > .workbench-select,
+  :root .studio-settings-main .sc-row__inline-field,
+  :root .studio-settings-main .zhifa-settings .zf-row__control input.zf-wide {
+    width: 100%;
+    max-width: 100%;
+    flex: 1 1 auto;
+  }
+  :root .studio-settings-main .zhifa-settings .zf-row__control:has(> .zf-remember) input.zf-wide {
+    width: auto;
+    flex: 1 1 160px;
+    max-width: none;
   }
 }
 :root :is(.workbench-select):hover:not(:disabled) {
@@ -843,7 +955,7 @@
   opacity: 1;
 }
 /* ── 5. 统一无框柔影卡片与弹层 ───────────────────────────── */
-:root :is(.sc, .settings-service-card, .rj-settings .settings-card, .zhifa-settings .zf-settings-card, .xhs-product-settings .settings-card, .xhs-product__template, .feedback-dashboard__stat, .feedback-dashboard__chart) {
+:root :is(.sc__card, .zf-card__body, .feedback-dashboard__stat, .feedback-dashboard__chart) {
   background: var(--t-bg-raised);
   border: 0;
   border-radius: var(--t-radius-md);
